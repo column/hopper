@@ -1,0 +1,63 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/column/hopper/internal/store"
+)
+
+type Handler func(ctx context.Context, params json.RawMessage) (any, error)
+
+type ErrorCode string
+
+const (
+	CodeUnknownMethod ErrorCode = "unknown_method"
+	CodeInvalidParams ErrorCode = "invalid_params"
+	CodeNotFound      ErrorCode = "not_found"
+	CodeInternal      ErrorCode = "internal"
+)
+
+var errInvalidParams = errors.New("invalid params")
+
+func (srv *Server) registerMethods() map[string]Handler {
+	return map[string]Handler{
+		"task.create": srv.taskCreate,
+		"task.list":   srv.taskList,
+	}
+}
+
+func decode(params json.RawMessage, v any) error {
+	if len(params) == 0 || string(params) == "null" {
+		return nil
+	}
+	if err := json.Unmarshal(params, v); err != nil {
+		return fmt.Errorf("%w: %w", errInvalidParams, err)
+	}
+	return nil
+}
+
+func required(name, value string) error {
+	if strings.TrimSpace(value) == "" {
+		return fmt.Errorf("%w: missing %s", errInvalidParams, name)
+	}
+	return nil
+}
+
+func invalidf(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", errInvalidParams, fmt.Sprintf(format, args...))
+}
+
+func errorCode(err error) ErrorCode {
+	switch {
+	case errors.Is(err, errInvalidParams):
+		return CodeInvalidParams
+	case errors.Is(err, store.ErrNotFound):
+		return CodeNotFound
+	default:
+		return CodeInternal
+	}
+}

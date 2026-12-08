@@ -1,0 +1,43 @@
+# hopper: conventions for agents
+
+hopper is one Go binary with three roles: `hopper daemon` (the devbox orchestrator), `hopper up` (the laptop client) and the agent subcommands. The design lives in the Henry project on Ben's laptop (`column/.henry/tape-infra-factory/`) and as comments on Linear ENG-39132.
+
+## Done means used
+
+Nobody reviews hopper's code. A ticket is done when you have used the capability end to end, the way Ben will, and the PR description shows the commands you ran and their real output. Tests passing is not proof. If something could not be exercised, say so in the PR.
+
+## Build and test
+
+- `make build` (or `make install` to put `hopper` on your PATH), `make test`, `make vet`, `make build-all` (linux/amd64 and darwin/arm64, no cgo)
+- `HOPPER_HOME` points the daemon and the CLI at a different home (default `~/.hopper`). Use a scratch home for anything you try by hand.
+- Unix socket paths are capped at 104 bytes on macOS. Tests that open a socket use `os.MkdirTemp("", "hopper")`, not `t.TempDir()`.
+
+## Dependencies
+
+Prefer the standard library. Before adding or bumping any module, direct or indirect, check that the version is at least 7 days old and has no open advisories on osv.dev, and put both results in the PR. Every module must build without cgo.
+
+## Patterns to follow
+
+- **Errors:** stdlib only. Wrap with `fmt.Errorf("verb noun: %w", err)`; sentinels with `errors.New`; check with `errors.Is`/`errors.As`. When shelling out, put the trimmed combined output in the error: `"<tool> <subcmd>: %s: %w"`.
+- **Not found** is `store.ErrNotFound`, wrapped. Over the socket it arrives as an `api.Error` with code `not_found`. Never match error text.
+- **Context:** every store method, every network or subprocess call, and every handler takes a `context.Context`. Shelling out goes through one wrapper per tool that sets a timeout and the working directory.
+- **Logging:** `log/slog` with key-value attributes (`slog.Info("daemon started", "pid", pid)`). No `log.Printf`, no `fmt.Print` for diagnostics.
+- **Store:** `CreateX` / `GetX` / `ListX` / `UpdateX` names. Every write that changes a record appends its event in the same transaction. Updates read and write inside one transaction (`UpdateTask(ctx, id, func(*Task) error)`), never a blind overwrite. Schema changes go in `internal/store/schema.sql` with a bump of `schemaVersion`.
+- **Socket API:** handlers are `func(ctx context.Context, params json.RawMessage) (any, error)`, registered in `registerMethods` under a `noun.verb` name. Decode into an anonymous `var p struct{...}` with `decode`, then check fields with `required` or `invalidf`, which return `invalid_params`.
+- **CLI:** one package-level `var xCmd = &cobra.Command{Use, Short, RunE}` per command, registered in `init()`. Commands other than `daemon` are thin clients of the socket (`internal/client`).
+- **Daemon surface:** public methods take an ID and re-read the record. Internal step functions take the loaded record and return `bool` "handled". Name tick steps `maybeX` / `processX` / `handleX`.
+- **Pollers:** expose `Run(ctx) error` (a ticker loop that returns on cancel) and a synchronous `Poll()` that tests call.
+- **Seams:** tmux, git, gh, HTTP and the clock are function fields on the struct, defaulted in the constructor and swapped in tests. No mock libraries.
+- **Enums** are typed strings (`type Stage string`).
+- **Files another process reads** are written to `path + ".tmp"` and renamed.
+- **Tests:** `<name>_test.go` beside the source, stdlib `testing` only, a real store in a temp dir, `t.Helper()` and `t.Cleanup()` in helpers. For a unit with several seams, a small harness struct that records calls and fixes the clock. HTTP clients are tested with `httptest`.
+- **Comments:** only for a non-obvious why. Prefer a better name.
+
+## Must not copy from tape
+
+- Discarded store errors (`_ = store.UpdateTask(...)`). Handle or return every error.
+- Not-found detection with `strings.Contains(err.Error(), "not found")`.
+- Domain packages taking a store record (`*store.Task`) as their parameter. Pass a small value with the fields they need.
+- Prompts as inline string literals in the scheduler. Keep them in one place, next to the workflow.
+- Shared mutable config guarded in one consumer only.
+- No `context.Context` below the `Run(ctx)` loops.

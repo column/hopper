@@ -1,0 +1,233 @@
+package store
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/base32"
+	"errors"
+	"fmt"
+	"time"
+)
+
+type TaskKind string
+
+const (
+	TaskKindTask TaskKind = "task"
+	TaskKindChat TaskKind = "chat"
+)
+
+type Stage string
+
+const (
+	StageQueued  Stage = "queued"
+	StageCoding  Stage = "coding"
+	StageReview  Stage = "review"
+	StagePR      Stage = "pr"
+	StageLanding Stage = "landing"
+	StageClosed  Stage = "closed"
+)
+
+type Task struct {
+	ID           string    `json:"id"`
+	Kind         TaskKind  `json:"kind"`
+	Ticket       string    `json:"ticket,omitempty"`
+	Title        string    `json:"title"`
+	Repo         string    `json:"repo,omitempty"`
+	ParentID     string    `json:"parent_id,omitempty"`
+	Branch       string    `json:"branch,omitempty"`
+	Worktree     string    `json:"worktree,omitempty"`
+	Stage        Stage     `json:"stage,omitempty"`
+	Autonomy     string    `json:"autonomy,omitempty"`
+	PRURL        string    `json:"pr_url,omitempty"`
+	SnoozeUntil  time.Time `json:"snooze_until,omitzero"`
+	SnoozeReason string    `json:"snooze_reason,omitempty"`
+	CreatedAt    time.Time `json:"created_at"`
+	ClosedAt     time.Time `json:"closed_at,omitzero"`
+}
+
+type TaskFilter struct {
+	IncludeClosed bool
+}
+
+const taskColumns = `id, kind, ticket, title, repo, parent_id, branch, worktree, stage, autonomy,
+pr_url, snooze_until, snooze_reason, created_at, closed_at`
+
+var idEncoding = base32.NewEncoding("0123456789abcdefghjkmnpqrstvwxyz").WithPadding(base32.NoPadding)
+
+func (s *Store) CreateTask(ctx context.Context, t Task) (*Task, error) {
+	if t.Kind == "" {
+		t.Kind = TaskKindTask
+	}
+	if t.Kind != TaskKindTask && t.Kind != TaskKindChat {
+		return nil, fmt.Errorf("create task: unknown kind %q", t.Kind)
+	}
+	if t.Kind == TaskKindTask && t.Stage == "" {
+		t.Stage = StageQueued
+	}
+	now := s.now()
+	t.ID = newTaskID()
+	t.CreatedAt = now
+	normalizeTimes(&t)
+
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `
+INSERT INTO task (`+taskColumns+`)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, taskValues(&t)...)
+		if err != nil {
+			return fmt.Errorf("insert task: %w", err)
+		}
+		return appendTaskEvent(ctx, tx, now, EventTaskCreated, &t)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &t, nil
+}
+
+func (s *Store) GetTask(ctx context.Context, id string) (*Task, error) {
+	return getTask(ctx, s.db, id)
+}
+
+func (s *Store) ListTasks(ctx context.Context, filter TaskFilter) ([]Task, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT `+taskColumns+`
+FROM task
+WHERE ? OR closed_at = ''
+ORDER BY created_at, rowid`, filter.IncludeClosed)
+	if err != nil {
+		return nil, fmt.Errorf("query tasks: %w", err)
+	}
+	defer rows.Close()
+
+	var tasks []Task
+	for rows.Next() {
+		t, err := scanTask(rows)
+		if err != nil {
+			return nil, err
+		}
+		tasks = append(tasks, *t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read tasks: %w", err)
+	}
+	return tasks, nil
+}
+
+func (s *Store) UpdateTask(
+	ctx context.Context,
+	id string,
+	update func(*Task) error,
+) (*Task, error) {
+	var updated *Task
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		t, err := getTask(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if err := update(t); err != nil {
+			return err
+		}
+		if t.ID != id {
+			return fmt.Errorf("update task %s: the ID cannot change", id)
+		}
+		normalizeTimes(t)
+		values := taskValues(t)
+		_, err = tx.ExecContext(ctx, `
+UPDATE task
+SET
+    kind = ?,
+    ticket = ?,
+    title = ?,
+    repo = ?,
+    parent_id = ?,
+    branch = ?,
+    worktree = ?,
+    stage = ?,
+    autonomy = ?,
+    pr_url = ?,
+    snooze_until = ?,
+    snooze_reason = ?,
+    created_at = ?,
+    closed_at = ?
+WHERE id = ?`, append(values[1:], id)...)
+		if err != nil {
+			return fmt.Errorf("update task %s: %w", id, err)
+		}
+		updated = t
+		return appendTaskEvent(ctx, tx, s.now(), EventTaskUpdated, t)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return updated, nil
+}
+
+func getTask(
+	ctx context.Context,
+	q querier,
+	id string,
+) (*Task, error) {
+	row := q.QueryRowContext(ctx, `
+SELECT `+taskColumns+`
+FROM task
+WHERE id = ?`, id)
+	t, err := scanTask(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("task %s: %w", id, ErrNotFound)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanTask(row rowScanner) (*Task, error) {
+	var (
+		t                                Task
+		snoozeUntil, createdAt, closedAt string
+	)
+	err := row.Scan(
+		&t.ID, &t.Kind, &t.Ticket, &t.Title, &t.Repo, &t.ParentID, &t.Branch, &t.Worktree, &t.Stage, &t.Autonomy,
+		&t.PRURL, &snoozeUntil, &t.SnoozeReason, &createdAt, &closedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	if err != nil {
+		return nil, fmt.Errorf("scan task: %w", err)
+	}
+	if t.SnoozeUntil, err = parseTime(snoozeUntil); err != nil {
+		return nil, fmt.Errorf("task %s snooze_until: %w", t.ID, err)
+	}
+	if t.CreatedAt, err = parseTime(createdAt); err != nil {
+		return nil, fmt.Errorf("task %s created_at: %w", t.ID, err)
+	}
+	if t.ClosedAt, err = parseTime(closedAt); err != nil {
+		return nil, fmt.Errorf("task %s closed_at: %w", t.ID, err)
+	}
+	return &t, nil
+}
+
+func normalizeTimes(t *Task) {
+	t.SnoozeUntil = storedTime(t.SnoozeUntil)
+	t.CreatedAt = storedTime(t.CreatedAt)
+	t.ClosedAt = storedTime(t.ClosedAt)
+}
+
+func taskValues(t *Task) []any {
+	return []any{
+		t.ID, t.Kind, t.Ticket, t.Title, t.Repo, t.ParentID, t.Branch, t.Worktree, t.Stage, t.Autonomy,
+		t.PRURL, formatTime(t.SnoozeUntil), t.SnoozeReason, formatTime(t.CreatedAt), formatTime(t.ClosedAt),
+	}
+}
+
+func newTaskID() string {
+	b := make([]byte, 5)
+	_, _ = rand.Read(b)
+	return "t-" + idEncoding.EncodeToString(b)
+}

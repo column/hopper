@@ -1,0 +1,120 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+)
+
+type EventType string
+
+const (
+	EventTaskCreated EventType = "task.created"
+	EventTaskUpdated EventType = "task.updated"
+)
+
+type Event struct {
+	Seq     int64           `json:"seq"`
+	TaskID  string          `json:"task_id,omitempty"`
+	Type    EventType       `json:"type"`
+	Payload json.RawMessage `json:"payload"`
+	At      time.Time       `json:"at"`
+}
+
+func (s *Store) AppendEvent(ctx context.Context, e Event) (*Event, error) {
+	var appended *Event
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		appended, err = appendEvent(ctx, tx, s.now(), e)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return appended, nil
+}
+
+func (s *Store) EventsAfter(
+	ctx context.Context,
+	seq int64,
+	limit int,
+) ([]Event, error) {
+	if limit <= 0 {
+		return nil, fmt.Errorf("events after %d: limit must be positive, got %d", seq, limit)
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT seq, task_id, type, payload, at
+FROM event
+WHERE seq > ?
+ORDER BY seq
+LIMIT ?`, seq, limit)
+	if err != nil {
+		return nil, fmt.Errorf("query events after %d: %w", seq, err)
+	}
+	defer rows.Close()
+
+	var events []Event
+	for rows.Next() {
+		var (
+			e       Event
+			payload string
+			at      string
+		)
+		if err := rows.Scan(&e.Seq, &e.TaskID, &e.Type, &payload, &at); err != nil {
+			return nil, fmt.Errorf("scan event: %w", err)
+		}
+		e.Payload = json.RawMessage(payload)
+		if e.At, err = parseTime(at); err != nil {
+			return nil, fmt.Errorf("event %d: %w", e.Seq, err)
+		}
+		events = append(events, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read events after %d: %w", seq, err)
+	}
+	return events, nil
+}
+
+func appendEvent(
+	ctx context.Context,
+	q querier,
+	now time.Time,
+	e Event,
+) (*Event, error) {
+	if e.Type == "" {
+		return nil, errors.New("append event: missing type")
+	}
+	if len(e.Payload) == 0 {
+		e.Payload = json.RawMessage("{}")
+	}
+	if !json.Valid(e.Payload) {
+		return nil, fmt.Errorf("append event %s: payload is not valid JSON", e.Type)
+	}
+	e.At = storedTime(now)
+	err := q.QueryRowContext(ctx, `
+INSERT INTO event (task_id, type, payload, at)
+VALUES (?, ?, ?, ?)
+RETURNING seq`, e.TaskID, e.Type, string(e.Payload), formatTime(e.At)).Scan(&e.Seq)
+	if err != nil {
+		return nil, fmt.Errorf("append event %s: %w", e.Type, err)
+	}
+	return &e, nil
+}
+
+func appendTaskEvent(
+	ctx context.Context,
+	q querier,
+	now time.Time,
+	eventType EventType,
+	t *Task,
+) error {
+	payload, err := json.Marshal(t)
+	if err != nil {
+		return fmt.Errorf("encode task %s: %w", t.ID, err)
+	}
+	_, err = appendEvent(ctx, q, now, Event{TaskID: t.ID, Type: eventType, Payload: payload})
+	return err
+}

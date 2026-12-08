@@ -1,0 +1,61 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"unicode/utf8"
+
+	"github.com/column/hopper/internal/store"
+)
+
+const maxTitleLength = 200
+
+func (srv *Server) taskCreate(ctx context.Context, params json.RawMessage) (any, error) {
+	var p struct {
+		Title string `json:"title"`
+		Dir   string `json:"dir"`
+	}
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	if err := required("title", p.Title); err != nil {
+		return nil, err
+	}
+	if n := utf8.RuneCountInString(p.Title); n > maxTitleLength {
+		return nil, invalidf("title is %d characters; the limit is %d", n, maxTitleLength)
+	}
+	if err := required("dir", p.Dir); err != nil {
+		return nil, err
+	}
+	if !filepath.IsAbs(p.Dir) {
+		return nil, invalidf("dir must be an absolute path, got %q", p.Dir)
+	}
+	info, err := os.Stat(p.Dir)
+	if err != nil || !info.IsDir() {
+		return nil, invalidf("dir %s is not a directory on the daemon's machine", p.Dir)
+	}
+	return srv.store.CreateTask(ctx, store.Task{
+		Kind:     store.TaskKindTask,
+		Title:    p.Title,
+		Worktree: filepath.Clean(p.Dir),
+	})
+}
+
+func (srv *Server) taskList(ctx context.Context, params json.RawMessage) (any, error) {
+	var p struct {
+		All bool `json:"all"`
+	}
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	tasks, err := srv.store.ListTasks(ctx, store.TaskFilter{IncludeClosed: p.All})
+	if err != nil {
+		return nil, err
+	}
+	if tasks == nil {
+		tasks = []store.Task{}
+	}
+	return tasks, nil
+}
