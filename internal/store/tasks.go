@@ -66,7 +66,7 @@ func (s *Store) CreateTask(ctx context.Context, t Task) (*Task, error) {
 		t.Stage = StageQueued
 	}
 	now := s.now()
-	t.ID = newTaskID()
+	t.ID = newID("t-")
 	t.CreatedAt = now
 	normalizeTimes(&t)
 
@@ -226,8 +226,8 @@ func taskValues(t *Task) []any {
 	}
 }
 
-func newTaskID() string {
+func newID(prefix string) string {
 	b := make([]byte, 5)
 	_, _ = rand.Read(b)
-	return "t-" + idEncoding.EncodeToString(b)
+	return prefix + idEncoding.EncodeToString(b)
 }

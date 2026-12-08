@@ -1,0 +1,161 @@
+package harness
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestParseClaudeHook(t *testing.T) {
+	tests := []struct {
+		event   string
+		payload string
+		want    Signal
+	}{
+		{"SessionStart", `{"session_id":"n-1","source":"startup"}`, Signal{Kind: SignalSessionStarted, NativeID: "n-1"}},
+		{"UserPromptSubmit", `{"session_id":"n-1","prompt":"say hi"}`, Signal{Kind: SignalTurnStarted, NativeID: "n-1", Prompt: "say hi"}},
+		{"Stop", `{"session_id":"n-1","stop_hook_active":false}`, Signal{Kind: SignalTurnEnded, NativeID: "n-1"}},
+		{"StopFailure", `{"session_id":"n-1"}`, Signal{Kind: SignalTurnEnded, NativeID: "n-1"}},
+		{"PermissionRequest", `{"session_id":"n-1","tool_name":"Bash"}`, Signal{Kind: SignalPermissionRequested, NativeID: "n-1"}},
+		{"SessionEnd", `{"session_id":"n-1","reason":"other"}`, Signal{Kind: SignalSessionEnded, NativeID: "n-1", Reason: "other"}},
+		{"SessionEnd", `{"session_id":"n-1","reason":"clear"}`, Signal{Kind: SignalIgnored, NativeID: "n-1", Reason: "clear"}},
+		{"Stop", ``, Signal{Kind: SignalTurnEnded}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.event+" "+tt.payload, func(t *testing.T) {
+			got, err := ParseClaudeHook(tt.event, []byte(tt.payload))
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			if got != tt.want {
+				t.Errorf("got %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+
+	if _, err := ParseClaudeHook("PreToolUse", nil); !errors.Is(err, ErrUnknownHook) {
+		t.Errorf("unknown event: got %v, want ErrUnknownHook", err)
+	}
+	if _, err := ParseClaudeHook("Stop", []byte("not json")); err == nil {
+		t.Error("bad payload: got nil error")
+	}
+}
+
+func TestClaudeSettingsHooksRunHopperWithTheEvent(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "it's a dir")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	record := filepath.Join(dir, "calls")
+	hopper := filepath.Join(dir, "hopper")
+	script := "#!/bin/sh\necho \"$*\" >> \"$(dirname \"$0\")/calls\"\n"
+	if err := os.WriteFile(hopper, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	settingsPath := filepath.Join(dir, "claude-settings.json")
+	if err := WriteClaudeSettings(settingsPath, hopper); err != nil {
+		t.Fatalf("write settings: %v", err)
+	}
+	var settings struct {
+		Hooks map[string][]struct {
+			Hooks []struct {
+				Type    string `json:"type"`
+				Command string `json:"command"`
+				Timeout int    `json:"timeout"`
+			} `json:"hooks"`
+		} `json:"hooks"`
+	}
+	data, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &settings); err != nil {
+		t.Fatalf("decode settings: %v", err)
+	}
+	if len(settings.Hooks) != len(claudeHooks) {
+		t.Errorf("settings register %d hooks, want %d", len(settings.Hooks), len(claudeHooks))
+	}
+	for event := range claudeHooks {
+		groups := settings.Hooks[event]
+		if len(groups) != 1 || len(groups[0].Hooks) != 1 {
+			t.Fatalf("%s: got %+v, want one command", event, groups)
+		}
+		h := groups[0].Hooks[0]
+		if h.Type != "command" || h.Timeout != hookTimeoutSeconds {
+			t.Errorf("%s: got %+v", event, h)
+		}
+		if out, err := exec.Command("sh", "-c", h.Command).CombinedOutput(); err != nil {
+			t.Fatalf("%s: run %q: %s: %v", event, h.Command, out, err)
+		}
+	}
+	calls, err := os.ReadFile(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for event := range claudeHooks {
+		if !strings.Contains(string(calls), "hook "+event+"\n") {
+			t.Errorf("hook %s never ran hopper; calls:\n%s", event, calls)
+		}
+	}
+}
+
+func TestTrustClaudeFolderKeepsEverythingElse(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".claude.json")
+	original := `{
+  "numStartups": 7,
+  "projects": {
+    "/other": {"hasTrustDialogAccepted": true},
+    "/repo": {"allowedTools": ["Bash"], "hasTrustDialogAccepted": false}
+  }
+}`
+	if err := os.WriteFile(path, []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"/repo", "/new", "/repo"} {
+		if err := TrustClaudeFolder(path, dir); err != nil {
+			t.Fatalf("trust %s: %v", dir, err)
+		}
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		NumStartups int                       `json:"numStartups"`
+		Projects    map[string]map[string]any `json:"projects"`
+	}
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if got.NumStartups != 7 {
+		t.Errorf("numStartups = %d, want 7", got.NumStartups)
+	}
+	for _, dir := range []string{"/repo", "/new", "/other"} {
+		if got.Projects[dir]["hasTrustDialogAccepted"] != true {
+			t.Errorf("%s not trusted: %v", dir, got.Projects[dir])
+		}
+	}
+	if tools, _ := got.Projects["/repo"]["allowedTools"].([]any); len(tools) != 1 {
+		t.Errorf("/repo lost its allowedTools: %v", got.Projects["/repo"])
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o644 {
+		t.Errorf("mode = %v, %v; want 0644 kept", info.Mode().Perm(), err)
+	}
+}
+
+func TestTrustClaudeFolderCreatesAMissingConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".claude.json")
+	if err := TrustClaudeFolder(path, "/repo"); err != nil {
+		t.Fatalf("trust: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(data), `"hasTrustDialogAccepted": true`) {
+		t.Errorf("config = %s, %v", data, err)
+	}
+}

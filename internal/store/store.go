@@ -17,7 +17,7 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
-const schemaVersion = 1
+const schemaVersion = 2
 
 const timeLayout = "2006-01-02T15:04:05.000000Z07:00"
 
@@ -117,6 +117,11 @@ func (s *Store) migrate(ctx context.Context) error {
 		}
 		if version > schemaVersion {
 			return fmt.Errorf("database schema version %d is newer than this hopper understands (%d)", version, schemaVersion)
+		}
+		if version < schemaVersion {
+			if _, err := tx.ExecContext(ctx, "UPDATE schema_version SET version = ?", schemaVersion); err != nil {
+				return fmt.Errorf("record schema version: %w", err)
+			}
 		}
 		return nil
 	})

@@ -1,0 +1,109 @@
+package harness
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+)
+
+type SignalKind string
+
+const (
+	SignalIgnored             SignalKind = "ignored"
+	SignalSessionStarted      SignalKind = "session_started"
+	SignalTurnStarted         SignalKind = "turn_started"
+	SignalTurnEnded           SignalKind = "turn_ended"
+	SignalPermissionRequested SignalKind = "permission_requested"
+	SignalSessionEnded        SignalKind = "session_ended"
+)
+
+type Signal struct {
+	Kind     SignalKind
+	NativeID string
+	Prompt   string
+	Reason   string
+}
+
+var ErrUnknownHook = errors.New("unknown hook event")
+
+const hookTimeoutSeconds = 10
+
+var claudeHooks = map[string]SignalKind{
+	"SessionStart":      SignalSessionStarted,
+	"UserPromptSubmit":  SignalTurnStarted,
+	"Stop":              SignalTurnEnded,
+	"StopFailure":       SignalTurnEnded,
+	"PermissionRequest": SignalPermissionRequested,
+	"SessionEnd":        SignalSessionEnded,
+}
+
+func ParseClaudeHook(event string, payload []byte) (Signal, error) {
+	kind, ok := claudeHooks[event]
+	if !ok {
+		return Signal{}, fmt.Errorf("%w: %q", ErrUnknownHook, event)
+	}
+	var p struct {
+		SessionID string `json:"session_id"`
+		Prompt    string `json:"prompt"`
+		Reason    string `json:"reason"`
+	}
+	if len(payload) > 0 {
+		if err := json.Unmarshal(payload, &p); err != nil {
+			return Signal{}, fmt.Errorf("decode %s payload: %w", event, err)
+		}
+	}
+	// /clear ends the conversation and starts another in the same process; the
+	// SessionStart that follows records the new native ID.
+	if kind == SignalSessionEnded && p.Reason == "clear" {
+		kind = SignalIgnored
+	}
+	return Signal{Kind: kind, NativeID: p.SessionID, Prompt: p.Prompt, Reason: p.Reason}, nil
+}
+
+// WriteClaudeSettings writes the settings file every hopper Claude Code session
+// is launched with. Each hook runs `hopper hook <event>`, which finds its
+// session through HOPPER_SESSION.
+func WriteClaudeSettings(path, hopperBin string) error {
+	type hookCommand struct {
+		Type    string `json:"type"`
+		Command string `json:"command"`
+		Timeout int    `json:"timeout"`
+	}
+	type hookGroup struct {
+		Hooks []hookCommand `json:"hooks"`
+	}
+	hooks := make(map[string][]hookGroup, len(claudeHooks))
+	for event := range claudeHooks {
+		hooks[event] = []hookGroup{{Hooks: []hookCommand{{
+			Type:    "command",
+			Command: shellQuote(hopperBin) + " hook " + event,
+			Timeout: hookTimeoutSeconds,
+		}}}}
+	}
+	data, err := json.MarshalIndent(map[string]any{"hooks": hooks}, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode claude settings: %w", err)
+	}
+	return writeFileAtomic(path, append(data, '\n'), 0o600)
+}
+
+func writeFileAtomic(
+	path string,
+	data []byte,
+	perm os.FileMode,
+) error {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, perm); err != nil {
+		return fmt.Errorf("write %s: %w", tmp, err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return fmt.Errorf("rename %s: %w", tmp, err)
+	}
+	return nil
+}
+
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}

@@ -1,0 +1,398 @@
+package session
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/column/hopper/internal/harness"
+	"github.com/column/hopper/internal/tmux"
+)
+
+const (
+	defaultConfirmTimeout = 5 * time.Second
+	defaultPasteSettle    = 200 * time.Millisecond
+	defaultPollInterval   = 2 * time.Second
+	maxSendAttempts       = 4
+	maxRememberedPrompts  = 16
+)
+
+type TmuxRunner struct {
+	tmux         *tmux.Tmux
+	home         string
+	hopperBin    string
+	settingsPath string
+
+	command        func(settingsPath string) ([]string, error)
+	trust          func(dir string) error
+	confirmTimeout time.Duration
+	pasteSettle    time.Duration
+	pollInterval   time.Duration
+
+	settingsMu sync.Mutex
+	events     chan Event
+	mu         sync.Mutex
+	live       map[string]*liveSession
+}
+
+type liveSession struct {
+	tmuxName string
+	// launched is false until tmux has created the session, so a poll during
+	// the launch does not take the missing session for a dead one.
+	launched bool
+	started  bool
+	running  bool
+	ended    bool
+	prompts  []string
+	changed  chan struct{}
+	sending  chan struct{}
+}
+
+func NewTmuxRunner(
+	tm *tmux.Tmux,
+	home, hopperBin string,
+) *TmuxRunner {
+	return &TmuxRunner{
+		tmux:           tm,
+		home:           home,
+		hopperBin:      hopperBin,
+		settingsPath:   filepath.Join(home, "claude-settings.json"),
+		command:        harness.ClaudeCommand,
+		trust:          trustClaudeFolder,
+		confirmTimeout: defaultConfirmTimeout,
+		pasteSettle:    defaultPasteSettle,
+		pollInterval:   defaultPollInterval,
+		events:         make(chan Event, 64),
+		live:           map[string]*liveSession{},
+	}
+}
+
+func trustClaudeFolder(dir string) error {
+	path, err := harness.ClaudeConfigPath()
+	if err != nil {
+		return err
+	}
+	return harness.TrustClaudeFolder(path, dir)
+}
+
+func (r *TmuxRunner) CreateWorkspace(_ context.Context, spec WorkspaceSpec) (Workspace, error) {
+	info, err := os.Stat(spec.Dir)
+	if err != nil {
+		return Workspace{}, fmt.Errorf("workspace %s: %w", spec.Dir, err)
+	}
+	if !info.IsDir() {
+		return Workspace{}, fmt.Errorf("workspace %s is not a directory", spec.Dir)
+	}
+	return Workspace(spec), nil
+}
+
+func (r *TmuxRunner) StartSession(ctx context.Context, spec Spec) (Ref, error) {
+	ref := Ref{ID: spec.ID, TmuxName: spec.ID}
+	if err := r.writeSettings(); err != nil {
+		return Ref{}, err
+	}
+	if err := r.trust(spec.Dir); err != nil {
+		return Ref{}, fmt.Errorf("trust %s: %w", spec.Dir, err)
+	}
+	argv, err := r.command(r.settingsPath)
+	if err != nil {
+		return Ref{}, err
+	}
+
+	// Track before launching: the harness can report SessionStart before
+	// new-session returns.
+	r.track(ref, false, false, false)
+	err = r.tmux.NewSession(ctx, tmux.Session{
+		Name:    ref.TmuxName,
+		Dir:     spec.Dir,
+		Env:     map[string]string{"HOPPER_SESSION": spec.ID, "HOPPER_HOME": r.home},
+		Command: argv,
+	})
+	if err != nil {
+		r.forget(ref.ID)
+		return Ref{}, err
+	}
+	r.markLaunched(ref.ID)
+	r.configure(ctx, ref.TmuxName)
+	slog.Info("session launched", "session", ref.ID, "dir", spec.Dir, "tmux_socket", r.tmux.Socket())
+	return ref, nil
+}
+
+func (r *TmuxRunner) writeSettings() error {
+	r.settingsMu.Lock()
+	defer r.settingsMu.Unlock()
+	return harness.WriteClaudeSettings(r.settingsPath, r.hopperBin)
+}
+
+func (r *TmuxRunner) markLaunched(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if l, ok := r.live[id]; ok {
+		l.launched = true
+	}
+}
+
+func (r *TmuxRunner) configure(ctx context.Context, name string) {
+	commands := [][]string{
+		{"set-option", "-t", "=" + name, "mouse", "on"},
+		{"set-option", "-s", "extended-keys", "always"},
+		{"set-option", "-s", "terminal-features[99]", "xterm*:extkeys"},
+		{"set-option", "-s", "set-clipboard", "on"},
+		// Claude Code reads Escape+Enter as a newline; Shift+Enter does not reliably reach it through tmux.
+		{"bind-key", "-n", "S-Enter", "send-keys", "Escape", "Enter"},
+	}
+	for _, args := range commands {
+		if _, err := r.tmux.Run(ctx, nil, args...); err != nil {
+			slog.Warn("configure tmux session", "session", name, "err", err)
+		}
+	}
+}
+
+func (r *TmuxRunner) Watch(ref Ref, running bool) {
+	r.track(ref, true, true, running)
+}
+
+func (r *TmuxRunner) Observe(ev Event) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	l := r.live[ev.SessionID]
+	if l == nil {
+		return
+	}
+	switch ev.Signal.Kind {
+	case harness.SignalSessionStarted:
+		l.started = true
+	case harness.SignalTurnStarted:
+		l.started = true
+		l.running = true
+		l.prompts = append(l.prompts, ev.Signal.Prompt)
+		if n := len(l.prompts); n > maxRememberedPrompts {
+			l.prompts = l.prompts[n-maxRememberedPrompts:]
+		}
+	case harness.SignalTurnEnded:
+		l.running = false
+	case harness.SignalSessionEnded:
+		l.ended = true
+		delete(r.live, ev.SessionID)
+	}
+	close(l.changed)
+	l.changed = make(chan struct{})
+}
+
+// Send pastes msg and waits for the session's prompt-submit signal carrying
+// it. The first retry only presses Enter: when the paste landed but Enter
+// arrived before the TUI took it in, pasting again would submit the text
+// twice. An empty Enter is ignored by the harness.
+func (r *TmuxRunner) Send(
+	ctx context.Context,
+	ref Ref,
+	msg string,
+) (int, error) {
+	l := r.track(ref, true, true, false)
+	select {
+	case l.sending <- struct{}{}:
+	case <-ctx.Done():
+		return 0, fmt.Errorf("wait for another send to %s: %w", ref.ID, ctx.Err())
+	}
+	defer func() { <-l.sending }()
+
+	if _, err := r.waitFor(ctx, l, 0, func(l *liveSession) bool { return l.started && !l.running }); err != nil {
+		return 0, fmt.Errorf("wait for %s to be idle: %w", ref.ID, err)
+	}
+	r.mu.Lock()
+	l.prompts = nil
+	r.mu.Unlock()
+
+	want := normalizePrompt(msg)
+	confirmed := func(l *liveSession) bool {
+		for _, p := range l.prompts {
+			if strings.Contains(normalizePrompt(p), want) {
+				return true
+			}
+		}
+		return false
+	}
+	for attempt := 1; attempt <= maxSendAttempts; attempt++ {
+		var err error
+		if attempt == 2 {
+			err = r.tmux.SendKeys(ctx, ref.TmuxName, "Enter")
+		} else {
+			err = r.paste(ctx, ref, msg)
+		}
+		if err != nil {
+			return attempt, fmt.Errorf("deliver to %s: %w", ref.ID, err)
+		}
+		ok, err := r.waitFor(ctx, l, r.confirmTimeout, confirmed)
+		if err != nil {
+			return attempt, fmt.Errorf("wait for %s to confirm: %w", ref.ID, err)
+		}
+		if ok {
+			slog.Info("message confirmed", "session", ref.ID, "attempts", attempt)
+			return attempt, nil
+		}
+		slog.Warn("message not confirmed", "session", ref.ID, "attempt", attempt, "timeout", r.confirmTimeout)
+	}
+	return maxSendAttempts, fmt.Errorf("send to %s: %w after %d attempts", ref.ID, ErrNotConfirmed, maxSendAttempts)
+}
+
+func (r *TmuxRunner) paste(
+	ctx context.Context,
+	ref Ref,
+	msg string,
+) error {
+	buffer := "hopper-" + ref.ID
+	if err := r.tmux.LoadBuffer(ctx, buffer, msg); err != nil {
+		return err
+	}
+	if err := r.tmux.PasteBuffer(ctx, buffer, ref.TmuxName); err != nil {
+		return err
+	}
+	// Enter sent before the TUI has taken in the paste leaves the text sitting unsubmitted.
+	select {
+	case <-time.After(r.pasteSettle):
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return r.tmux.SendKeys(ctx, ref.TmuxName, "Enter")
+}
+
+func normalizePrompt(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\r", "\n")
+	return strings.TrimSpace(s)
+}
+
+// waitFor returns true once cond holds, false when timeout (if non-zero)
+// passes first, and ErrEnded if the session ends while waiting.
+func (r *TmuxRunner) waitFor(
+	ctx context.Context,
+	l *liveSession,
+	timeout time.Duration,
+	cond func(*liveSession) bool,
+) (bool, error) {
+	var expired <-chan time.Time
+	if timeout > 0 {
+		timer := time.NewTimer(timeout)
+		defer timer.Stop()
+		expired = timer.C
+	}
+	for {
+		r.mu.Lock()
+		ended, ok, changed := l.ended, cond(l), l.changed
+		r.mu.Unlock()
+		switch {
+		case ok:
+			return true, nil
+		case ended:
+			return false, ErrEnded
+		}
+		select {
+		case <-changed:
+		case <-expired:
+			return false, nil
+		case <-ctx.Done():
+			return false, ctx.Err()
+		}
+	}
+}
+
+func (r *TmuxRunner) Events() <-chan Event {
+	return r.events
+}
+
+func (r *TmuxRunner) Stop(ctx context.Context, ref Ref) error {
+	exists, err := r.tmux.HasSession(ctx, ref.TmuxName)
+	if err != nil {
+		return err
+	}
+	if exists {
+		if err := r.tmux.KillSession(ctx, ref.TmuxName); err != nil {
+			return err
+		}
+	}
+	r.forget(ref.ID)
+	return nil
+}
+
+func (r *TmuxRunner) Run(ctx context.Context) error {
+	ticker := time.NewTicker(r.pollInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			if err := r.Poll(ctx); err != nil && ctx.Err() == nil {
+				slog.Warn("poll tmux sessions", "err", err)
+			}
+		}
+	}
+}
+
+// Poll reports tracked sessions whose tmux session is gone. The harness may
+// not get to fire its own end hook when the session is killed.
+func (r *TmuxRunner) Poll(ctx context.Context) error {
+	r.mu.Lock()
+	tracked := make(map[string]string, len(r.live))
+	for id, l := range r.live {
+		if l.launched {
+			tracked[id] = l.tmuxName
+		}
+	}
+	r.mu.Unlock()
+
+	for id, name := range tracked {
+		exists, err := r.tmux.HasSession(ctx, name)
+		if err != nil {
+			return err
+		}
+		if exists {
+			continue
+		}
+		ev := Event{SessionID: id, Signal: harness.Signal{Kind: harness.SignalSessionEnded, Reason: "tmux session gone"}}
+		r.Observe(ev)
+		select {
+		case r.events <- ev:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+
+func (r *TmuxRunner) track(
+	ref Ref,
+	launched, started, running bool,
+) *liveSession {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if l, ok := r.live[ref.ID]; ok {
+		return l
+	}
+	l := &liveSession{
+		tmuxName: ref.TmuxName,
+		launched: launched,
+		started:  started,
+		running:  running,
+		changed:  make(chan struct{}),
+		sending:  make(chan struct{}, 1),
+	}
+	r.live[ref.ID] = l
+	return l
+}
+
+func (r *TmuxRunner) forget(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if l, ok := r.live[id]; ok {
+		l.ended = true
+		close(l.changed)
+		l.changed = make(chan struct{})
+		delete(r.live, id)
+	}
+}

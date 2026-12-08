@@ -7,13 +7,18 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 
 	"github.com/spf13/cobra"
 
 	"github.com/column/hopper/internal/api"
+	"github.com/column/hopper/internal/session"
 	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/tmux"
 )
+
+const tmuxSocket = "hopper"
 
 var daemonCmd = &cobra.Command{
 	Use:   "daemon",
@@ -50,9 +55,34 @@ func runDaemon(ctx context.Context) error {
 		}
 	}()
 
+	hopperBin, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("find hopper binary: %w", err)
+	}
+	runner := session.NewTmuxRunner(tmux.New(tmuxSocket), home, hopperBin)
+	sessions := session.NewService(st, runner)
+
+	ctx, cancel := context.WithCancel(ctx)
+	var loops sync.WaitGroup
+	defer func() {
+		cancel()
+		loops.Wait()
+	}()
+	for name, run := range map[string]func(context.Context) error{
+		"tmux runner":      runner.Run,
+		"session recorder": sessions.Run,
+	} {
+		loops.Go(func() {
+			if err := run(ctx); err != nil {
+				slog.Error("daemon loop stopped", "loop", name, "err", err)
+				cancel()
+			}
+		})
+	}
+
 	sock := filepath.Join(home, "hopper.sock")
-	slog.Info("daemon started", "version", version, "pid", os.Getpid(), "db", dbPath, "socket", sock)
-	if err := api.New(st).Serve(ctx, sock); err != nil {
+	slog.Info("daemon started", "version", version, "pid", os.Getpid(), "db", dbPath, "socket", sock, "tmux_socket", tmuxSocket)
+	if err := api.New(st, sessions).Serve(ctx, sock); err != nil {
 		return fmt.Errorf("serve api: %w", err)
 	}
 	slog.Info("daemon stopped")

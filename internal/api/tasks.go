@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"unicode/utf8"
@@ -36,11 +37,24 @@ func (srv *Server) taskCreate(ctx context.Context, params json.RawMessage) (any,
 	if err != nil || !info.IsDir() {
 		return nil, invalidf("dir %s is not a directory on the daemon's machine", p.Dir)
 	}
-	return srv.store.CreateTask(ctx, store.Task{
+	task, err := srv.store.CreateTask(ctx, store.Task{
 		Kind:     store.TaskKindTask,
 		Title:    p.Title,
 		Worktree: filepath.Clean(p.Dir),
 	})
+	if err != nil {
+		return nil, err
+	}
+	sess, err := srv.sessions.StartForTask(ctx, task.ID)
+	if err != nil {
+		return nil, fmt.Errorf("task %s was created but its session did not start: %w", task.ID, err)
+	}
+	return TaskCreated{Task: task, Session: sess}, nil
+}
+
+type TaskCreated struct {
+	Task    *store.Task    `json:"task"`
+	Session *store.Session `json:"session"`
 }
 
 func (srv *Server) taskList(ctx context.Context, params json.RawMessage) (any, error) {

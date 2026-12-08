@@ -23,6 +23,11 @@ const (
 	maxLineBytes   = 16 << 20
 )
 
+// A send waits for the session's current turn to end, which can take minutes.
+var methodTimeouts = map[string]time.Duration{
+	"session.send": 30 * time.Minute,
+}
+
 type Request struct {
 	ID     int64           `json:"id"`
 	Method string          `json:"method"`
@@ -45,12 +50,19 @@ func (e *Error) Error() string {
 }
 
 type Server struct {
-	store   *store.Store
-	methods map[string]Handler
+	store    *store.Store
+	sessions Sessions
+	methods  map[string]Handler
 }
 
-func New(st *store.Store) *Server {
-	srv := &Server{store: st}
+type Sessions interface {
+	StartForTask(ctx context.Context, taskID string) (*store.Session, error)
+	Send(ctx context.Context, id, msg string) (int, error)
+	Hook(ctx context.Context, id, event string, payload json.RawMessage) error
+}
+
+func New(st *store.Store, sessions Sessions) *Server {
+	srv := &Server{store: st, sessions: sessions}
 	srv.methods = srv.registerMethods()
 	return srv
 }
@@ -135,7 +147,11 @@ func (srv *Server) handleLine(ctx context.Context, line []byte) Response {
 		return Response{ID: req.ID, Error: &Error{Code: CodeUnknownMethod, Message: fmt.Sprintf("unknown method %q", req.Method)}}
 	}
 
-	reqCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), requestTimeout)
+	timeout := requestTimeout
+	if t, ok := methodTimeouts[req.Method]; ok {
+		timeout = t
+	}
+	reqCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 	start := time.Now()
 	result, err := handler(reqCtx, req.Params)

@@ -1,0 +1,163 @@
+package tmux
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+	"time"
+)
+
+const defaultTimeout = 10 * time.Second
+
+type Tmux struct {
+	socket  string
+	timeout time.Duration
+	env     []string
+}
+
+type Session struct {
+	Name    string
+	Dir     string
+	Env     map[string]string
+	Command []string
+}
+
+func New(socket string) *Tmux {
+	return &Tmux{socket: socket, timeout: defaultTimeout, env: serverEnv(os.Environ())}
+}
+
+func (t *Tmux) Socket() string {
+	return t.socket
+}
+
+func (t *Tmux) NewSession(ctx context.Context, s Session) error {
+	args := []string{"new-session", "-d", "-s", s.Name, "-c", s.Dir, "-x", "200", "-y", "50"}
+	for _, k := range slices.Sorted(maps.Keys(s.Env)) {
+		args = append(args, "-e", k+"="+s.Env[k])
+	}
+	args = append(args, "--")
+	args = append(args, s.Command...)
+	_, err := t.Run(ctx, nil, args...)
+	return err
+}
+
+func (t *Tmux) HasSession(ctx context.Context, name string) (bool, error) {
+	_, err := t.Run(ctx, nil, "has-session", "-t", sessionTarget(name))
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (t *Tmux) KillSession(ctx context.Context, name string) error {
+	_, err := t.Run(ctx, nil, "kill-session", "-t", sessionTarget(name))
+	return err
+}
+
+func (t *Tmux) KillServer(ctx context.Context) error {
+	_, err := t.Run(ctx, nil, "kill-server")
+	return err
+}
+
+func (t *Tmux) LoadBuffer(
+	ctx context.Context,
+	buffer, text string,
+) error {
+	_, err := t.Run(ctx, strings.NewReader(text), "load-buffer", "-b", buffer, "-")
+	return err
+}
+
+// PasteBuffer pastes with bracketed-paste markers so a multi-line message
+// arrives as one message, and deletes the buffer afterwards.
+func (t *Tmux) PasteBuffer(
+	ctx context.Context,
+	buffer, session string,
+) error {
+	_, err := t.Run(ctx, nil, "paste-buffer", "-p", "-d", "-b", buffer, "-t", paneTarget(session))
+	return err
+}
+
+func (t *Tmux) SendKeys(
+	ctx context.Context,
+	session string,
+	keys ...string,
+) error {
+	_, err := t.Run(ctx, nil, append([]string{"send-keys", "-t", paneTarget(session)}, keys...)...)
+	return err
+}
+
+func (t *Tmux) CapturePane(ctx context.Context, session string) (string, error) {
+	out, err := t.Run(ctx, nil, "capture-pane", "-p", "-t", paneTarget(session))
+	return string(out), err
+}
+
+func (t *Tmux) SetSessionOption(
+	ctx context.Context,
+	session, option, value string,
+) error {
+	_, err := t.Run(ctx, nil, "set-option", "-t", sessionTarget(session), option, value)
+	return err
+}
+
+func (t *Tmux) Run(
+	ctx context.Context,
+	stdin io.Reader,
+	args ...string,
+) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, t.timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "tmux", append([]string{"-L", t.socket}, args...)...)
+	cmd.Env = t.env
+	cmd.Stdin = stdin
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if err := cmd.Run(); err != nil {
+		return out.Bytes(), fmt.Errorf("tmux %s: %s: %w", args[0], strings.TrimSpace(out.String()), err)
+	}
+	return out.Bytes(), nil
+}
+
+// A bare -t name falls back to prefix matching when no session has exactly
+// that name, so a message for s-1 could land in s-10. "=" forbids that.
+func sessionTarget(name string) string {
+	return "=" + name
+}
+
+func paneTarget(name string) string {
+	return "=" + name + ":"
+}
+
+// serverEnv is the environment a tmux server starts with, which every session
+// inherits. A daemon started from inside a Claude Code session must not pass
+// that session's identity on to the sessions it launches.
+func serverEnv(environ []string) []string {
+	var env []string
+	for _, kv := range environ {
+		name, _, _ := strings.Cut(kv, "=")
+		if isInheritedSessionVar(name) {
+			continue
+		}
+		env = append(env, kv)
+	}
+	return env
+}
+
+func isInheritedSessionVar(name string) bool {
+	switch name {
+	case "CLAUDECODE", "CLAUDE_PID", "CLAUDE_EFFORT", "TMUX", "TMUX_PANE", "HOPPER_SESSION":
+		return true
+	}
+	return strings.HasPrefix(name, "CLAUDE_CODE_")
+}

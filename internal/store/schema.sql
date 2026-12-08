@@ -31,3 +31,19 @@ CREATE TABLE IF NOT EXISTS event (
 );
 
 CREATE INDEX IF NOT EXISTS event_task_seq ON event (task_id, seq);
+
+CREATE TABLE IF NOT EXISTS session (
+    id            TEXT PRIMARY KEY,
+    task_id       TEXT NOT NULL REFERENCES task (id),
+    role          TEXT NOT NULL,
+    harness       TEXT NOT NULL,
+    tmux_name     TEXT NOT NULL DEFAULT '',
+    native_id     TEXT NOT NULL DEFAULT '',
+    turn          INTEGER NOT NULL DEFAULT 0,
+    turn_state    TEXT NOT NULL,
+    last_event_at TEXT NOT NULL DEFAULT '',
+    created_at    TEXT NOT NULL,
+    ended_at      TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS session_task_id ON session (task_id);

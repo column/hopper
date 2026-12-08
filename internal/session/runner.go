@@ -1,0 +1,52 @@
+package session
+
+import (
+	"context"
+	"errors"
+
+	"github.com/column/hopper/internal/harness"
+)
+
+var (
+	ErrEnded        = errors.New("session has ended")
+	ErrNotConfirmed = errors.New("message was not confirmed by the session")
+)
+
+type WorkspaceSpec struct {
+	Dir string
+}
+
+type Workspace struct {
+	Dir string
+}
+
+type Spec struct {
+	ID  string
+	Dir string
+}
+
+type Ref struct {
+	ID       string
+	TmuxName string
+}
+
+type Event struct {
+	SessionID string
+	Signal    harness.Signal
+}
+
+// Runner is the seam between the daemon and wherever sessions run.
+type Runner interface {
+	CreateWorkspace(ctx context.Context, spec WorkspaceSpec) (Workspace, error)
+	StartSession(ctx context.Context, spec Spec) (Ref, error)
+	// Watch adopts a session started by an earlier daemon.
+	Watch(ref Ref, running bool)
+	// Observe takes a harness signal the daemon received for one of the runner's sessions.
+	Observe(ev Event)
+	// Send returns once the session confirms the message arrived, with the
+	// number of delivery attempts it took.
+	Send(ctx context.Context, ref Ref, msg string) (int, error)
+	// Events reports sessions the runner saw end on its own.
+	Events() <-chan Event
+	Stop(ctx context.Context, ref Ref) error
+}

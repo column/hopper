@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/column/hopper/internal/api"
 	"github.com/column/hopper/internal/store"
 )
 
@@ -32,12 +33,15 @@ var taskNewCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		var task store.Task
+		var created api.TaskCreated
 		params := map[string]string{"title": title, "dir": absDir}
-		if err := c.Call(cmd.Context(), "task.create", params, &task); err != nil {
+		if err := c.Call(cmd.Context(), "task.create", params, &created); err != nil {
 			return err
 		}
-		fmt.Printf("Created %s: %s\n", task.ID, task.Title)
+		fmt.Printf("Created %s: %s\n", created.Task.ID, created.Task.Title)
+		fmt.Printf("Session %s is starting Claude Code in %s\n", created.Session.ID, created.Task.Worktree)
+		fmt.Printf("Watch it:  tmux -L %s attach -t %s\n", tmuxSocket, created.Session.TmuxName)
+		fmt.Printf("Message it: hopper send %s \"<text>\"\n", created.Session.ID)
 		return nil
 	},
 }
