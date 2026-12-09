@@ -261,9 +261,9 @@ func TestASwitchWaitsForBensClickWhenHopperAsks(t *testing.T) {
 }
 
 func TestPCIRunsShareOneSwitch(t *testing.T) {
-	hold := make(chan struct{})
+	holdFirst, holdSecond := make(chan struct{}), make(chan struct{})
 	h := newHarness(t)
-	h.pci.script = []scripted{{stdout: "{}", hold: hold}}
+	h.pci.script = []scripted{{stdout: "{}", hold: holdFirst}, {stdout: "{}", hold: holdSecond}}
 	h.setMode(tailnet.ModeAuto)
 	first := h.offer(pciRun())
 	second := h.offer(pciRun())
@@ -271,10 +271,12 @@ func TestPCIRunsShareOneSwitch(t *testing.T) {
 	h.approve(first.ID)
 	<-h.pci.started
 	h.approve(second.ID)
-	h.waitFor("the second run to join the batch", func() bool {
-		return slices.Equal(h.svc.Tailnet().Batch, []string{first.ID, second.ID})
-	})
-	close(hold)
+	<-h.pci.started
+	if batch := h.svc.Tailnet().Batch; !slices.Equal(batch, []string{first.ID, second.ID}) {
+		t.Fatalf("batch = %v while both runs' steps run; want both runs in it", batch)
+	}
+	close(holdFirst)
+	close(holdSecond)
 	h.settle(first.ID)
 	h.settle(second.ID)
 	h.switchedBack()

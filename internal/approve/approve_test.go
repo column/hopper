@@ -120,7 +120,11 @@ func (f *fakeSite) Exec(
 	}
 	if next.hold != nil {
 		f.started <- struct{}{}
-		<-next.hold
+		select {
+		case <-next.hold:
+		case <-ctx.Done():
+			return run.ExecResult{StartedAt: start, EndedAt: time.Now()}, ctx.Err()
+		}
 	}
 	return run.ExecResult{ExitCode: next.code, StartedAt: start, EndedAt: time.Now()}, next.err
 }
