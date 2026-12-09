@@ -9,6 +9,7 @@ Nobody reviews hopper's code. A ticket is done when you have used the capability
 ## Build and test
 
 - `make build` (or `make install` to put `hopper` on your PATH), `make test`, `make vet`, `make build-all` (linux/amd64 and darwin/arm64, no cgo)
+- `make web` builds the page (`web/`, Vite + React + TypeScript) into `internal/web/dist/page`, which the binary embeds; `build`, `install` and `build-all` run it first, and skip it where npm is missing. `.npmrc` turns off install scripts. Every npm package, direct or transitive, gets the same age and advisory check as a Go module.
 - `HOPPER_HOME` points the daemon and the CLI at a different home (default `~/.hopper`). Use a scratch home for anything you try by hand.
 - Unix socket paths are capped at 104 bytes on macOS. Tests that open a socket use `os.MkdirTemp("", "hopper")`, not `t.TempDir()`.
 

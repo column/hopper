@@ -1,0 +1,292 @@
+:root {
+  --bg: #fbfbfa;
+  --fg: #1d1d1b;
+  --muted: #6e6e69;
+  --line: #e4e3df;
+  --select: #efeee9;
+  --accent: #b4461e;
+  --warn: #a15c00;
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #161615;
+    --fg: #e6e5e1;
+    --muted: #8d8c86;
+    --line: #2b2b29;
+    --select: #242422;
+    --accent: #f08a5d;
+    --warn: #e0a243;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 14px/1.5 var(--font);
+  -webkit-font-smoothing: antialiased;
+}
+
+.app {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 0 24px 48px;
+}
+
+.app.wide {
+  max-width: 1180px;
+}
+
+.bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 14px 0 18px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.brand {
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.link.up::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--muted);
+  vertical-align: 1px;
+}
+
+.link.down {
+  color: var(--warn);
+}
+
+.queue {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 76px 40px;
+  grid-template-areas:
+    "title state age"
+    "reason reason reason";
+  column-gap: 12px;
+  padding: 9px 12px;
+  border-radius: 6px;
+  cursor: default;
+}
+
+.row.selected {
+  background: var(--select);
+}
+
+.row-title {
+  grid-area: title;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row-state {
+  grid-area: state;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: right;
+}
+
+.state-needs-you .row-state,
+.task-state.state-needs-you {
+  color: var(--accent);
+}
+
+.row-age {
+  grid-area: age;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.row-reason {
+  grid-area: reason;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-head h1 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.task-state {
+  margin: 2px 0 20px;
+  color: var(--muted);
+}
+
+.brief {
+  margin-bottom: 24px;
+}
+
+@media (min-width: 900px) {
+  .task-body.split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 32px;
+    align-items: start;
+  }
+
+  .task-body.split .requests {
+    position: sticky;
+    top: 16px;
+    max-height: calc(100vh - 32px);
+    overflow-y: auto;
+  }
+}
+
+.brief .goal {
+  margin: 0 0 6px;
+  font-weight: 500;
+}
+
+.brief .status {
+  margin: 0 0 12px;
+  white-space: pre-wrap;
+}
+
+.brief-list h3 {
+  margin: 12px 0 2px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.brief-list ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.stale {
+  color: var(--warn);
+  font-size: 12px;
+  margin: 0 0 8px;
+}
+
+.card {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 14px 16px;
+  margin-bottom: 12px;
+  opacity: 0.7;
+}
+
+.card.active {
+  border-color: var(--muted);
+  opacity: 1;
+}
+
+.card-text {
+  margin: 0 0 8px;
+  font-weight: 500;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.card-context {
+  margin: 0 0 10px;
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.label {
+  font-size: 12px;
+  margin-right: 4px;
+}
+
+.options {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+}
+
+.options li {
+  display: flex;
+  gap: 10px;
+  padding: 4px 0;
+  overflow-wrap: anywhere;
+}
+
+kbd {
+  font: 12px var(--mono);
+  min-width: 20px;
+  height: 20px;
+  line-height: 18px;
+  text-align: center;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--muted);
+  flex: none;
+}
+
+.textbox textarea {
+  width: 100%;
+  margin-top: 6px;
+  padding: 8px 10px;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--muted);
+  border-radius: 6px;
+  resize: vertical;
+}
+
+.textbox textarea:focus {
+  outline: none;
+  border-color: var(--fg);
+}
+
+.hint {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.queue + .hint {
+  padding-left: 12px;
+}
+
+.empty {
+  color: var(--muted);
+}
+
+.sending {
+  margin: 8px 0 0;
+  color: var(--muted);
+}
+
+.error {
+  margin: 8px 0;
+  color: var(--accent);
+  white-space: pre-wrap;
+}

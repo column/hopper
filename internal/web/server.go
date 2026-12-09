@@ -1,0 +1,230 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"time"
+
+	"github.com/column/hopper/internal/api"
+	"github.com/column/hopper/internal/client"
+)
+
+const (
+	readTimeout       = 30 * time.Second
+	answerTimeout     = 30 * time.Minute
+	readHeaderTimeout = 10 * time.Second
+	shutdownGrace     = 3 * time.Second
+	heartbeatInterval = 15 * time.Second
+	maxBodyBytes      = 64 << 10
+
+	codeRefused     api.ErrorCode = "refused"
+	codeUnavailable api.ErrorCode = "unavailable"
+)
+
+const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; " +
+	"font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+
+type RelayFunc func(ctx context.Context, method, path string, body []byte) (client.Reply, error)
+
+// Server serves the page on 127.0.0.1 and relays its calls to the daemon.
+// The page's assets come only from this binary.
+type Server struct {
+	guard     *guard
+	relay     RelayFunc
+	hub       *Hub
+	assets    fs.FS
+	heartbeat time.Duration
+}
+
+// New makes the server for the page at host, the listener's 127.0.0.1:port.
+func New(
+	host string,
+	relay RelayFunc,
+	hub *Hub,
+	assets fs.FS,
+) (*Server, error) {
+	g, err := newGuard(host)
+	if err != nil {
+		return nil, err
+	}
+	return &Server{guard: g, relay: relay, hub: hub, assets: assets, heartbeat: heartbeatInterval}, nil
+}
+
+// LaunchURL opens the page and hands it this run's secret.
+func (s *Server) LaunchURL() string { return s.guard.launchURL() }
+
+func (s *Server) Handler() http.Handler {
+	apiMux := http.NewServeMux()
+	apiMux.HandleFunc("GET /api/view", s.relayGet(func(*http.Request) string { return "/v1/view" }))
+	apiMux.HandleFunc("GET /api/tasks/{id}", s.relayGet(func(r *http.Request) string {
+		return "/v1/tasks/" + url.PathEscape(r.PathValue("id"))
+	}))
+	apiMux.HandleFunc("POST /api/requests/{id}/answer", s.answer)
+	apiMux.HandleFunc("GET /api/events", s.events)
+
+	mux := http.NewServeMux()
+	mux.Handle("/api/", s.guard.requireSession(apiMux))
+	mux.HandleFunc("GET /{$}", s.index)
+	mux.Handle("GET /assets/", http.FileServerFS(s.assets))
+	return securityHeaders(s.guard.wrap(mux))
+}
+
+func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
+	hs := &http.Server{
+		Handler:           s.Handler(),
+		ReadHeaderTimeout: readHeaderTimeout,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
+		ErrorLog:          slog.NewLogLogger(slog.Default().Handler(), slog.LevelWarn),
+	}
+	stop := context.AfterFunc(ctx, func() {
+		graceCtx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
+		defer cancel()
+		if err := hs.Shutdown(graceCtx); err != nil {
+			slog.Warn("page requests still open after shutdown grace period", "err", err)
+			if err := hs.Close(); err != nil {
+				slog.Warn("close page server", "err", err)
+			}
+		}
+	})
+	defer stop()
+	if err := hs.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+		return fmt.Errorf("serve page: %w", err)
+	}
+	return nil
+}
+
+func (s *Server) index(w http.ResponseWriter, r *http.Request) {
+	if s.guard.launch(w, r) {
+		return
+	}
+	page, err := fs.ReadFile(s.assets, "index.html")
+	if err != nil {
+		http.Error(w, "The page is not in this build of hopper. Run `make install` in the hopper repo, which builds it first.", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if _, err := w.Write(page); err != nil {
+		slog.Debug("write page", "err", err)
+	}
+}
+
+func (s *Server) relayGet(path func(*http.Request) string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), readTimeout)
+		defer cancel()
+		s.forward(ctx, w, http.MethodGet, path(r), nil)
+	}
+}
+
+// answer waits as long as the daemon does: delivery waits for the session's
+// turn to end.
+func (s *Server) answer(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, api.CodeInvalidParams, "read answer: "+err.Error())
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), answerTimeout)
+	defer cancel()
+	s.forward(ctx, w, http.MethodPost, "/v1/requests/"+url.PathEscape(r.PathValue("id"))+"/answer", body)
+}
+
+func (s *Server) forward(
+	ctx context.Context,
+	w http.ResponseWriter,
+	method, path string,
+	body []byte,
+) {
+	reply, err := s.relay(ctx, method, path, body)
+	if err != nil {
+		slog.Warn("relay to daemon failed", "method", method, "path", path, "err", err)
+		writeError(w, http.StatusBadGateway, codeUnavailable, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(reply.Status)
+	if _, err := w.Write(reply.Body); err != nil {
+		slog.Debug("write relayed reply", "err", err)
+	}
+}
+
+// events streams to the page: the daemon link first, then a change for every
+// daemon event the client applies.
+func (s *Server) events(w http.ResponseWriter, r *http.Request) {
+	ch, link, unsubscribe := s.hub.Subscribe()
+	defer unsubscribe()
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	rc := http.NewResponseController(w)
+	send := func(e PageEvent) error {
+		data, err := json.Marshal(e.Data)
+		if err != nil {
+			return fmt.Errorf("encode %s event: %w", e.Type, err)
+		}
+		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", e.Type, data); err != nil {
+			return fmt.Errorf("write page event: %w", err)
+		}
+		return rc.Flush()
+	}
+	if err := send(PageEvent{Type: PageLink, Data: link}); err != nil {
+		return
+	}
+	heartbeat := time.NewTicker(s.heartbeat)
+	defer heartbeat.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case e, ok := <-ch:
+			if !ok {
+				return
+			}
+			if err := send(e); err != nil {
+				slog.Debug("page event stream ended", "err", err)
+				return
+			}
+		case <-heartbeat.C:
+			if _, err := io.WriteString(w, ": heartbeat\n\n"); err != nil {
+				return
+			}
+			if err := rc.Flush(); err != nil {
+				return
+			}
+		}
+	}
+}
+
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", contentSecurityPolicy)
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		h.Set("Cross-Origin-Resource-Policy", "same-origin")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func writeError(
+	w http.ResponseWriter,
+	status int,
+	code api.ErrorCode,
+	message string,
+) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(api.Error{Code: code, Message: message}); err != nil {
+		slog.Debug("write page error", "err", err)
+	}
+}

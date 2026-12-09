@@ -1,0 +1,98 @@
+import { useEffect, useRef, useState } from "react";
+import type { Answer, Request, RunRequest, TaskDetail } from "../api";
+import { isDown, isUp, useKeys } from "../keys";
+import { Question } from "../requests/Question";
+import { Review } from "../requests/Review";
+import { age } from "../time";
+import { Brief } from "./Brief";
+
+interface Props {
+  detail: TaskDetail;
+  now: number;
+  onBack: () => void;
+  onAnswer: (request: Request, a: Answer) => Promise<void>;
+}
+
+function oldestFirst(requests: Request[]) {
+  return [...requests].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+}
+
+export function Task({ detail, now, onBack, onAnswer }: Props) {
+  const { task, brief } = detail;
+  const requests = oldestFirst(task.requests);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const active = requests.find((r) => r.id === activeId) ?? requests[0];
+  const activeRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    activeRef.current?.scrollIntoView({ block: "nearest" });
+  }, [active?.id]);
+
+  useKeys((e) => {
+    if (e.key === "Escape") {
+      onBack();
+      return true;
+    }
+    if (requests.length < 2 || !active) return false;
+    const i = requests.indexOf(active);
+    if (isDown(e)) {
+      setActiveId(requests[Math.min(i + 1, requests.length - 1)].id);
+      return true;
+    }
+    if (isUp(e)) {
+      setActiveId(requests[Math.max(i - 1, 0)].id);
+      return true;
+    }
+    return false;
+  });
+
+  return (
+    <article className="task">
+      <header className="task-head">
+        <h1>{task.title}</h1>
+        <p className={`task-state state-${task.state.replace(" ", "-")}`}>
+          {requests.length > 0 ? task.state : `${task.state} · ${task.reason}`} · {age(task.since, now)}
+        </p>
+      </header>
+      <div className={requests.length > 0 ? "task-body split" : "task-body"}>
+        <Brief brief={brief} />
+        {requests.length > 0 && (
+          <section className="requests">
+            {requests.map((r) => {
+              const isActive = r === active;
+              return (
+                <section
+                  key={r.id}
+                  ref={isActive ? activeRef : undefined}
+                  className={`card${isActive ? " active" : ""}`}
+                  aria-current={isActive}
+                >
+                  <Card request={r} active={isActive} submit={(a) => onAnswer(r, a)} />
+                </section>
+              );
+            })}
+          </section>
+        )}
+      </div>
+      <p className="hint">{requests.length > 1 ? "j/k move between requests · " : ""}esc back to the queue</p>
+    </article>
+  );
+}
+
+function Card({ request, active, submit }: { request: Request; active: boolean; submit: (a: Answer) => Promise<void> }) {
+  switch (request.type) {
+    case "question":
+      return <Question request={request} active={active} submit={submit} />;
+    case "review":
+      return <Review request={request} active={active} submit={submit} />;
+    case "run":
+      return (
+        <>
+          <p className="card-text">{(request.payload as RunRequest).reason}</p>
+          <p className="card-context">Runs are approved in the page once the laptop runner is built.</p>
+        </>
+      );
+    default:
+      return <p className="card-text">{request.title}</p>;
+  }
+}

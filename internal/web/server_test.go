@@ -1,0 +1,295 @@
+package web
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/column/hopper/internal/client"
+	"github.com/column/hopper/internal/store"
+)
+
+type relayCall struct {
+	method, path, body string
+}
+
+type harness struct {
+	t      *testing.T
+	srv    *Server
+	hub    *Hub
+	url    string
+	cookie *http.Cookie
+
+	mu       sync.Mutex
+	calls    []relayCall
+	reply    client.Reply
+	relayErr error
+}
+
+func newHarness(t *testing.T) *harness {
+	t.Helper()
+	h := &harness{t: t, hub: NewHub(), reply: client.Reply{Status: http.StatusOK, Body: []byte(`{"seq":3,"rows":[]}`)}}
+	ts := httptest.NewUnstartedServer(nil)
+	assets := fstest.MapFS{
+		"index.html":    {Data: []byte("<!doctype html><title>hopper</title>")},
+		"assets/app.js": {Data: []byte("console.log('hopper')")},
+	}
+	srv, err := New(ts.Listener.Addr().String(), h.relay, h.hub, assets)
+	if err != nil {
+		t.Fatalf("new server: %v", err)
+	}
+	srv.heartbeat = 10 * time.Millisecond
+	ts.Config.Handler = srv.Handler()
+	ts.Start()
+	t.Cleanup(ts.Close)
+	h.srv, h.url = srv, ts.URL
+	h.cookie = &http.Cookie{Name: cookieName, Value: srv.guard.secret}
+	return h
+}
+
+func (h *harness) relay(
+	_ context.Context,
+	method, path string,
+	body []byte,
+) (client.Reply, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.calls = append(h.calls, relayCall{method, path, string(body)})
+	return h.reply, h.relayErr
+}
+
+func (h *harness) relayed() []relayCall {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]relayCall(nil), h.calls...)
+}
+
+type call struct {
+	method, path, body string
+	cookie             *http.Cookie
+	header             map[string]string
+}
+
+func (h *harness) do(c call) (*http.Response, string) {
+	h.t.Helper()
+	req, err := http.NewRequest(c.method, h.url+c.path, strings.NewReader(c.body))
+	if err != nil {
+		h.t.Fatalf("new request: %v", err)
+	}
+	if c.cookie != nil {
+		req.AddCookie(c.cookie)
+	}
+	for k, v := range c.header {
+		if k == "Host" {
+			req.Host = v
+			continue
+		}
+		req.Header.Set(k, v)
+	}
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := noRedirect.Do(req)
+	if err != nil {
+		h.t.Fatalf("%s %s: %v", c.method, c.path, err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		h.t.Fatalf("read body: %v", err)
+	}
+	return resp, string(body)
+}
+
+func (h *harness) origin() string { return h.url }
+
+func TestGuardRefusesCallsWithoutTheSecretOrFromAnotherOrigin(t *testing.T) {
+	h := newHarness(t)
+	answer := `{"option":1}`
+	wrongCookie := &http.Cookie{Name: cookieName, Value: "not-the-secret"}
+	tests := []struct {
+		name string
+		call call
+		want int
+	}{
+		{"read without the cookie", call{method: "GET", path: "/api/view"}, http.StatusUnauthorized},
+		{"read with another run's cookie", call{method: "GET", path: "/api/view", cookie: wrongCookie}, http.StatusUnauthorized},
+		{"event stream without the cookie", call{method: "GET", path: "/api/events"}, http.StatusUnauthorized},
+		{"answer without the cookie", call{method: "POST", path: "/api/requests/r1/answer", body: answer, header: map[string]string{"Origin": h.origin()}}, http.StatusUnauthorized},
+		{"answer from a foreign origin", call{method: "POST", path: "/api/requests/r1/answer", body: answer, cookie: h.cookie, header: map[string]string{"Origin": "https://evil.example"}}, http.StatusForbidden},
+		{"answer from localhost on another port", call{method: "POST", path: "/api/requests/r1/answer", body: answer, cookie: h.cookie, header: map[string]string{"Origin": "http://127.0.0.1:1"}}, http.StatusForbidden},
+		{"answer with no origin", call{method: "POST", path: "/api/requests/r1/answer", body: answer, cookie: h.cookie}, http.StatusForbidden},
+		{"rebound host name", call{method: "GET", path: "/api/view", cookie: h.cookie, header: map[string]string{"Host": "evil.example"}}, http.StatusMisdirectedRequest},
+		{"launch with a wrong key", call{method: "GET", path: "/?key=guess"}, http.StatusForbidden},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resp, body := h.do(tt.call)
+			if resp.StatusCode != tt.want {
+				t.Errorf("status %d (%s), want %d", resp.StatusCode, body, tt.want)
+			}
+		})
+	}
+	if calls := h.relayed(); len(calls) != 0 {
+		t.Errorf("refused calls reached the daemon: %+v", calls)
+	}
+}
+
+func TestLaunchTradesTheKeyForAStrictHttpOnlyCookie(t *testing.T) {
+	h := newHarness(t)
+	launch, err := url.Parse(h.srv.LaunchURL())
+	if err != nil {
+		t.Fatalf("parse launch url: %v", err)
+	}
+	resp, _ := h.do(call{method: "GET", path: "/?" + launch.RawQuery})
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" {
+		t.Fatalf("launch: status %d to %q, want 303 to /", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	cookies := resp.Cookies()
+	if len(cookies) != 1 {
+		t.Fatalf("got %d cookies, want 1", len(cookies))
+	}
+	c := cookies[0]
+	if c.Name != cookieName || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || c.Path != "/" {
+		t.Errorf("cookie = %+v, want HttpOnly, SameSite=Strict, Path=/", c)
+	}
+
+	resp, body := h.do(call{method: "GET", path: "/api/view", cookie: c})
+	if resp.StatusCode != http.StatusOK || body != `{"seq":3,"rows":[]}` {
+		t.Errorf("view with the launch cookie: %d %s", resp.StatusCode, body)
+	}
+}
+
+func TestPageAndAssetsAreServedWithoutTheCookie(t *testing.T) {
+	h := newHarness(t)
+	for path, want := range map[string]string{"/": "<title>hopper</title>", "/assets/app.js": "console.log"} {
+		resp, body := h.do(call{method: "GET", path: path})
+		if resp.StatusCode != http.StatusOK || !strings.Contains(body, want) {
+			t.Errorf("GET %s: %d %q", path, resp.StatusCode, body)
+		}
+		if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self'") {
+			t.Errorf("GET %s: Content-Security-Policy %q", path, csp)
+		}
+	}
+}
+
+func TestRelayPassesTheDaemonReplyThrough(t *testing.T) {
+	h := newHarness(t)
+	h.reply = client.Reply{Status: http.StatusBadRequest, Body: []byte(`{"code":"invalid_params","message":"option 9 does not exist"}`)}
+	resp, body := h.do(call{
+		method: "POST", path: "/api/requests/r%2F1/answer", body: `{"option":9}`, cookie: h.cookie,
+		header: map[string]string{"Origin": h.origin()},
+	})
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "option 9 does not exist") {
+		t.Errorf("answer: %d %s", resp.StatusCode, body)
+	}
+	h.do(call{method: "GET", path: "/api/tasks/t1", cookie: h.cookie})
+	want := []relayCall{
+		{"POST", "/v1/requests/r%2F1/answer", `{"option":9}`},
+		{"GET", "/v1/tasks/t1", ""},
+	}
+	got := h.relayed()
+	if len(got) != len(want) {
+		t.Fatalf("relayed %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("call %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
+func TestRelayReportsAnUnreachableDaemon(t *testing.T) {
+	h := newHarness(t)
+	h.relayErr = errors.New("reach the daemon at http://127.0.0.1:7467: connection refused")
+	resp, body := h.do(call{method: "GET", path: "/api/view", cookie: h.cookie})
+	var apiErr struct{ Code, Message string }
+	if err := json.Unmarshal([]byte(body), &apiErr); err != nil {
+		t.Fatalf("decode %s: %v", body, err)
+	}
+	if resp.StatusCode != http.StatusBadGateway || apiErr.Code != string(codeUnavailable) || !strings.Contains(apiErr.Message, "connection refused") {
+		t.Errorf("view: %d %s", resp.StatusCode, body)
+	}
+}
+
+func TestPageEventsSendTheLinkThenEachChange(t *testing.T) {
+	h := newHarness(t)
+	h.hub.SetLink(client.Link{Connected: true})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.url+"/api/events", nil)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	req.AddCookie(h.cookie)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("open events: %v", err)
+	}
+	defer resp.Body.Close()
+	frames := make(chan string, 10)
+	go func() {
+		r := bufio.NewReader(resp.Body)
+		var frame strings.Builder
+		for {
+			line, err := r.ReadString('\n')
+			if err != nil {
+				return
+			}
+			if line == "\n" {
+				if !strings.HasPrefix(frame.String(), ":") {
+					frames <- frame.String()
+				}
+				frame.Reset()
+				continue
+			}
+			frame.WriteString(line)
+		}
+	}()
+	next := func() string {
+		t.Helper()
+		select {
+		case f := <-frames:
+			return f
+		case <-time.After(time.Second):
+			t.Fatal("no page event within a second")
+			return ""
+		}
+	}
+
+	if f := next(); f != "event: link\ndata: {\"connected\":true}\n" {
+		t.Errorf("first frame = %q", f)
+	}
+	if err := h.hub.Apply(ctx, store.Event{Seq: 7, TaskID: "t1", Type: store.EventRequestRaised}); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if f := next(); f != "event: change\ndata: {\"seq\":7,\"task_id\":\"t1\",\"type\":\"request.raised\"}\n" {
+		t.Errorf("change frame = %q", f)
+	}
+}
+
+func TestHubDropsASubscriberThatFallsBehind(t *testing.T) {
+	hub := NewHub()
+	ch, _, unsubscribe := hub.Subscribe()
+	defer unsubscribe()
+	for i := range subscriberBuffer + 1 {
+		if err := hub.Apply(context.Background(), store.Event{Seq: int64(i + 1)}); err != nil {
+			t.Fatalf("apply: %v", err)
+		}
+	}
+	n := 0
+	for range ch {
+		n++
+	}
+	if n != subscriberBuffer {
+		t.Errorf("read %d events before the channel closed, want %d", n, subscriberBuffer)
+	}
+}
