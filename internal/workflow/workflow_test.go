@@ -11,6 +11,7 @@ import (
 
 	"github.com/column/hopper/internal/brief"
 	"github.com/column/hopper/internal/request"
+	"github.com/column/hopper/internal/run"
 	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/task"
 	"github.com/column/hopper/internal/validate"
@@ -296,5 +297,79 @@ func TestTaskViewFeedsTheReducer(t *testing.T) {
 	}
 	if view.State != task.NeedsYou || view.Reason != "Tabs or spaces?" || !view.BriefStale {
 		t.Errorf("asked: %+v", view)
+	}
+}
+
+func TestARunNeedsBenAndCannotBeAnsweredFromTheDaemon(t *testing.T) {
+	h := newHarness(t)
+	h.startTurn(h.sess.ID)
+	r := run.Request{
+		Site:     run.SiteBastion,
+		Reason:   "Roll the staging nodegroup to the patched AMI",
+		Evidence: "Nodegroup is on ami-0abc",
+		Steps: []run.Step{
+			{Tool: run.ToolKubectl, Target: run.Target{Context: "eks-staging", Namespace: "karpenter"}, Args: run.Args{"create", "pdb", "tmp-roll"}},
+			{Tool: run.ToolAWS, Target: run.Target{Profile: "staging", Region: "us-west-2"}, Args: run.Args{"eks", "update-nodegroup-version"}},
+		},
+	}
+	raised, err := h.flow.RaiseRun(h.ctx, h.sess.ID, r)
+	if err != nil {
+		t.Fatalf("raise run: %v", err)
+	}
+	if raised.Type != store.RequestRun || raised.SessionID != h.sess.ID {
+		t.Errorf("raised = %+v", raised)
+	}
+
+	runs, err := h.store.ListRuns(h.ctx, raised.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 2 || runs[0].Site != "bastion" || runs[1].Tool != "aws" || runs[1].Argv[1] != "--profile" {
+		t.Errorf("runs = %+v", runs)
+	}
+	if string(runs[0].Target) != `{"context":"eks-staging","namespace":"karpenter"}` {
+		t.Errorf("target = %s", runs[0].Target)
+	}
+
+	if _, err := h.store.UpdateSession(h.ctx, h.sess.ID, store.EventSessionTurnEnded, func(s *store.Session) error {
+		s.TurnState = store.TurnIdle
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.flow.AfterTurnEnd(h.ctx, h.sess.ID); err != nil || len(h.open()) != 1 {
+		t.Errorf("turn end with a run open: %d open, %v; want only the run", len(h.open()), err)
+	}
+	view, err := h.flow.TaskView(h.ctx, *h.task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.State != task.NeedsYou || view.Reason != r.Reason {
+		t.Errorf("view = %s %q; want needs you with the run's reason", view.State, view.Reason)
+	}
+
+	_, _, err = h.flow.Answer(h.ctx, raised.ID, request.Answer{Option: 1})
+	if !errors.Is(err, validate.ErrInvalid) || !strings.Contains(err.Error(), "approved or denied on the laptop") {
+		t.Errorf("answer a run: %v; want it refused", err)
+	}
+	if len(h.sent) != 0 {
+		t.Errorf("sent %v; want nothing", h.sent)
+	}
+}
+
+func TestAnInvalidRunRecordsNothing(t *testing.T) {
+	h := newHarness(t)
+	r := run.Request{
+		Site:     run.SiteLaptop,
+		Reason:   "r",
+		Evidence: "e",
+		Steps:    []run.Step{{Tool: run.ToolKubectl, Target: run.Target{Context: "eks-staging"}, Args: run.Args{"get", "pods", "--context", "eks-prod"}}},
+	}
+	_, err := h.flow.RaiseRun(h.ctx, h.sess.ID, r)
+	if !errors.Is(err, validate.ErrInvalid) || !strings.Contains(err.Error(), "sets --context") {
+		t.Errorf("err = %v; want the smuggled --context refused", err)
+	}
+	if open := h.open(); len(open) != 0 {
+		t.Errorf("open = %+v; want none", open)
 	}
 }

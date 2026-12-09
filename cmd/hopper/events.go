@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/column/hopper/internal/run"
 	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/workflow"
 )
@@ -58,6 +59,12 @@ func eventDetail(e store.Event) string {
 			detail += fmt.Sprintf(" blocked_turn=%s/%d", b.StopBlockedSession, b.StopBlockedTurn)
 		}
 		return detail
+	case strings.HasPrefix(string(e.Type), "run."):
+		var r store.Run
+		if err := json.Unmarshal(e.Payload, &r); err != nil {
+			return ""
+		}
+		return fmt.Sprintf("run=%s request=%s step=%d site=%s state=%s %s", r.ID, r.RequestID, r.Step, r.Site, r.State, run.FormatArgv(r.Argv))
 	}
 	return ""
 }

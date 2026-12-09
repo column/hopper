@@ -39,6 +39,7 @@ func (srv *Server) registerMethods() map[string]Handler {
 		"request.list":   srv.requestList,
 		"brief.set":      srv.briefSet,
 		"brief.get":      srv.briefGet,
+		"run.raise":      srv.runRaise,
 	}
 }
 

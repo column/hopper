@@ -1,6 +1,6 @@
 ---
 name: hopper
-description: How to work inside a hopper session (HOPPER_SESSION is set). Use it before asking Ben anything, before handing work back for review, and before ending every turn, to keep the task brief current.
+description: How to work inside a hopper session (HOPPER_SESSION is set). Use it before asking Ben anything, before asking him to run an aws or kubectl command, before handing work back for review, and before ending every turn, to keep the task brief current.
 ---
 
 # Working in a hopper session
@@ -19,6 +19,43 @@ hopper ask "Tabs or spaces for the new config files?" -o "Tabs" -o "Spaces" --co
 - Ben may pick an option or reply in his own words.
 - **End your turn after asking.** Do not wait, poll or keep working on what depends on the answer. The answer arrives as your next message, starting `Ben answered your question r-...`.
 - If hopper rejects the question, it says which limit was broken. Shorten it and ask again.
+
+## Ask Ben to run a command
+
+This session cannot write to AWS or Kubernetes. When a change needs an `aws` or `kubectl` command, raise a run: write the steps to a YAML file and run `hopper run -f`. Never paste a command for Ben to copy. He approves the run on his laptop, the laptop runs exactly what he approved, and the result comes back to you.
+
+```yaml
+site: bastion
+reason: Roll the staging nodegroup to the patched AMI
+evidence: Nodegroup is on ami-0abc; two nodes cordoned; PDBs allow one at a time
+expected: The update starts and the nodegroup reports UPDATING
+steps:
+  - tool: kubectl
+    target: {context: eks-staging, namespace: karpenter}
+    args: [create, pdb, tmp-roll, --selector, app=api, --max-unavailable, "1"]
+  - tool: aws
+    target: {profile: staging, region: us-west-2}
+    args: [eks, update-nodegroup-version, --cluster-name, staging, --nodegroup-name, core]
+    capture: {update_id: .update.id}
+```
+
+```
+hopper run --dry-run -f run.yaml   # prints the exact argument lists; raises nothing
+hopper run -f run.yaml             # raises the run; then end your turn
+```
+
+- **`site`**: where it runs. `laptop` runs on Ben's laptop, `bastion` on a bastion with its admin roles, `pci` on the laptop against the PCI accounts. A profile name can mean a different role on each site: `staging` is read-only on the laptop and admin on the bastion.
+- **`reason`** (at most 300 characters) is what Ben sees in his queue. **`evidence`** (at most 600) is what you checked that makes this safe. **`expected`** (optional, at most 160) is what success looks like.
+- **1 to 10 steps.** They run in order and stop at the first failure.
+- **`tool`** is `aws` or `kubectl`. Nothing else is supported yet.
+- **`target`** says where the step lands. `aws` needs `profile` and `region`; `kubectl` needs `context` and may give `namespace`. Leave `namespace` out to use the context's default, or leave it out and pass `-A` for all namespaces.
+- **`args`** is everything after `aws` or `kubectl`, one list item per argument. Each item is passed exactly as written. There is no shell: do not quote for one, and do not use pipes, `$(...)`, `&&` or redirects. `aws` args start with the service and the operation; `kubectl` args start with the command (`get`, `delete`, `rollout`...). Put options after them. Up to 100 arguments a step, 4096 bytes each.
+- **Never set the target inside `args`.** hopper refuses `--profile`, `--region` and `--endpoint-url` for `aws`, including abbreviations like `--regi`. For `kubectl` it refuses `--context`, `--namespace`, `-n`, `--cluster`, `--server`, `-s`, `--user`, `--as`, `--token`, `--kubeconfig` and the other credential flags. Every spelling is refused, even after `--`. Give each short flag as its own item: `[-o, json]`, not `-ojson`.
+- `aws configure`, `kubectl config`, kubectl plugins and interactive commands such as `kubectl edit` are refused.
+- **`capture`** (optional) names a value from the step's JSON output by its path, such as `.update.id`. Later steps use it in `args` as `{{update_id}}`, never in a target.
+- **YAML:** quote any value that contains ` #` or `: `, or that starts with `{`, `[`, `*`, `&`, `!`, `%`, `@` or a quote. Each list item is kept as the text you wrote, so `1` and `"1"` are the same. Run `--dry-run` and read the argument lists before raising the run.
+
+If hopper refuses the file, the error names the step, the argument and the rule or limit. Fix it and try again. After `hopper run -f` succeeds, **end your turn**: the result arrives as your next message.
 
 ## Hand finished work back for review
 
@@ -60,5 +97,5 @@ If you try to end a turn without rewriting the brief, hopper stops you once and 
 ## Order at the end of a turn
 
 1. `hopper brief set ...`
-2. `hopper ask ...` or `hopper review ...` if you need Ben
+2. `hopper ask ...`, `hopper run -f ...` or `hopper review ...` if you need Ben
 3. End your turn.

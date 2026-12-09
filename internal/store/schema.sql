@@ -63,6 +63,23 @@ CREATE TABLE IF NOT EXISTS request (
 
 CREATE INDEX IF NOT EXISTS request_task_state ON request (task_id, state);
 
+CREATE TABLE IF NOT EXISTS run (
+    id         TEXT PRIMARY KEY,
+    request_id TEXT NOT NULL REFERENCES request (id),
+    step       INTEGER NOT NULL,
+    site       TEXT NOT NULL,
+    tool       TEXT NOT NULL,
+    target     TEXT NOT NULL,
+    argv       TEXT NOT NULL,
+    state      TEXT NOT NULL,
+    started_at TEXT NOT NULL DEFAULT '',
+    ended_at   TEXT NOT NULL DEFAULT '',
+    exit_code  INTEGER,
+    summary    TEXT NOT NULL DEFAULT '',
+    output_ref TEXT NOT NULL DEFAULT '',
+    UNIQUE (request_id, step)
+);
+
 CREATE TABLE IF NOT EXISTS brief (
     task_id              TEXT PRIMARY KEY REFERENCES task (id),
     goal                 TEXT NOT NULL DEFAULT '',

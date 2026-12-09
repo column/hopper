@@ -48,6 +48,8 @@ func Decode(typ store.RequestType, payload json.RawMessage) (Shape, error) {
 		shape = &Question{}
 	case store.RequestReview:
 		shape = &Review{}
+	case store.RequestRun:
+		shape = &Run{}
 	default:
 		return nil, fmt.Errorf("unknown request type %q", typ)
 	}
@@ -58,5 +60,8 @@ func Decode(typ store.RequestType, payload json.RawMessage) (Shape, error) {
 }
 
 func ValidateAnswer(shape Shape, a Answer) error {
+	if _, isRun := shape.(*Run); isRun {
+		return validate.Errorf("a run is approved or denied on the laptop, which composes the exact commands; it cannot be answered here")
+	}
 	return a.validate(shape.Choices())
 }

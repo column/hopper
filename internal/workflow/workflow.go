@@ -11,6 +11,7 @@ import (
 
 	"github.com/column/hopper/internal/brief"
 	"github.com/column/hopper/internal/request"
+	"github.com/column/hopper/internal/run"
 	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/task"
 	"github.com/column/hopper/internal/validate"
@@ -47,11 +48,40 @@ func (s *Service) Review(
 	return s.raise(ctx, sessionID, store.RequestReview, &r)
 }
 
+// RaiseRun records a run request and the command composed from each step.
+// The laptop composes and resolves the steps again before Ben sees them.
+func (s *Service) RaiseRun(
+	ctx context.Context,
+	sessionID string,
+	r run.Request,
+) (*store.Request, error) {
+	commands, err := r.Compose()
+	if err != nil {
+		return nil, err
+	}
+	runs := make([]store.Run, len(r.Steps))
+	for i, step := range r.Steps {
+		target, err := json.Marshal(step.Target)
+		if err != nil {
+			return nil, fmt.Errorf("encode step %d target: %w", i+1, err)
+		}
+		runs[i] = store.Run{
+			Step:   i + 1,
+			Site:   string(r.Site),
+			Tool:   string(step.Tool),
+			Target: target,
+			Argv:   commands[i].Argv,
+		}
+	}
+	return s.raise(ctx, sessionID, store.RequestRun, &request.Run{Request: r}, runs...)
+}
+
 func (s *Service) raise(
 	ctx context.Context,
 	sessionID string,
 	typ store.RequestType,
 	shape request.Shape,
+	runs ...store.Run,
 ) (*store.Request, error) {
 	if err := shape.Validate(); err != nil {
 		return nil, err
@@ -70,7 +100,7 @@ func (s *Service) raise(
 		Type:      typ,
 		Payload:   payload,
 		RaisedBy:  store.RaisedByAgent,
-	})
+	}, runs...)
 }
 
 // Answer delivers the answer to the session that raised the request, then

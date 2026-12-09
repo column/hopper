@@ -14,6 +14,7 @@ type RequestType string
 const (
 	RequestQuestion RequestType = "question"
 	RequestReview   RequestType = "review"
+	RequestRun      RequestType = "run"
 )
 
 type RequestState string
@@ -55,7 +56,13 @@ type RequestFilter struct {
 
 const requestColumns = `id, task_id, session_id, type, payload, state, answer, raised_by, created_at, answered_at`
 
-func (s *Store) CreateRequest(ctx context.Context, r Request) (*Request, error) {
+// CreateRequest records a request and, for a run, one run row per step, all
+// in one transaction.
+func (s *Store) CreateRequest(
+	ctx context.Context,
+	r Request,
+	runs ...Run,
+) (*Request, error) {
 	if r.TaskID == "" {
 		return nil, errors.New("create request: missing task ID")
 	}
@@ -80,7 +87,18 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, requestValues(&r)...)
 		if err != nil {
 			return fmt.Errorf("insert request: %w", err)
 		}
-		return appendRequestEvent(ctx, tx, now, EventRequestRaised, &r)
+		if err := appendRequestEvent(ctx, tx, now, EventRequestRaised, &r); err != nil {
+			return err
+		}
+		for _, run := range runs {
+			run.ID = newID("run-")
+			run.RequestID = r.ID
+			run.State = RunPending
+			if err := insertRun(ctx, tx, now, r.TaskID, &run); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err

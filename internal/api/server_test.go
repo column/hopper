@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -289,5 +290,50 @@ func TestRequestAndBriefMethods(t *testing.T) {
 	var hook api.HookResult
 	if err := c.Call(ctx, "session.event", map[string]string{"session_id": sessionID, "event": "Stop"}, &hook); err != nil || hook.Block != "rewrite the brief" {
 		t.Errorf("session.event = %+v, %v; want the block passed through", hook, err)
+	}
+}
+
+func TestRunRaise(t *testing.T) {
+	ctx := context.Background()
+	sock := startServer(t)
+	c := client.New(sock)
+	var created api.TaskCreated
+	if err := c.Call(ctx, "task.create", map[string]string{"title": "t", "dir": t.TempDir()}, &created); err != nil {
+		t.Fatalf("task.create: %v", err)
+	}
+	step := map[string]any{"tool": "kubectl", "target": map[string]string{"context": "eks-staging"}, "args": []string{"get", "pods"}}
+	params := func(reason string, args ...string) map[string]any {
+		s := maps.Clone(step)
+		if args != nil {
+			s["args"] = args
+		}
+		return map[string]any{"session_id": created.Session.ID, "site": "laptop", "reason": reason, "evidence": "e", "steps": []any{s}}
+	}
+
+	for _, tt := range []struct {
+		params map[string]any
+		want   string
+	}{
+		{params(strings.Repeat("x", 301)), "reason is 301 characters; the limit is 300"},
+		{params("r", "get", "pods", "-n", "prod"), `step 1: argument 3 "-n" sets -n (--namespace)`},
+		{map[string]any{"site": "laptop"}, "missing session_id"},
+	} {
+		err := c.Call(ctx, "run.raise", tt.params, nil)
+		var apiErr *api.Error
+		if !errors.As(err, &apiErr) || apiErr.Code != api.CodeInvalidParams || !strings.Contains(apiErr.Message, tt.want) {
+			t.Errorf("run.raise: got %v, want invalid_params naming %q", err, tt.want)
+		}
+	}
+
+	var raised store.Request
+	if err := c.Call(ctx, "run.raise", params("List the pods"), &raised); err != nil {
+		t.Fatalf("run.raise: %v", err)
+	}
+	if raised.Type != store.RequestRun || raised.State != store.RequestOpen {
+		t.Errorf("raised = %+v", raised)
+	}
+	var tasks []workflow.TaskView
+	if err := c.Call(ctx, "task.list", nil, &tasks); err != nil || len(tasks) != 1 || tasks[0].State != task.NeedsYou || tasks[0].Reason != "List the pods" {
+		t.Errorf("task.list = %+v, %v; want needs you with the run's reason", tasks, err)
 	}
 }
