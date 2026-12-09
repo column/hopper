@@ -41,10 +41,16 @@ func TestAskAnswerBrief(t *testing.T) {
 	d.waitForEvent("turn 1 ends", func(e event) bool {
 		return e.Type == "session.turn_ended" && e.field("turn") == "1"
 	})
-	wantInOrder(t, d.events(), task,
-		"task.created", "session.created", "session.launched", "session.started",
+	// The agent can report SessionStart before tmux's new-session returns and
+	// the launch is recorded, so session.started and session.launched come in
+	// either order. The launch is recorded before `task new` returns, so it
+	// comes before the turn the test sends.
+	turnOne := d.events()
+	wantInOrder(t, turnOne, task,
+		"task.created", "session.created", "session.started",
 		"session.turn_started", "request.raised", "brief.stop_blocked", "brief.updated", "session.turn_ended",
 	)
+	wantInOrder(t, turnOne, task, "session.created", "session.launched", "session.turn_started")
 
 	var answer struct {
 		Request struct {
