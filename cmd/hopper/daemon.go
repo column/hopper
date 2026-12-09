@@ -103,7 +103,8 @@ func runDaemon(
 	if err != nil {
 		return fmt.Errorf("find hopper binary: %w", err)
 	}
-	runner := session.NewTmuxRunner(tmux.New(tmuxSocket), home, hopperBin)
+	tm := tmux.New(tmuxSocket)
+	runner := session.NewTmuxRunner(tm, home, hopperBin)
 	var sessions *session.Service
 	flow := workflow.New(st, func(ctx context.Context, id, msg string) (int, error) {
 		return sessions.Send(ctx, id, msg)
@@ -116,7 +117,7 @@ func runDaemon(
 		"run deliveries":   flow.RunDeliveries,
 	}
 	if httpAddr != "" {
-		serveHTTP, err := listenHTTP(st, flow, httpAddr, httpCfg)
+		serveHTTP, err := listenHTTP(st, flow, tm, httpAddr, httpCfg)
 		if err != nil {
 			return err
 		}
@@ -151,10 +152,11 @@ func runDaemon(
 func listenHTTP(
 	st *store.Store,
 	flow *workflow.Service,
+	tm *tmux.Tmux,
 	addr string,
 	cfg httpapi.Config,
 ) (func(context.Context) error, error) {
-	srv, err := httpapi.New(st, flow, cfg)
+	srv, err := httpapi.New(st, flow, tm, cfg)
 	if err != nil {
 		return nil, err
 	}

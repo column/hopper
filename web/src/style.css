@@ -290,3 +290,103 @@ kbd {
   color: var(--accent);
   white-space: pre-wrap;
 }
+
+.task-body:not(.with-term) .task-side {
+  display: contents;
+}
+
+.app:has(.task.with-term) {
+  max-width: none;
+}
+
+.task-body.with-term {
+  display: grid;
+  grid-template-columns: minmax(280px, 1fr) minmax(0, 2.2fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.term-pane {
+  position: sticky;
+  top: 16px;
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 150px);
+  min-height: 320px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 10px 8px;
+}
+
+.term-pane.focused {
+  border-color: var(--muted);
+}
+
+.term-pane.empty {
+  justify-content: center;
+  align-items: center;
+  color: var(--muted);
+}
+
+.term-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-bottom: 6px;
+}
+
+.term-tabs button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  cursor: default;
+}
+
+.term-tabs button.active {
+  color: var(--fg);
+  background: var(--select);
+}
+
+.term-status {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.term-status.down {
+  color: var(--warn);
+}
+
+.term-view {
+  flex: 1;
+  min-height: 0;
+}
+
+.term-view[hidden] {
+  display: none;
+}
+
+.term-hint {
+  margin-top: 6px;
+}
+
+@media (max-width: 899px) {
+  .task-body.with-term {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .term-pane {
+    position: static;
+    height: 60vh;
+  }
+}

@@ -8,7 +8,7 @@ LDFLAGS := -X main.version=$(VERSION)
 # it, and `hopper up` says it is missing.
 web:
 	@if command -v npm >/dev/null; then \
-		cd web && npm ci && npm run build; \
+		cd web && npm ci && npm test && npm run build; \
 	else \
 		echo "npm not found: building hopper without the page, which only hopper up needs"; \
 	fi

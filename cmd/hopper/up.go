@@ -130,7 +130,7 @@ func runUp(
 		return err
 	}
 	hub := web.NewHub()
-	srv, err := web.New(ln.Addr().String(), daemon.Relay, runs, hub, assets)
+	srv, err := web.New(ln.Addr().String(), daemon.Relay, runs, daemon.DialTerm, hub, assets)
 	if err != nil {
 		ln.Close()
 		return err

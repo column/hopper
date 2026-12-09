@@ -147,8 +147,10 @@ func (r *TmuxRunner) markLaunched(id string) {
 }
 
 func (r *TmuxRunner) configure(ctx context.Context, name string) {
+	if err := r.tmux.SetSessionOption(ctx, name, "mouse", "on"); err != nil {
+		slog.Warn("configure tmux session", "session", name, "err", err)
+	}
 	commands := [][]string{
-		{"set-option", "-t", "=" + name, "mouse", "on"},
 		{"set-option", "-s", "extended-keys", "always"},
 		{"set-option", "-s", "terminal-features[99]", "xterm*:extkeys"},
 		{"set-option", "-s", "set-clipboard", "on"},

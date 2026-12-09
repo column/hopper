@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/coder/websocket"
+
 	"github.com/column/hopper/internal/api"
 	"github.com/column/hopper/internal/store"
 )
@@ -177,6 +179,45 @@ func readEvents(
 			data.WriteString(strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " "))
 		}
 	}
+}
+
+// RefusedError is the daemon turning a request down with an HTTP status, as
+// opposed to not being reached.
+type RefusedError struct {
+	Status int
+	Err    error
+}
+
+func (e *RefusedError) Error() string { return e.Err.Error() }
+
+func (e *RefusedError) Unwrap() error { return e.Err }
+
+// DialTerm opens a terminal websocket on the daemon; path is under /v1/term/.
+// ctx bounds the connection's life; only reaching the daemon is timed.
+func (d *Daemon) DialTerm(parent context.Context, path string) (*websocket.Conn, error) {
+	ctx, cancel := context.WithCancelCause(parent)
+	connecting := time.AfterFunc(d.connectTimeout, func() {
+		cancel(fmt.Errorf("no answer from the daemon within %s", d.connectTimeout))
+	})
+	conn, resp, err := websocket.Dial(ctx, d.cfg.URL+path, &websocket.DialOptions{
+		HTTPClient: d.http,
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + d.cfg.Token}},
+	})
+	stillConnecting := connecting.Stop()
+	if err != nil {
+		cancel(nil)
+		if resp != nil && resp.StatusCode != http.StatusSwitchingProtocols {
+			body, _ := io.ReadAll(resp.Body)
+			return nil, &RefusedError{Status: resp.StatusCode, Err: fmt.Errorf("open terminal: %w", Reply{Status: resp.StatusCode, Body: body}.err())}
+		}
+		if cause := context.Cause(ctx); !stillConnecting && cause != nil {
+			return nil, fmt.Errorf("open terminal: %w", cause)
+		}
+		return nil, fmt.Errorf("reach the daemon at %s: %w", d.cfg.URL, err)
+	}
+	// The connection lives on ctx, so it is cancelled only with parent.
+	context.AfterFunc(parent, func() { cancel(nil) })
+	return conn, nil
 }
 
 func (d *Daemon) do(

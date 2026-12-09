@@ -44,10 +44,19 @@ export interface Brief {
   updated_at?: string;
 }
 
+export interface Session {
+  id: string;
+  task_id: string;
+  role: "main" | "review";
+  turn_state: "idle" | "running";
+  created_at: string;
+}
+
 export interface TaskDetail {
   seq: number;
   task: Row;
   brief: Brief | null;
+  sessions: Session[];
 }
 
 export interface Question {

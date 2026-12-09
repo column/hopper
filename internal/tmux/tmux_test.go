@@ -107,6 +107,26 @@ func TestNewSessionSetsEnvironmentAndDirectory(t *testing.T) {
 	waitForPane(t, tm, "s-env", "id=s-env sp=a b pwd="+realDir)
 }
 
+func TestEnsureSessionMakesTheSessionOnceAndSetsItsOptions(t *testing.T) {
+	ctx := context.Background()
+	tm := newTestTmux(t)
+	dir := t.TempDir()
+	for range 2 {
+		if err := tm.EnsureSession(ctx, Session{Name: "t-1-shell", Dir: dir}); err != nil {
+			t.Fatalf("ensure session: %v", err)
+		}
+	}
+	if out, err := tm.Run(ctx, nil, "list-sessions", "-F", "#{session_name}"); err != nil || string(out) != "t-1-shell\n" {
+		t.Fatalf("sessions = %q, %v; want just t-1-shell", out, err)
+	}
+	if err := tm.SetSessionOption(ctx, "t-1-shell", "mouse", "on"); err != nil {
+		t.Fatalf("set option: %v", err)
+	}
+	if out, err := tm.Run(ctx, nil, "show-options", "-v", "-t", "=t-1-shell:", "mouse"); err != nil || strings.TrimSpace(string(out)) != "on" {
+		t.Errorf("mouse = %q, %v; want on", out, err)
+	}
+}
+
 func TestKillSessionEndsIt(t *testing.T) {
 	ctx := context.Background()
 	tm := newTestTmux(t)

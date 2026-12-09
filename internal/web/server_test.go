@@ -15,6 +15,8 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/coder/websocket"
+
 	"github.com/column/hopper/internal/client"
 	"github.com/column/hopper/internal/store"
 )
@@ -35,6 +37,9 @@ type harness struct {
 	reply    client.Reply
 	relayErr error
 	runs     *fakeRuns
+	dialed   []string
+	daemon   func(ctx context.Context, conn *websocket.Conn)
+	dialErr  error
 }
 
 func newHarness(t *testing.T) *harness {
@@ -45,7 +50,7 @@ func newHarness(t *testing.T) *harness {
 		"index.html":    {Data: []byte("<!doctype html><title>hopper</title>")},
 		"assets/app.js": {Data: []byte("console.log('hopper')")},
 	}
-	srv, err := New(ts.Listener.Addr().String(), h.relay, h.runs, h.hub, assets)
+	srv, err := New(ts.Listener.Addr().String(), h.relay, h.runs, h.dial, h.hub, assets)
 	if err != nil {
 		t.Fatalf("new server: %v", err)
 	}
@@ -67,6 +72,28 @@ func (h *harness) relay(
 	defer h.mu.Unlock()
 	h.calls = append(h.calls, relayCall{method, path, string(body)})
 	return h.reply, h.relayErr
+}
+
+// dial connects to a fake daemon terminal that runs h.daemon.
+func (h *harness) dial(ctx context.Context, path string) (*websocket.Conn, error) {
+	h.mu.Lock()
+	h.dialed = append(h.dialed, path)
+	handler, dialErr := h.daemon, h.dialErr
+	h.mu.Unlock()
+	if dialErr != nil {
+		return nil, dialErr
+	}
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.CloseNow() }()
+		handler(r.Context(), conn)
+	}))
+	h.t.Cleanup(daemon.Close)
+	conn, _, err := websocket.Dial(ctx, daemon.URL, nil)
+	return conn, err
 }
 
 func (h *harness) relayed() []relayCall {
@@ -124,6 +151,9 @@ func TestGuardRefusesCallsWithoutTheSecretOrFromAnotherOrigin(t *testing.T) {
 		{"read without the cookie", call{method: "GET", path: "/api/view"}, http.StatusUnauthorized},
 		{"read with another run's cookie", call{method: "GET", path: "/api/view", cookie: wrongCookie}, http.StatusUnauthorized},
 		{"event stream without the cookie", call{method: "GET", path: "/api/events"}, http.StatusUnauthorized},
+		{"terminal without the cookie", call{method: "GET", path: "/api/term/s-1", header: map[string]string{"Origin": h.origin()}}, http.StatusUnauthorized},
+		{"terminal from a foreign origin", call{method: "GET", path: "/api/term/s-1", cookie: h.cookie, header: map[string]string{"Origin": "https://evil.example"}}, http.StatusForbidden},
+		{"terminal with no origin", call{method: "GET", path: "/api/term/s-1", cookie: h.cookie}, http.StatusForbidden},
 		{"answer without the cookie", call{method: "POST", path: "/api/requests/r1/answer", body: answer, header: map[string]string{"Origin": h.origin()}}, http.StatusUnauthorized},
 		{"answer from a foreign origin", call{method: "POST", path: "/api/requests/r1/answer", body: answer, cookie: h.cookie, header: map[string]string{"Origin": "https://evil.example"}}, http.StatusForbidden},
 		{"answer from localhost on another port", call{method: "POST", path: "/api/requests/r1/answer", body: answer, cookie: h.cookie, header: map[string]string{"Origin": "http://127.0.0.1:1"}}, http.StatusForbidden},

@@ -89,7 +89,7 @@ func TestDevModeSkipsOnlyWhois(t *testing.T) {
 }
 
 func TestNewRefusesNoOwnerOutsideDevMode(t *testing.T) {
-	if _, err := New(nil, nil, Config{}); err == nil {
+	if _, err := New(nil, nil, nil, Config{}); err == nil {
 		t.Fatal("got a server with no owner and no dev mode")
 	}
 }

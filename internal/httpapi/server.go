@@ -13,6 +13,7 @@ import (
 	"github.com/column/hopper/internal/api"
 	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/tailscale"
+	"github.com/column/hopper/internal/tmux"
 	"github.com/column/hopper/internal/workflow"
 )
 
@@ -38,25 +39,30 @@ type Config struct {
 }
 
 type Server struct {
-	store     *store.Store
-	flow      *workflow.Service
-	auth      *auth
-	heartbeat time.Duration
+	store         *store.Store
+	flow          *workflow.Service
+	tmux          *tmux.Tmux
+	auth          *auth
+	heartbeat     time.Duration
+	termKeepAlive time.Duration
 }
 
 func New(
 	st *store.Store,
 	flow *workflow.Service,
+	tm *tmux.Tmux,
 	cfg Config,
 ) (*Server, error) {
 	if !cfg.Dev && cfg.Owner == "" {
 		return nil, errors.New("the HTTP API needs an owner (a tailnet login) unless it runs in dev mode")
 	}
 	return &Server{
-		store:     st,
-		flow:      flow,
-		auth:      newAuth(st, cfg, tailscale.New().WhoIs),
-		heartbeat: heartbeatInterval,
+		store:         st,
+		flow:          flow,
+		tmux:          tm,
+		auth:          newAuth(st, cfg, tailscale.New().WhoIs),
+		heartbeat:     heartbeatInterval,
+		termKeepAlive: termKeepAlive,
 	}, nil
 }
 
@@ -70,6 +76,7 @@ func (srv *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/runs/{id}/output", serveJSON(srv.runOutput))
 	mux.HandleFunc("POST /v1/runs/{id}/result", serveJSON(srv.runResult))
 	mux.HandleFunc("GET /v1/events", srv.events)
+	mux.HandleFunc("GET /v1/term/{session}", srv.term)
 	return srv.auth.wrap(mux)
 }
 

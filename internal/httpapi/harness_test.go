@@ -4,9 +4,11 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -18,6 +20,7 @@ import (
 	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/tailscale"
+	"github.com/column/hopper/internal/tmux"
 	"github.com/column/hopper/internal/workflow"
 )
 
@@ -27,6 +30,7 @@ type harness struct {
 	t     *testing.T
 	store *store.Store
 	flow  *workflow.Service
+	tmux  *tmux.Tmux
 	srv   *Server
 	url   string
 	token string
@@ -58,7 +62,9 @@ func newHarness(t *testing.T, cfg Config) *harness {
 		now:      time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC),
 	}
 	h.flow = workflow.New(st, h.send)
-	h.srv, err = New(st, h.flow, cfg)
+	h.tmux = tmux.New(fmt.Sprintf("hopper-test-%d-%d", os.Getpid(), time.Now().UnixNano()))
+	t.Cleanup(func() { _ = h.tmux.KillServer(context.Background()) })
+	h.srv, err = New(st, h.flow, h.tmux, cfg)
 	if err != nil {
 		t.Fatalf("new server: %v", err)
 	}

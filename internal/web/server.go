@@ -29,7 +29,9 @@ const (
 	codeUnavailable api.ErrorCode = "unavailable"
 )
 
-const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; " +
+// xterm.js sets its colors and cell sizes with <style> elements and style
+// attributes, so styles may be inline; scripts may not.
+const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; " +
 	"font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 type RelayFunc func(ctx context.Context, method, path string, body []byte) (client.Reply, error)
@@ -37,12 +39,14 @@ type RelayFunc func(ctx context.Context, method, path string, body []byte) (clie
 // Server serves the page on 127.0.0.1 and relays its calls to the daemon.
 // The page's assets come only from this binary.
 type Server struct {
-	guard     *guard
-	relay     RelayFunc
-	runs      Runs
-	hub       *Hub
-	assets    fs.FS
-	heartbeat time.Duration
+	guard         *guard
+	relay         RelayFunc
+	runs          Runs
+	dial          DialFunc
+	hub           *Hub
+	assets        fs.FS
+	heartbeat     time.Duration
+	termKeepAlive time.Duration
 }
 
 // New makes the server for the page at host, the listener's 127.0.0.1:port.
@@ -50,6 +54,7 @@ func New(
 	host string,
 	relay RelayFunc,
 	runs Runs,
+	dial DialFunc,
 	hub *Hub,
 	assets fs.FS,
 ) (*Server, error) {
@@ -57,7 +62,16 @@ func New(
 	if err != nil {
 		return nil, err
 	}
-	return &Server{guard: g, relay: relay, runs: runs, hub: hub, assets: assets, heartbeat: heartbeatInterval}, nil
+	return &Server{
+		guard:         g,
+		relay:         relay,
+		runs:          runs,
+		dial:          dial,
+		hub:           hub,
+		assets:        assets,
+		heartbeat:     heartbeatInterval,
+		termKeepAlive: termKeepAlive,
+	}, nil
 }
 
 // LaunchURL opens the page and hands it this run's secret.
@@ -75,6 +89,7 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("GET /api/runs/{id}", s.getRun)
 	apiMux.HandleFunc("POST /api/runs/{id}/approve", s.approveRun)
 	apiMux.HandleFunc("POST /api/runs/{id}/deny", s.denyRun)
+	apiMux.HandleFunc("GET /api/term/{session}", s.term)
 
 	mux := http.NewServeMux()
 	mux.Handle("/api/", s.guard.requireSession(apiMux))

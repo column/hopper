@@ -11,10 +11,15 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 )
 
-const defaultTimeout = 10 * time.Second
+const (
+	defaultTimeout = 10 * time.Second
+	clientTerm     = "xterm-256color"
+	clientStopWait = 2 * time.Second
+)
 
 type Tmux struct {
 	socket  string
@@ -45,6 +50,23 @@ func (t *Tmux) NewSession(ctx context.Context, s Session) error {
 	args = append(args, "--")
 	args = append(args, s.Command...)
 	_, err := t.Run(ctx, nil, args...)
+	return err
+}
+
+// EnsureSession creates the session unless one by that name already runs.
+func (t *Tmux) EnsureSession(ctx context.Context, s Session) error {
+	exists, err := t.HasSession(ctx, s.Name)
+	if err != nil || exists {
+		return err
+	}
+	err = t.NewSession(ctx, s)
+	if err == nil {
+		return nil
+	}
+	// Another caller may have created it between the check and new-session.
+	if exists, hasErr := t.HasSession(ctx, s.Name); hasErr == nil && exists {
+		return nil
+	}
 	return err
 }
 
@@ -106,8 +128,21 @@ func (t *Tmux) SetSessionOption(
 	ctx context.Context,
 	session, option, value string,
 ) error {
-	_, err := t.Run(ctx, nil, "set-option", "-t", sessionTarget(session), option, value)
+	// set-option takes a pane target; a bare "=name" finds no session.
+	_, err := t.Run(ctx, nil, "set-option", "-t", paneTarget(session), option, value)
 	return err
+}
+
+// AttachCommand is a tmux client for a terminal: it runs until ctx ends, its
+// terminal hangs up or the session ends. Stopping it detaches the client and
+// leaves the session running. -u keeps the client drawing UTF-8 when the
+// daemon runs without a UTF-8 locale.
+func (t *Tmux) AttachCommand(ctx context.Context, session string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "tmux", "-u", "-L", t.socket, "attach-session", "-t", sessionTarget(session))
+	cmd.Env = append(withoutVar(t.env, "TERM"), "TERM="+clientTerm)
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGHUP) }
+	cmd.WaitDelay = clientStopWait
+	return cmd
 }
 
 func (t *Tmux) Run(
@@ -154,6 +189,12 @@ func serverEnv(environ []string) []string {
 		env = append(env, kv)
 	}
 	return env
+}
+
+func withoutVar(env []string, name string) []string {
+	return slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
+		return strings.HasPrefix(kv, name+"=")
+	})
 }
 
 func isInheritedSessionVar(name string) bool {

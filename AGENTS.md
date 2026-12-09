@@ -6,6 +6,13 @@ hopper is one Go binary with three roles: `hopper daemon` (the devbox orchestrat
 
 Nobody reviews hopper's code. A ticket is done when you have used the capability end to end, the way Ben will, and the PR description shows the commands you ran and their real output. Tests passing is not proof. If something could not be exercised, say so in the PR.
 
+"The way Ben will" means on the devbox. A daemon on the laptop (`hopper daemon --dev`, a scratch `HOPPER_HOME`) is for development; it is not proof.
+
+1. `scripts/devbox-deploy.sh` builds this checkout, installs it on the laptop and on `devbox-bdoyle`, restarts the devbox daemon (tmux sessions keep running) and pairs the laptop if its token stopped working.
+2. Make or reuse a task on the box: `ssh devbox-bdoyle '~/.local/bin/hopper task new --title "<what to try>" --dir ~/hopper'`.
+3. Exercise the change from the laptop with `hopper up` (default home) against that daemon. Check the box's side over ssh (`tmux -L hopper capture-pane -p -t '=<session>:'`; quote the target, since zsh on the box expands `=word`).
+4. Hand over with the box on your build, a task there that shows the change, and no `hopper up` of yours still running (one client per home), so Ben only has to run `hopper up`.
+
 ## Build and test
 
 - `make build` (or `make install` to put `hopper` on your PATH), `make test`, `make vet`, `make build-all` (linux/amd64 and darwin/arm64, no cgo)
