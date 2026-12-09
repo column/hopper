@@ -5,5 +5,5 @@
     "outDir": ".test-out",
     "rootDir": "src"
   },
-  "include": ["src/terminal/connection.ts", "src/text.ts"]
+  "include": ["src/terminal/connection.ts", "src/text.ts", "src/requests/answering.ts"]
 }

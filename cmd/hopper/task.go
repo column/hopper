@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -21,17 +22,45 @@ var taskCmd = &cobra.Command{
 var taskNewCmd = &cobra.Command{
 	Use:   "new",
 	Short: "Create a task",
-	Args:  cobra.NoArgs,
+	Long: `Create a task.
+
+With --repo or --ticket, the task is queued for a repo in the daemon's config
+(--repo defaults to its default_repo). The daemon makes a worktree at
+<worktrees_dir>/<repo>/<ticket> on --branch (default: made from the ticket and
+title) off origin/HEAD, and starts a session there when fewer tasks than the
+concurrency cap are in coding or review.
+
+Otherwise the task works in --dir, which must exist, and its session starts now.`,
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		title, _ := cmd.Flags().GetString("title")
-		dir, _ := cmd.Flags().GetString("dir")
-		absDir, err := filepath.Abs(dir)
-		if err != nil {
-			return fmt.Errorf("resolve %s: %w", dir, err)
+		ticket, _ := cmd.Flags().GetString("ticket")
+		repo, _ := cmd.Flags().GetString("repo")
+		branch, _ := cmd.Flags().GetString("branch")
+		inRepo := ticket != "" || repo != "" || branch != ""
+		if inRepo && cmd.Flags().Changed("dir") {
+			return errors.New("--dir is for a task in a directory; a task with --repo, --ticket or --branch gets a worktree")
 		}
 		c, err := daemonClient()
 		if err != nil {
 			return err
+		}
+		if inRepo {
+			var queued api.TaskQueued
+			params := map[string]string{"title": title, "ticket": ticket, "repo": repo, "branch": branch}
+			if err := c.Call(cmd.Context(), "task.new", params, &queued); err != nil {
+				return err
+			}
+			t := queued.Task
+			fmt.Printf("Queued %s: %s\n", t.ID, t.Title)
+			fmt.Printf("The daemon makes its worktree in repo %s and starts a session when the cap allows.\n", t.Repo)
+			fmt.Println("Follow it:  hopper task ls")
+			return nil
+		}
+		dir, _ := cmd.Flags().GetString("dir")
+		absDir, err := filepath.Abs(dir)
+		if err != nil {
+			return fmt.Errorf("resolve %s: %w", dir, err)
 		}
 		var created api.TaskCreated
 		params := map[string]string{"title": title, "dir": absDir}
@@ -98,6 +127,9 @@ func age(since time.Time) string {
 func init() {
 	taskNewCmd.Flags().String("title", "", "What the task is (required)")
 	taskNewCmd.Flags().String("dir", ".", "Directory the task works in")
+	taskNewCmd.Flags().String("ticket", "", "Linear ticket, such as ENG-123")
+	taskNewCmd.Flags().String("repo", "", "Repo from the daemon's config (default: its default_repo)")
+	taskNewCmd.Flags().String("branch", "", "Branch to work on (default: made from the ticket and title, or the title and task ID)")
 	_ = taskNewCmd.MarkFlagRequired("title")
 	taskLsCmd.Flags().Bool("all", false, "Include closed tasks")
 	taskCmd.AddCommand(taskNewCmd, taskLsCmd)

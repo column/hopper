@@ -54,6 +54,35 @@ func (srv *Server) taskCreate(ctx context.Context, params json.RawMessage) (any,
 	return TaskCreated{Task: task, Session: sess}, nil
 }
 
+// taskNew queues a task in a worktree of a configured repo; the daemon starts
+// it when the concurrency cap allows.
+func (srv *Server) taskNew(ctx context.Context, params json.RawMessage) (any, error) {
+	var p struct {
+		Title  string `json:"title"`
+		Ticket string `json:"ticket"`
+		Repo   string `json:"repo"`
+		Branch string `json:"branch"`
+	}
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	if err := required("title", p.Title); err != nil {
+		return nil, err
+	}
+	if n := utf8.RuneCountInString(p.Title); n > maxTitleLength {
+		return nil, invalidf("title is %d characters; the limit is %d", n, maxTitleLength)
+	}
+	task, err := srv.flow.CreateTask(ctx, workflow.NewTask{Title: p.Title, Ticket: p.Ticket, Repo: p.Repo, Branch: p.Branch})
+	if err != nil {
+		return nil, err
+	}
+	return TaskQueued{Task: task}, nil
+}
+
+type TaskQueued struct {
+	Task *store.Task `json:"task"`
+}
+
 type TaskCreated struct {
 	Task    *store.Task    `json:"task"`
 	Session *store.Session `json:"session"`
@@ -70,13 +99,5 @@ func (srv *Server) taskList(ctx context.Context, params json.RawMessage) (any, e
 	if err != nil {
 		return nil, err
 	}
-	views := make([]workflow.TaskView, 0, len(tasks))
-	for _, t := range tasks {
-		view, err := srv.flow.TaskView(ctx, t)
-		if err != nil {
-			return nil, err
-		}
-		views = append(views, view)
-	}
-	return views, nil
+	return srv.flow.TaskViews(ctx, tasks)
 }

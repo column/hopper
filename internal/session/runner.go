@@ -49,4 +49,7 @@ type Runner interface {
 	// Events reports sessions the runner saw end on its own.
 	Events() <-chan Event
 	Stop(ctx context.Context, ref Ref) error
+	// Find reports the session StartSession launched for id, if it is still
+	// running. A daemon that stopped before recording it left it untracked.
+	Find(ctx context.Context, id string) (Ref, bool, error)
 }

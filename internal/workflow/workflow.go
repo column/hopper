@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/column/hopper/internal/brief"
+	"github.com/column/hopper/internal/config"
 	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/run"
 	"github.com/column/hopper/internal/store"
@@ -19,12 +21,35 @@ import (
 
 type SendFunc func(ctx context.Context, sessionID, msg string) (int, error)
 
+// StartFunc starts a task's main session in its worktree.
+type StartFunc func(ctx context.Context, taskID string) (*store.Session, error)
+
+// Deps is what New needs. Later collaborators are added as fields here, so
+// adding one does not break New's callers.
+type Deps struct {
+	Store *store.Store
+	Send  SendFunc
+	// StartSession is needed only where queued tasks are started.
+	StartSession StartFunc
+	// AdoptSession takes over a session a daemon stopped mid-start launched
+	// but never recorded, and reports whether there was one running.
+	AdoptSession func(ctx context.Context, sessionID string) (bool, error)
+	// Config is the daemon's config; the zero value means config.Default.
+	Config config.Config
+	// Now is the clock; nil means time.Now.
+	Now func() time.Time
+}
+
 type Service struct {
-	store *store.Store
-	send  SendFunc
-	now   func() time.Time
+	store        *store.Store
+	send         SendFunc
+	startSession StartFunc
+	adoptSession func(ctx context.Context, sessionID string) (bool, error)
+	cfg          config.Config
+	now          func() time.Time
 
 	deliveryWake chan struct{}
+	startWake    chan struct{}
 
 	mu        sync.Mutex
 	answering map[string]bool
@@ -32,18 +57,33 @@ type Service struct {
 	// handed holds when each result was handed to a waiter, which must
 	// acknowledge it before the task stops waiting on the run.
 	handed map[string]time.Time
+	// lastStart holds when each queued task last failed to start, to space
+	// out the retries.
+	lastStart map[string]time.Time
 }
 
-func New(st *store.Store, send SendFunc) *Service {
-	return &Service{
-		store:        st,
-		send:         send,
-		now:          time.Now,
+func New(d Deps) *Service {
+	s := &Service{
+		store:        d.Store,
+		send:         d.Send,
+		startSession: d.StartSession,
+		adoptSession: d.AdoptSession,
+		cfg:          d.Config,
+		now:          d.Now,
 		deliveryWake: make(chan struct{}, 1),
+		startWake:    make(chan struct{}, 1),
 		answering:    map[string]bool{},
 		waiters:      map[string]chan string{},
 		handed:       map[string]time.Time{},
+		lastStart:    map[string]time.Time{},
 	}
+	if s.cfg.Concurrency == 0 {
+		s.cfg = config.Default()
+	}
+	if s.now == nil {
+		s.now = time.Now
+	}
+	return s
 }
 
 func (s *Service) Ask(
@@ -51,6 +91,9 @@ func (s *Service) Ask(
 	sessionID string,
 	q request.Question,
 ) (*store.Request, error) {
+	if q.Action != "" {
+		return nil, validate.Errorf("action is set only on questions the daemon raises")
+	}
 	return s.raise(ctx, sessionID, store.RequestQuestion, &q)
 }
 
@@ -120,7 +163,8 @@ func (s *Service) raise(
 // Answer delivers the answer to the session that raised the request, then
 // records it. Delivering first keeps the request open if the send fails, and
 // means a turn that ends while the answer waits to be pasted still sees the
-// request open, so it does not raise a review.
+// request open, so it does not raise a review. A daemon question with an
+// action goes to the daemon's handler instead of a session.
 func (s *Service) Answer(
 	ctx context.Context,
 	id string,
@@ -145,9 +189,18 @@ func (s *Service) Answer(
 	if err := request.ValidateAnswer(shape, a); err != nil {
 		return nil, 0, err
 	}
-	attempts, err := s.send(ctx, req.SessionID, answerMessage(req.ID, shape, a))
-	if err != nil {
-		return nil, 0, fmt.Errorf("deliver the answer to %s (%s is still open): %w", req.SessionID, id, err)
+	var attempts int
+	q, ok := shape.(*request.Question)
+	handled := ok && q.Action != ""
+	if handled {
+		if err := s.act(ctx, *req, q.Action, a); err != nil {
+			return nil, 0, fmt.Errorf("act on the answer to %s (it is still open): %w", id, err)
+		}
+	} else {
+		attempts, err = s.send(ctx, req.SessionID, answerMessage(req.ID, shape, a))
+		if err != nil {
+			return nil, 0, fmt.Errorf("deliver the answer to %s (%s is still open): %w", req.SessionID, id, err)
+		}
 	}
 	answer, err := json.Marshal(a)
 	if err != nil {
@@ -162,6 +215,9 @@ func (s *Service) Answer(
 	})
 	if err != nil {
 		return nil, attempts, fmt.Errorf("record the answer to %s, which was delivered: %w", id, err)
+	}
+	if handled {
+		s.WakeStarts()
 	}
 	return answered, attempts, nil
 }
@@ -321,7 +377,42 @@ type TaskView struct {
 	Requests   []RequestView `json:"requests"`
 }
 
+// TaskView is one task's view. For a list, TaskViews reads the line once.
 func (s *Service) TaskView(ctx context.Context, t store.Task) (TaskView, error) {
+	var q *startQueue
+	if t.Stage == store.StageQueued {
+		line, err := s.startQueue(ctx)
+		if err != nil {
+			return TaskView{}, err
+		}
+		q = &line
+	}
+	return s.taskView(ctx, t, q)
+}
+
+// TaskViews is the view of each task, from one look at the line.
+func (s *Service) TaskViews(ctx context.Context, tasks []store.Task) ([]TaskView, error) {
+	var q *startQueue
+	if slices.ContainsFunc(tasks, func(t store.Task) bool { return t.Stage == store.StageQueued }) {
+		line, err := s.startQueue(ctx)
+		if err != nil {
+			return nil, err
+		}
+		q = &line
+	}
+	views := make([]TaskView, 0, len(tasks))
+	for _, t := range tasks {
+		v, err := s.taskView(ctx, t, q)
+		if err != nil {
+			return nil, err
+		}
+		views = append(views, v)
+	}
+	return views, nil
+}
+
+// taskView needs q for a queued task.
+func (s *Service) taskView(ctx context.Context, t store.Task, q *startQueue) (TaskView, error) {
 	sessions, err := s.store.ListSessions(ctx, store.SessionFilter{TaskID: t.ID})
 	if err != nil {
 		return TaskView{}, err
@@ -338,7 +429,13 @@ func (s *Service) TaskView(ctx context.Context, t store.Task) (TaskView, error) 
 	if err != nil {
 		return TaskView{}, err
 	}
-	in := task.Input{Stage: string(t.Stage), CreatedAt: t.CreatedAt, BriefNext: current.Next}
+	in := task.Input{Kind: string(t.Kind), Stage: string(t.Stage), CreatedAt: t.CreatedAt, BriefNext: current.Next}
+	if t.Stage == store.StageQueued {
+		in.OverCap = q.overCap(t.ID)
+		if gaveUp(t) {
+			in.StartFailed = t.StartError
+		}
+	}
 	for _, w := range waits {
 		in.Waits = append(in.Waits, task.Wait{Reason: w.Reason, Since: w.CreatedAt})
 	}

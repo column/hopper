@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/column/hopper/internal/api"
+	"github.com/column/hopper/internal/config"
 	"github.com/column/hopper/internal/httpapi"
 	"github.com/column/hopper/internal/session"
 	"github.com/column/hopper/internal/store"
@@ -41,7 +42,11 @@ Only one daemon can use a home directory at a time. SIGINT or SIGTERM stops it.
 the devbox, its tailnet address). Callers need the token from 'hopper pair' and
 must be --owner on an untagged tailnet node. A host of "` + tailnetHost + `" (--listen
 ` + tailnetHost + `:7467) is this node's tailnet IPv4 address, looked up at start. --dev
-skips the tailnet check and listens on localhost only (default ` + devListenAddr + `).`,
+skips the tailnet check and listens on localhost only (default ` + devListenAddr + `).
+
+--config is the YAML file of repos, the concurrency cap and the rest, read once
+at start (default ` + config.DefaultPath + `). A missing file means the defaults
+and no repos; an unknown key stops the daemon.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		listen, _ := cmd.Flags().GetString("listen")
@@ -51,12 +56,17 @@ skips the tailnet check and listens on localhost only (default ` + devListenAddr
 		if err != nil {
 			return err
 		}
+		configPath, _ := cmd.Flags().GetString("config")
+		cfg, err := config.Load(configPath)
+		if err != nil {
+			return err
+		}
 		ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 		defer stop()
 		if addr, err = resolveTailnetHost(ctx, addr, tailscale.New().IPv4); err != nil {
 			return err
 		}
-		return runDaemon(ctx, addr, httpapi.Config{Dev: dev, Owner: owner})
+		return runDaemon(ctx, cfg, addr, httpapi.Config{Dev: dev, Owner: owner})
 	},
 }
 
@@ -101,6 +111,7 @@ func resolveTailnetHost(
 
 func runDaemon(
 	ctx context.Context,
+	cfg config.Config,
 	httpAddr string,
 	httpCfg httpapi.Config,
 ) error {
@@ -130,8 +141,18 @@ func runDaemon(
 	tm := tmux.New(tmuxSocket)
 	runner := session.NewTmuxRunner(tm, home, hopperBin)
 	var sessions *session.Service
-	flow := workflow.New(st, func(ctx context.Context, id, msg string) (int, error) {
-		return sessions.Send(ctx, id, msg)
+	flow := workflow.New(workflow.Deps{
+		Store: st,
+		Send: func(ctx context.Context, id, msg string) (int, error) {
+			return sessions.Send(ctx, id, msg)
+		},
+		StartSession: func(ctx context.Context, taskID string) (*store.Session, error) {
+			return sessions.StartForTask(ctx, taskID)
+		},
+		AdoptSession: func(ctx context.Context, sessionID string) (bool, error) {
+			return sessions.Adopt(ctx, sessionID)
+		},
+		Config: cfg,
 	})
 	sessions = session.NewService(st, runner, flow)
 
@@ -140,6 +161,7 @@ func runDaemon(
 		"session recorder": sessions.Run,
 		"run deliveries":   flow.RunDeliveries,
 	}
+	loops["task starts"] = flow.RunStarts
 	if httpAddr != "" {
 		serveHTTP, err := listenHTTP(st, flow, tm, httpAddr, httpCfg)
 		if err != nil {
@@ -164,7 +186,8 @@ func runDaemon(
 	}
 
 	sock := filepath.Join(home, "hopper.sock")
-	slog.Info("daemon started", "version", version, "pid", os.Getpid(), "db", dbPath, "socket", sock, "tmux_socket", tmuxSocket)
+	slog.Info("daemon started", "version", version, "pid", os.Getpid(), "db", dbPath, "socket", sock, "tmux_socket", tmuxSocket,
+		"repos", cfg.RepoNames(), "concurrency", cfg.Concurrency, "worktrees", cfg.WorktreesDir)
 	status := api.DaemonStatus{Version: version, PID: os.Getpid(), DB: dbPath, Listen: httpAddr}
 	if err := api.New(st, sessions, flow).WithStatus(status).Serve(ctx, sock); err != nil {
 		return fmt.Errorf("serve api: %w", err)
@@ -197,5 +220,6 @@ func init() {
 	daemonCmd.Flags().String("listen", "", "Also serve the HTTP API at this host:port")
 	daemonCmd.Flags().Bool("dev", false, "Serve the HTTP API on localhost without the tailnet check")
 	daemonCmd.Flags().String("owner", "", "Tailnet login allowed to call the HTTP API")
+	daemonCmd.Flags().String("config", config.DefaultPath, "Config file: repos, the concurrency cap and the rest (missing means the defaults)")
 	rootCmd.AddCommand(daemonCmd)
 }

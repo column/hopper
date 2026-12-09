@@ -48,13 +48,13 @@ func (srv *Server) view(ctx context.Context, _ *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows := make([]Row, 0, len(tasks))
-	for _, t := range tasks {
-		r, err := srv.row(ctx, t)
-		if err != nil {
-			return nil, err
-		}
-		rows = append(rows, r)
+	views, err := srv.flow.TaskViews(ctx, tasks)
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]Row, 0, len(views))
+	for _, v := range views {
+		rows = append(rows, rowOf(v))
 	}
 	slices.SortStableFunc(rows, func(a, b Row) int {
 		return cmp.Or(cmp.Compare(stateOrder[a.State], stateOrder[b.State]), a.Since.Compare(b.Since))
@@ -94,11 +94,15 @@ func (srv *Server) row(ctx context.Context, t store.Task) (Row, error) {
 	if err != nil {
 		return Row{}, err
 	}
+	return rowOf(v), nil
+}
+
+func rowOf(v workflow.TaskView) Row {
 	actions := []Action{}
 	if slices.ContainsFunc(v.Requests, answerable) {
 		actions = append(actions, ActionAnswer)
 	}
-	return Row{TaskView: v, Actions: actions}, nil
+	return Row{TaskView: v, Actions: actions}
 }
 
 // A run is approved on the laptop, which composes its commands; the daemon

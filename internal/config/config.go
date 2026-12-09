@@ -1,0 +1,411 @@
+// Package config reads the daemon's YAML file once at start. The result is a
+// value: its maps and slices are unexported and handed out as copies, so a
+// Config passed by value cannot be changed under another holder.
+package config
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"go.yaml.in/yaml/v3"
+)
+
+// DefaultPath is where the daemon looks when --config is not given.
+const DefaultPath = "~/.config/hopper/config.yaml"
+
+type Checkpoint string
+
+// CheckpointAsk is the only policy accepted until an auto mode exists.
+const CheckpointAsk Checkpoint = "ask"
+
+type Reviewers string
+
+const (
+	ReviewersAsk  Reviewers = "ask"
+	ReviewersSkip Reviewers = "skip"
+)
+
+const (
+	HarnessClaude = "claude"
+	HarnessCodex  = "codex"
+)
+
+type Config struct {
+	Concurrency  int
+	WorktreesDir string
+	DefaultRepo  string
+	Agents       Agents
+	Review       Review
+	Checkpoints  Checkpoints
+	Linear       Linear
+	GitHub       GitHub
+	Spare        Spare
+	Supervisor   Supervisor
+
+	repos   map[string]Repo
+	harness map[string]Harness
+}
+
+type Repo struct {
+	Name      string
+	Path      string
+	GitHub    string
+	Vendor    bool
+	Reviewers Reviewers
+	Reviewbot bool
+}
+
+type Agents struct {
+	Coder    Agent
+	Reviewer Agent
+}
+
+// Agent is a harness and model; an empty Harness on the reviewer means the
+// harness the coder is not using.
+type Agent struct {
+	Harness string
+	Model   string
+}
+
+type Review struct {
+	Auto      bool
+	MaxRounds int
+}
+
+type Checkpoints struct {
+	BeforePR        Checkpoint
+	BeforeReviewers Checkpoint
+	BeforeMerge     Checkpoint
+}
+
+type Linear struct {
+	Poll       time.Duration
+	CloseState string
+}
+
+type GitHub struct {
+	Poll time.Duration
+}
+
+type Spare struct {
+	Repo    string
+	Harness string
+	MaxAge  time.Duration
+}
+
+type Supervisor struct {
+	MaxFailures  int
+	StartStagger time.Duration
+}
+
+type Harness struct {
+	command []string
+}
+
+func (h Harness) Command() []string { return slices.Clone(h.command) }
+
+// Repo returns the named repo.
+func (c Config) Repo(name string) (Repo, bool) {
+	r, ok := c.repos[name]
+	return r, ok
+}
+
+// RepoNames returns the configured repos in name order.
+func (c Config) RepoNames() []string {
+	return slices.Sorted(maps.Keys(c.repos))
+}
+
+// Harness returns the named harness's launch settings.
+func (c Config) Harness(name string) (Harness, bool) {
+	h, ok := c.harness[name]
+	return h, ok
+}
+
+// Default is the configuration with no file: the defaults and no repos.
+func Default() Config {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		home = os.TempDir()
+	}
+	cfg, err := fromFile(defaultFile(), home)
+	if err != nil {
+		panic(fmt.Sprintf("the default config is invalid: %v", err))
+	}
+	return cfg
+}
+
+// Load reads the file at path, after expanding a leading "~/". A missing file
+// gives Default. An unknown key or an invalid value is an error naming it.
+func Load(path string) (Config, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return Config{}, fmt.Errorf("find the home directory: %w", err)
+	}
+	path = expandHome(path, home)
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return fromFile(defaultFile(), home)
+	}
+	if err != nil {
+		return Config{}, fmt.Errorf("read config: %w", err)
+	}
+	cfg, err := parse(data, home)
+	if err != nil {
+		return Config{}, fmt.Errorf("config %s: %w", path, err)
+	}
+	return cfg, nil
+}
+
+// Parse reads a config from YAML, as Load does from a file.
+func Parse(data []byte) (Config, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return Config{}, fmt.Errorf("find the home directory: %w", err)
+	}
+	return parse(data, home)
+}
+
+func parse(data []byte, home string) (Config, error) {
+	f := defaultFile()
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&f); err != nil && !errors.Is(err, io.EOF) {
+		return Config{}, plainYAMLError(err)
+	}
+	var extra any
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return Config{}, errors.New("more than one YAML document; the config is one")
+	}
+	return fromFile(f, home)
+}
+
+// file mirrors the YAML. Decoding starts from defaultFile, so a key the file
+// leaves out keeps its default, and a harness or repo map gains entries.
+type file struct {
+	Concurrency  int                    `yaml:"concurrency"`
+	WorktreesDir string                 `yaml:"worktrees_dir"`
+	DefaultRepo  string                 `yaml:"default_repo"`
+	Repos        map[string]repoFile    `yaml:"repos"`
+	Agents       agentsFile             `yaml:"agents"`
+	Review       reviewFile             `yaml:"review"`
+	Checkpoints  checkpointsFile        `yaml:"checkpoints"`
+	Linear       linearFile             `yaml:"linear"`
+	GitHub       githubFile             `yaml:"github"`
+	Spare        spareFile              `yaml:"spare"`
+	Supervisor   supervisorFile         `yaml:"supervisor"`
+	Harness      map[string]harnessFile `yaml:"harness"`
+}
+
+type repoFile struct {
+	Path      string `yaml:"path"`
+	GitHub    string `yaml:"github"`
+	Vendor    bool   `yaml:"vendor"`
+	Reviewers string `yaml:"reviewers"`
+	Reviewbot bool   `yaml:"reviewbot"`
+}
+
+type agentFile struct {
+	Harness string `yaml:"harness"`
+	Model   string `yaml:"model"`
+}
+
+type agentsFile struct {
+	Coder    agentFile `yaml:"coder"`
+	Reviewer agentFile `yaml:"reviewer"`
+}
+
+type reviewFile struct {
+	Auto      bool `yaml:"auto"`
+	MaxRounds int  `yaml:"max_rounds"`
+}
+
+type checkpointsFile struct {
+	BeforePR        string `yaml:"before_pr"`
+	BeforeReviewers string `yaml:"before_reviewers"`
+	BeforeMerge     string `yaml:"before_merge"`
+}
+
+type linearFile struct {
+	Poll       time.Duration `yaml:"poll"`
+	CloseState string        `yaml:"close_state"`
+}
+
+type githubFile struct {
+	Poll time.Duration `yaml:"poll"`
+}
+
+type spareFile struct {
+	Repo    string        `yaml:"repo"`
+	Harness string        `yaml:"harness"`
+	MaxAge  time.Duration `yaml:"max_age"`
+}
+
+type supervisorFile struct {
+	MaxFailures  int           `yaml:"max_failures"`
+	StartStagger time.Duration `yaml:"start_stagger"`
+}
+
+type harnessFile struct {
+	Command []string `yaml:"command"`
+}
+
+func defaultFile() file {
+	return file{
+		Concurrency:  20,
+		WorktreesDir: "~/worktrees",
+		Agents:       agentsFile{Coder: agentFile{Harness: HarnessClaude}},
+		Review:       reviewFile{Auto: true, MaxRounds: 5},
+		Checkpoints:  checkpointsFile{BeforePR: "ask", BeforeReviewers: "ask", BeforeMerge: "ask"},
+		Linear:       linearFile{Poll: 60 * time.Second, CloseState: "Validation"},
+		GitHub:       githubFile{Poll: 30 * time.Second},
+		Spare:        spareFile{Harness: HarnessClaude, MaxAge: 30 * time.Minute},
+		Supervisor:   supervisorFile{MaxFailures: 3, StartStagger: 5 * time.Second},
+		Harness: map[string]harnessFile{
+			HarnessClaude: {Command: []string{"claude"}},
+			HarnessCodex:  {Command: []string{"codex"}},
+		},
+	}
+}
+
+// fromFile checks the decoded file and builds the Config.
+func fromFile(f file, home string) (Config, error) {
+	cfg := Config{
+		Concurrency:  f.Concurrency,
+		WorktreesDir: expandHome(f.WorktreesDir, home),
+		DefaultRepo:  f.DefaultRepo,
+		Agents: Agents{
+			Coder:    Agent(f.Agents.Coder),
+			Reviewer: Agent(f.Agents.Reviewer),
+		},
+		Review: Review{Auto: f.Review.Auto, MaxRounds: f.Review.MaxRounds},
+		Checkpoints: Checkpoints{
+			BeforePR:        Checkpoint(f.Checkpoints.BeforePR),
+			BeforeReviewers: Checkpoint(f.Checkpoints.BeforeReviewers),
+			BeforeMerge:     Checkpoint(f.Checkpoints.BeforeMerge),
+		},
+		Linear:     Linear(f.Linear),
+		GitHub:     GitHub(f.GitHub),
+		Spare:      Spare(f.Spare),
+		Supervisor: Supervisor(f.Supervisor),
+		repos:      map[string]Repo{},
+		harness:    map[string]Harness{},
+	}
+	var errs []error
+	check := func(ok bool, key, format string, args ...any) {
+		if !ok {
+			errs = append(errs, fmt.Errorf("%s: %s", key, fmt.Sprintf(format, args...)))
+		}
+	}
+	check(cfg.Concurrency >= 1, "concurrency", "must be at least 1, got %d", cfg.Concurrency)
+	check(filepath.IsAbs(cfg.WorktreesDir), "worktrees_dir", "must be an absolute path or start with ~/, got %q", f.WorktreesDir)
+	for name, r := range f.Repos {
+		key := "repos." + name
+		check(validName(name), key, "a repo name is letters, digits, '-', '_' and '.'")
+		check(filepath.IsAbs(expandHome(r.Path, home)), key+".path", "must be an absolute path or start with ~/, got %q", r.Path)
+		reviewers := Reviewers(r.Reviewers)
+		if reviewers == "" {
+			reviewers = ReviewersAsk
+		}
+		check(reviewers == ReviewersAsk || reviewers == ReviewersSkip, key+".reviewers", "must be ask or skip, got %q", r.Reviewers)
+		cfg.repos[name] = Repo{
+			Name:      name,
+			Path:      expandHome(r.Path, home),
+			GitHub:    r.GitHub,
+			Vendor:    r.Vendor,
+			Reviewers: reviewers,
+			Reviewbot: r.Reviewbot,
+		}
+	}
+	if cfg.DefaultRepo != "" {
+		_, ok := cfg.repos[cfg.DefaultRepo]
+		check(ok, "default_repo", "%q is not in repos", cfg.DefaultRepo)
+	}
+	if cfg.Spare.Repo != "" {
+		_, ok := cfg.repos[cfg.Spare.Repo]
+		check(ok, "spare.repo", "%q is not in repos", cfg.Spare.Repo)
+	}
+	for name, h := range f.Harness {
+		check(name == HarnessClaude || name == HarnessCodex, "harness."+name, "the harnesses are claude and codex")
+		check(len(h.Command) > 0 && h.Command[0] != "", "harness."+name+".command", "must name a program")
+		cfg.harness[name] = Harness{command: slices.Clone(h.Command)}
+	}
+	knownHarness := func(key, name string, optional bool) {
+		if name == "" && optional {
+			return
+		}
+		_, ok := cfg.harness[name]
+		check(ok, key, "%q is not a harness", name)
+	}
+	knownHarness("agents.coder.harness", cfg.Agents.Coder.Harness, false)
+	knownHarness("agents.reviewer.harness", cfg.Agents.Reviewer.Harness, true)
+	knownHarness("spare.harness", cfg.Spare.Harness, false)
+	check(cfg.Review.MaxRounds >= 1, "review.max_rounds", "must be at least 1, got %d", cfg.Review.MaxRounds)
+	for key, c := range map[string]Checkpoint{
+		"checkpoints.before_pr":        cfg.Checkpoints.BeforePR,
+		"checkpoints.before_reviewers": cfg.Checkpoints.BeforeReviewers,
+		"checkpoints.before_merge":     cfg.Checkpoints.BeforeMerge,
+	} {
+		check(c == CheckpointAsk, key, "only %q is accepted, got %q", CheckpointAsk, c)
+	}
+	check(cfg.Linear.Poll > 0, "linear.poll", "must be positive")
+	check(cfg.Linear.CloseState != "", "linear.close_state", "must be set")
+	check(cfg.GitHub.Poll > 0, "github.poll", "must be positive")
+	check(cfg.Spare.MaxAge > 0, "spare.max_age", "must be positive")
+	check(cfg.Supervisor.MaxFailures >= 1, "supervisor.max_failures", "must be at least 1, got %d", cfg.Supervisor.MaxFailures)
+	check(cfg.Supervisor.StartStagger >= 0, "supervisor.start_stagger", "must not be negative")
+	if len(errs) > 0 {
+		slices.SortFunc(errs, func(a, b error) int { return strings.Compare(a.Error(), b.Error()) })
+		return Config{}, errors.Join(errs...)
+	}
+	return cfg, nil
+}
+
+var unknownField = regexp.MustCompile(`field (\S+) not found in type \S+`)
+
+// plainYAMLError says "unknown key x" where yaml names a Go type.
+func plainYAMLError(err error) error {
+	var typeErr *yaml.TypeError
+	if !errors.As(err, &typeErr) {
+		return err
+	}
+	lines := make([]string, len(typeErr.Errors))
+	for i, e := range typeErr.Errors {
+		lines[i] = unknownField.ReplaceAllString(e, "unknown key $1")
+	}
+	return errors.New(strings.Join(lines, "; "))
+}
+
+func validName(name string) bool {
+	if name == "" || name == "." || name == ".." {
+		return false
+	}
+	for _, r := range name {
+		ok := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.'
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func expandHome(path, home string) string {
+	if home == "" {
+		return path
+	}
+	if path == "~" {
+		return home
+	}
+	if rest, ok := strings.CutPrefix(path, "~/"); ok {
+		return filepath.Join(home, rest)
+	}
+	return path
+}

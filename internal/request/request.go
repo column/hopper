@@ -63,5 +63,8 @@ func ValidateAnswer(shape Shape, a Answer) error {
 	if _, isRun := shape.(*Run); isRun {
 		return validate.Errorf("a run is approved or denied on the laptop, which composes the exact commands; it cannot be answered here")
 	}
+	if q, ok := shape.(*Question); ok && q.Action != "" && a.Text != "" {
+		return validate.Errorf("the daemon acts on this question's options; answer with an option number")
+	}
 	return a.validate(shape.Choices())
 }

@@ -41,14 +41,17 @@ func newHarness(t *testing.T) *harness {
 		}
 	})
 	h := &harness{t: t, ctx: ctx, store: st}
-	h.flow = New(st, func(_ context.Context, id, msg string) (int, error) {
-		if h.sendErr != nil {
-			return 0, h.sendErr
-		}
-		h.sent = append(h.sent, id+": "+msg)
-		return 1, nil
+	h.flow = New(Deps{
+		Store: st,
+		Send: func(_ context.Context, id, msg string) (int, error) {
+			if h.sendErr != nil {
+				return 0, h.sendErr
+			}
+			h.sent = append(h.sent, id+": "+msg)
+			return 1, nil
+		},
+		Now: func() time.Time { return time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC) },
 	})
-	h.flow.now = func() time.Time { return time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC) }
 	h.task, err = st.CreateTask(ctx, store.Task{Title: "t", Stage: store.StageCoding})
 	if err != nil {
 		t.Fatalf("create task: %v", err)

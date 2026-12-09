@@ -83,7 +83,10 @@ func newRig(t *testing.T, harnessArgs ...string) *rig {
 	runner.confirmTimeout = time.Second
 	runner.pollInterval = 100 * time.Millisecond
 	var svc *Service
-	flow := workflow.New(st, func(ctx context.Context, id, msg string) (int, error) { return svc.Send(ctx, id, msg) })
+	flow := workflow.New(workflow.Deps{
+		Store: st,
+		Send:  func(ctx context.Context, id, msg string) (int, error) { return svc.Send(ctx, id, msg) },
+	})
 	svc = NewService(st, runner, flow)
 
 	sock := filepath.Join(home, "hopper.sock")

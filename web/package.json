@@ -5,7 +5,7 @@
   "scripts": {
     "build": "tsc --noEmit && vite build",
     "dev": "vite",
-    "test": "tsc -p tsconfig.test.json && node --test src/terminal/connection.test.mjs src/text.test.mjs"
+    "test": "tsc -p tsconfig.test.json && node --test src/terminal/connection.test.mjs src/text.test.mjs src/requests/answering.test.mjs"
   },
   "dependencies": {
     "@xterm/addon-fit": "0.11.0",

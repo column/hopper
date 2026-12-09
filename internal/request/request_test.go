@@ -31,6 +31,8 @@ func TestLimitsNameTheLimit(t *testing.T) {
 		{"long option", &Question{Text: "q?", Options: []string{"a", strings.Repeat("x", 121)}}, "option 2 is 121 characters; the limit is 120"},
 		{"empty option", &Question{Text: "q?", Options: []string{"a", ""}}, "option 2 is required"},
 		{"long context", &Question{Text: "q?", Options: options(2), Context: strings.Repeat("x", 301)}, "context is 301 characters; the limit is 300"},
+		{"a daemon action", &Question{Text: "q?", Options: options(2), Action: ActionStartFailed}, ""},
+		{"an unknown action", &Question{Text: "q?", Options: options(2), Action: "launch"}, `unknown question action "launch"`},
 		{"good review", &Review{Summary: "done", Next: "open the PR"}, ""},
 		{"long summary", &Review{Summary: strings.Repeat("x", 401)}, "summary is 401 characters; the limit is 400"},
 		{"long next step", &Review{Summary: "s", Next: strings.Repeat("x", 161)}, "next step is 161 characters; the limit is 160"},
@@ -45,6 +47,7 @@ func TestLimitsNameTheLimit(t *testing.T) {
 func TestAnswers(t *testing.T) {
 	question := &Question{Text: "q?", Options: []string{"Tabs", "Spaces"}}
 	review := &Review{Summary: "s"}
+	action := &Question{Text: "q?", Options: []string{"Retry", "Leave it"}, Action: ActionStartFailed}
 	tests := []struct {
 		name   string
 		shape  Shape
@@ -57,6 +60,8 @@ func TestAnswers(t *testing.T) {
 		{"option out of range", question, Answer{Option: 3}, "option 3 does not exist"},
 		{"both", question, Answer{Option: 1, Text: "x"}, "not both"},
 		{"long text", question, Answer{Text: strings.Repeat("x", 1001)}, "answer is 1001 characters; the limit is 1000"},
+		{"an option to a daemon action", action, Answer{Option: 1}, ""},
+		{"text to a daemon action", action, Answer{Text: "try harder"}, "answer with an option number"},
 		{"approve a review", review, Answer{Option: 1}, ""},
 		{"no option 2 on a review", review, Answer{Option: 2}, "choose 1 to 1"},
 	}

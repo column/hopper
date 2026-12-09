@@ -63,6 +63,8 @@ export interface Question {
   text: string;
   options: string[];
   context?: string;
+  // Set on a question the daemon raised and acts on; it takes an option only.
+  action?: string;
 }
 
 export interface Review {

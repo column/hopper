@@ -15,6 +15,7 @@ import (
 
 	"github.com/column/hopper/internal/api"
 	"github.com/column/hopper/internal/client"
+	"github.com/column/hopper/internal/config"
 	"github.com/column/hopper/internal/harness"
 	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/task"
@@ -77,7 +78,11 @@ func startServerWithSessions(t *testing.T) (string, *fakeSessions) {
 	ctx, cancel := context.WithCancel(context.Background())
 	served := make(chan error, 1)
 	sessions := &fakeSessions{store: st}
-	flow := workflow.New(st, sessions.Send)
+	cfg, err := config.Parse([]byte("repos:\n  hopper: {path: /src/hopper}\n"))
+	if err != nil {
+		t.Fatalf("config: %v", err)
+	}
+	flow := workflow.New(workflow.Deps{Store: st, Send: sessions.Send, StartSession: sessions.StartForTask, Config: cfg})
 	go func() { served <- api.New(st, sessions, flow).WithStatus(testStatus).Serve(ctx, sock) }()
 	t.Cleanup(func() {
 		cancel()
@@ -140,6 +145,35 @@ func TestTaskCreateThenList(t *testing.T) {
 	}
 }
 
+func TestTaskNewQueuesATask(t *testing.T) {
+	ctx := context.Background()
+	c := client.New(startServer(t))
+
+	var queued api.TaskQueued
+	params := map[string]string{"title": "Fix it", "ticket": "ENG-1", "repo": "hopper"}
+	if err := c.Call(ctx, "task.new", params, &queued); err != nil {
+		t.Fatalf("task.new: %v", err)
+	}
+	q := queued.Task
+	if q.ID == "" || q.Stage != store.StageQueued || q.Ticket != "ENG-1" || q.Repo != "hopper" || q.Worktree != "" {
+		t.Errorf("queued = %+v", q)
+	}
+	var sessions []store.Session
+	if err := c.Call(ctx, "session.list", map[string]any{"all": true}, &sessions); err != nil {
+		t.Fatalf("session.list: %v", err)
+	}
+	if len(sessions) != 0 {
+		t.Errorf("task.new started %d sessions; the start loop starts them", len(sessions))
+	}
+	var tasks []workflow.TaskView
+	if err := c.Call(ctx, "task.list", nil, &tasks); err != nil {
+		t.Fatalf("task.list: %v", err)
+	}
+	if len(tasks) != 1 || tasks[0].State != task.Working || tasks[0].Reason != "Starting" {
+		t.Errorf("tasks = %+v, want one working: Starting", tasks)
+	}
+}
+
 func TestCallErrorsCarryACode(t *testing.T) {
 	ctx := context.Background()
 	c := client.New(startServer(t))
@@ -155,6 +189,9 @@ func TestCallErrorsCarryACode(t *testing.T) {
 		{"relative dir", "task.create", map[string]string{"title": "x", "dir": "."}, api.CodeInvalidParams},
 		{"dir does not exist", "task.create", map[string]string{"title": "x", "dir": "/does/not/exist"}, api.CodeInvalidParams},
 		{"bad params", "task.create", []int{1}, api.CodeInvalidParams},
+		{"task.new without a title", "task.new", map[string]string{"ticket": "ENG-1", "repo": "hopper"}, api.CodeInvalidParams},
+		{"task.new in a repo not configured", "task.new", map[string]string{"title": "x", "repo": "nope"}, api.CodeInvalidParams},
+		{"task.new with a bad ticket", "task.new", map[string]string{"title": "x", "ticket": "../x", "repo": "hopper"}, api.CodeInvalidParams},
 		{"event without session", "session.event", map[string]string{"event": "Stop"}, api.CodeInvalidParams},
 		{"event without name", "session.event", map[string]string{"session_id": "s-1"}, api.CodeInvalidParams},
 		{"send without text", "session.send", map[string]string{"session_id": "s-1"}, api.CodeInvalidParams},

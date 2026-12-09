@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { Question as QuestionShape, Request } from "../api";
 import { useKeys } from "../keys";
 import { Status, type Submit, TextBox, useSend } from "./common";
+import { questionHint, takesText } from "./answering";
 
 interface Props {
   request: Request;
@@ -21,7 +22,7 @@ export function Question({ request, active, submit }: Props) {
       void send({ option });
       return true;
     }
-    if (e.key === "t") {
+    if (e.key === "t" && takesText(q)) {
       setWriting(true);
       return true;
     }
@@ -40,7 +41,7 @@ export function Question({ request, active, submit }: Props) {
           </li>
         ))}
       </ol>
-      {writing && !sending ? (
+      {writing && !sending && takesText(q) ? (
         <TextBox
           label="Answer in your own words"
           onCancel={() => setWriting(false)}
@@ -50,7 +51,7 @@ export function Question({ request, active, submit }: Props) {
           }}
         />
       ) : (
-        active && <p className="hint">1–{q.options.length} choose · t write an answer</p>
+        active && <p className="hint">{questionHint(q)}</p>
       )}
       <Status sending={sending} error={error} />
     </>

@@ -30,7 +30,14 @@ type Wait struct {
 }
 
 type Input struct {
-	Stage        string
+	// Kind is "task" or "chat"; Stage is empty for a chat.
+	Kind  string
+	Stage string
+	// OverCap is set on a queued task when the tasks in coding or review,
+	// with the queued ones ahead of it, fill the concurrency cap.
+	OverCap bool
+	// StartFailed is why the daemon stopped trying to start a queued task.
+	StartFailed  string
 	CreatedAt    time.Time
 	Sessions     []Session
 	OpenRequests []Request
@@ -45,9 +52,18 @@ type Verdict struct {
 	Since  time.Time
 }
 
+const (
+	kindChat    = "chat"
+	stageQueued = "queued"
+
+	ReasonInLine   = "In line to start"
+	ReasonStarting = "Starting"
+	ReasonIdle     = "Idle"
+)
+
 // Reduce is the only place a task's state is computed; state is never stored.
-// The rules are DESIGN.md's "Stage and state" table, in order. Snoozes (1)
-// and the concurrency cap (5) are not built yet.
+// The rules are DESIGN.md's "State (the reducer)" table, in order. Snoozes
+// (1) are not built yet.
 func Reduce(in Input) Verdict {
 	if len(in.OpenRequests) > 0 {
 		oldest := slices.MinFunc(in.OpenRequests, func(a, b Request) int { return a.CreatedAt.Compare(b.CreatedAt) })
@@ -60,6 +76,18 @@ func Reduce(in Input) Verdict {
 	if len(in.Waits) > 0 {
 		oldest := slices.MinFunc(in.Waits, func(a, b Wait) int { return a.Since.Compare(b.Since) })
 		return Verdict{Waiting, countMore(oldest.Reason, len(in.Waits)), oldest.Since}
+	}
+	if in.Stage == stageQueued && in.Kind != kindChat {
+		if in.StartFailed != "" {
+			return Verdict{NeedsYou, "Not started: " + in.StartFailed, in.CreatedAt}
+		}
+		if in.OverCap {
+			return Verdict{Waiting, ReasonInLine, in.CreatedAt}
+		}
+		return Verdict{Working, ReasonStarting, in.CreatedAt}
+	}
+	if in.Kind == kindChat {
+		return Verdict{Waiting, ReasonIdle, lastEvent(in.CreatedAt, in.Sessions)}
 	}
 	if len(in.Sessions) == 0 {
 		return Verdict{NeedsYou, "no session is running", in.CreatedAt}

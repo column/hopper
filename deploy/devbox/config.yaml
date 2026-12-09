@@ -1,0 +1,36 @@
+# An example hopper daemon config. The daemon reads ~/.config/hopper/config.yaml
+# (or the file --config names) once at start. A missing file means the defaults
+# below and no repos. An unknown key, or a checkpoint other than ask, stops the
+# daemon with an error that names the key.
+#
+# Paths may start with ~/. Repo paths are the main checkouts; each task gets a
+# worktree at <worktrees_dir>/<repo>/<ticket>, on a branch off origin/HEAD.
+
+# Tasks in coding or review at once; a queued task past the cap waits in line.
+concurrency: 20
+worktrees_dir: ~/worktrees
+default_repo: column
+
+# vendor: run `go mod vendor` in each new worktree.
+# reviewers: ask for PR reviewers with a card (ask) or not (skip).
+repos:
+  column:  {path: ~/column,  github: column/column,  vendor: true, reviewers: ask, reviewbot: true}
+  hopper:  {path: ~/hopper,  github: column/hopper,  reviewers: skip}
+  tape:    {path: ~/tape,    github: column/tape,    reviewers: skip}
+  trellis: {path: ~/trellis, github: column/trellis}
+  rhino:   {path: ~/rhino,   github: column/rhino}
+  website: {path: ~/website, github: column/website}
+
+# These are read and checked now; later tickets put them to use.
+agents:
+  coder:    {harness: claude, model: opus}
+  reviewer: {harness: codex}   # unset: the harness the coder is not using
+review:      {auto: true, max_rounds: 5}
+checkpoints: {before_pr: ask, before_reviewers: ask, before_merge: ask}   # only ask is accepted
+linear:      {poll: 60s, close_state: Validation}
+github:      {poll: 30s}
+spare:       {repo: column, harness: claude, max_age: 30m}
+supervisor:  {max_failures: 3, start_stagger: 5s}
+harness:
+  claude: {command: [claude]}
+  codex:  {command: [codex]}

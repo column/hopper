@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -54,6 +55,13 @@ func printRequest(r workflow.RequestView) {
 	}
 	for i, choice := range r.Choices {
 		fmt.Printf("  %d. %s\n", i+1, choice)
+	}
+	var q struct {
+		Action string `json:"action"`
+	}
+	if r.Type == store.RequestQuestion && json.Unmarshal(r.Payload, &q) == nil && q.Action != "" {
+		fmt.Printf("  hopper answer %s <number>\n", r.ID)
+		return
 	}
 	fmt.Printf("  hopper answer %s <number>  |  hopper answer %s --text \"...\"\n", r.ID, r.ID)
 }

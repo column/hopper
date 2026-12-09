@@ -36,7 +36,7 @@ func newDaemon(t *testing.T) *daemon {
 			t.Errorf("close store: %v", err)
 		}
 	})
-	flow := workflow.New(st, func(context.Context, string, string) (int, error) { return 1, nil })
+	flow := workflow.New(workflow.Deps{Store: st, Send: func(context.Context, string, string) (int, error) { return 1, nil }})
 	srv, err := httpapi.New(st, flow, nil, httpapi.Config{Dev: true})
 	if err != nil {
 		t.Fatalf("new http api: %v", err)

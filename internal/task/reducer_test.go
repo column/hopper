@@ -72,7 +72,46 @@ func TestReduce(t *testing.T) {
 			in:        Input{Stage: "coding", Sessions: idle, OpenRequests: []Request{{Title: "q", CreatedAt: t0}}, Waits: []Wait{{Reason: "w", Since: t0}}},
 			wantState: NeedsYou, wantReason: "q", wantSince: t0,
 		},
-		{rule: 5, name: "queued over the concurrency cap", pending: "the concurrency cap is not built yet"},
+		{
+			rule: 5, name: "queued over the concurrency cap",
+			in:        Input{Kind: "task", Stage: "queued", CreatedAt: created, OverCap: true},
+			wantState: Waiting, wantReason: "In line to start", wantSince: created,
+		},
+		{
+			rule: 5, name: "a wait wins over the line",
+			in:        Input{Kind: "task", Stage: "queued", CreatedAt: created, OverCap: true, Waits: []Wait{{Reason: "Blocked by ENG-2", Since: t0}}},
+			wantState: Waiting, wantReason: "Blocked by ENG-2", wantSince: t0,
+		},
+		{
+			rule: 5, name: "an open request wins over the line",
+			in:        Input{Kind: "task", Stage: "queued", CreatedAt: created, OverCap: true, OpenRequests: []Request{{Title: "Could not start ENG-1: boom", CreatedAt: t0}}},
+			wantState: NeedsYou, wantReason: "Could not start ENG-1: boom", wantSince: t0,
+		},
+		{
+			rule: 5, name: "queued, and the daemon stopped trying to start it",
+			in:        Input{Kind: "task", Stage: "queued", CreatedAt: created, StartFailed: "git fetch: no network"},
+			wantState: NeedsYou, wantReason: "Not started: git fetch: no network", wantSince: created,
+		},
+		{
+			rule: 5, name: "the cap does not apply once a task has started",
+			in:        Input{Kind: "task", Stage: "coding", CreatedAt: created, OverCap: true},
+			wantState: NeedsYou, wantReason: "no session is running", wantSince: created,
+		},
+		{
+			rule: 5, name: "queued with no kind is a task",
+			in:        Input{Stage: "queued", CreatedAt: created},
+			wantState: Working, wantReason: "Starting", wantSince: created,
+		},
+		{
+			rule: 5, name: "queued under the cap (5a)",
+			in:        Input{Kind: "task", Stage: "queued", CreatedAt: created},
+			wantState: Working, wantReason: "Starting", wantSince: created,
+		},
+		{
+			rule: 6, name: "a chat with nothing open (6a)",
+			in:        Input{Kind: "chat", CreatedAt: created, Sessions: idle},
+			wantState: Waiting, wantReason: "Idle", wantSince: t0.Add(2 * time.Minute),
+		},
 		{
 			rule: 6, name: "idle with nothing asked",
 			in:        Input{Stage: "coding", CreatedAt: created, Sessions: idle},

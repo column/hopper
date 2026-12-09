@@ -1,0 +1,485 @@
+package workflow
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"time"
+
+	"github.com/column/hopper/internal/config"
+	"github.com/column/hopper/internal/git"
+	"github.com/column/hopper/internal/request"
+	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/validate"
+	"github.com/column/hopper/internal/worktree"
+)
+
+const (
+	// maxStartAttempts failures in a row stop the retries and ask Ben.
+	maxStartAttempts = 3
+	startPoll        = 10 * time.Second
+	// startBackoff times the attempts so far is the wait before the next.
+	startBackoff = 30 * time.Second
+
+	optionRetry = 1
+	optionLeave = 2
+)
+
+var ticketPattern = regexp.MustCompile(`^[A-Z][A-Z0-9]*-[0-9]+$`)
+
+// errNotQueued means the task left the queue while it was being started.
+var errNotQueued = errors.New("the task is no longer queued")
+
+// NewTask is a task for the daemon to start in a worktree of a configured
+// repo. Repo defaults to the config's default_repo; Branch to one made from
+// the ticket and title, or without a ticket the title and task ID.
+type NewTask struct {
+	Title  string
+	Ticket string
+	Repo   string
+	Branch string
+}
+
+// CreateTask queues a task. The start loop makes its worktree and session.
+func (s *Service) CreateTask(ctx context.Context, n NewTask) (*store.Task, error) {
+	if n.Ticket != "" && !ticketPattern.MatchString(n.Ticket) {
+		return nil, validate.Errorf("ticket %q is not a ticket ID like ENG-123", n.Ticket)
+	}
+	if n.Repo == "" {
+		n.Repo = s.cfg.DefaultRepo
+	}
+	if n.Repo == "" {
+		return nil, validate.Errorf("repo is required: the daemon's config has no default_repo (repos: %v)", s.cfg.RepoNames())
+	}
+	if _, ok := s.cfg.Repo(n.Repo); !ok {
+		return nil, validate.Errorf("repo %q is not in the daemon's config (repos: %v)", n.Repo, s.cfg.RepoNames())
+	}
+	if n.Branch != "" {
+		if err := git.ValidBranch(ctx, n.Branch); err != nil {
+			return nil, validate.Errorf("branch %q is not a valid branch name", n.Branch)
+		}
+	}
+	if n.Ticket != "" {
+		tasks, err := s.store.ListTasks(ctx, store.TaskFilter{IncludeClosed: true})
+		if err != nil {
+			return nil, err
+		}
+		if i := slices.IndexFunc(tasks, func(t store.Task) bool { return t.Ticket == n.Ticket }); i >= 0 {
+			return nil, validate.Errorf("%s already has task %s", n.Ticket, tasks[i].ID)
+		}
+	}
+	t, err := s.store.CreateTask(ctx, store.Task{
+		Kind:   store.TaskKindTask,
+		Stage:  store.StageQueued,
+		Title:  n.Title,
+		Ticket: n.Ticket,
+		Repo:   n.Repo,
+		Branch: n.Branch,
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.WakeStarts()
+	return t, nil
+}
+
+// RunStarts first puts back in line any task a stopped daemon left between
+// coding and its session, then starts queued tasks while the cap allows,
+// when woken and on a timer.
+func (s *Service) RunStarts(ctx context.Context) error {
+	if err := s.RecoverStarts(ctx); err != nil && ctx.Err() == nil {
+		slog.Warn("recover interrupted starts", "err", err)
+	}
+	ticker := time.NewTicker(startPoll)
+	defer ticker.Stop()
+	for {
+		if err := s.PollStarts(ctx); err != nil && ctx.Err() == nil {
+			slog.Warn("start queued tasks", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-s.startWake:
+		case <-ticker.C:
+		}
+	}
+}
+
+// WakeStarts makes RunStarts look at the queue now.
+func (s *Service) WakeStarts() {
+	select {
+	case s.startWake <- struct{}{}:
+	default:
+	}
+}
+
+// PollStarts starts queued tasks in the order they were made until the tasks
+// in coding or review fill the cap. A task that fails to start is left in
+// line and tried again later.
+func (s *Service) PollStarts(ctx context.Context) error {
+	q, err := s.startQueue(ctx)
+	if err != nil {
+		return err
+	}
+	active := q.active
+	var errs []error
+	for _, t := range q.line {
+		if active >= s.cfg.Concurrency {
+			break
+		}
+		started, err := s.maybeStart(ctx, t)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		if started {
+			active++
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// errInterrupted is the start error of a task whose start the daemon
+// stopped in the middle of.
+var errInterrupted = errors.New("the daemon stopped before the session started")
+
+// RecoverStarts finishes what a daemon stopped mid-start left behind: a task
+// the start loop moved to coding whose session was never recorded as
+// launched. A tmux session that did launch for it is adopted, so a second
+// agent never starts in the same worktree. Otherwise the task goes back in
+// line, which is not counted as a failed attempt. Run it before the first
+// PollStarts.
+func (s *Service) RecoverStarts(ctx context.Context) error {
+	tasks, err := s.store.ListTasks(ctx, store.TaskFilter{})
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, t := range tasks {
+		if t.Kind != store.TaskKindTask || t.Stage != store.StageCoding || t.Repo == "" || t.Worktree == "" {
+			continue
+		}
+		if err := s.recoverStart(ctx, t); err != nil {
+			errs = append(errs, fmt.Errorf("recover the start of %s: %w", t.ID, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (s *Service) recoverStart(ctx context.Context, t store.Task) error {
+	launched, err := s.sessionLaunched(ctx, t.ID)
+	if err != nil {
+		return err
+	}
+	if launched {
+		return nil
+	}
+	_, err = s.store.UpdateTask(ctx, t.ID, func(t *store.Task) error {
+		if t.Stage == store.StageCoding {
+			t.Stage = store.StageQueued
+			t.StartError = errInterrupted.Error()
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("put it back in line: %w", err)
+	}
+	slog.Info("put a task whose start was interrupted back in line", "task", t.ID, "ticket", t.Ticket)
+	return nil
+}
+
+// sessionLaunched reports whether one of the task's sessions launched in
+// tmux, adopting one whose launch was never recorded.
+func (s *Service) sessionLaunched(ctx context.Context, taskID string) (bool, error) {
+	sessions, err := s.store.ListSessions(ctx, store.SessionFilter{TaskID: taskID, IncludeEnded: true})
+	if err != nil {
+		return false, fmt.Errorf("list the task's sessions: %w", err)
+	}
+	if slices.ContainsFunc(sessions, func(sess store.Session) bool { return sess.TmuxName != "" }) {
+		return true, nil
+	}
+	for _, sess := range sessions {
+		if sess.Ended() || s.adoptSession == nil {
+			continue
+		}
+		adopted, err := s.adoptSession(ctx, sess.ID)
+		if err != nil {
+			return false, fmt.Errorf("adopt session %s: %w", sess.ID, err)
+		}
+		if adopted {
+			slog.Info("adopted a session whose launch was not recorded", "task", taskID, "session", sess.ID)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// startQueue is one look at the line: how many tasks are in coding or
+// review, and the queued tasks that may start, oldest first. A queued task
+// with a wait or an open request, or that the daemon gave up on, is not in
+// line. It reads the store three times, however many tasks there are.
+type startQueue struct {
+	active int
+	line   []store.Task
+	place  map[string]int
+	cap    int
+}
+
+func (s *Service) startQueue(ctx context.Context) (startQueue, error) {
+	tasks, err := s.store.ListTasks(ctx, store.TaskFilter{})
+	if err != nil {
+		return startQueue{}, err
+	}
+	waits, err := s.store.ListWaits(ctx, store.WaitFilter{})
+	if err != nil {
+		return startQueue{}, err
+	}
+	open, err := s.store.ListRequests(ctx, store.RequestFilter{})
+	if err != nil {
+		return startQueue{}, err
+	}
+	held := map[string]bool{}
+	for _, w := range waits {
+		held[w.TaskID] = true
+	}
+	for _, r := range open {
+		held[r.TaskID] = true
+	}
+	q := startQueue{place: map[string]int{}, cap: s.cfg.Concurrency}
+	for _, t := range tasks {
+		if t.Kind != store.TaskKindTask {
+			continue
+		}
+		switch t.Stage {
+		case store.StageCoding, store.StageReview:
+			q.active++
+		case store.StageQueued:
+			if !held[t.ID] && !gaveUp(t) {
+				q.place[t.ID] = len(q.line)
+				q.line = append(q.line, t)
+			}
+		}
+	}
+	return q, nil
+}
+
+// overCap reports whether a queued task is past the cap: the tasks in coding
+// or review, with those ahead of it in line, fill it.
+func (q startQueue) overCap(taskID string) bool {
+	i, ok := q.place[taskID]
+	return ok && q.active+i >= q.cap
+}
+
+func gaveUp(t store.Task) bool {
+	return t.StartAttempts >= maxStartAttempts
+}
+
+// maybeStart makes the task's worktree, moves it to coding and starts its
+// session. It reports whether the task started. A task that failed recently
+// waits out its backoff first.
+func (s *Service) maybeStart(ctx context.Context, t store.Task) (bool, error) {
+	if !s.startDue(t) {
+		return false, nil
+	}
+	err := s.start(ctx, t)
+	if errors.Is(err, errNotQueued) {
+		return false, nil
+	}
+	if err != nil {
+		return false, s.startFailed(ctx, t, err)
+	}
+	s.forgetStart(t.ID)
+	slog.Info("task started", "task", t.ID, "ticket", t.Ticket, "repo", t.Repo)
+	return true, nil
+}
+
+func (s *Service) start(ctx context.Context, t store.Task) error {
+	if s.startSession == nil {
+		return errors.New("this daemon cannot start sessions")
+	}
+	repo, w, err := s.worktreeFor(t)
+	if err != nil {
+		return err
+	}
+	if err := worktree.Create(ctx, w); err != nil {
+		return err
+	}
+	if err := worktree.Prepare(ctx, w, repo.Vendor); err != nil {
+		return err
+	}
+	_, err = s.store.UpdateTask(ctx, t.ID, func(t *store.Task) error {
+		if t.Stage != store.StageQueued {
+			return errNotQueued
+		}
+		t.Repo, t.Worktree, t.Branch = repo.Name, w.Dir, w.Branch
+		t.Stage = store.StageCoding
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if _, err := s.startSession(ctx, t.ID); err != nil {
+		// tmux may have launched the agent before the error; starting again
+		// would put a second agent in the worktree.
+		launched, lerr := s.sessionLaunched(ctx, t.ID)
+		if lerr != nil {
+			return errors.Join(fmt.Errorf("start the session: %w", err), lerr)
+		}
+		if !launched {
+			return fmt.Errorf("start the session: %w", err)
+		}
+		slog.Warn("the session launched though its start failed", "task", t.ID, "err", err)
+	}
+	// The failures are cleared only once the session runs, so a failed
+	// session start still counts. The task has started whether or not this
+	// write lands; reporting it as a failure would put a running task back in
+	// line.
+	_, err = s.store.UpdateTask(ctx, t.ID, func(t *store.Task) error {
+		t.StartError, t.StartAttempts = "", 0
+		return nil
+	})
+	if err != nil {
+		slog.Warn("clear the start errors of a started task", "task", t.ID, "err", err)
+	}
+	return nil
+}
+
+func (s *Service) worktreeFor(t store.Task) (config.Repo, worktree.Worktree, error) {
+	name := t.Repo
+	if name == "" {
+		name = s.cfg.DefaultRepo
+	}
+	if name == "" {
+		return config.Repo{}, worktree.Worktree{}, errors.New("the task has no repo and the config has no default_repo")
+	}
+	repo, ok := s.cfg.Repo(name)
+	if !ok {
+		return config.Repo{}, worktree.Worktree{}, fmt.Errorf("repo %q is not in the daemon's config", name)
+	}
+	dirName := t.Ticket
+	if dirName == "" {
+		dirName = t.ID
+	}
+	branch := t.Branch
+	if branch == "" {
+		branch = worktree.BranchName(t.Ticket, t.Title, t.ID)
+	}
+	return repo, worktree.Worktree{
+		Repo:   repo.Path,
+		Dir:    filepath.Join(s.cfg.WorktreesDir, repo.Name, dirName),
+		Branch: branch,
+	}, nil
+}
+
+// startFailed puts the task back in line with the error. The third failure in
+// a row raises a question instead of trying again, in the same transaction as
+// the failed state, so the question never shows while the task is still in
+// coding and an answer always finds the task queued.
+func (s *Service) startFailed(ctx context.Context, t store.Task, cause error) error {
+	slog.Warn("task did not start", "task", t.ID, "ticket", t.Ticket, "attempt", t.StartAttempts+1, "err", cause)
+	s.noteStart(t.ID)
+	_, raised, err := s.store.UpdateTaskRaising(ctx, t.ID, func(t *store.Task) (*store.Request, error) {
+		if t.Stage == store.StageCoding {
+			t.Stage = store.StageQueued
+		}
+		t.StartError = cause.Error()
+		t.StartAttempts++
+		if t.StartAttempts < maxStartAttempts {
+			return nil, nil
+		}
+		return startFailedRequest(*t, cause)
+	})
+	if err != nil {
+		return errors.Join(cause, fmt.Errorf("record the start error: %w", err))
+	}
+	if raised != nil {
+		slog.Info("stopped trying to start a task; asked Ben", "task", t.ID, "request", raised.ID)
+	}
+	return nil
+}
+
+func startFailedRequest(t store.Task, cause error) (*store.Request, error) {
+	q := request.Question{
+		Text:    startFailedText(t, cause),
+		Options: []string{"Retry", "Leave it"},
+		Context: fmt.Sprintf("hopper tried %d times. Retry tries again now; Leave it stops trying.", maxStartAttempts),
+		Action:  request.ActionStartFailed,
+	}
+	if err := q.Validate(); err != nil {
+		return nil, err
+	}
+	payload, err := json.Marshal(&q)
+	if err != nil {
+		return nil, fmt.Errorf("encode question: %w", err)
+	}
+	return &store.Request{Type: store.RequestQuestion, Payload: payload, RaisedBy: store.RaisedByDaemon}, nil
+}
+
+func startFailedText(t store.Task, cause error) string {
+	name := t.Ticket
+	if name == "" {
+		name = t.ID
+	}
+	return request.QuestionWithin(fmt.Sprintf("Could not start %s: %s", name, cause))
+}
+
+func (s *Service) startDue(t store.Task) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	last, ok := s.lastStart[t.ID]
+	if !ok {
+		return true
+	}
+	return !s.now().Before(last.Add(time.Duration(t.StartAttempts) * startBackoff))
+}
+
+func (s *Service) noteStart(taskID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lastStart[taskID] = s.now()
+}
+
+func (s *Service) forgetStart(taskID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.lastStart, taskID)
+}
+
+// act carries out the answer to a daemon question with an action.
+func (s *Service) act(ctx context.Context, req store.Request, action request.Action, a request.Answer) error {
+	switch action {
+	case request.ActionStartFailed:
+		return s.answerStartFailed(ctx, req.TaskID, a.Option)
+	default:
+		return fmt.Errorf("no handler for question action %q", action)
+	}
+}
+
+// answerStartFailed puts the task back in line on Retry, once the answer is
+// recorded and the request no longer holds it out, and keeps it out on Leave
+// it. A task that has started since is left alone.
+func (s *Service) answerStartFailed(ctx context.Context, taskID string, option int) error {
+	_, err := s.store.UpdateTask(ctx, taskID, func(t *store.Task) error {
+		if t.Stage != store.StageQueued {
+			return nil
+		}
+		switch option {
+		case optionRetry:
+			t.StartAttempts = 0
+		case optionLeave:
+			t.StartAttempts = max(t.StartAttempts, maxStartAttempts)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if option == optionRetry {
+		s.forgetStart(taskID)
+	}
+	return nil
+}

@@ -76,44 +76,56 @@ func (s *Store) CreateRequest(
 	if r.TaskID == "" {
 		return nil, errors.New("create request: missing task ID")
 	}
-	if r.Type == "" {
-		return nil, errors.New("create request: missing type")
-	}
-	if !json.Valid(r.Payload) {
-		return nil, fmt.Errorf("create %s request: payload is not valid JSON", r.Type)
-	}
 	now := s.now()
-	r.ID = newID("r-")
-	r.State = RequestOpen
-	r.CreatedAt = now
-	normalizeRequestTimes(&r)
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		if _, err := getTask(ctx, tx, r.TaskID); err != nil {
-			return fmt.Errorf("create request: %w", err)
-		}
-		_, err := tx.ExecContext(ctx, `
-INSERT INTO request (`+requestColumns+`)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, requestValues(&r)...)
-		if err != nil {
-			return fmt.Errorf("insert request: %w", err)
-		}
-		if err := appendRequestEvent(ctx, tx, now, EventRequestRaised, &r); err != nil {
-			return err
-		}
-		for _, run := range runs {
-			run.ID = newID("run-")
-			run.RequestID = r.ID
-			run.State = RunPending
-			if err := insertRun(ctx, tx, now, r.TaskID, &run); err != nil {
-				return err
-			}
-		}
-		return nil
+		return insertRequest(ctx, tx, now, &r, runs)
 	})
 	if err != nil {
 		return nil, err
 	}
 	return &r, nil
+}
+
+// insertRequest records r, with its runs, in tx. It sets r's ID, state and
+// creation time.
+func insertRequest(
+	ctx context.Context,
+	tx *sql.Tx,
+	now time.Time,
+	r *Request,
+	runs []Run,
+) error {
+	if r.Type == "" {
+		return errors.New("create request: missing type")
+	}
+	if !json.Valid(r.Payload) {
+		return fmt.Errorf("create %s request: payload is not valid JSON", r.Type)
+	}
+	r.ID = newID("r-")
+	r.State = RequestOpen
+	r.CreatedAt = now
+	normalizeRequestTimes(r)
+	if _, err := getTask(ctx, tx, r.TaskID); err != nil {
+		return fmt.Errorf("create request: %w", err)
+	}
+	_, err := tx.ExecContext(ctx, `
+INSERT INTO request (`+requestColumns+`)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, requestValues(r)...)
+	if err != nil {
+		return fmt.Errorf("insert request: %w", err)
+	}
+	if err := appendRequestEvent(ctx, tx, now, EventRequestRaised, r); err != nil {
+		return err
+	}
+	for _, run := range runs {
+		run.ID = newID("run-")
+		run.RequestID = r.ID
+		run.State = RunPending
+		if err := insertRun(ctx, tx, now, r.TaskID, &run); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) GetRequest(ctx context.Context, id string) (*Request, error) {

@@ -28,6 +28,7 @@ var errInvalidParams = errors.New("invalid params")
 func (srv *Server) registerMethods() map[string]Handler {
 	return map[string]Handler{
 		"task.create":    srv.taskCreate,
+		"task.new":       srv.taskNew,
 		"task.list":      srv.taskList,
 		"session.event":  srv.sessionEvent,
 		"session.send":   srv.sessionSend,

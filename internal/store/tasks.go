@@ -124,19 +124,65 @@ func (s *Store) UpdateTask(
 ) (*Task, error) {
 	var updated *Task
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		t, err := getTask(ctx, tx, id)
-		if err != nil {
+		var err error
+		updated, err = s.updateTask(ctx, tx, id, update)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return updated, nil
+}
+
+// UpdateTaskRaising updates the task and, when update returns a request,
+// raises it for the task in the same transaction, so neither is seen without
+// the other.
+func (s *Store) UpdateTaskRaising(
+	ctx context.Context,
+	id string,
+	update func(*Task) (*Request, error),
+) (*Task, *Request, error) {
+	var (
+		updated *Task
+		raised  *Request
+	)
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		updated, err = s.updateTask(ctx, tx, id, func(t *Task) error {
+			raised, err = update(t)
+			return err
+		})
+		if err != nil || raised == nil {
 			return err
 		}
-		if err := update(t); err != nil {
-			return err
-		}
-		if t.ID != id {
-			return fmt.Errorf("update task %s: the ID cannot change", id)
-		}
-		normalizeTimes(t)
-		values := taskValues(t)
-		_, err = tx.ExecContext(ctx, `
+		raised.TaskID = id
+		return insertRequest(ctx, tx, s.now(), raised, nil)
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return updated, raised, nil
+}
+
+func (s *Store) updateTask(
+	ctx context.Context,
+	tx *sql.Tx,
+	id string,
+	update func(*Task) error,
+) (*Task, error) {
+	t, err := getTask(ctx, tx, id)
+	if err != nil {
+		return nil, err
+	}
+	if err := update(t); err != nil {
+		return nil, err
+	}
+	if t.ID != id {
+		return nil, fmt.Errorf("update task %s: the ID cannot change", id)
+	}
+	normalizeTimes(t)
+	values := taskValues(t)
+	_, err = tx.ExecContext(ctx, `
 UPDATE task
 SET
     kind = ?,
@@ -156,16 +202,13 @@ SET
     start_error = ?,
     start_attempts = ?
 WHERE id = ?`, append(values[1:], id)...)
-		if err != nil {
-			return fmt.Errorf("update task %s: %w", id, err)
-		}
-		updated = t
-		return appendTaskEvent(ctx, tx, s.now(), EventTaskUpdated, t)
-	})
 	if err != nil {
+		return nil, fmt.Errorf("update task %s: %w", id, err)
+	}
+	if err := appendTaskEvent(ctx, tx, s.now(), EventTaskUpdated, t); err != nil {
 		return nil, err
 	}
-	return updated, nil
+	return t, nil
 }
 
 func getTask(
