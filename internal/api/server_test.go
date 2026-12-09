@@ -333,11 +333,12 @@ func TestRequestAndBriefMethods(t *testing.T) {
 		t.Errorf("brief.get = %+v, %v", b, err)
 	}
 
+	const block = `{"decision":"block","reason":"rewrite the brief"}`
 	sessions.mu.Lock()
-	sessions.block = "rewrite the brief"
+	sessions.block = block
 	sessions.mu.Unlock()
 	var hook api.HookResult
-	if err := c.Call(ctx, "session.event", map[string]string{"session_id": sessionID, "event": "Stop"}, &hook); err != nil || hook.Block != "rewrite the brief" {
+	if err := c.Call(ctx, "session.event", map[string]string{"session_id": sessionID, "event": "Stop"}, &hook); err != nil || hook.Output != block {
 		t.Errorf("session.event = %+v, %v; want the block passed through", hook, err)
 	}
 }

@@ -1,0 +1,116 @@
+// Package fakeagent is a scripted stand-in for an agent harness (Claude Code
+// or Codex) that a daemon launches in tmux in place of the real one. It reads
+// what is typed or pasted into it, and for each script rule that matches, runs
+// hopper commands and fires hooks the way the real harness would, so tests
+// drive a real daemon with no model behind it.
+package fakeagent
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+)
+
+type Dialect string
+
+const (
+	Claude Dialect = "claude"
+	Codex  Dialect = "codex"
+)
+
+// Script is what the fake agent does. It is a JSON file passed with --script.
+type Script struct {
+	// Dialect is the hook format the agent speaks; empty is Claude's.
+	Dialect Dialect `json:"dialect,omitempty"`
+	// Hopper is the binary that steps run, and that hooks run when no settings
+	// file names their commands. Empty is "hopper" on PATH.
+	Hopper string `json:"hopper,omitempty"`
+	// Log, when set, is a file the agent appends a JSON line to for each thing it does.
+	Log   string `json:"log,omitempty"`
+	Rules []Rule `json:"rules"`
+}
+
+// Rule is "when this text arrives, do this". Text arrives as a prompt typed
+// or pasted in, or as the reason a Stop hook gave for blocking the turn's
+// end, which the real harness hands to the model. The first rule that matches
+// is used.
+type Rule struct {
+	// When matches text that starts with it; empty matches everything.
+	When string `json:"when"`
+	// Times is how often the rule may match; 0 is without limit.
+	Times int `json:"times,omitempty"`
+	// Drop loses the prompt: it is echoed, but no hook fires, as when the
+	// harness never took it in.
+	Drop  bool   `json:"drop,omitempty"`
+	Steps []Step `json:"steps,omitempty"`
+	// Hang leaves the turn running: no Stop hook fires.
+	Hang bool `json:"hang,omitempty"`
+	// Exit ends the agent after the steps, as when the harness quits.
+	Exit bool `json:"exit,omitempty"`
+}
+
+// Step is one thing the agent does during a turn: run hopper, or fire a hook.
+type Step struct {
+	// Hopper is the arguments to the hopper binary. In each, {{text}} is
+	// replaced with the text that arrived and {{rest}} with what follows When.
+	Hopper []string `json:"hopper,omitempty"`
+	// Hook is a hook event to fire, with Payload's fields added to those the
+	// dialect sends.
+	Hook    string         `json:"hook,omitempty"`
+	Payload map[string]any `json:"payload,omitempty"`
+}
+
+func Load(path string) (*Script, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read script: %w", err)
+	}
+	var s Script
+	if err := json.Unmarshal(data, &s); err != nil {
+		return nil, fmt.Errorf("parse script %s: %w", path, err)
+	}
+	if err := s.validate(); err != nil {
+		return nil, fmt.Errorf("script %s: %w", path, err)
+	}
+	return &s, nil
+}
+
+func (s Script) Write(path string) error {
+	if err := s.validate(); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode script: %w", err)
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return fmt.Errorf("write %s: %w", tmp, err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return fmt.Errorf("rename %s: %w", tmp, err)
+	}
+	return nil
+}
+
+func (s Script) validate() error {
+	if s.Dialect != "" && s.Dialect != Claude && s.Dialect != Codex {
+		return fmt.Errorf("unknown dialect %q", s.Dialect)
+	}
+	for i, r := range s.Rules {
+		for j, step := range r.Steps {
+			if (len(step.Hopper) == 0) == (step.Hook == "") {
+				return fmt.Errorf("rule %d step %d: give exactly one of hopper or hook", i+1, j+1)
+			}
+		}
+		if r.Drop && (len(r.Steps) > 0 || r.Hang || r.Exit) {
+			return fmt.Errorf("rule %d: a dropped prompt runs nothing", i+1)
+		}
+	}
+	return nil
+}
+
+func expand(arg, text, rest string) string {
+	return strings.NewReplacer("{{text}}", text, "{{rest}}", rest).Replace(arg)
+}

@@ -1,0 +1,232 @@
+package workflow
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/column/hopper/internal/store"
+)
+
+const (
+	outboxRetry = 5 * time.Second
+	// maxSendAttempts unconfirmed sends leave a message pending for a
+	// replacement session, which the supervisor starts. A send that reached
+	// no session does not count.
+	maxSendAttempts = 3
+)
+
+// Queue adds m to the outbox in the caller's transaction, so the message is
+// recorded together with whatever caused it. It is delivered once a session
+// holding m.Role on m.TaskID is idle.
+func (s *Service) Queue(
+	ctx context.Context,
+	tx store.Tx,
+	m store.Message,
+) error {
+	if m.Role != store.SessionRoleMain && m.Role != store.SessionRoleReview {
+		return fmt.Errorf("queue message for task %s: unknown role %q", m.TaskID, m.Role)
+	}
+	queued, err := tx.CreateMessage(ctx, m)
+	if err != nil {
+		return fmt.Errorf("queue message for task %s: %w", m.TaskID, err)
+	}
+	slog.Info("message queued", "task", queued.TaskID, "role", queued.Role, "kind", queued.Kind, "message", queued.ID)
+	return nil
+}
+
+// RunOutbox delivers messages whenever the store changes (a message queued,
+// a session started or idle) and on a timer as a backstop.
+func (s *Service) RunOutbox(ctx context.Context) error {
+	changed, stopWatching := s.store.WatchEvents()
+	defer stopWatching()
+	ticker := time.NewTicker(outboxRetry)
+	defer ticker.Stop()
+	var passes sync.WaitGroup
+	defer passes.Wait()
+	for {
+		passes.Go(func() {
+			if err := s.Deliver(ctx); err != nil && ctx.Err() == nil {
+				slog.Warn("deliver messages", "err", err)
+			}
+		})
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-changed:
+		case <-s.outboxWake:
+		case <-ticker.C:
+		}
+	}
+}
+
+func (s *Service) wakeOutbox() {
+	select {
+	case s.outboxWake <- struct{}{}:
+	default:
+	}
+}
+
+type outboxKey struct {
+	taskID string
+	role   store.SessionRole
+}
+
+// Deliver is one pass: for each task and role with a pending message and an
+// idle session, it sends the oldest message with the verified send. Sessions
+// are sent to in parallel; a task and role has one send in flight at a time.
+func (s *Service) Deliver(ctx context.Context) error {
+	pending, err := s.store.ListMessages(ctx, store.MessageFilter{State: store.MessagePending})
+	if err != nil {
+		return err
+	}
+	var (
+		seen = map[outboxKey]bool{}
+		wg   sync.WaitGroup
+		mu   sync.Mutex
+		errs []error
+	)
+	for _, m := range pending {
+		key := outboxKey{taskID: m.TaskID, role: m.Role}
+		if seen[key] {
+			continue
+		}
+		// A message that could not be sent holds back the ones after it, so
+		// a replacement session reads them in order.
+		seen[key] = true
+		if m.Attempts >= maxSendAttempts {
+			continue
+		}
+		wg.Go(func() {
+			if err := s.deliverMessage(ctx, m.ID); err != nil {
+				mu.Lock()
+				errs = append(errs, err)
+				mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	return errors.Join(errs...)
+}
+
+func (s *Service) deliverMessage(ctx context.Context, id string) error {
+	m, err := s.store.GetMessage(ctx, id)
+	if err != nil {
+		return err
+	}
+	claim := "outbox:" + m.TaskID + "/" + string(m.Role)
+	if !s.claim(claim) {
+		return nil
+	}
+	defer s.release(claim)
+
+	// Another pass may have delivered it since the list.
+	if m, err = s.store.GetMessage(ctx, id); err != nil {
+		return err
+	}
+	if m.State != store.MessagePending || m.Attempts >= maxSendAttempts {
+		return nil
+	}
+	sess, err := s.idleSession(ctx, m.TaskID, m.Role)
+	if err != nil || sess == nil {
+		return err
+	}
+
+	// Until the delivery is recorded, deliverNext must not hold the turn this
+	// message starts for it. It still holds the turn that was ending when the
+	// send began: the outbox can wake between a turn's end and its steps.
+	s.markSending(m.ID, sending{sessionID: sess.ID, fromTurn: sess.Turn})
+	defer s.unmarkSending(m.ID)
+	attempts, sendErr := s.send(ctx, sess.ID, m.Body)
+	if sendErr != nil && ctx.Err() != nil {
+		return nil
+	}
+	if sendErr != nil && attempts == 0 {
+		slog.Warn("message not sent; nothing reached the session", "message", m.ID, "session", sess.ID, "err", sendErr)
+		return fmt.Errorf("deliver %s to %s: %w", m.ID, sess.ID, sendErr)
+	}
+	if sendErr != nil {
+		failed, err := s.store.UpdateMessage(ctx, m.ID, store.EventMessageSendFailed, func(m *store.Message) error {
+			m.Attempts++
+			m.LastError = sendErr.Error()
+			return nil
+		})
+		if err != nil {
+			return errors.Join(sendErr, err)
+		}
+		if failed.Attempts >= maxSendAttempts {
+			slog.Warn("message left pending after unconfirmed sends; the session is treated as dead",
+				"message", m.ID, "task", m.TaskID, "role", m.Role, "session", sess.ID, "attempts", failed.Attempts)
+		}
+		return fmt.Errorf("deliver %s to %s: %w", m.ID, sess.ID, sendErr)
+	}
+	now := s.now()
+	_, err = s.store.UpdateMessage(ctx, m.ID, store.EventMessageDelivered, func(m *store.Message) error {
+		m.Attempts++
+		m.State = store.MessageDelivered
+		m.DeliveredAt = now
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("record delivery of %s, which %s confirmed: %w", m.ID, sess.ID, err)
+	}
+	slog.Info("message delivered", "message", m.ID, "task", m.TaskID, "role", m.Role, "session", sess.ID)
+	return nil
+}
+
+// sending is an outbox send that has not been recorded: the session it went
+// to and that session's turn when it began. The message starts the next turn.
+type sending struct {
+	sessionID string
+	fromTurn  int
+}
+
+func (s *Service) markSending(id string, at sending) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sending[id] = at
+}
+
+func (s *Service) unmarkSending(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.sending, id)
+}
+
+// startedTurn reports whether message id is being sent and is what started
+// sess's current turn.
+func (s *Service) startedTurn(id string, sess *store.Session) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	at, ok := s.sending[id]
+	return ok && at.sessionID == sess.ID && sess.Turn == at.fromTurn+1
+}
+
+// idleSession is the newest live session holding role on the task, once it
+// has a tmux session and its harness has reported that it started, and while
+// no turn runs; otherwise nil.
+func (s *Service) idleSession(
+	ctx context.Context,
+	taskID string,
+	role store.SessionRole,
+) (*store.Session, error) {
+	sessions, err := s.store.ListSessions(ctx, store.SessionFilter{TaskID: taskID})
+	if err != nil {
+		return nil, err
+	}
+	for i := len(sessions) - 1; i >= 0; i-- {
+		sess := sessions[i]
+		if sess.Role != role {
+			continue
+		}
+		// SessionStart can arrive before Start records the tmux session.
+		if sess.TmuxName == "" || sess.NativeID == "" || sess.TurnState != store.TurnIdle {
+			return nil, nil
+		}
+		return &sess, nil
+	}
+	return nil, nil
+}

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 
@@ -16,6 +17,7 @@ import (
 
 	"github.com/column/hopper/internal/api"
 	"github.com/column/hopper/internal/config"
+	"github.com/column/hopper/internal/harness"
 	"github.com/column/hopper/internal/httpapi"
 	"github.com/column/hopper/internal/session"
 	"github.com/column/hopper/internal/store"
@@ -46,7 +48,12 @@ skips the tailnet check and listens on localhost only (default ` + devListenAddr
 
 --config is the YAML file of repos, the concurrency cap and the rest, read once
 at start (default ` + config.DefaultPath + `). A missing file means the defaults
-and no repos; an unknown key stops the daemon.`,
+and no repos; an unknown key stops the daemon.
+
+--harness <name>=<command> replaces the command a harness is launched with
+(its binary and any fixed flags, split at spaces); hopper still adds its own
+flags. --tmux-server runs sessions on a tmux server of that name (tmux -L), so
+a scratch daemon keeps its sessions apart from the real one's.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		listen, _ := cmd.Flags().GetString("listen")
@@ -66,8 +73,43 @@ and no repos; an unknown key stops the daemon.`,
 		if addr, err = resolveTailnetHost(ctx, addr, tailscale.New().IPv4); err != nil {
 			return err
 		}
-		return runDaemon(ctx, cfg, addr, httpapi.Config{Dev: dev, Owner: owner})
+		harnessFlags, _ := cmd.Flags().GetStringArray("harness")
+		commands, err := parseHarnessCommands(harnessFlags)
+		if err != nil {
+			return err
+		}
+		tmuxServer, _ := cmd.Flags().GetString("tmux-server")
+		if tmuxServer == "" {
+			return errors.New("--tmux-server cannot be empty")
+		}
+		sessions := sessionConfig{tmuxServer: tmuxServer, commands: commands}
+		return runDaemon(ctx, cfg, addr, httpapi.Config{Dev: dev, Owner: owner}, sessions)
 	},
+}
+
+type sessionConfig struct {
+	tmuxServer string
+	commands   map[string][]string
+}
+
+// parseHarnessCommands reads --harness <name>=<command> values.
+func parseHarnessCommands(values []string) (map[string][]string, error) {
+	commands := map[string][]string{}
+	for _, v := range values {
+		name, command, ok := strings.Cut(v, "=")
+		argv := strings.Fields(command)
+		if !ok || len(argv) == 0 {
+			return nil, fmt.Errorf("--harness %q: want <name>=<command>", v)
+		}
+		if _, err := harness.Lookup(name); err != nil {
+			return nil, fmt.Errorf("--harness %q: %w", v, err)
+		}
+		if _, dup := commands[name]; dup {
+			return nil, fmt.Errorf("--harness %s is given twice", name)
+		}
+		commands[name] = argv
+	}
+	return commands, nil
 }
 
 // httpListenAddr returns "" when the daemon serves only its socket.
@@ -114,6 +156,7 @@ func runDaemon(
 	cfg config.Config,
 	httpAddr string,
 	httpCfg httpapi.Config,
+	sessionCfg sessionConfig,
 ) error {
 	home, err := homeDir()
 	if err != nil {
@@ -138,8 +181,8 @@ func runDaemon(
 	if err != nil {
 		return fmt.Errorf("find hopper binary: %w", err)
 	}
-	tm := tmux.New(tmuxSocket)
-	runner := session.NewTmuxRunner(tm, home, hopperBin)
+	tm := tmux.New(sessionCfg.tmuxServer)
+	runner := session.NewTmuxRunner(tm, home, hopperBin).WithCommands(sessionCfg.commands)
 	var sessions *session.Service
 	flow := workflow.New(workflow.Deps{
 		Store: st,
@@ -160,6 +203,7 @@ func runDaemon(
 		"tmux runner":      runner.Run,
 		"session recorder": sessions.Run,
 		"run deliveries":   flow.RunDeliveries,
+		"outbox":           flow.RunOutbox,
 	}
 	loops["task starts"] = flow.RunStarts
 	if httpAddr != "" {
@@ -186,7 +230,7 @@ func runDaemon(
 	}
 
 	sock := filepath.Join(home, "hopper.sock")
-	slog.Info("daemon started", "version", version, "pid", os.Getpid(), "db", dbPath, "socket", sock, "tmux_socket", tmuxSocket,
+	slog.Info("daemon started", "version", version, "pid", os.Getpid(), "db", dbPath, "socket", sock, "tmux_socket", sessionCfg.tmuxServer,
 		"repos", cfg.RepoNames(), "concurrency", cfg.Concurrency, "worktrees", cfg.WorktreesDir)
 	status := api.DaemonStatus{Version: version, PID: os.Getpid(), DB: dbPath, Listen: httpAddr}
 	if err := api.New(st, sessions, flow).WithStatus(status).Serve(ctx, sock); err != nil {
@@ -221,5 +265,7 @@ func init() {
 	daemonCmd.Flags().Bool("dev", false, "Serve the HTTP API on localhost without the tailnet check")
 	daemonCmd.Flags().String("owner", "", "Tailnet login allowed to call the HTTP API")
 	daemonCmd.Flags().String("config", config.DefaultPath, "Config file: repos, the concurrency cap and the rest (missing means the defaults)")
+	daemonCmd.Flags().StringArray("harness", nil, "Replace a harness's command: <name>=<command> (repeatable)")
+	daemonCmd.Flags().String("tmux-server", tmuxSocket, "Name of the tmux server sessions run on (tmux -L)")
 	rootCmd.AddCommand(daemonCmd)
 }

@@ -26,6 +26,10 @@ type harness struct {
 	sess    *store.Session
 	sent    []string
 	sendErr error
+	// failedAttempts is what a failed send reports trying.
+	failedAttempts int
+	// duringSend runs inside the send, before it returns.
+	duringSend func()
 }
 
 func newHarness(t *testing.T) *harness {
@@ -44,8 +48,11 @@ func newHarness(t *testing.T) *harness {
 	h.flow = New(Deps{
 		Store: st,
 		Send: func(_ context.Context, id, msg string) (int, error) {
+			if h.duringSend != nil {
+				h.duringSend()
+			}
 			if h.sendErr != nil {
-				return 0, h.sendErr
+				return h.failedAttempts, h.sendErr
 			}
 			h.sent = append(h.sent, id+": "+msg)
 			return 1, nil

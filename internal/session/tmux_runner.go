@@ -5,14 +5,13 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/column/hopper/internal/harness"
 	"github.com/column/hopper/internal/tmux"
-	"github.com/column/hopper/skills"
 )
 
 const (
@@ -24,22 +23,22 @@ const (
 )
 
 type TmuxRunner struct {
-	tmux         *tmux.Tmux
-	home         string
-	hopperBin    string
-	settingsPath string
-	skillsRoot   string
+	tmux      *tmux.Tmux
+	home      string
+	hopperBin string
+	// commands replaces a harness's command, by harness name.
+	commands map[string][]string
 
-	command        func(settingsPath, skillsRoot string) ([]string, error)
-	trust          func(dir string) error
+	lookup         func(name string) (harness.Kind, error)
+	trust          func(kind harness.Kind, dir string) error
 	confirmTimeout time.Duration
 	pasteSettle    time.Duration
 	pollInterval   time.Duration
 
-	settingsMu sync.Mutex
-	events     chan Event
-	mu         sync.Mutex
-	live       map[string]*liveSession
+	prepareMu sync.Mutex
+	events    chan Event
+	mu        sync.Mutex
+	live      map[string]*liveSession
 }
 
 type liveSession struct {
@@ -63,10 +62,9 @@ func NewTmuxRunner(
 		tmux:           tm,
 		home:           home,
 		hopperBin:      hopperBin,
-		settingsPath:   filepath.Join(home, "claude-settings.json"),
-		skillsRoot:     filepath.Join(home, "claude"),
-		command:        harness.ClaudeCommand,
-		trust:          trustClaudeFolder,
+		commands:       map[string][]string{},
+		lookup:         harness.Lookup,
+		trust:          func(kind harness.Kind, dir string) error { return kind.Trust(dir) },
 		confirmTimeout: defaultConfirmTimeout,
 		pasteSettle:    defaultPasteSettle,
 		pollInterval:   defaultPollInterval,
@@ -75,12 +73,13 @@ func NewTmuxRunner(
 	}
 }
 
-func trustClaudeFolder(dir string) error {
-	path, err := harness.ClaudeConfigPath()
-	if err != nil {
-		return err
+// WithCommands replaces the command of each named harness, for a scratch
+// daemon that runs a fake agent.
+func (r *TmuxRunner) WithCommands(commands map[string][]string) *TmuxRunner {
+	for name, argv := range commands {
+		r.commands[name] = slices.Clone(argv)
 	}
-	return harness.TrustClaudeFolder(path, dir)
+	return r
 }
 
 func (r *TmuxRunner) CreateWorkspace(_ context.Context, spec WorkspaceSpec) (Workspace, error) {
@@ -96,16 +95,27 @@ func (r *TmuxRunner) CreateWorkspace(_ context.Context, spec WorkspaceSpec) (Wor
 
 func (r *TmuxRunner) StartSession(ctx context.Context, spec Spec) (Ref, error) {
 	ref := Ref{ID: spec.ID, TmuxName: spec.ID}
-	if err := r.writeSettings(); err != nil {
+	kind, err := r.lookup(spec.Harness)
+	if err != nil {
+		return Ref{}, err
+	}
+	launch, err := r.prepare(kind)
+	if err != nil {
 		return Ref{}, err
 	}
 	// Claude Code asks before it loads an --add-dir it has not seen, as it does for the working folder.
-	for _, dir := range []string{spec.Dir, r.skillsRoot} {
-		if err := r.trust(dir); err != nil {
+	for _, dir := range []string{spec.Dir, launch.SkillsRoot} {
+		if dir == "" {
+			continue
+		}
+		if err := r.trust(kind, dir); err != nil {
 			return Ref{}, fmt.Errorf("trust %s: %w", dir, err)
 		}
 	}
-	argv, err := r.command(r.settingsPath, r.skillsRoot)
+	launch.Command = r.commands[kind.Name]
+	launch.Model = spec.Model
+	launch.ResumeID = spec.ResumeID
+	argv, err := kind.Command(launch)
 	if err != nil {
 		return Ref{}, err
 	}
@@ -125,17 +135,20 @@ func (r *TmuxRunner) StartSession(ctx context.Context, spec Spec) (Ref, error) {
 	}
 	r.markLaunched(ref.ID)
 	r.configure(ctx, ref.TmuxName)
-	slog.Info("session launched", "session", ref.ID, "dir", spec.Dir, "tmux_socket", r.tmux.Socket())
+	slog.Info("session launched", "session", ref.ID, "harness", kind.Name, "dir", spec.Dir, "tmux_socket", r.tmux.Socket())
 	return ref, nil
 }
 
-func (r *TmuxRunner) writeSettings() error {
-	r.settingsMu.Lock()
-	defer r.settingsMu.Unlock()
-	if err := harness.WriteClaudeSettings(r.settingsPath, r.hopperBin); err != nil {
-		return err
+// prepare rewrites the harness's files on every start, so a new hopper's
+// hooks and skills reach the next session. Starts share the files.
+func (r *TmuxRunner) prepare(kind harness.Kind) (harness.Launch, error) {
+	r.prepareMu.Lock()
+	defer r.prepareMu.Unlock()
+	launch, err := kind.Prepare(r.home, r.hopperBin)
+	if err != nil {
+		return harness.Launch{}, fmt.Errorf("prepare %s: %w", kind.Name, err)
 	}
-	return harness.InstallClaudeSkills(r.skillsRoot, skills.FS)
+	return launch, nil
 }
 
 func (r *TmuxRunner) markLaunched(id string) {

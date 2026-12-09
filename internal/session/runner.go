@@ -21,8 +21,11 @@ type Workspace struct {
 }
 
 type Spec struct {
-	ID  string
-	Dir string
+	ID       string
+	Dir      string
+	Harness  string
+	Model    string
+	ResumeID string
 }
 
 type Ref struct {

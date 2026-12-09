@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"slices"
 	"sync"
 	"time"
@@ -50,10 +49,13 @@ type Service struct {
 
 	deliveryWake chan struct{}
 	startWake    chan struct{}
+	outboxWake   chan struct{}
 
 	mu        sync.Mutex
 	answering map[string]bool
-	waiters   map[string]chan string
+	// sending holds the outbox messages whose send has not been recorded.
+	sending map[string]sending
+	waiters map[string]chan string
 	// handed holds when each result was handed to a waiter, which must
 	// acknowledge it before the task stops waiting on the run.
 	handed map[string]time.Time
@@ -72,7 +74,9 @@ func New(d Deps) *Service {
 		now:          d.Now,
 		deliveryWake: make(chan struct{}, 1),
 		startWake:    make(chan struct{}, 1),
+		outboxWake:   make(chan struct{}, 1),
 		answering:    map[string]bool{},
+		sending:      map[string]sending{},
 		waiters:      map[string]chan string{},
 		handed:       map[string]time.Time{},
 		lastStart:    map[string]time.Time{},
@@ -278,94 +282,6 @@ func (s *Service) SetBrief(
 		b.UpdatedAt = now
 		return nil
 	})
-}
-
-// BeforeTurnEnd returns a reason to block the main session's turn from ending
-// when the brief was not rewritten during it. It blocks once per turn; the
-// second time the turn ends and the brief is marked stale.
-func (s *Service) BeforeTurnEnd(ctx context.Context, sessionID string) (string, error) {
-	sess, err := s.store.GetSession(ctx, sessionID)
-	if err != nil {
-		return "", err
-	}
-	if sess.Role != store.SessionRoleMain || sess.Ended() {
-		return "", nil
-	}
-	current, err := s.briefOrEmpty(ctx, sess.TaskID)
-	if err != nil {
-		return "", err
-	}
-	if current.WrittenIn(sess.ID, sess.Turn) {
-		return "", nil
-	}
-	if current.StopBlockedIn(sess.ID, sess.Turn) {
-		_, err := s.store.UpdateBrief(ctx, sess.TaskID, store.EventBriefStale, func(b *store.Brief) error {
-			b.Stale = true
-			return nil
-		})
-		return "", err
-	}
-	_, err = s.store.UpdateBrief(ctx, sess.TaskID, store.EventBriefStopBlocked, func(b *store.Brief) error {
-		b.StopBlockedSession, b.StopBlockedTurn = sess.ID, sess.Turn
-		return nil
-	})
-	if err != nil {
-		return "", err
-	}
-	return briefMissing(fieldsOf(current)), nil
-}
-
-// AfterTurnEnd raises a review when the main session's turn ended with nothing
-// open and nothing to wait on, so finished work always reaches Ben.
-func (s *Service) AfterTurnEnd(ctx context.Context, sessionID string) error {
-	sess, err := s.store.GetSession(ctx, sessionID)
-	if err != nil {
-		return err
-	}
-	if sess.Role != store.SessionRoleMain {
-		return nil
-	}
-	open, err := s.store.ListRequests(ctx, store.RequestFilter{TaskID: sess.TaskID})
-	if err != nil {
-		return err
-	}
-	if len(open) > 0 {
-		return nil
-	}
-	waits, err := s.store.ListWaits(ctx, store.WaitFilter{TaskID: sess.TaskID})
-	if err != nil {
-		return err
-	}
-	if len(waits) > 0 {
-		return nil
-	}
-	current, err := s.briefOrEmpty(ctx, sess.TaskID)
-	if err != nil {
-		return err
-	}
-	review := request.Review{Summary: request.SummaryWithin(current.Status)}
-	if review.Summary == "" {
-		review.Summary = noBriefSummary
-	}
-	if len(current.Next) > 0 {
-		review.Next = current.Next[0]
-	}
-	payload, err := json.Marshal(review)
-	if err != nil {
-		return fmt.Errorf("encode review: %w", err)
-	}
-	req, err := s.store.CreateRequest(ctx, store.Request{
-		TaskID:    sess.TaskID,
-		SessionID: sess.ID,
-		Type:      store.RequestReview,
-		Payload:   payload,
-		RaisedBy:  store.RaisedByDaemon,
-	})
-	if err != nil {
-		return fmt.Errorf("raise review: %w", err)
-	}
-	slog.Info("turn ended with nothing asked; raised a review", "task", sess.TaskID, "session", sess.ID, "request", req.ID)
-	return nil
 }
 
 type TaskView struct {

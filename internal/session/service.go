@@ -37,25 +37,68 @@ func NewService(
 	return &Service{store: st, runner: runner, gate: gate, now: time.Now}
 }
 
+// Start describes a session to start. Every session starts through it,
+// whatever its role, harness, model or resume point.
+type Start struct {
+	TaskID  string
+	Role    store.SessionRole
+	Harness string
+	Model   string
+	Dir     string
+	// ResumeID is the harness's own conversation ID; empty starts a new one.
+	ResumeID string
+}
+
+// StartForTask starts the task's main session in its worktree.
 func (s *Service) StartForTask(ctx context.Context, taskID string) (*store.Session, error) {
 	task, err := s.store.GetTask(ctx, taskID)
 	if err != nil {
 		return nil, err
 	}
-	ws, err := s.runner.CreateWorkspace(ctx, WorkspaceSpec{Dir: task.Worktree})
+	return s.Start(ctx, Start{TaskID: task.ID, Role: store.SessionRoleMain, Harness: harness.Claude, Dir: task.Worktree})
+}
+
+// Start launches a session. It never carries a first message: that is queued
+// in the outbox and delivered once the session is idle.
+func (s *Service) Start(ctx context.Context, spec Start) (*store.Session, error) {
+	if spec.TaskID == "" {
+		return nil, errors.New("start session: missing task ID")
+	}
+	if spec.Role == "" {
+		spec.Role = store.SessionRoleMain
+	}
+	if spec.Harness == "" {
+		spec.Harness = harness.Claude
+	}
+	if _, err := harness.Lookup(spec.Harness); err != nil {
+		return nil, fmt.Errorf("start session: %w", err)
+	}
+	resumedFrom, err := s.resumedFrom(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
+	ws, err := s.runner.CreateWorkspace(ctx, WorkspaceSpec{Dir: spec.Dir})
 	if err != nil {
 		return nil, err
 	}
 	sess, err := s.store.CreateSession(ctx, store.Session{
-		TaskID:  task.ID,
-		Role:    store.SessionRoleMain,
-		Harness: harness.Claude,
+		TaskID:      spec.TaskID,
+		Role:        spec.Role,
+		Harness:     spec.Harness,
+		Model:       spec.Model,
+		ResumedFrom: resumedFrom,
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	ref, err := s.runner.StartSession(ctx, Spec{ID: sess.ID, Dir: ws.Dir})
+	ref, err := s.runner.StartSession(ctx, Spec{
+		ID:       sess.ID,
+		Dir:      ws.Dir,
+		Harness:  spec.Harness,
+		Model:    spec.Model,
+		ResumeID: spec.ResumeID,
+	})
 	if err != nil {
 		startErr := fmt.Errorf("start session %s: %w", sess.ID, err)
 		if endErr := s.end(ctx, sess.ID, "launch failed"); endErr != nil {
@@ -67,6 +110,24 @@ func (s *Service) StartForTask(ctx context.Context, taskID string) (*store.Sessi
 		sess.TmuxName = ref.TmuxName
 		return nil
 	})
+}
+
+// resumedFrom is the task's session whose conversation spec resumes, or ""
+// when hopper never recorded that conversation.
+func (s *Service) resumedFrom(ctx context.Context, spec Start) (string, error) {
+	if spec.ResumeID == "" {
+		return "", nil
+	}
+	sessions, err := s.store.ListSessions(ctx, store.SessionFilter{TaskID: spec.TaskID, IncludeEnded: true})
+	if err != nil {
+		return "", err
+	}
+	for i := len(sessions) - 1; i >= 0; i-- {
+		if sessions[i].NativeID == spec.ResumeID && sessions[i].Harness == spec.Harness {
+			return sessions[i].ID, nil
+		}
+	}
+	return "", nil
 }
 
 func (s *Service) Send(
@@ -85,13 +146,22 @@ func (s *Service) Send(
 
 // Hook applies one harness hook report to the session and hands it to the
 // runner. Reports for a session that has already ended are dropped. For a turn
-// end the harness lets hopper refuse, it returns the reason to keep going.
+// end the harness lets hopper refuse, it returns what the hook prints to keep
+// the turn going, in the session's harness's own format.
 func (s *Service) Hook(
 	ctx context.Context,
 	id, event string,
 	payload json.RawMessage,
 ) (string, error) {
-	sig, err := harness.ParseClaudeHook(event, payload)
+	sess, err := s.store.GetSession(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	kind, err := harness.Lookup(sess.Harness)
+	if err != nil {
+		return "", fmt.Errorf("session %s: %w", id, err)
+	}
+	sig, err := kind.ParseHook(event, payload)
 	if err != nil {
 		return "", err
 	}
@@ -99,7 +169,11 @@ func (s *Service) Hook(
 		return "", nil
 	}
 	if block := s.maybeBlockTurnEnd(ctx, id, sig); block != "" {
-		return block, nil
+		out, err := kind.StopBlock(block)
+		if err != nil {
+			return "", err
+		}
+		return string(out), nil
 	}
 	now := s.now()
 	eventType, apply := transition(sig, now)

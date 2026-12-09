@@ -1,0 +1,60 @@
+package workflow
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+
+	"github.com/column/hopper/internal/request"
+	"github.com/column/hopper/internal/store"
+)
+
+// raiseReview raises a review when the main session's turn ended with nothing
+// open and nothing to wait on, so finished work always reaches Ben.
+func (s *Service) raiseReview(ctx context.Context, sess *store.Session) (bool, error) {
+	if sess.Role != store.SessionRoleMain {
+		return false, nil
+	}
+	open, err := s.store.ListRequests(ctx, store.RequestFilter{TaskID: sess.TaskID})
+	if err != nil {
+		return false, err
+	}
+	if len(open) > 0 {
+		return false, nil
+	}
+	waits, err := s.store.ListWaits(ctx, store.WaitFilter{TaskID: sess.TaskID})
+	if err != nil {
+		return false, err
+	}
+	if len(waits) > 0 {
+		return false, nil
+	}
+	current, err := s.briefOrEmpty(ctx, sess.TaskID)
+	if err != nil {
+		return false, err
+	}
+	review := request.Review{Summary: request.SummaryWithin(current.Status)}
+	if review.Summary == "" {
+		review.Summary = noBriefSummary
+	}
+	if len(current.Next) > 0 {
+		review.Next = current.Next[0]
+	}
+	payload, err := json.Marshal(review)
+	if err != nil {
+		return false, fmt.Errorf("encode review: %w", err)
+	}
+	req, err := s.store.CreateRequest(ctx, store.Request{
+		TaskID:    sess.TaskID,
+		SessionID: sess.ID,
+		Type:      store.RequestReview,
+		Payload:   payload,
+		RaisedBy:  store.RaisedByDaemon,
+	})
+	if err != nil {
+		return false, fmt.Errorf("raise review: %w", err)
+	}
+	slog.Info("turn ended with nothing asked; raised a review", "task", sess.TaskID, "session", sess.ID, "request", req.ID)
+	return true, nil
+}

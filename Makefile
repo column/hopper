@@ -2,7 +2,7 @@ VERSION ?= $(shell date +%Y%m%d-%H%M%S)
 HOST ?= devbox-bdoyle
 LDFLAGS := -X main.version=$(VERSION)
 
-.PHONY: build build-all test vet install web deploy
+.PHONY: build build-all test vet install web deploy proof
 
 # The page is built into internal/web/dist/page and embedded in the binary.
 # Without npm (the devbox) hopper builds without it: the daemon does not need
@@ -26,6 +26,16 @@ test:
 
 vet:
 	go vet ./...
+
+# Drives a scratch daemon end to end with the fake agent. It fails if any test
+# in it was skipped (tmux missing fails rather than skips here) or none ran.
+proof:
+	@log=$$(mktemp); \
+	HOPPER_E2E_REQUIRED=1 go test -race -v -count=1 ./internal/e2e > $$log 2>&1; status=$$?; \
+	cat $$log; \
+	if grep -q -- '--- SKIP' $$log; then echo "make proof: a test was skipped"; status=1; fi; \
+	if ! grep -q -- '--- PASS' $$log; then echo "make proof: no test passed"; status=1; fi; \
+	rm -f $$log; exit $$status
 
 install: web
 	go install -ldflags "$(LDFLAGS)" ./cmd/hopper

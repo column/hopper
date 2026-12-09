@@ -27,16 +27,17 @@ func (srv *Server) sessionEvent(ctx context.Context, params json.RawMessage) (an
 	if err := required("event", p.Event); err != nil {
 		return nil, err
 	}
-	block, err := srv.sessions.Hook(ctx, p.SessionID, p.Event, p.Payload)
+	output, err := srv.sessions.Hook(ctx, p.SessionID, p.Event, p.Payload)
 	if err != nil {
 		return nil, err
 	}
-	return HookResult{Block: block}, nil
+	return HookResult{Output: output}, nil
 }
 
-// HookResult carries a reason to keep the turn going when the hook may block it.
+// HookResult carries what the hook prints for its harness: a stop block,
+// already in that harness's format, when the turn must keep going.
 type HookResult struct {
-	Block string `json:"block,omitempty"`
+	Output string `json:"output,omitempty"`
 }
 
 type SendResult struct {

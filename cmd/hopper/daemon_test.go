@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 )
 
@@ -61,5 +62,29 @@ func TestResolveTailnetHost(t *testing.T) {
 				t.Errorf("got %q, %v; want %q, error %v", got, err, tt.want, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestParseHarnessCommands(t *testing.T) {
+	got, err := parseHarnessCommands([]string{"claude=/tmp/fakeagent --script /tmp/s.json"})
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if want := []string{"/tmp/fakeagent", "--script", "/tmp/s.json"}; !slices.Equal(got["claude"], want) || len(got) != 1 {
+		t.Errorf("got %q, want claude=%q", got, want)
+	}
+	if got, err := parseHarnessCommands(nil); err != nil || len(got) != 0 {
+		t.Errorf("no flags: got %q, %v", got, err)
+	}
+	for _, bad := range [][]string{
+		{"claude"},
+		{"claude="},
+		{"claude=  "},
+		{"gemini=/bin/gemini"},
+		{"claude=/a", "claude=/b"},
+	} {
+		if _, err := parseHarnessCommands(bad); err == nil {
+			t.Errorf("%q: got nil error", bad)
+		}
 	}
 }

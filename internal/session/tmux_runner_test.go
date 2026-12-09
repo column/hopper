@@ -14,14 +14,16 @@ import (
 	"time"
 
 	"github.com/column/hopper/internal/api"
+	"github.com/column/hopper/internal/harness"
 	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/task"
+	"github.com/column/hopper/internal/testkit/fakeagent"
 	"github.com/column/hopper/internal/tmux"
 	"github.com/column/hopper/internal/workflow"
 )
 
-var hopperBin string
+var hopperBin, fakeAgentBin string
 
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "hopper-bin")
@@ -34,41 +36,48 @@ func TestMain(m *testing.M) {
 		fmt.Fprintf(os.Stderr, "build hopper: %s: %v\n", out, err)
 		os.Exit(1)
 	}
+	if fakeAgentBin, err = fakeagent.Build(dir); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)
 }
 
 // rig is a daemon in miniature: a real store, the socket API, the session
-// service and a tmux runner on its own tmux server, with the fake harness in
-// place of Claude Code. The fake harness reports hooks through the real
-// `hopper hook` binary.
+// service, the outbox and a tmux runner on its own tmux server, with the fake
+// agent in place of Claude Code. The fake agent fires hooks from the settings
+// file hopper writes, which run the real `hopper hook` binary.
 type rig struct {
+	home   string
 	store  *store.Store
 	tmux   *tmux.Tmux
 	runner *TmuxRunner
 	svc    *Service
 	flow   *workflow.Service
 	task   *store.Task
+	log    string
 
 	mu      sync.Mutex
 	trusted []string
 }
 
-func newRig(t *testing.T, harnessArgs ...string) *rig {
+func newRig(t *testing.T, rules ...fakeagent.Rule) *rig {
 	t.Helper()
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux is not installed")
-	}
-	fakeHarness, err := filepath.Abs("testdata/fakeharness.sh")
-	if err != nil {
-		t.Fatal(err)
 	}
 	home, err := os.MkdirTemp("", "hopper")
 	if err != nil {
 		t.Fatalf("make home: %v", err)
 	}
 	t.Cleanup(func() { os.RemoveAll(home) })
+	script := fakeagent.Script{Hopper: hopperBin, Log: filepath.Join(home, "fakeagent.log"), Rules: rules}
+	scriptPath := filepath.Join(home, "fakeagent.json")
+	if err := script.Write(scriptPath); err != nil {
+		t.Fatal(err)
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	st, err := store.Open(ctx, filepath.Join(home, "hopper.db"))
@@ -76,10 +85,9 @@ func newRig(t *testing.T, harnessArgs ...string) *rig {
 		t.Fatalf("open store: %v", err)
 	}
 	tm := tmux.New(fmt.Sprintf("hopper-test-%d-%d", os.Getpid(), time.Now().UnixNano()))
-	runner := NewTmuxRunner(tm, home, hopperBin)
-	runner.command = func(string, string) ([]string, error) {
-		return append([]string{"sh", fakeHarness, hopperBin}, harnessArgs...), nil
-	}
+	runner := NewTmuxRunner(tm, home, hopperBin).WithCommands(map[string][]string{
+		harness.Claude: {fakeAgentBin, "--script", scriptPath},
+	})
 	runner.confirmTimeout = time.Second
 	runner.pollInterval = 100 * time.Millisecond
 	var svc *Service
@@ -90,12 +98,14 @@ func newRig(t *testing.T, harnessArgs ...string) *rig {
 	svc = NewService(st, runner, flow)
 
 	sock := filepath.Join(home, "hopper.sock")
-	done := make(chan struct{}, 3)
-	for _, run := range []func(context.Context) error{
+	loops := []func(context.Context) error{
 		func(ctx context.Context) error { return api.New(st, svc, flow).Serve(ctx, sock) },
 		runner.Run,
 		svc.Run,
-	} {
+		flow.RunOutbox,
+	}
+	done := make(chan struct{}, len(loops))
+	for _, run := range loops {
 		go func() {
 			if err := run(ctx); err != nil {
 				t.Errorf("daemon loop: %v", err)
@@ -105,7 +115,7 @@ func newRig(t *testing.T, harnessArgs ...string) *rig {
 	}
 	t.Cleanup(func() {
 		cancel()
-		for range 3 {
+		for range loops {
 			<-done
 		}
 		_ = tm.KillServer(context.Background())
@@ -122,8 +132,8 @@ func newRig(t *testing.T, harnessArgs ...string) *rig {
 	if err != nil {
 		t.Fatalf("create task: %v", err)
 	}
-	r := &rig{store: st, tmux: tm, runner: runner, svc: svc, flow: flow, task: task}
-	runner.trust = func(dir string) error {
+	r := &rig{home: home, store: st, tmux: tm, runner: runner, svc: svc, flow: flow, task: task, log: script.Log}
+	runner.trust = func(_ harness.Kind, dir string) error {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		r.trusted = append(r.trusted, dir)
@@ -171,7 +181,7 @@ func (r *rig) eventTypes(t *testing.T) []store.EventType {
 
 func TestSendRetriesADroppedConfirmationThenConfirms(t *testing.T) {
 	ctx := context.Background()
-	r := newRig(t, "--drop-first")
+	r := newRig(t, fakeagent.Rule{When: "hello hopper", Drop: true, Times: 1})
 
 	sess, err := r.svc.StartForTask(ctx, r.task.ID)
 	if err != nil {
@@ -213,13 +223,12 @@ func TestSendRetriesADroppedConfirmationThenConfirms(t *testing.T) {
 
 func TestSendGivesUpWhenNothingConfirms(t *testing.T) {
 	ctx := context.Background()
-	r := newRig(t)
+	r := newRig(t, fakeagent.Rule{When: "line one", Drop: true})
 	r.runner.confirmTimeout = 200 * time.Millisecond
 	sess, err := r.svc.StartForTask(ctx, r.task.ID)
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
-	// The harness confirms with the line it read, which never contains this text.
 	_, err = r.svc.Send(ctx, sess.ID, "line one\nline two")
 	if !errors.Is(err, ErrNotConfirmed) {
 		t.Fatalf("send: got %v, want ErrNotConfirmed", err)
@@ -292,6 +301,11 @@ func TestPollIgnoresASessionStillLaunching(t *testing.T) {
 	}
 }
 
+var (
+	askRule   = fakeagent.Rule{When: "ask ", Steps: []fakeagent.Step{{Hopper: []string{"ask", "{{rest}}", "-o", "yes", "-o", "no"}}}}
+	briefRule = fakeagent.Rule{When: "brief ", Steps: []fakeagent.Step{{Hopper: []string{"brief", "set", "--goal", "fake goal", "--status", "{{rest}}", "--next", "fake next"}}}}
+)
+
 func countOf[T comparable](items []T, want T) int {
 	n := 0
 	for _, item := range items {
@@ -307,7 +321,7 @@ func countOf[T comparable](items []T, want T) int {
 // blocked by the daemon until the brief is written.
 func TestAskAnswerAndTheBriefThroughTheHooks(t *testing.T) {
 	ctx := context.Background()
-	r := newRig(t)
+	r := newRig(t, askRule, briefRule)
 	sess, err := r.svc.StartForTask(ctx, r.task.ID)
 	if err != nil {
 		t.Fatalf("start: %v", err)
@@ -315,10 +329,11 @@ func TestAskAnswerAndTheBriefThroughTheHooks(t *testing.T) {
 	r.mu.Lock()
 	trusted := slices.Clone(r.trusted)
 	r.mu.Unlock()
-	if !slices.Equal(trusted, []string{r.task.Worktree, r.runner.skillsRoot}) {
+	skillsRoot := filepath.Join(r.home, "claude")
+	if !slices.Equal(trusted, []string{r.task.Worktree, skillsRoot}) {
 		t.Errorf("trusted %q, want the worktree and the skills root", trusted)
 	}
-	if _, err := os.Stat(filepath.Join(r.runner.skillsRoot, ".claude", "skills", "hopper", "SKILL.md")); err != nil {
+	if _, err := os.Stat(filepath.Join(skillsRoot, ".claude", "skills", "hopper", "SKILL.md")); err != nil {
 		t.Errorf("hopper skill not installed: %v", err)
 	}
 	waitForTurn := func(turn int) {
@@ -391,5 +406,147 @@ func TestAskAnswerAndTheBriefThroughTheHooks(t *testing.T) {
 	types := r.eventTypes(t)
 	if blocks, stale := countOf(types, store.EventBriefStopBlocked), countOf(types, store.EventBriefStale); blocks != 2 || stale != 2 {
 		t.Errorf("%d stop blocks and %d stale marks, want 2 of each (turns 1 and 2)", blocks, stale)
+	}
+}
+
+func (r *rig) agentLog(t *testing.T) []fakeagent.Entry {
+	t.Helper()
+	entries, err := fakeagent.ReadLog(r.log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return entries
+}
+
+func (r *rig) queue(t *testing.T, role store.SessionRole, body string) {
+	t.Helper()
+	err := r.store.InTx(context.Background(), func(tx store.Tx) error {
+		return r.flow.Queue(context.Background(), tx, store.Message{TaskID: r.task.ID, Role: role, Kind: store.MessageKickoff, Body: body})
+	})
+	if err != nil {
+		t.Fatalf("queue: %v", err)
+	}
+}
+
+func (r *rig) messages(t *testing.T) []store.Message {
+	t.Helper()
+	messages, err := r.store.ListMessages(context.Background(), store.MessageFilter{TaskID: r.task.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return messages
+}
+
+func TestStartLaunchesTheHarnessWithItsModelAndResumePoint(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t)
+	first, err := r.svc.StartForTask(ctx, r.task.ID)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	waitUntil(t, "the first session starts", func() bool { return r.session(t, first.ID).NativeID != "" })
+	native := r.session(t, first.ID).NativeID
+
+	second, err := r.svc.Start(ctx, Start{
+		TaskID:   r.task.ID,
+		Role:     store.SessionRoleMain,
+		Harness:  harness.Claude,
+		Model:    "opus",
+		Dir:      r.task.Worktree,
+		ResumeID: native,
+	})
+	if err != nil {
+		t.Fatalf("start resumed: %v", err)
+	}
+	waitUntil(t, "the resumed session starts", func() bool { return r.session(t, second.ID).NativeID != "" })
+	if got := r.session(t, second.ID); got.NativeID != native || got.ResumedFrom != first.ID || got.Model != "opus" {
+		t.Errorf("resumed session = %+v, want native ID %s resumed from %s on opus", got, native, first.ID)
+	}
+
+	var starts []fakeagent.Entry
+	for _, e := range r.agentLog(t) {
+		if e.Event == "start" {
+			starts = append(starts, e)
+		}
+	}
+	if len(starts) != 2 {
+		t.Fatalf("agent started %d times, want 2", len(starts))
+	}
+	if starts[0].Model != "" || starts[0].Resume != "" {
+		t.Errorf("first launch = %+v, want no model and no resume", starts[0])
+	}
+	if starts[1].Model != "opus" || starts[1].Resume != native {
+		t.Errorf("second launch = %+v, want --model opus --resume %s", starts[1], native)
+	}
+	argv := strings.Join(starts[1].Argv, " ")
+	if !strings.Contains(argv, "--settings "+filepath.Join(r.home, "claude-settings.json")) {
+		t.Errorf("argv %q does not load hopper's settings", argv)
+	}
+}
+
+// TestAQueuedMessageReachesTheIdleSession queues the first message before the
+// session exists: the outbox holds it until the harness has started and is
+// idle, then delivers it with the verified send.
+func TestAQueuedMessageReachesTheIdleSession(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, askRule)
+	r.queue(t, store.SessionRoleMain, "ask Which database?")
+	r.queue(t, store.SessionRoleReview, "for a reviewer that is not running")
+	if err := r.flow.Deliver(ctx); err != nil {
+		t.Fatalf("deliver with no session: %v", err)
+	}
+	if m := r.messages(t); m[0].State != store.MessagePending || m[0].Attempts != 0 {
+		t.Fatalf("with no session the message is %+v, want pending and untried", m[0])
+	}
+
+	sess, err := r.svc.StartForTask(ctx, r.task.ID)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	waitUntil(t, "the message is delivered", func() bool { return r.messages(t)[0].State == store.MessageDelivered })
+	waitUntil(t, "the question is raised", func() bool {
+		open, err := r.store.ListRequests(ctx, store.RequestFilter{TaskID: r.task.ID})
+		return err == nil && len(open) == 1 && open[0].Type == store.RequestQuestion
+	})
+	messages := r.messages(t)
+	if messages[0].Attempts != 1 || messages[0].DeliveredAt.IsZero() {
+		t.Errorf("delivered message = %+v, want one attempt and a delivery time", messages[0])
+	}
+	if messages[1].State != store.MessagePending || messages[1].Attempts != 0 {
+		t.Errorf("the reviewer's message = %+v, want it still pending", messages[1])
+	}
+	if got := r.session(t, sess.ID); got.Turn != 1 {
+		t.Errorf("session turn = %d, want 1", got.Turn)
+	}
+	types := r.eventTypes(t)
+	if countOf(types, store.EventMessageQueued) != 2 || countOf(types, store.EventMessageDelivered) != 1 {
+		t.Errorf("event log %v, want two queued and one delivered", types)
+	}
+}
+
+func TestUnconfirmedSendsLeaveTheMessagePending(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, fakeagent.Rule{When: "never heard", Drop: true})
+	r.runner.confirmTimeout = 100 * time.Millisecond
+	sess, err := r.svc.StartForTask(ctx, r.task.ID)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	waitUntil(t, "the session starts", func() bool { return r.session(t, sess.ID).NativeID != "" })
+	r.queue(t, store.SessionRoleMain, "never heard")
+
+	waitUntil(t, "three sends fail", func() bool { return r.messages(t)[0].Attempts == 3 })
+	if err := r.flow.Deliver(ctx); err != nil {
+		t.Fatalf("deliver after three failures: %v", err)
+	}
+	m := r.messages(t)[0]
+	if m.State != store.MessagePending || m.Attempts != 3 || !strings.Contains(m.LastError, "not confirmed") {
+		t.Errorf("message = %+v, want pending after 3 unconfirmed sends", m)
+	}
+	if n := countOf(r.eventTypes(t), store.EventMessageSendFailed); n != 3 {
+		t.Errorf("%d send failures recorded, want 3", n)
+	}
+	if v, err := r.flow.TaskView(ctx, *r.task); err != nil || len(v.Requests) != 0 {
+		t.Errorf("view = %+v, %v; want nothing raised", v, err)
 	}
 }

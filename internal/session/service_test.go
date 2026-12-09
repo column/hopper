@@ -13,6 +13,7 @@ import (
 )
 
 type recordingRunner struct {
+	started  []Spec
 	observed []harness.SignalKind
 	watched  []Ref
 	events   chan Event
@@ -23,6 +24,7 @@ func (f *recordingRunner) CreateWorkspace(_ context.Context, spec WorkspaceSpec)
 }
 
 func (f *recordingRunner) StartSession(_ context.Context, spec Spec) (Ref, error) {
+	f.started = append(f.started, spec)
 	return Ref{ID: spec.ID, TmuxName: "tmux-" + spec.ID}, nil
 }
 
@@ -185,8 +187,8 @@ func TestABlockedStopKeepsTheTurnRunning(t *testing.T) {
 	}
 
 	hook("UserPromptSubmit")
-	if block := hook("Stop"); block != "rewrite the brief" {
-		t.Fatalf("first stop: block %q", block)
+	if block := hook("Stop"); block != `{"decision":"block","reason":"rewrite the brief"}` {
+		t.Fatalf("first stop: got %q, want Claude's block decision", block)
 	}
 	if s, err := svc.store.GetSession(ctx, sess.ID); err != nil || s.TurnState != store.TurnRunning {
 		t.Errorf("after a blocked stop: %+v, %v; want still running", s, err)
@@ -205,5 +207,47 @@ func TestABlockedStopKeepsTheTurnRunning(t *testing.T) {
 	}
 	if n := countOf(runner.observed, harness.SignalTurnEnded); n != 2 {
 		t.Errorf("runner saw %d turn ends, want 2", n)
+	}
+}
+
+func TestStartCarriesRoleHarnessModelAndResume(t *testing.T) {
+	ctx := context.Background()
+	svc, runner, main := newTestService(t)
+	if _, err := svc.Hook(ctx, main.ID, "SessionStart", []byte(`{"session_id":"n-main"}`)); err != nil {
+		t.Fatalf("hook: %v", err)
+	}
+	if got := runner.started[0]; got.Harness != harness.Claude || got.Model != "" || got.ResumeID != "" || main.Role != store.SessionRoleMain {
+		t.Errorf("StartForTask started %+v as %s, want a fresh main Claude session", got, main.Role)
+	}
+
+	dir := t.TempDir()
+	resumed, err := svc.Start(ctx, Start{
+		TaskID:   main.TaskID,
+		Role:     store.SessionRoleReview,
+		Harness:  harness.Claude,
+		Model:    "opus",
+		Dir:      dir,
+		ResumeID: "n-main",
+	})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	want := Spec{ID: resumed.ID, Dir: dir, Harness: harness.Claude, Model: "opus", ResumeID: "n-main"}
+	if got := runner.started[1]; got != want {
+		t.Errorf("runner started %+v, want %+v", got, want)
+	}
+	if resumed.Role != store.SessionRoleReview || resumed.Model != "opus" || resumed.ResumedFrom != main.ID || resumed.TmuxName != "tmux-"+resumed.ID {
+		t.Errorf("session = %+v, want a review session on opus resumed from %s", resumed, main.ID)
+	}
+
+	if _, err := svc.Start(ctx, Start{TaskID: main.TaskID, Harness: "gemini", Dir: dir}); !errors.Is(err, harness.ErrUnknownHarness) {
+		t.Errorf("unknown harness: got %v, want ErrUnknownHarness", err)
+	}
+	if len(runner.started) != 2 {
+		t.Errorf("an unknown harness reached the runner: %+v", runner.started)
+	}
+	sessions, err := svc.store.ListSessions(ctx, store.SessionFilter{TaskID: main.TaskID, IncludeEnded: true})
+	if err != nil || len(sessions) != 2 {
+		t.Errorf("sessions = %d, %v; want 2 (no row for the refused start)", len(sessions), err)
 	}
 }

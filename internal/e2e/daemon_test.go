@@ -1,0 +1,387 @@
+package e2e
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/column/hopper/internal/testkit/fakeagent"
+)
+
+const (
+	waitTimeout = 20 * time.Second
+	// requiredEnv makes a missing tmux fail the tests rather than skip them.
+	// `make proof` sets it.
+	requiredEnv = "HOPPER_E2E_REQUIRED"
+)
+
+var (
+	hopperBin, fakeAgentBin string
+	tmuxServers             atomic.Int64
+)
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "hopper-e2e-bin")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	hopperBin = filepath.Join(dir, "hopper")
+	if out, err := exec.Command("go", "build", "-o", hopperBin, "github.com/column/hopper/cmd/hopper").CombinedOutput(); err != nil {
+		fmt.Fprintf(os.Stderr, "build hopper: %s: %v\n", out, err)
+		os.Exit(1)
+	}
+	if fakeAgentBin, err = fakeagent.Build(dir); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+// daemon is a scratch `hopper daemon` with its own home, HTTP port and tmux
+// server, running the fake agent as Claude.
+type daemon struct {
+	t          *testing.T
+	home       string
+	addr       string
+	tmuxServer string
+	agentLog   string
+	daemonLog  string
+	env        []string
+	token      string
+	exited     chan struct{}
+}
+
+func requireTmux(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("tmux"); err == nil {
+		return
+	}
+	if os.Getenv(requiredEnv) != "" {
+		t.Fatal("tmux is not installed, and the end-to-end tests need it")
+	}
+	t.Skip("tmux is not installed")
+}
+
+func startDaemon(t *testing.T, rules ...fakeagent.Rule) *daemon {
+	t.Helper()
+	requireTmux(t)
+	// macOS caps unix socket paths at 104 bytes, which t.TempDir() can exceed.
+	home, err := os.MkdirTemp("", "hopper")
+	if err != nil {
+		t.Fatalf("make home: %v", err)
+	}
+	d := &daemon{
+		t:          t,
+		home:       home,
+		addr:       freeAddr(t),
+		tmuxServer: fmt.Sprintf("hopper-e2e-%d-%d", os.Getpid(), tmuxServers.Add(1)),
+		agentLog:   filepath.Join(home, "fakeagent.log"),
+		daemonLog:  filepath.Join(home, "daemon.log"),
+		exited:     make(chan struct{}),
+	}
+	// Claude trust entries go to a scratch config, not the user's ~/.claude.json.
+	claudeConfig := filepath.Join(home, "claude-config")
+	if err := os.Mkdir(claudeConfig, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	d.env = append(scrubbedEnv(), "HOPPER_HOME="+home, "CLAUDE_CONFIG_DIR="+claudeConfig)
+	script := fakeagent.Script{Hopper: hopperBin, Log: d.agentLog, Rules: rules}
+	scriptPath := filepath.Join(home, "fakeagent.json")
+	if err := script.Write(scriptPath); err != nil {
+		t.Fatal(err)
+	}
+
+	logFile, err := os.Create(d.daemonLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(hopperBin, "daemon",
+		"--dev", "--listen", d.addr,
+		"--tmux-server", d.tmuxServer,
+		"--harness", "claude="+fakeAgentBin+" --script "+scriptPath,
+		"--config", filepath.Join(home, "config.yaml"),
+	)
+	cmd.Env = d.env
+	cmd.Stdout = logFile
+	cmd.Stderr = logFile
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start daemon: %v", err)
+	}
+	go func() {
+		_ = cmd.Wait()
+		logFile.Close()
+		close(d.exited)
+	}()
+	t.Cleanup(func() { d.stop(cmd) })
+
+	d.waitFor("the daemon answers on its socket", func() bool {
+		select {
+		case <-d.exited:
+			t.Fatalf("the daemon exited at start:\n%s", d.readFile(d.daemonLog))
+		default:
+		}
+		_, err := d.run("events", "--limit", "1")
+		return err == nil
+	})
+	d.token = strings.TrimSpace(strings.SplitN(d.hopper("pair"), "\n", 2)[0])
+	return d
+}
+
+func (d *daemon) stop(cmd *exec.Cmd) {
+	t := d.t
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		t.Errorf("stop daemon: %v", err)
+	}
+	select {
+	case <-d.exited:
+	case <-time.After(10 * time.Second):
+		t.Error("the daemon did not stop within 10s of SIGTERM; killing it")
+		_ = cmd.Process.Kill()
+		<-d.exited
+	}
+	if t.Failed() {
+		t.Logf("daemon log:\n%s", d.readFile(d.daemonLog))
+		t.Logf("fake agent log:\n%s", d.readFile(d.agentLog))
+	}
+	// tmux can leave its socket file behind after kill-server.
+	socket, socketErr := exec.Command("tmux", "-L", d.tmuxServer, "display-message", "-p", "#{socket_path}").Output()
+	out, err := exec.Command("tmux", "-L", d.tmuxServer, "kill-server").CombinedOutput()
+	if err != nil && !strings.Contains(string(out), "no server running") && !strings.Contains(string(out), "error connecting") {
+		t.Errorf("kill tmux server %s: %s: %v", d.tmuxServer, out, err)
+	}
+	if path := strings.TrimSpace(string(socket)); socketErr == nil && path != "" {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("remove tmux socket: %v", err)
+		}
+	}
+	if err := os.RemoveAll(d.home); err != nil {
+		t.Errorf("remove home: %v", err)
+	}
+}
+
+// scrubbedEnv is this process's environment without anything that would tie
+// the scratch daemon to a real hopper or Claude session.
+func scrubbedEnv() []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		switch {
+		case name == "HOPPER_HOME", name == "HOPPER_SESSION", name == "CLAUDE_CONFIG_DIR", name == "TMUX", name == "TMUX_PANE":
+		default:
+			env = append(env, kv)
+		}
+	}
+	return env
+}
+
+func freeAddr(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("find a free port: %v", err)
+	}
+	defer ln.Close()
+	return ln.Addr().String()
+}
+
+func (d *daemon) run(args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), waitTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, hopperBin, args...)
+	cmd.Env = d.env
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return stdout.String(), fmt.Errorf("hopper %s: %s: %w", strings.Join(args, " "), strings.TrimSpace(stderr.String()), err)
+	}
+	return stdout.String(), nil
+}
+
+// hopper runs the CLI against the scratch daemon and returns its output.
+func (d *daemon) hopper(args ...string) string {
+	d.t.Helper()
+	out, err := d.run(args...)
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	return out
+}
+
+// http calls the daemon's HTTP API with the pairing token and decodes a JSON
+// reply into out.
+func (d *daemon) http(
+	method, path string,
+	body, out any,
+) {
+	d.t.Helper()
+	var reader io.Reader
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			d.t.Fatal(err)
+		}
+		reader = bytes.NewReader(data)
+	}
+	req, err := http.NewRequest(method, "http://"+d.addr+path, reader)
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+d.token)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	client := &http.Client{Timeout: waitTimeout}
+	resp, err := client.Do(req)
+	if err != nil {
+		d.t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		d.t.Fatalf("%s %s: read: %v", method, path, err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		d.t.Fatalf("%s %s: %s: %s", method, path, resp.Status, data)
+	}
+	if out != nil {
+		if err := json.Unmarshal(data, out); err != nil {
+			d.t.Fatalf("%s %s: decode %s: %v", method, path, data, err)
+		}
+	}
+}
+
+// event is one row of `hopper events`.
+type event struct {
+	Seq    int64
+	Type   string
+	Task   string
+	Detail string
+}
+
+// field returns the value of key=value in the event's detail.
+func (e event) field(key string) string {
+	for _, word := range strings.Fields(e.Detail) {
+		if v, ok := strings.CutPrefix(word, key+"="); ok {
+			return v
+		}
+	}
+	return ""
+}
+
+func (e event) String() string {
+	return fmt.Sprintf("%d %s %s", e.Seq, e.Type, e.Detail)
+}
+
+// events parses `hopper events`, a table whose columns line up under its header.
+func (d *daemon) events() []event {
+	d.t.Helper()
+	out := d.hopper("events", "--limit", "1000")
+	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	header := lines[0]
+	typeAt, taskAt, detailAt := strings.Index(header, "TYPE"), strings.Index(header, "TASK"), strings.Index(header, "DETAIL")
+	if typeAt < 0 || taskAt < 0 || detailAt < 0 {
+		d.t.Fatalf("unexpected hopper events header %q", header)
+	}
+	cell := func(line string, from, to int) string {
+		if from >= len(line) {
+			return ""
+		}
+		if to < 0 || to > len(line) {
+			to = len(line)
+		}
+		return strings.TrimSpace(line[from:to])
+	}
+	var events []event
+	for _, line := range lines[1:] {
+		seq, err := strconv.ParseInt(strings.Fields(line)[0], 10, 64)
+		if err != nil {
+			d.t.Fatalf("parse event %q: %v", line, err)
+		}
+		events = append(events, event{
+			Seq:    seq,
+			Type:   cell(line, typeAt, taskAt),
+			Task:   cell(line, taskAt, detailAt),
+			Detail: cell(line, detailAt, -1),
+		})
+	}
+	return events
+}
+
+func (d *daemon) waitFor(what string, cond func() bool) {
+	d.t.Helper()
+	if !poll(cond) {
+		d.t.Fatalf("timed out after %s waiting until %s", waitTimeout, what)
+	}
+}
+
+func poll(cond func() bool) bool {
+	deadline := time.Now().Add(waitTimeout)
+	for !cond() {
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return true
+}
+
+// waitForEvent returns the first event that matches.
+func (d *daemon) waitForEvent(what string, match func(event) bool) event {
+	d.t.Helper()
+	var (
+		found event
+		seen  []event
+	)
+	ok := poll(func() bool {
+		seen = d.events()
+		for _, e := range seen {
+			if match(e) {
+				found = e
+				return true
+			}
+		}
+		return false
+	})
+	if !ok {
+		var lines []string
+		for _, e := range seen {
+			lines = append(lines, fmt.Sprintf("%s | task %s", e, e.Task))
+		}
+		d.t.Fatalf("timed out after %s waiting until %s; hopper events:\n%s", waitTimeout, what, strings.Join(lines, "\n"))
+	}
+	return found
+}
+
+func (d *daemon) readFile(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Sprintf("(%v)", err)
+	}
+	return string(data)
+}
+
+func (d *daemon) pane(session string) string {
+	out, err := exec.Command("tmux", "-L", d.tmuxServer, "capture-pane", "-p", "-t", "="+session+":").CombinedOutput()
+	if err != nil {
+		return fmt.Sprintf("(capture-pane: %s: %v)", out, err)
+	}
+	return string(out)
+}

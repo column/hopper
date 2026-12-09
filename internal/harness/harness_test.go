@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -197,5 +198,72 @@ func TestInstallClaudeSkillsWritesEachSkill(t *testing.T) {
 	}
 	if !strings.HasPrefix(string(data), "---\nname: hopper\n") {
 		t.Errorf("hopper skill not replaced; starts %q", data[:min(len(data), 40)])
+	}
+}
+
+func TestClaudeCommandAddsModelAndResumeWhenSet(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "fake-claude")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	base := Launch{Command: []string{bin, "--script", "s.json"}, SettingsPath: "/h/claude-settings.json", SkillsRoot: "/h/claude"}
+	fixed := []string{bin, "--script", "s.json", "--dangerously-skip-permissions", "--settings", "/h/claude-settings.json", "--add-dir", "/h/claude"}
+	tests := []struct {
+		name   string
+		launch func(Launch) Launch
+		want   []string
+	}{
+		{"neither", func(l Launch) Launch { return l }, fixed},
+		{"model", func(l Launch) Launch { l.Model = "opus"; return l }, append(slices.Clone(fixed), "--model", "opus")},
+		{"resume", func(l Launch) Launch { l.ResumeID = "n-1"; return l }, append(slices.Clone(fixed), "--resume", "n-1")},
+		{"both", func(l Launch) Launch { l.Model, l.ResumeID = "opus", "n-1"; return l }, append(slices.Clone(fixed), "--model", "opus", "--resume", "n-1")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ClaudeCommand(tt.launch(base))
+			if err != nil {
+				t.Fatalf("command: %v", err)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("got %q\nwant %q", got, tt.want)
+			}
+		})
+	}
+
+	if _, err := ClaudeCommand(Launch{Command: []string{filepath.Join(dir, "missing")}}); err == nil {
+		t.Error("a command that does not exist: got nil error")
+	}
+}
+
+func TestPrepareClaudeWritesUnderHome(t *testing.T) {
+	home := t.TempDir()
+	l, err := PrepareClaude(home, "/usr/local/bin/hopper")
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	if l.SettingsPath != filepath.Join(home, "claude-settings.json") || l.SkillsRoot != filepath.Join(home, "claude") {
+		t.Errorf("launch = %+v", l)
+	}
+	for _, path := range []string{l.SettingsPath, filepath.Join(l.SkillsRoot, ".claude", "skills", "hopper", "SKILL.md")} {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("not written: %v", err)
+		}
+	}
+}
+
+func TestLookupKnowsOnlyClaude(t *testing.T) {
+	kind, err := Lookup(Claude)
+	if err != nil {
+		t.Fatalf("lookup claude: %v", err)
+	}
+	if kind.Name != Claude || kind.Prepare == nil || kind.Trust == nil || kind.Command == nil || kind.ParseHook == nil || kind.StopBlock == nil {
+		t.Errorf("claude kind is incomplete: %+v", kind)
+	}
+	if _, err := Lookup("codex"); !errors.Is(err, ErrUnknownHarness) {
+		t.Errorf("codex: got %v, want ErrUnknownHarness", err)
+	}
+	if got := Names(); !slices.Equal(got, []string{Claude}) {
+		t.Errorf("names = %q", got)
 	}
 }
