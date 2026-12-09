@@ -51,7 +51,12 @@ type Request struct {
 
 type RequestFilter struct {
 	TaskID        string
+	Type          RequestType
 	IncludeClosed bool
+	// Since keeps requests raised at or after it; zero keeps all.
+	Since time.Time
+	// Unfinished keeps runs with a step still pending, approved or running.
+	Unfinished bool
 }
 
 const requestColumns = `id, task_id, session_id, type, payload, state, answer, raised_by, created_at, answered_at`
@@ -116,8 +121,22 @@ SELECT `+requestColumns+`
 FROM request
 WHERE
     (? = '' OR task_id = ?)
+    AND (? = '' OR type = ?)
     AND (? OR state = ?)
-ORDER BY created_at, rowid`, filter.TaskID, filter.TaskID, filter.IncludeClosed, RequestOpen)
+    AND created_at >= ?
+    AND (
+        NOT ?
+        OR EXISTS (
+            SELECT 1
+            FROM run
+            WHERE
+                run.request_id = request.id
+                AND run.state IN (?, ?, ?)
+        )
+    )
+ORDER BY created_at, rowid`,
+		filter.TaskID, filter.TaskID, filter.Type, filter.Type, filter.IncludeClosed, RequestOpen, formatTime(filter.Since),
+		filter.Unfinished, RunPending, RunApproved, RunRunning)
 	if err != nil {
 		return nil, fmt.Errorf("query requests: %w", err)
 	}
@@ -156,8 +175,25 @@ func (s *Store) UpdateRequest(
 			return fmt.Errorf("update request %s: the ID cannot change", id)
 		}
 		normalizeRequestTimes(r)
-		values := requestValues(r)
-		_, err = tx.ExecContext(ctx, `
+		if err := writeRequest(ctx, tx, r); err != nil {
+			return err
+		}
+		updated = r
+		return appendRequestEvent(ctx, tx, s.now(), eventType, r)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return updated, nil
+}
+
+func writeRequest(
+	ctx context.Context,
+	q querier,
+	r *Request,
+) error {
+	values := requestValues(r)
+	_, err := q.ExecContext(ctx, `
 UPDATE request
 SET
     task_id = ?,
@@ -169,17 +205,11 @@ SET
     raised_by = ?,
     created_at = ?,
     answered_at = ?
-WHERE id = ?`, append(values[1:], id)...)
-		if err != nil {
-			return fmt.Errorf("update request %s: %w", id, err)
-		}
-		updated = r
-		return appendRequestEvent(ctx, tx, s.now(), eventType, r)
-	})
+WHERE id = ?`, append(values[1:], r.ID)...)
 	if err != nil {
-		return nil, err
+		return fmt.Errorf("update request %s: %w", r.ID, err)
 	}
-	return updated, nil
+	return nil
 }
 
 func getRequest(

@@ -49,7 +49,29 @@ func TestReduce(t *testing.T) {
 			in:        Input{Stage: "coding", CreatedAt: created, Sessions: running},
 			wantState: Working, wantReason: "coding", wantSince: t0.Add(time.Minute),
 		},
-		{rule: 4, name: "a wait exists", pending: "waits are not built yet"},
+		{
+			rule: 4, name: "a wait shows its reason and since when",
+			in:        Input{Stage: "coding", Sessions: idle, Waits: []Wait{{Reason: "Run on laptop: list clusters", Since: t0.Add(5 * time.Minute)}}},
+			wantState: Waiting, wantReason: "Run on laptop: list clusters", wantSince: t0.Add(5 * time.Minute),
+		},
+		{
+			rule: 4, name: "the oldest of several waits, plus a count",
+			in: Input{Stage: "coding", Sessions: idle, Waits: []Wait{
+				{Reason: "newer", Since: t0.Add(time.Hour)},
+				{Reason: "oldest", Since: t0},
+			}},
+			wantState: Waiting, wantReason: "oldest (+1 more)", wantSince: t0,
+		},
+		{
+			rule: 4, name: "a running turn wins over a wait",
+			in:        Input{Stage: "coding", Sessions: running, Waits: []Wait{{Reason: "w", Since: t0}}},
+			wantState: Working, wantReason: "coding", wantSince: t0.Add(time.Minute),
+		},
+		{
+			rule: 4, name: "an open request wins over a wait",
+			in:        Input{Stage: "coding", Sessions: idle, OpenRequests: []Request{{Title: "q", CreatedAt: t0}}, Waits: []Wait{{Reason: "w", Since: t0}}},
+			wantState: NeedsYou, wantReason: "q", wantSince: t0,
+		},
 		{rule: 5, name: "queued over the concurrency cap", pending: "the concurrency cap is not built yet"},
 		{
 			rule: 6, name: "idle with nothing asked",

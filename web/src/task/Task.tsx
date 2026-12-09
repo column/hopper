@@ -89,7 +89,9 @@ function Card({ request, active, submit }: { request: Request; active: boolean; 
       return (
         <>
           <p className="card-text">{(request.payload as RunRequest).reason}</p>
-          <p className="card-context">Runs are approved in the page once the laptop runner is built.</p>
+          <p className="card-context">
+            Approve it in a terminal with <code>hopper up approve {request.id}</code>.
+          </p>
         </>
       );
     default:

@@ -93,11 +93,11 @@ func (s Step) validateCaptures(earlier map[string]bool) error {
 		if !captureName.MatchString(name) {
 			return validate.Errorf("capture name %q must be lower case letters, digits and _", name)
 		}
-		if !strings.HasPrefix(path, ".") {
-			return validate.Errorf("capture %s: the path %q must start with a dot, like .update.id", name, path)
-		}
 		if len(path) > CaptureLimit {
 			return validate.Errorf("capture %s: the path is %d bytes; the limit is %d", name, len(path), CaptureLimit)
+		}
+		if _, err := parseCapturePath(path); err != nil {
+			return validate.Errorf("capture %s: %s", name, err)
 		}
 	}
 	for i, arg := range s.Args {

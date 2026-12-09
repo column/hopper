@@ -24,12 +24,26 @@ type Service struct {
 	send  SendFunc
 	now   func() time.Time
 
+	deliveryWake chan struct{}
+
 	mu        sync.Mutex
 	answering map[string]bool
+	waiters   map[string]chan string
+	// handed holds when each result was handed to a waiter, which must
+	// acknowledge it before the task stops waiting on the run.
+	handed map[string]time.Time
 }
 
 func New(st *store.Store, send SendFunc) *Service {
-	return &Service{store: st, send: send, now: time.Now, answering: map[string]bool{}}
+	return &Service{
+		store:        st,
+		send:         send,
+		now:          time.Now,
+		deliveryWake: make(chan struct{}, 1),
+		answering:    map[string]bool{},
+		waiters:      map[string]chan string{},
+		handed:       map[string]time.Time{},
+	}
 }
 
 func (s *Service) Ask(
@@ -246,7 +260,7 @@ func (s *Service) BeforeTurnEnd(ctx context.Context, sessionID string) (string, 
 }
 
 // AfterTurnEnd raises a review when the main session's turn ended with nothing
-// open, so finished work always reaches Ben.
+// open and nothing to wait on, so finished work always reaches Ben.
 func (s *Service) AfterTurnEnd(ctx context.Context, sessionID string) error {
 	sess, err := s.store.GetSession(ctx, sessionID)
 	if err != nil {
@@ -260,6 +274,13 @@ func (s *Service) AfterTurnEnd(ctx context.Context, sessionID string) error {
 		return err
 	}
 	if len(open) > 0 {
+		return nil
+	}
+	waits, err := s.store.ListWaits(ctx, store.WaitFilter{TaskID: sess.TaskID})
+	if err != nil {
+		return err
+	}
+	if len(waits) > 0 {
 		return nil
 	}
 	current, err := s.briefOrEmpty(ctx, sess.TaskID)
@@ -313,7 +334,14 @@ func (s *Service) TaskView(ctx context.Context, t store.Task) (TaskView, error) 
 	if err != nil {
 		return TaskView{}, err
 	}
+	waits, err := s.store.ListWaits(ctx, store.WaitFilter{TaskID: t.ID})
+	if err != nil {
+		return TaskView{}, err
+	}
 	in := task.Input{Stage: string(t.Stage), CreatedAt: t.CreatedAt, BriefNext: current.Next}
+	for _, w := range waits {
+		in.Waits = append(in.Waits, task.Wait{Reason: w.Reason, Since: w.CreatedAt})
+	}
 	for _, sess := range sessions {
 		in.Sessions = append(in.Sessions, task.Session{Running: sess.TurnState == store.TurnRunning, LastEventAt: sess.LastEventAt})
 	}

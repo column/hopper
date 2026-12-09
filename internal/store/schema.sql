@@ -80,6 +80,16 @@ CREATE TABLE IF NOT EXISTS run (
     UNIQUE (request_id, step)
 );
 
+CREATE TABLE IF NOT EXISTS wait (
+    task_id    TEXT NOT NULL REFERENCES task (id),
+    kind       TEXT NOT NULL,
+    key        TEXT NOT NULL,
+    until      TEXT NOT NULL DEFAULT '',
+    reason     TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (task_id, kind, key)
+);
+
 CREATE TABLE IF NOT EXISTS brief (
     task_id              TEXT PRIMARY KEY REFERENCES task (id),
     goal                 TEXT NOT NULL DEFAULT '',

@@ -39,6 +39,7 @@ type RelayFunc func(ctx context.Context, method, path string, body []byte) (clie
 type Server struct {
 	guard     *guard
 	relay     RelayFunc
+	runs      Runs
 	hub       *Hub
 	assets    fs.FS
 	heartbeat time.Duration
@@ -48,6 +49,7 @@ type Server struct {
 func New(
 	host string,
 	relay RelayFunc,
+	runs Runs,
 	hub *Hub,
 	assets fs.FS,
 ) (*Server, error) {
@@ -55,7 +57,7 @@ func New(
 	if err != nil {
 		return nil, err
 	}
-	return &Server{guard: g, relay: relay, hub: hub, assets: assets, heartbeat: heartbeatInterval}, nil
+	return &Server{guard: g, relay: relay, runs: runs, hub: hub, assets: assets, heartbeat: heartbeatInterval}, nil
 }
 
 // LaunchURL opens the page and hands it this run's secret.
@@ -69,6 +71,10 @@ func (s *Server) Handler() http.Handler {
 	}))
 	apiMux.HandleFunc("POST /api/requests/{id}/answer", s.answer)
 	apiMux.HandleFunc("GET /api/events", s.events)
+	apiMux.HandleFunc("GET /api/runs", s.listRuns)
+	apiMux.HandleFunc("GET /api/runs/{id}", s.getRun)
+	apiMux.HandleFunc("POST /api/runs/{id}/approve", s.approveRun)
+	apiMux.HandleFunc("POST /api/runs/{id}/deny", s.denyRun)
 
 	mux := http.NewServeMux()
 	mux.Handle("/api/", s.guard.requireSession(apiMux))

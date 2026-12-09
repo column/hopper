@@ -1,0 +1,556 @@
+// Package approve holds the runs the daemon asks the laptop to run, binds
+// Ben's approval to exactly the commands he was shown, and runs the approved
+// steps. The devbox can propose a run; only this package, on the laptop,
+// decides one.
+package approve
+
+import (
+	"cmp"
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/column/hopper/internal/run"
+	"github.com/column/hopper/internal/runlog"
+	"github.com/column/hopper/internal/site"
+	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/validate"
+	"github.com/column/hopper/internal/workflow"
+)
+
+const (
+	progressInterval = 3 * time.Second
+	refreshInterval  = time.Minute
+)
+
+var (
+	ErrNotFound = errors.New("no such run on this laptop")
+	ErrRefused  = errors.New("refused")
+	// ErrDigestMismatch means what the caller showed Ben is not what would
+	// run now: the request, a config it resolves against, or the code that
+	// composes it changed.
+	ErrDigestMismatch = &refusal{"the digest does not match the run as composed and resolved now; show it again before approving"}
+)
+
+type refusal struct{ msg string }
+
+func (r *refusal) Error() string { return r.msg }
+
+func (r *refusal) Is(target error) bool { return target == ErrRefused }
+
+func refused(format string, args ...any) error {
+	return &refusal{fmt.Sprintf(format, args...)}
+}
+
+type Daemon interface {
+	UnfinishedRuns(ctx context.Context) ([]workflow.RunView, error)
+}
+
+type Config struct {
+	DB      *sql.DB
+	Log     *runlog.Log
+	Daemon  Daemon
+	Sites   []site.Site
+	RunsDir string
+	// Changed is called whenever the run log changes, to report it.
+	Changed func()
+}
+
+type StepState string
+
+const (
+	StepAwaiting  StepState = "awaiting approval"
+	StepApproved            = StepState(store.RunApproved)
+	StepRunning             = StepState(store.RunRunning)
+	StepSucceeded           = StepState(store.RunSucceeded)
+)
+
+// RunStatus is a run as this laptop sees it: composed and resolved here, with
+// the digest an approval must carry, and each step's decision and outcome.
+type RunStatus struct {
+	ID        string    `json:"id"`
+	TaskID    string    `json:"task_id"`
+	SessionID string    `json:"session_id,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	Site      run.Site  `json:"site"`
+	Reason    string    `json:"reason"`
+	Evidence  string    `json:"evidence"`
+	Expected  string    `json:"expected,omitempty"`
+	Digest    string    `json:"digest,omitempty"`
+	// Problem is why this laptop cannot run it, such as a profile missing
+	// from its AWS config. Such a run can only be denied.
+	Problem string `json:"problem,omitempty"`
+	// Next is the step awaiting Ben's decision, or 0 if none is.
+	Next  int          `json:"next"`
+	Steps []StepStatus `json:"steps"`
+}
+
+type StepStatus struct {
+	Step      int               `json:"step"`
+	RunID     string            `json:"run_id"`
+	Tool      run.Tool          `json:"tool"`
+	Action    string            `json:"action,omitempty"`
+	Argv      []string          `json:"argv,omitempty"`
+	Resolved  *run.Resolved     `json:"resolved,omitempty"`
+	Capture   map[string]string `json:"capture,omitempty"`
+	State     StepState         `json:"state"`
+	ExitCode  *int              `json:"exit_code,omitempty"`
+	StartedAt time.Time         `json:"started_at,omitzero"`
+	EndedAt   time.Time         `json:"ended_at,omitzero"`
+	Summary   string            `json:"summary,omitempty"`
+	OutputDir string            `json:"output_dir,omitempty"`
+	// Reported is whether the daemon has this step's latest state.
+	Reported bool `json:"reported"`
+}
+
+type Service struct {
+	db       *sql.DB
+	log      *runlog.Log
+	daemon   Daemon
+	sites    map[run.Site]site.Site
+	runsDir  string
+	changed  func()
+	now      func() time.Time
+	progress time.Duration
+	refresh  chan struct{}
+
+	executions sync.WaitGroup
+
+	mu sync.Mutex
+	// base is the lifetime of Run, which executions run under.
+	base   context.Context
+	held   map[string]workflow.RunView
+	active map[string]bool
+}
+
+func New(ctx context.Context, cfg Config) (*Service, error) {
+	if err := createApprovalTable(ctx, cfg.DB); err != nil {
+		return nil, err
+	}
+	sites := map[run.Site]site.Site{}
+	for _, st := range cfg.Sites {
+		sites[st.Name()] = st
+	}
+	return &Service{
+		db:       cfg.DB,
+		log:      cfg.Log,
+		daemon:   cfg.Daemon,
+		sites:    sites,
+		runsDir:  cfg.RunsDir,
+		changed:  cfg.Changed,
+		now:      time.Now,
+		progress: progressInterval,
+		refresh:  make(chan struct{}, 1),
+		held:     map[string]workflow.RunView{},
+		active:   map[string]bool{},
+	}, nil
+}
+
+// Wake asks for the held runs to be read from the daemon again.
+func (s *Service) Wake() {
+	select {
+	case s.refresh <- struct{}{}:
+	default:
+	}
+}
+
+// Run keeps the held runs current and is the lifetime of every execution:
+// when ctx ends, running commands are killed and their steps end unknown.
+func (s *Service) Run(ctx context.Context) error {
+	s.mu.Lock()
+	s.base = ctx
+	s.mu.Unlock()
+	defer s.executions.Wait()
+	ticker := time.NewTicker(refreshInterval)
+	defer ticker.Stop()
+	for {
+		if err := s.Refresh(ctx); err != nil && ctx.Err() == nil {
+			slog.Warn("read runs from the daemon", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-s.refresh:
+		case <-ticker.C:
+		}
+	}
+}
+
+// Refresh holds every run the daemon still has unfinished. A run the daemon
+// has finished stays held if this laptop decided any of it, so its outcome
+// can still be read here. Once Ben decides any step of a run, it is held as
+// he was shown it, whatever the daemon sends later.
+func (s *Service) Refresh(ctx context.Context) error {
+	runs, err := s.daemon.UnfinishedRuns(ctx)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	candidates := maps.Clone(s.held)
+	offered := map[string]bool{}
+	for _, v := range runs {
+		candidates[v.ID] = v
+		offered[v.ID] = true
+	}
+	held := map[string]workflow.RunView{}
+	for id, v := range candidates {
+		decided, err := s.approvals(ctx, id)
+		if err != nil {
+			return err
+		}
+		switch {
+		case len(decided) > 0:
+			held[id] = pin(v, decided)
+		case offered[id]:
+			held[id] = v
+		}
+	}
+	s.held = held
+	return nil
+}
+
+// pin puts back the run as Ben was shown it when he made his first
+// decision, and the step IDs he decided, in place of what the daemon sent.
+func pin(v workflow.RunView, decided map[int]approval) workflow.RunView {
+	first := slices.Min(slices.Collect(maps.Keys(decided)))
+	v.Run = decided[first].Run
+	v.Steps = slices.Clone(v.Steps)
+	for step, a := range decided {
+		if step-1 < len(v.Steps) {
+			v.Steps[step-1].ID = a.RunID
+		}
+	}
+	return v
+}
+
+// List returns the held runs, oldest first.
+func (s *Service) List(ctx context.Context) ([]RunStatus, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	statuses := make([]RunStatus, 0, len(s.held))
+	for _, v := range s.held {
+		st, err := s.status(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		statuses = append(statuses, st)
+	}
+	slices.SortFunc(statuses, func(a, b RunStatus) int {
+		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ID, b.ID))
+	})
+	return statuses, nil
+}
+
+func (s *Service) Get(ctx context.Context, id string) (RunStatus, error) {
+	if err := s.holdOrRefresh(ctx, id); err != nil {
+		return RunStatus{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.status(ctx, s.held[id])
+}
+
+// Approve runs the next step awaiting a decision and, unless stepOnly, every
+// step after it. digest is the one the caller showed Ben; the run is composed
+// and resolved again here and refused if it no longer matches.
+func (s *Service) Approve(
+	ctx context.Context,
+	id, digest string,
+	stepOnly bool,
+) (RunStatus, error) {
+	if err := s.holdOrRefresh(ctx, id); err != nil {
+		return RunStatus{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.base == nil {
+		return RunStatus{}, errors.New("runs cannot start until hopper up is running")
+	}
+	v := s.held[id]
+	st, err := s.status(ctx, v)
+	if err != nil {
+		return RunStatus{}, err
+	}
+	if st.Problem != "" {
+		return RunStatus{}, refused("%s cannot run on this laptop: %s", id, st.Problem)
+	}
+	if st.Next == 0 {
+		return RunStatus{}, refused("%s has no step awaiting approval", id)
+	}
+	if digest != st.Digest {
+		return RunStatus{}, fmt.Errorf("%w (given %.12s, now %.12s)", ErrDigestMismatch, digest, st.Digest)
+	}
+	ready, err := s.sites[st.Site].Ready(ctx)
+	if err != nil {
+		return RunStatus{}, err
+	}
+	if !ready.Ready {
+		return RunStatus{}, refused("site %s is not ready: %s", st.Site, ready.Detail)
+	}
+	last := len(st.Steps)
+	if stepOnly {
+		last = st.Next
+	}
+	var (
+		decisions []approval
+		entries   []runlog.Entry
+	)
+	for step := st.Next; step <= last; step++ {
+		d := s.decision(v, st, step, Approved, "")
+		decisions = append(decisions, d)
+		entries = append(entries, decisionEntry(v, st, d))
+	}
+	if err := s.record(ctx, decisions, entries); err != nil {
+		return RunStatus{}, err
+	}
+	slog.Info("run approved", "request", id, "from_step", st.Next, "to_step", last, "digest", st.Digest)
+	s.changed()
+	if err := s.refreshPinned(ctx, id); err != nil {
+		return RunStatus{}, err
+	}
+	s.start(id)
+	return s.status(ctx, s.held[id])
+}
+
+// Deny decides against the next step awaiting a decision; the daemon skips
+// the steps after it and tells the agent the reason.
+func (s *Service) Deny(
+	ctx context.Context,
+	id, reason string,
+) (RunStatus, error) {
+	if err := validate.Text("reason", reason, run.ReasonLimit); err != nil {
+		return RunStatus{}, err
+	}
+	if err := s.holdOrRefresh(ctx, id); err != nil {
+		return RunStatus{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v := s.held[id]
+	st, err := s.status(ctx, v)
+	if err != nil {
+		return RunStatus{}, err
+	}
+	if st.Next == 0 {
+		return RunStatus{}, refused("%s has no step awaiting a decision", id)
+	}
+	d := s.decision(v, st, st.Next, Denied, reason)
+	if err := s.record(ctx, []approval{d}, []runlog.Entry{decisionEntry(v, st, d)}); err != nil {
+		return RunStatus{}, err
+	}
+	slog.Info("run denied", "request", id, "step", st.Next)
+	s.changed()
+	if err := s.refreshPinned(ctx, id); err != nil {
+		return RunStatus{}, err
+	}
+	return s.status(ctx, s.held[id])
+}
+
+// refreshPinned pins a run Ben has just decided. s.mu is held.
+func (s *Service) refreshPinned(ctx context.Context, id string) error {
+	decided, err := s.approvals(ctx, id)
+	if err != nil {
+		return err
+	}
+	s.held[id] = pin(s.held[id], decided)
+	return nil
+}
+
+// decisionEntry is the run log entry a decision starts: approved, waiting
+// to run, or denied, with the reason as its summary.
+func decisionEntry(
+	v workflow.RunView,
+	st RunStatus,
+	d approval,
+) runlog.Entry {
+	step := st.Steps[d.Step-1]
+	e := runlog.Entry{
+		RunID:     d.RunID,
+		RequestID: v.ID,
+		TaskID:    v.TaskID,
+		Step:      d.Step,
+		Site:      string(v.Run.Site),
+		Argv:      step.Argv,
+		Target:    resolvedJSON(step.Resolved),
+		Digest:    d.Digest,
+		State:     store.RunApproved,
+	}
+	if d.Decision == Denied {
+		e.State, e.EndedAt, e.Summary = store.RunDenied, d.At, d.Reason
+	}
+	return e
+}
+
+func (s *Service) decision(
+	v workflow.RunView,
+	st RunStatus,
+	step int,
+	decision Decision,
+	reason string,
+) approval {
+	return approval{
+		RequestID: v.ID,
+		TaskID:    v.TaskID,
+		Site:      string(v.Run.Site),
+		Step:      step,
+		RunID:     st.Steps[step-1].RunID,
+		Digest:    st.Digest,
+		Decision:  decision,
+		Reason:    reason,
+		Run:       v.Run,
+		At:        s.now(),
+	}
+}
+
+func (s *Service) holdOrRefresh(ctx context.Context, id string) error {
+	s.mu.Lock()
+	_, ok := s.held[id]
+	s.mu.Unlock()
+	if ok {
+		return nil
+	}
+	if err := s.Refresh(ctx); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.held[id]; !ok {
+		return fmt.Errorf("%s: %w", id, ErrNotFound)
+	}
+	return nil
+}
+
+// status composes and resolves the run now and merges in this laptop's
+// decisions and run log with the daemon's step states.
+func (s *Service) status(ctx context.Context, v workflow.RunView) (RunStatus, error) {
+	entries, err := s.log.ListRequest(ctx, v.ID)
+	if err != nil {
+		return RunStatus{}, err
+	}
+	logged := map[int]runlog.Entry{}
+	for _, e := range entries {
+		logged[e.Step] = e
+	}
+	st := RunStatus{
+		ID:        v.ID,
+		TaskID:    v.TaskID,
+		SessionID: v.SessionID,
+		CreatedAt: v.CreatedAt,
+		Site:      v.Run.Site,
+		Reason:    v.Run.Reason,
+		Evidence:  v.Run.Evidence,
+		Expected:  v.Run.Expected,
+	}
+	commands, resolved, problem := s.compose(ctx, v)
+	st.Problem = problem
+	if problem == "" {
+		st.Digest = Digest(v.Run, commands, resolved)
+	}
+	for i, step := range v.Run.Steps {
+		ss := StepStatus{Step: i + 1, Tool: step.Tool, Capture: step.Capture, State: StepAwaiting}
+		if i < len(v.Steps) {
+			ss.RunID = v.Steps[i].ID
+		}
+		if i < len(commands) {
+			ss.Action, ss.Argv = commands[i].Action.String(), commands[i].Argv
+		}
+		if i < len(resolved) {
+			ss.Resolved = &resolved[i]
+		}
+		e, ran := logged[i+1]
+		stoppedBy := firstUnsucceeded(st.Steps)
+		switch {
+		case !ran && stoppedBy != nil:
+			ss.State, ss.Summary = StepState(store.RunSkipped), fmt.Sprintf("not run: step %d %s", stoppedBy.Step, stoppedBy.State)
+		case ran:
+			ss.State, ss.Argv, ss.ExitCode, ss.Summary = StepState(e.State), e.Argv, e.ExitCode, e.Summary
+			ss.StartedAt, ss.EndedAt, ss.Reported = e.StartedAt, e.EndedAt, e.ReportedVersion == e.Version
+			if e.StdoutPath != "" {
+				ss.OutputDir = s.runDir(v.ID)
+			}
+		case i < len(v.Steps) && v.Steps[i].State != store.RunPending:
+			ss.State, ss.Summary = StepState(v.Steps[i].State), v.Steps[i].Summary
+		}
+		st.Steps = append(st.Steps, ss)
+	}
+	st.Next = nextDecision(st.Steps)
+	if st.Next > 1 && problem == "" {
+		s.fillCaptured(ctx, v, &st.Steps[st.Next-1])
+	}
+	return st, nil
+}
+
+// fillCaptured shows the next step's arguments with the values earlier steps
+// captured, as they will run. If they cannot be read, the step shows its
+// {{name}} placeholders, and running it fails the same way.
+func (s *Service) fillCaptured(
+	ctx context.Context,
+	v workflow.RunView,
+	ss *StepStatus,
+) {
+	captured, err := s.captured(ctx, v, ss.Step-1)
+	if err != nil {
+		return
+	}
+	if cmd, err := v.Run.ComposeStep(ss.Step-1, captured); err == nil {
+		ss.Argv = cmd.Argv
+	}
+}
+
+// compose returns as much as it could compose and resolve, and why it could
+// not do the rest.
+func (s *Service) compose(ctx context.Context, v workflow.RunView) ([]run.Command, []run.Resolved, string) {
+	if len(v.Steps) != len(v.Run.Steps) {
+		return nil, nil, fmt.Sprintf("the daemon has %d steps for a run of %d", len(v.Steps), len(v.Run.Steps))
+	}
+	commands, err := v.Run.Compose()
+	if err != nil {
+		return nil, nil, err.Error()
+	}
+	st, ok := s.sites[v.Run.Site]
+	if !ok {
+		return commands, nil, fmt.Sprintf("site %s cannot run on this laptop yet", v.Run.Site)
+	}
+	resolved := make([]run.Resolved, 0, len(commands))
+	for i, c := range commands {
+		r, err := st.Resolve(ctx, v.Run.Steps[i], c)
+		if err != nil {
+			return commands, resolved, fmt.Sprintf("step %d: %s", i+1, err)
+		}
+		resolved = append(resolved, r)
+	}
+	return commands, resolved, ""
+}
+
+// firstUnsucceeded is the first step that ended any way but succeeded,
+// which stops the steps after it.
+func firstUnsucceeded(steps []StepStatus) *StepStatus {
+	for i, ss := range steps {
+		if ss.State != StepSucceeded && store.RunState(ss.State).Final() {
+			return &steps[i]
+		}
+	}
+	return nil
+}
+
+// nextDecision is the first step with no decision, provided every step
+// before it ran and succeeded.
+func nextDecision(steps []StepStatus) int {
+	for _, ss := range steps {
+		switch ss.State {
+		case StepSucceeded:
+		case StepAwaiting:
+			return ss.Step
+		default:
+			return 0
+		}
+	}
+	return 0
+}

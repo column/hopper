@@ -1,0 +1,337 @@
+package approve
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/column/hopper/internal/run"
+	"github.com/column/hopper/internal/runlog"
+	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/workflow"
+)
+
+const (
+	interruptedNote = "hopper up stopped while this step ran, so whether it took effect is unknown. hopper never runs it again by itself."
+	unstartedNote   = "hopper up stopped before this step started, so it did not run. Raise a new run for it if it is still needed."
+)
+
+type stepJob struct {
+	view   workflow.RunView
+	index  int
+	runID  string
+	digest string
+}
+
+// start runs the request's approved steps in the background unless they are
+// already running. s.mu is held.
+func (s *Service) start(id string) {
+	if s.active[id] {
+		return
+	}
+	s.active[id] = true
+	ctx := s.base
+	s.executions.Go(func() { s.execute(ctx, id) })
+}
+
+// execute runs approved steps in order until it reaches one that is not
+// approved or a step that did not succeed. Approve adds steps under the same
+// lock that ends this loop, so a step approved as it finishes is not missed.
+func (s *Service) execute(ctx context.Context, id string) {
+	for {
+		s.mu.Lock()
+		if ctx.Err() != nil {
+			delete(s.active, id)
+			s.mu.Unlock()
+			return
+		}
+		job, err := s.nextApproved(context.WithoutCancel(ctx), id)
+		if err != nil || job == nil {
+			delete(s.active, id)
+			s.mu.Unlock()
+			if err != nil {
+				slog.Error("find the next approved step", "request", id, "err", err)
+			}
+			return
+		}
+		s.mu.Unlock()
+		s.runStep(ctx, *job)
+	}
+}
+
+// nextApproved is the first approved step, provided every step before it
+// succeeded.
+func (s *Service) nextApproved(ctx context.Context, id string) (*stepJob, error) {
+	entries, err := s.log.ListRequest(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	for i, e := range entries {
+		switch {
+		case e.Step != i+1:
+			return nil, nil
+		case e.State == store.RunSucceeded:
+		case e.State == store.RunApproved:
+			return &stepJob{view: s.held[id], index: i, runID: e.RunID, digest: e.Digest}, nil
+		default:
+			return nil, nil
+		}
+	}
+	return nil, nil
+}
+
+// runStep records the step as running before it starts, so a crash leaves
+// it running in the log and it is marked unknown, never run again.
+func (s *Service) runStep(ctx context.Context, job stepJob) {
+	v, i := job.view, job.index
+	step := v.Run.Steps[i]
+	record := context.WithoutCancel(ctx)
+	cmd, target, files, err := s.prepare(ctx, job)
+	if err != nil {
+		s.fail(record, job, "hopper: "+err.Error())
+		return
+	}
+	started := s.update(record, job.runID, func(e *runlog.Entry) {
+		e.State, e.StartedAt = store.RunRunning, s.now()
+		e.Argv, e.Target, e.StdoutPath, e.StderrPath = cmd.Argv, target, files.Stdout, files.Stderr
+	})
+	if !started {
+		return
+	}
+	slog.Info("step started", "request", v.ID, "step", i+1, "argv", run.FormatArgv(cmd.Argv))
+
+	site := s.sites[v.Run.Site]
+	exe := run.Execute(ctx, site.Exec, cmd, files, s.progress, func(tail string) {
+		s.update(record, job.runID, func(e *runlog.Entry) { e.Summary = tail })
+	})
+	state, code, summary := stepOutcome(ctx, exe, step, files)
+	s.update(record, job.runID, func(e *runlog.Entry) {
+		e.State, e.ExitCode, e.Summary = state, code, summary
+		if !exe.Result.StartedAt.IsZero() {
+			e.StartedAt = exe.Result.StartedAt
+		}
+		e.EndedAt = exe.Result.EndedAt
+		if e.EndedAt.IsZero() {
+			e.EndedAt = s.now()
+		}
+	})
+	if code != nil {
+		slog.Info("step ended", "request", v.ID, "step", i+1, "state", state, "exit_code", *code)
+	} else {
+		slog.Info("step ended", "request", v.ID, "step", i+1, "state", state)
+	}
+	if state != store.RunSucceeded {
+		s.skipLater(record, v.ID, i+1, state)
+	}
+}
+
+// fail fails a step that could not start.
+func (s *Service) fail(
+	ctx context.Context,
+	job stepJob,
+	summary string,
+) {
+	s.update(ctx, job.runID, func(e *runlog.Entry) {
+		e.State, e.EndedAt, e.Summary = store.RunFailed, s.now(), summary
+	})
+	slog.Warn("step failed before it started", "request", job.view.ID, "step", job.index+1, "summary", summary)
+	s.skipLater(ctx, job.view.ID, job.index+1, store.RunFailed)
+}
+
+// skipLater marks the approved steps after one that did not succeed as
+// skipped; they never run.
+func (s *Service) skipLater(
+	ctx context.Context,
+	requestID string,
+	step int,
+	state store.RunState,
+) {
+	entries, err := s.log.ListRequest(ctx, requestID)
+	if err != nil {
+		slog.Error("read the run log to skip later steps", "request", requestID, "err", err)
+		return
+	}
+	for _, later := range entries {
+		if later.Step > step && later.State == store.RunApproved {
+			s.update(ctx, later.RunID, func(e *runlog.Entry) {
+				e.State, e.EndedAt, e.Summary = store.RunSkipped, s.now(), fmt.Sprintf("not run: step %d %s", step, state)
+			})
+		}
+	}
+}
+
+// prepare checks the run still composes and resolves to the digest Ben
+// approved, fills in the values earlier steps captured, composes and checks
+// the step again, resolves it and makes its output files' directory.
+func (s *Service) prepare(
+	ctx context.Context,
+	job stepJob,
+) (run.Command, json.RawMessage, run.StepFiles, error) {
+	v, i := job.view, job.index
+	commands, resolved, problem := s.compose(ctx, v)
+	if problem != "" {
+		return run.Command{}, nil, run.StepFiles{}, fmt.Errorf("the run no longer composes and resolves as it did when approved, so this step did not run: %s", problem)
+	}
+	if Digest(v.Run, commands, resolved) != job.digest {
+		return run.Command{}, nil, run.StepFiles{}, errors.New("the run no longer resolves to what was approved (a profile, context or kubeconfig changed), so this step did not run")
+	}
+	captured, err := s.captured(ctx, v, i)
+	if err != nil {
+		return run.Command{}, nil, run.StepFiles{}, fmt.Errorf("read the values earlier steps captured: %w", err)
+	}
+	cmd, err := v.Run.ComposeStep(i, captured)
+	if err != nil {
+		return run.Command{}, nil, run.StepFiles{}, fmt.Errorf("compose the step with its captured values: %w", err)
+	}
+	target, err := s.sites[v.Run.Site].Resolve(ctx, v.Run.Steps[i], cmd)
+	if err != nil {
+		return run.Command{}, nil, run.StepFiles{}, fmt.Errorf("resolve the step: %w", err)
+	}
+	dir := s.runDir(v.ID)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return run.Command{}, nil, run.StepFiles{}, fmt.Errorf("create %s: %w", dir, err)
+	}
+	files := run.StepFiles{
+		Stdout: filepath.Join(dir, fmt.Sprintf("step-%d.stdout", i+1)),
+		Stderr: filepath.Join(dir, fmt.Sprintf("step-%d.stderr", i+1)),
+	}
+	return cmd, resolvedJSON(&target), files, nil
+}
+
+// captured reads, from earlier steps' output files, the values they capture.
+func (s *Service) captured(
+	ctx context.Context,
+	v workflow.RunView,
+	upTo int,
+) (map[string]string, error) {
+	values := map[string]string{}
+	for j := range upTo {
+		capture := v.Run.Steps[j].Capture
+		if len(capture) == 0 {
+			continue
+		}
+		e, err := s.stepEntry(ctx, v.ID, j+1)
+		if err != nil {
+			return nil, err
+		}
+		got, err := run.CaptureFromFile(e.StdoutPath, capture)
+		if err != nil {
+			return nil, fmt.Errorf("step %d: %w", j+1, err)
+		}
+		maps.Copy(values, got)
+	}
+	return values, nil
+}
+
+func stepOutcome(
+	ctx context.Context,
+	exe run.Execution,
+	step run.Step,
+	files run.StepFiles,
+) (store.RunState, *int, string) {
+	switch {
+	case exe.Err != nil && ctx.Err() != nil:
+		return store.RunUnknown, nil, withNote(exe.Tail, interruptedNote)
+	case exe.Err != nil:
+		return store.RunFailed, nil, withNote(exe.Tail, exe.Err.Error())
+	}
+	code := exe.Result.ExitCode
+	if code != 0 {
+		return store.RunFailed, &code, exe.Tail
+	}
+	if _, err := run.CaptureFromFile(files.Stdout, step.Capture); err != nil {
+		return store.RunFailed, &code, withNote(exe.Tail, "the command succeeded, but "+err.Error())
+	}
+	return store.RunSucceeded, &code, exe.Tail
+}
+
+// Recover runs before Run, when nothing executes: a step the log shows
+// running was interrupted, and an approved step that never started will not
+// start now. Both are recorded so the agent is told; neither runs again.
+func (s *Service) Recover(ctx context.Context) error {
+	running, err := s.log.ListInState(ctx, store.RunRunning)
+	if err != nil {
+		return err
+	}
+	for _, e := range running {
+		_, err := s.log.Update(ctx, e.RunID, func(e *runlog.Entry) {
+			e.State, e.EndedAt, e.Summary = store.RunUnknown, s.now(), withNote(e.Summary, interruptedNote)
+		})
+		if err != nil {
+			return err
+		}
+		slog.Warn("a step was running when hopper up stopped; marked unknown", "request", e.RequestID, "step", e.Step)
+	}
+	approved, err := s.log.ListInState(ctx, store.RunApproved)
+	if err != nil {
+		return err
+	}
+	for _, e := range approved {
+		_, err := s.log.Update(ctx, e.RunID, func(e *runlog.Entry) {
+			e.State, e.EndedAt, e.Summary = store.RunSkipped, s.now(), unstartedNote
+		})
+		if err != nil {
+			return err
+		}
+		slog.Warn("an approved step had not started when hopper up stopped; it will not run", "request", e.RequestID, "step", e.Step)
+	}
+	if len(running)+len(approved) > 0 {
+		s.changed()
+	}
+	return nil
+}
+
+func (s *Service) stepEntry(
+	ctx context.Context,
+	requestID string,
+	step int,
+) (*runlog.Entry, error) {
+	entries, err := s.log.ListRequest(ctx, requestID)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range entries {
+		if e.Step == step {
+			return &e, nil
+		}
+	}
+	return nil, fmt.Errorf("%s step %d: %w", requestID, step, runlog.ErrNotFound)
+}
+
+func (s *Service) update(
+	ctx context.Context,
+	runID string,
+	change func(*runlog.Entry),
+) bool {
+	if _, err := s.log.Update(ctx, runID, change); err != nil {
+		slog.Error("update the run log", "run", runID, "err", err)
+		return false
+	}
+	s.changed()
+	return true
+}
+
+func (s *Service) runDir(requestID string) string {
+	return filepath.Join(s.runsDir, requestID)
+}
+
+func withNote(tail, note string) string {
+	return strings.TrimSpace(tail + "\nhopper: " + note)
+}
+
+func resolvedJSON(r *run.Resolved) json.RawMessage {
+	if r == nil {
+		return json.RawMessage("{}")
+	}
+	data, err := json.Marshal(r)
+	if err != nil {
+		return json.RawMessage("{}")
+	}
+	return data
+}

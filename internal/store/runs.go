@@ -1,18 +1,43 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 )
 
 type RunState string
 
-const RunPending RunState = "pending"
+const (
+	RunPending RunState = "pending"
+	// RunApproved is a step Ben approved that has not started yet.
+	RunApproved  RunState = "approved"
+	RunRunning   RunState = "running"
+	RunSucceeded RunState = "succeeded"
+	RunFailed    RunState = "failed"
+	RunDenied    RunState = "denied"
+	RunSkipped   RunState = "skipped"
+	// RunUnknown is a step that was interrupted, so whether it took effect
+	// is not known. It is never run again automatically.
+	RunUnknown RunState = "unknown"
+)
 
-const EventRunCreated EventType = "run.created"
+func (s RunState) Final() bool {
+	switch s {
+	case RunSucceeded, RunFailed, RunDenied, RunSkipped, RunUnknown:
+		return true
+	}
+	return false
+}
+
+const (
+	EventRunCreated EventType = "run.created"
+	EventRunUpdated EventType = "run.updated"
+)
 
 // Run is one step of a run request: the command the daemon composed from it.
 // The laptop composes the step again itself before it executes anything.
@@ -34,8 +59,178 @@ type Run struct {
 
 const runColumns = `id, request_id, step, site, tool, target, argv, state, started_at, ended_at, exit_code, summary, output_ref`
 
+func (s *Store) GetRun(ctx context.Context, id string) (*Run, error) {
+	row := s.db.QueryRowContext(ctx, `
+SELECT `+runColumns+`
+FROM run
+WHERE id = ?`, id)
+	r, err := scanRun(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("run %s: %w", id, ErrNotFound)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
 func (s *Store) ListRuns(ctx context.Context, requestID string) ([]Run, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	return listRuns(ctx, s.db, requestID)
+}
+
+// RunRecord is a run request, its steps in order, and the wait its task holds
+// for it, if any.
+type RunRecord struct {
+	Request Request
+	Steps   []Run
+	Wait    *Wait
+}
+
+func (s *Store) GetRunRecord(ctx context.Context, requestID string) (*RunRecord, error) {
+	return readRunRecord(ctx, s.db, requestID)
+}
+
+// UpdateRunRequest reads a run request with its steps and wait, lets update
+// change them, and writes back what changed in one transaction, with an event
+// for each record. The only change allowed to the request is answering it. A
+// wait set where there was none is created for the request; one removed is
+// ended.
+func (s *Store) UpdateRunRequest(
+	ctx context.Context,
+	requestID string,
+	update func(*RunRecord) error,
+) (*RunRecord, error) {
+	var updated *RunRecord
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		before, err := readRunRecord(ctx, tx, requestID)
+		if err != nil {
+			return err
+		}
+		rec, err := readRunRecord(ctx, tx, requestID)
+		if err != nil {
+			return err
+		}
+		if err := update(rec); err != nil {
+			return err
+		}
+		now := s.now()
+		if err := writeRunRequest(ctx, tx, now, &before.Request, &rec.Request); err != nil {
+			return err
+		}
+		if err := writeRunSteps(ctx, tx, now, before.Steps, rec.Steps, rec.Request.TaskID); err != nil {
+			return err
+		}
+		if err := writeRunWait(ctx, tx, now, before, rec); err != nil {
+			return err
+		}
+		updated = rec
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return updated, nil
+}
+
+func readRunRecord(
+	ctx context.Context,
+	q querier,
+	requestID string,
+) (*RunRecord, error) {
+	req, err := getRequest(ctx, q, requestID)
+	if err != nil {
+		return nil, err
+	}
+	if req.Type != RequestRun {
+		return nil, fmt.Errorf("request %s is a %s, not a run", requestID, req.Type)
+	}
+	steps, err := listRuns(ctx, q, requestID)
+	if err != nil {
+		return nil, err
+	}
+	wait, err := getWait(ctx, q, req.TaskID, WaitRun, requestID)
+	if err != nil {
+		return nil, err
+	}
+	return &RunRecord{Request: *req, Steps: steps, Wait: wait}, nil
+}
+
+func writeRunRequest(
+	ctx context.Context,
+	q querier,
+	now time.Time,
+	before, after *Request,
+) error {
+	normalizeRequestTimes(after)
+	if same(before, after) {
+		return nil
+	}
+	answering := before.State == RequestOpen && after.State == RequestAnswered
+	unchanged := after.ID == before.ID && after.TaskID == before.TaskID && after.Type == before.Type &&
+		bytes.Equal(after.Payload, before.Payload) && after.SessionID == before.SessionID
+	if !answering || !unchanged {
+		return fmt.Errorf("update run request %s: only answering an open request is allowed", before.ID)
+	}
+	if err := writeRequest(ctx, q, after); err != nil {
+		return err
+	}
+	return appendRequestEvent(ctx, q, now, EventRequestAnswered, after)
+}
+
+func writeRunSteps(
+	ctx context.Context,
+	q querier,
+	now time.Time,
+	before, after []Run,
+	taskID string,
+) error {
+	if len(after) != len(before) {
+		return fmt.Errorf("update run steps: %d steps became %d", len(before), len(after))
+	}
+	for i := range after {
+		r := &after[i]
+		if r.ID != before[i].ID || r.RequestID != before[i].RequestID || r.Step != before[i].Step {
+			return fmt.Errorf("update run %s: its ID, request and step cannot change", before[i].ID)
+		}
+		r.StartedAt, r.EndedAt = storedTime(r.StartedAt), storedTime(r.EndedAt)
+		if same(&before[i], r) {
+			continue
+		}
+		if err := updateRun(ctx, q, now, taskID, r); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeRunWait(
+	ctx context.Context,
+	q querier,
+	now time.Time,
+	before, after *RunRecord,
+) error {
+	switch {
+	case before.Wait == nil && after.Wait != nil:
+		after.Wait.TaskID, after.Wait.Kind, after.Wait.Key = after.Request.TaskID, WaitRun, after.Request.ID
+		return insertWait(ctx, q, now, after.Wait)
+	case before.Wait != nil && after.Wait == nil:
+		return deleteWait(ctx, q, now, before.Wait)
+	}
+	return nil
+}
+
+func same(a, b any) bool {
+	x, errA := json.Marshal(a)
+	y, errB := json.Marshal(b)
+	return errA == nil && errB == nil && bytes.Equal(x, y)
+}
+
+func listRuns(
+	ctx context.Context,
+	q querier,
+	requestID string,
+) ([]Run, error) {
+	rows, err := q.QueryContext(ctx, `
 SELECT `+runColumns+`
 FROM run
 WHERE request_id = ?
@@ -94,6 +289,38 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 	return err
 }
 
+func updateRun(
+	ctx context.Context,
+	q querier,
+	now time.Time,
+	taskID string,
+	r *Run,
+) error {
+	var exitCode sql.NullInt64
+	if r.ExitCode != nil {
+		exitCode = sql.NullInt64{Int64: int64(*r.ExitCode), Valid: true}
+	}
+	_, err := q.ExecContext(ctx, `
+UPDATE run
+SET
+    state = ?,
+    started_at = ?,
+    ended_at = ?,
+    exit_code = ?,
+    summary = ?,
+    output_ref = ?
+WHERE id = ?`, r.State, formatTime(r.StartedAt), formatTime(r.EndedAt), exitCode, r.Summary, r.OutputRef, r.ID)
+	if err != nil {
+		return fmt.Errorf("update run %s: %w", r.ID, err)
+	}
+	payload, err := json.Marshal(r)
+	if err != nil {
+		return fmt.Errorf("encode run %s: %w", r.ID, err)
+	}
+	_, err = appendEvent(ctx, q, now, Event{TaskID: taskID, Type: EventRunUpdated, Payload: payload})
+	return err
+}
+
 func scanRun(row rowScanner) (*Run, error) {
 	var (
 		r                  Run
@@ -105,6 +332,9 @@ func scanRun(row rowScanner) (*Run, error) {
 		&r.ID, &r.RequestID, &r.Step, &r.Site, &r.Tool, &target, &argv, &r.State,
 		&startedAt, &endedAt, &exitCode, &r.Summary, &r.OutputRef,
 	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
 	if err != nil {
 		return nil, fmt.Errorf("scan run: %w", err)
 	}

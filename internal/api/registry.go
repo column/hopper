@@ -40,6 +40,10 @@ func (srv *Server) registerMethods() map[string]Handler {
 		"brief.set":      srv.briefSet,
 		"brief.get":      srv.briefGet,
 		"run.raise":      srv.runRaise,
+		"run.wait":       srv.runWait,
+		"run.ack":        srv.runAck,
+		"run.list":       srv.runList,
+		"run.show":       srv.runShow,
 		"pairing.create": srv.pairingCreate,
 	}
 }

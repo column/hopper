@@ -34,17 +34,18 @@ type harness struct {
 	calls    []relayCall
 	reply    client.Reply
 	relayErr error
+	runs     *fakeRuns
 }
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	h := &harness{t: t, hub: NewHub(), reply: client.Reply{Status: http.StatusOK, Body: []byte(`{"seq":3,"rows":[]}`)}}
+	h := &harness{t: t, hub: NewHub(), reply: client.Reply{Status: http.StatusOK, Body: []byte(`{"seq":3,"rows":[]}`)}, runs: &fakeRuns{}}
 	ts := httptest.NewUnstartedServer(nil)
 	assets := fstest.MapFS{
 		"index.html":    {Data: []byte("<!doctype html><title>hopper</title>")},
 		"assets/app.js": {Data: []byte("console.log('hopper')")},
 	}
-	srv, err := New(ts.Listener.Addr().String(), h.relay, h.hub, assets)
+	srv, err := New(ts.Listener.Addr().String(), h.relay, h.runs, h.hub, assets)
 	if err != nil {
 		t.Fatalf("new server: %v", err)
 	}
@@ -129,6 +130,10 @@ func TestGuardRefusesCallsWithoutTheSecretOrFromAnotherOrigin(t *testing.T) {
 		{"answer with no origin", call{method: "POST", path: "/api/requests/r1/answer", body: answer, cookie: h.cookie}, http.StatusForbidden},
 		{"rebound host name", call{method: "GET", path: "/api/view", cookie: h.cookie, header: map[string]string{"Host": "evil.example"}}, http.StatusMisdirectedRequest},
 		{"launch with a wrong key", call{method: "GET", path: "/?key=guess"}, http.StatusForbidden},
+		{"approve without the cookie", call{method: "POST", path: "/api/runs/r1/approve", body: `{"digest":"d"}`, header: map[string]string{"Origin": h.origin()}}, http.StatusUnauthorized},
+		{"approve from a foreign origin", call{method: "POST", path: "/api/runs/r1/approve", body: `{"digest":"d"}`, cookie: h.cookie, header: map[string]string{"Origin": "https://evil.example"}}, http.StatusForbidden},
+		{"deny with no origin", call{method: "POST", path: "/api/runs/r1/deny", body: `{"reason":"no"}`, cookie: h.cookie}, http.StatusForbidden},
+		{"list runs without the cookie", call{method: "GET", path: "/api/runs"}, http.StatusUnauthorized},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -140,6 +145,9 @@ func TestGuardRefusesCallsWithoutTheSecretOrFromAnotherOrigin(t *testing.T) {
 	}
 	if calls := h.relayed(); len(calls) != 0 {
 		t.Errorf("refused calls reached the daemon: %+v", calls)
+	}
+	if len(h.runs.calls) != 0 {
+		t.Errorf("refused calls reached the runs: %v", h.runs.calls)
 	}
 }
 

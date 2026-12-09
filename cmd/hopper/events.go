@@ -65,6 +65,12 @@ func eventDetail(e store.Event) string {
 			return ""
 		}
 		return fmt.Sprintf("run=%s request=%s step=%d site=%s state=%s %s", r.ID, r.RequestID, r.Step, r.Site, r.State, run.FormatArgv(r.Argv))
+	case strings.HasPrefix(string(e.Type), "wait."):
+		var w store.Wait
+		if err := json.Unmarshal(e.Payload, &w); err != nil {
+			return ""
+		}
+		return fmt.Sprintf("wait=%s:%s %s", w.Kind, w.Key, w.Reason)
 	}
 	return ""
 }

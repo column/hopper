@@ -1,0 +1,60 @@
+package client
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+
+	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/workflow"
+)
+
+func (d *Daemon) UnfinishedRuns(ctx context.Context) ([]workflow.RunView, error) {
+	ctx, cancel := context.WithTimeout(ctx, d.snapshotTimeout)
+	defer cancel()
+	reply, err := d.Relay(ctx, http.MethodGet, "/v1/runs/unfinished", nil)
+	if err != nil {
+		return nil, err
+	}
+	if err := reply.err(); err != nil {
+		return nil, fmt.Errorf("get unfinished runs: %w", err)
+	}
+	var runs []workflow.RunView
+	if err := json.Unmarshal(reply.Body, &runs); err != nil {
+		return nil, fmt.Errorf("decode unfinished runs: %w", err)
+	}
+	return runs, nil
+}
+
+// ReportStep posts a step's approval, its output while it runs, or its
+// result once it has ended.
+func (d *Daemon) ReportStep(
+	ctx context.Context,
+	runID string,
+	rep workflow.StepReport,
+) error {
+	ctx, cancel := context.WithTimeout(ctx, d.snapshotTimeout)
+	defer cancel()
+	kind := "result"
+	switch rep.State {
+	case store.RunApproved:
+		kind = "approval"
+	case store.RunRunning:
+		kind = "output"
+	}
+	body, err := json.Marshal(rep)
+	if err != nil {
+		return fmt.Errorf("encode %s of %s: %w", kind, runID, err)
+	}
+	path := "/v1/runs/" + url.PathEscape(runID) + "/" + kind
+	reply, err := d.Relay(ctx, http.MethodPost, path, body)
+	if err != nil {
+		return err
+	}
+	if err := reply.err(); err != nil {
+		return fmt.Errorf("post %s: %w", path, err)
+	}
+	return nil
+}

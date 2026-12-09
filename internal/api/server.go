@@ -28,6 +28,7 @@ const (
 var methodTimeouts = map[string]time.Duration{
 	"session.send":   30 * time.Minute,
 	"request.answer": 30 * time.Minute,
+	"run.wait":       MaxRunWait + time.Minute,
 }
 
 type Request struct {

@@ -52,10 +52,20 @@ hopper run -f run.yaml             # raises the run; then end your turn
 - **`args`** is everything after `aws` or `kubectl`, one list item per argument. Each item is passed exactly as written. There is no shell: do not quote for one, and do not use pipes, `$(...)`, `&&` or redirects. `aws` args start with the service and the operation; `kubectl` args start with the command (`get`, `delete`, `rollout`...). Put options after them. Up to 100 arguments a step, 4096 bytes each.
 - **Never set the target inside `args`.** hopper refuses `--profile`, `--region` and `--endpoint-url` for `aws`, including abbreviations like `--regi`. For `kubectl` it refuses `--context`, `--namespace`, `-n`, `--cluster`, `--server`, `-s`, `--user`, `--as`, `--token`, `--kubeconfig` and the other credential flags. Every spelling is refused, even after `--`. Give each short flag as its own item: `[-o, json]`, not `-ojson`.
 - `aws configure`, `kubectl config`, kubectl plugins and interactive commands such as `kubectl edit` are refused.
-- **`capture`** (optional) names a value from the step's JSON output by its path, such as `.update.id`. Later steps use it in `args` as `{{update_id}}`, never in a target.
+- **`capture`** (optional) names a value from the step's JSON output by its path, such as `.update.id` or `.clusters[0]`. Later steps use it in `args` as `{{update_id}}`, never in a target. The step must print JSON, so ask for it: `aws` prints JSON by default, `kubectl` needs `[-o, json]`. The value must be a single string, number or boolean. If it is missing, the step fails and the later steps do not run.
 - **YAML:** quote any value that contains ` #` or `: `, or that starts with `{`, `[`, `*`, `&`, `!`, `%`, `@` or a quote. Each list item is kept as the text you wrote, so `1` and `"1"` are the same. Run `--dry-run` and read the argument lists before raising the run.
 
-If hopper refuses the file, the error names the step, the argument and the rule or limit. Fix it and try again. After `hopper run -f` succeeds, **end your turn**: the result arrives as your next message.
+If hopper refuses the file, the error names the step, the argument and the rule or limit. Fix it and try again. After `hopper run -f` succeeds, **end your turn**: the result arrives as your next message. For a quick read-only run, `hopper run --wait 5m -f run.yaml` waits up to that long (at most 10m) and prints the result; if Ben has not answered by then it says so, and you end your turn.
+
+Only `site: laptop` runs today. A `bastion` or `pci` run waits until hopper can reach those sites.
+
+The result gives each step's exit code, how long it took and the end of its output. The full output stays on Ben's laptop. What it means:
+
+- **A failed step stops the run.** The steps after it are skipped and never run.
+- **Denied** means nothing ran. The message gives Ben's reason. Do not raise the same run again without changing what he objected to.
+- **Unknown** means the laptop stopped while the step was running, so it may or may not have taken effect. hopper never runs it again. Check the real state with a read-only command before you propose it again.
+
+`hopper runs` lists the runs raised in the last day (`--since 72h`, `--task <id>`), and `hopper runs show <id>` shows one with each step's state and output. Use them to check a run from another session or after a restart.
 
 ## Hand finished work back for review
 

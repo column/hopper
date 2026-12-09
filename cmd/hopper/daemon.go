@@ -113,6 +113,7 @@ func runDaemon(
 	loops := map[string]func(context.Context) error{
 		"tmux runner":      runner.Run,
 		"session recorder": sessions.Run,
+		"run deliveries":   flow.RunDeliveries,
 	}
 	if httpAddr != "" {
 		serveHTTP, err := listenHTTP(st, flow, httpAddr, httpCfg)

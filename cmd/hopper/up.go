@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,18 +11,24 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 
 	"github.com/spf13/cobra"
 
+	"github.com/column/hopper/internal/approve"
 	"github.com/column/hopper/internal/client"
+	"github.com/column/hopper/internal/runlog"
+	"github.com/column/hopper/internal/site"
+	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/web"
 )
 
 const (
 	upStateFile     = "up.json"
 	cursorsFile     = "client.db"
+	runsDir         = "runs"
 	defaultPageAddr = "127.0.0.1:0"
 )
 
@@ -117,13 +124,32 @@ func runUp(
 		return err
 	}
 	daemon := client.NewDaemon(cfg)
-	hub := web.NewHub()
-	srv, err := web.New(ln.Addr().String(), daemon.Relay, hub, assets)
+	runs, reporter, err := openRuns(ctx, home, cursors.DB(), daemon)
 	if err != nil {
 		ln.Close()
 		return err
 	}
-	follower := client.NewFollower(daemon, cursors, hub.Apply, hub.SetLink)
+	hub := web.NewHub()
+	srv, err := web.New(ln.Addr().String(), daemon.Relay, runs, hub, assets)
+	if err != nil {
+		ln.Close()
+		return err
+	}
+	follower := client.NewFollower(daemon, cursors,
+		func(ctx context.Context, e store.Event) error {
+			if affectsRuns(e.Type) {
+				runs.Wake()
+			}
+			return hub.Apply(ctx, e)
+		},
+		func(l client.Link) {
+			if l.Connected {
+				runs.Wake()
+				reporter.Wake()
+			}
+			hub.SetLink(l)
+		},
+	)
 
 	statePath := filepath.Join(home, upStateFile)
 	state, err := json.Marshal(upState{PID: os.Getpid(), URL: srv.LaunchURL()})
@@ -146,6 +172,8 @@ func runUp(
 	loops := map[string]func(context.Context) error{
 		"page server":     func(ctx context.Context) error { return srv.Serve(ctx, ln) },
 		"daemon follower": follower.Run,
+		"runs":            runs.Run,
+		"run reporter":    reporter.Run,
 	}
 	for name, run := range loops {
 		running.Go(func() {
@@ -166,6 +194,41 @@ func runUp(
 	<-ctx.Done()
 	slog.Info("hopper up stopping")
 	return nil
+}
+
+// openRuns sets up the laptop's runs: the approval and run log tables beside
+// the cursor, the laptop site, and the reporter. A step an earlier hopper up
+// left running is marked unknown before anything new can start.
+func openRuns(
+	ctx context.Context,
+	home string,
+	db *sql.DB,
+	daemon *client.Daemon,
+) (*approve.Service, *runlog.Reporter, error) {
+	log, err := runlog.Open(ctx, db)
+	if err != nil {
+		return nil, nil, err
+	}
+	reporter := runlog.NewReporter(log, daemon.ReportStep)
+	runs, err := approve.New(ctx, approve.Config{
+		DB:      db,
+		Log:     log,
+		Daemon:  daemon,
+		Sites:   []site.Site{site.NewLaptop()},
+		RunsDir: filepath.Join(home, runsDir),
+		Changed: reporter.Wake,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := runs.Recover(ctx); err != nil {
+		return nil, nil, fmt.Errorf("recover runs from the last hopper up: %w", err)
+	}
+	return runs, reporter, nil
+}
+
+func affectsRuns(t store.EventType) bool {
+	return strings.HasPrefix(string(t), "request.") || strings.HasPrefix(string(t), "run.")
 }
 
 func reopenWindow(ctx context.Context, home string) error {

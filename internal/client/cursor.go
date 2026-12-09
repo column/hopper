@@ -55,6 +55,9 @@ func OpenCursors(ctx context.Context, path string) (*Cursors, error) {
 	return c, nil
 }
 
+// DB is the laptop's SQLite file, for the other laptop tables to share.
+func (c *Cursors) DB() *sql.DB { return c.db }
+
 func (c *Cursors) Close() error {
 	dbErr := c.db.Close()
 	lockErr := c.lock.Close()

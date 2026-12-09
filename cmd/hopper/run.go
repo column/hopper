@@ -1,14 +1,18 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"os"
 	"slices"
+	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/column/hopper/internal/api"
 	"github.com/column/hopper/internal/run"
 	"github.com/column/hopper/internal/store"
 )
@@ -28,12 +32,19 @@ arguments a step, 4096 bytes each.
 --resolve also shows the account, role and cluster each step lands on.
 
 End your turn after raising a run: Ben approves it on his laptop, and the
-result arrives as your next message.`,
+result arrives as your next message. With --wait (at most 10m) hopper run
+blocks until the result is ready and prints it, for a short run Ben is about to
+approve; if the bound passes first it says the run is pending, and the result
+arrives as your next message.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		file, _ := cmd.Flags().GetString("file")
 		dryRun, _ := cmd.Flags().GetBool("dry-run")
 		resolve, _ := cmd.Flags().GetBool("resolve")
+		wait, _ := cmd.Flags().GetDuration("wait")
+		if wait < 0 || wait > api.MaxRunWait {
+			return fmt.Errorf("--wait is at most %s; a longer run's result arrives as your next message", api.MaxRunWait)
+		}
 		if resolve && !dryRun {
 			return errors.New("--resolve works with --dry-run; the laptop resolves every run it is asked to approve")
 		}
@@ -52,11 +63,15 @@ result arrives as your next message.`,
 		if dryRun {
 			return printDryRun(r, commands, resolve)
 		}
-		return raiseRun(cmd, r)
+		return raiseRun(cmd, r, wait)
 	},
 }
 
-func raiseRun(cmd *cobra.Command, r *run.Request) error {
+func raiseRun(
+	cmd *cobra.Command,
+	r *run.Request,
+	wait time.Duration,
+) error {
 	sessionID, err := agentSession("run")
 	if err != nil {
 		return err
@@ -73,7 +88,25 @@ func raiseRun(cmd *cobra.Command, r *run.Request) error {
 	if err := c.Call(cmd.Context(), "run.raise", params, &req); err != nil {
 		return err
 	}
-	fmt.Printf("Raised run %s with %d step(s). End your turn now; Ben approves runs on his laptop, and the result arrives as your next message.\n", req.ID, len(r.Steps))
+	if wait == 0 {
+		fmt.Printf("Raised run %s with %d step(s). End your turn now; Ben approves runs on his laptop, and the result arrives as your next message.\n", req.ID, len(r.Steps))
+		return nil
+	}
+	fmt.Printf("Raised run %s with %d step(s). Waiting up to %s for Ben to approve it and for the result...\n", req.ID, len(r.Steps), wait)
+	ctx, cancel := context.WithTimeout(cmd.Context(), wait+time.Minute)
+	defer cancel()
+	var result api.RunWaitResult
+	if err := c.Call(ctx, "run.wait", map[string]any{"request_id": req.ID, "timeout": wait}, &result); err != nil {
+		return err
+	}
+	if !result.Done {
+		fmt.Printf("Run %s is still pending after %s. End your turn now; the result arrives as your next message.\n", req.ID, wait)
+		return nil
+	}
+	fmt.Println(result.Message)
+	if err := c.Call(cmd.Context(), "run.ack", map[string]any{"request_id": req.ID}, nil); err != nil {
+		slog.Warn("tell the daemon the result arrived; it will also be pasted into the session", "request", req.ID, "err", err)
+	}
 	return nil
 }
 
@@ -141,6 +174,7 @@ func describeResolved(tool run.Tool, r run.Resolved) string {
 func init() {
 	runCmd.Flags().StringP("file", "f", "", "The run file (YAML)")
 	runCmd.Flags().Bool("dry-run", false, "Print each step's exact argument list and raise nothing")
+	runCmd.Flags().Duration("wait", 0, "Wait this long (at most 10m) for the result and print it, instead of ending your turn")
 	runCmd.Flags().Bool("resolve", false, "With --dry-run, on the laptop: show the account, role and cluster each step lands on")
 	_ = runCmd.MarkFlagRequired("file")
 	rootCmd.AddCommand(runCmd)
