@@ -9,6 +9,9 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/column/hopper/internal/api"
+	"github.com/column/hopper/internal/harness"
 )
 
 const (
@@ -44,7 +47,19 @@ payload on stdin. Outside a hopper session (HOPPER_SESSION unset) it does nothin
 		ctx, cancel := context.WithTimeout(cmd.Context(), hookTimeout)
 		defer cancel()
 		params := map[string]any{"session_id": sessionID, "event": args[0], "payload": json.RawMessage(payload)}
-		return c.Call(ctx, "session.event", params, nil)
+		var result api.HookResult
+		if err := c.Call(ctx, "session.event", params, &result); err != nil {
+			return err
+		}
+		if result.Block == "" {
+			return nil
+		}
+		out, err := harness.ClaudeStopBlock(result.Block)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(os.Stdout, string(out))
+		return err
 	},
 }
 

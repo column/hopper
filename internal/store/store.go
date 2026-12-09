@@ -17,7 +17,7 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
-const schemaVersion = 2
+const schemaVersion = 3
 
 const timeLayout = "2006-01-02T15:04:05.000000Z07:00"
 

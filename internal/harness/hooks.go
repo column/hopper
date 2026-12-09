@@ -24,6 +24,8 @@ type Signal struct {
 	NativeID string
 	Prompt   string
 	Reason   string
+	// CanBlock is set when the harness waits for the hook and lets it stop the turn from ending.
+	CanBlock bool
 }
 
 var ErrUnknownHook = errors.New("unknown hook event")
@@ -59,7 +61,23 @@ func ParseClaudeHook(event string, payload []byte) (Signal, error) {
 	if kind == SignalSessionEnded && p.Reason == "clear" {
 		kind = SignalIgnored
 	}
-	return Signal{Kind: kind, NativeID: p.SessionID, Prompt: p.Prompt, Reason: p.Reason}, nil
+	return Signal{
+		Kind:     kind,
+		NativeID: p.SessionID,
+		Prompt:   p.Prompt,
+		Reason:   p.Reason,
+		CanBlock: event == "Stop",
+	}, nil
+}
+
+// ClaudeStopBlock is what a Stop hook prints to keep Claude Code's turn going,
+// with reason shown to the model as what to do next.
+func ClaudeStopBlock(reason string) ([]byte, error) {
+	out, err := json.Marshal(map[string]string{"decision": "block", "reason": reason})
+	if err != nil {
+		return nil, fmt.Errorf("encode stop block: %w", err)
+	}
+	return out, nil
 }
 
 // WriteClaudeSettings writes the settings file every hopper Claude Code session

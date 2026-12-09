@@ -9,6 +9,7 @@ import (
 
 	"github.com/column/hopper/internal/harness"
 	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/validate"
 )
 
 type Handler func(ctx context.Context, params json.RawMessage) (any, error)
@@ -26,12 +27,18 @@ var errInvalidParams = errors.New("invalid params")
 
 func (srv *Server) registerMethods() map[string]Handler {
 	return map[string]Handler{
-		"task.create":   srv.taskCreate,
-		"task.list":     srv.taskList,
-		"session.event": srv.sessionEvent,
-		"session.send":  srv.sessionSend,
-		"session.list":  srv.sessionList,
-		"event.list":    srv.eventList,
+		"task.create":    srv.taskCreate,
+		"task.list":      srv.taskList,
+		"session.event":  srv.sessionEvent,
+		"session.send":   srv.sessionSend,
+		"session.list":   srv.sessionList,
+		"event.list":     srv.eventList,
+		"request.ask":    srv.requestAsk,
+		"request.review": srv.requestReview,
+		"request.answer": srv.requestAnswer,
+		"request.list":   srv.requestList,
+		"brief.set":      srv.briefSet,
+		"brief.get":      srv.briefGet,
 	}
 }
 
@@ -58,7 +65,7 @@ func invalidf(format string, args ...any) error {
 
 func errorCode(err error) ErrorCode {
 	switch {
-	case errors.Is(err, errInvalidParams), errors.Is(err, harness.ErrUnknownHook):
+	case errors.Is(err, errInvalidParams), errors.Is(err, harness.ErrUnknownHook), errors.Is(err, validate.ErrInvalid):
 		return CodeInvalidParams
 	case errors.Is(err, store.ErrNotFound):
 		return CodeNotFound

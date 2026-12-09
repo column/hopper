@@ -122,4 +122,10 @@ INSERT INTO schema_version (version) VALUES (1);`)
 	if _, err := s.ListSessions(ctx, SessionFilter{}); err != nil {
 		t.Errorf("session table missing after upgrade: %v", err)
 	}
+	if _, err := s.ListRequests(ctx, RequestFilter{}); err != nil {
+		t.Errorf("request table missing after upgrade: %v", err)
+	}
+	if _, err := s.GetBrief(ctx, "t-none"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("brief table missing after upgrade: %v", err)
+	}
 }

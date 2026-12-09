@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/workflow"
 )
 
 const (
@@ -25,7 +26,8 @@ const (
 
 // A send waits for the session's current turn to end, which can take minutes.
 var methodTimeouts = map[string]time.Duration{
-	"session.send": 30 * time.Minute,
+	"session.send":   30 * time.Minute,
+	"request.answer": 30 * time.Minute,
 }
 
 type Request struct {
@@ -52,17 +54,22 @@ func (e *Error) Error() string {
 type Server struct {
 	store    *store.Store
 	sessions Sessions
+	flow     *workflow.Service
 	methods  map[string]Handler
 }
 
 type Sessions interface {
 	StartForTask(ctx context.Context, taskID string) (*store.Session, error)
 	Send(ctx context.Context, id, msg string) (int, error)
-	Hook(ctx context.Context, id, event string, payload json.RawMessage) error
+	Hook(ctx context.Context, id, event string, payload json.RawMessage) (string, error)
 }
 
-func New(st *store.Store, sessions Sessions) *Server {
-	srv := &Server{store: st, sessions: sessions}
+func New(
+	st *store.Store,
+	sessions Sessions,
+	flow *workflow.Service,
+) *Server {
+	srv := &Server{store: st, sessions: sessions, flow: flow}
 	srv.methods = srv.registerMethods()
 	return srv
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/column/hopper/internal/session"
 	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/tmux"
+	"github.com/column/hopper/internal/workflow"
 )
 
 const tmuxSocket = "hopper"
@@ -60,7 +61,11 @@ func runDaemon(ctx context.Context) error {
 		return fmt.Errorf("find hopper binary: %w", err)
 	}
 	runner := session.NewTmuxRunner(tmux.New(tmuxSocket), home, hopperBin)
-	sessions := session.NewService(st, runner)
+	var sessions *session.Service
+	flow := workflow.New(st, func(ctx context.Context, id, msg string) (int, error) {
+		return sessions.Send(ctx, id, msg)
+	})
+	sessions = session.NewService(st, runner, flow)
 
 	ctx, cancel := context.WithCancel(ctx)
 	var loops sync.WaitGroup
@@ -82,7 +87,7 @@ func runDaemon(ctx context.Context) error {
 
 	sock := filepath.Join(home, "hopper.sock")
 	slog.Info("daemon started", "version", version, "pid", os.Getpid(), "db", dbPath, "socket", sock, "tmux_socket", tmuxSocket)
-	if err := api.New(st, sessions).Serve(ctx, sock); err != nil {
+	if err := api.New(st, sessions, flow).Serve(ctx, sock); err != nil {
 		return fmt.Errorf("serve api: %w", err)
 	}
 	slog.Info("daemon stopped")

@@ -1,0 +1,330 @@
+package workflow
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/column/hopper/internal/brief"
+	"github.com/column/hopper/internal/request"
+	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/task"
+	"github.com/column/hopper/internal/validate"
+)
+
+type SendFunc func(ctx context.Context, sessionID, msg string) (int, error)
+
+type Service struct {
+	store *store.Store
+	send  SendFunc
+	now   func() time.Time
+
+	mu        sync.Mutex
+	answering map[string]bool
+}
+
+func New(st *store.Store, send SendFunc) *Service {
+	return &Service{store: st, send: send, now: time.Now, answering: map[string]bool{}}
+}
+
+func (s *Service) Ask(
+	ctx context.Context,
+	sessionID string,
+	q request.Question,
+) (*store.Request, error) {
+	return s.raise(ctx, sessionID, store.RequestQuestion, &q)
+}
+
+func (s *Service) Review(
+	ctx context.Context,
+	sessionID string,
+	r request.Review,
+) (*store.Request, error) {
+	return s.raise(ctx, sessionID, store.RequestReview, &r)
+}
+
+func (s *Service) raise(
+	ctx context.Context,
+	sessionID string,
+	typ store.RequestType,
+	shape request.Shape,
+) (*store.Request, error) {
+	if err := shape.Validate(); err != nil {
+		return nil, err
+	}
+	sess, err := s.liveSession(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	payload, err := json.Marshal(shape)
+	if err != nil {
+		return nil, fmt.Errorf("encode %s: %w", typ, err)
+	}
+	return s.store.CreateRequest(ctx, store.Request{
+		TaskID:    sess.TaskID,
+		SessionID: sess.ID,
+		Type:      typ,
+		Payload:   payload,
+		RaisedBy:  store.RaisedByAgent,
+	})
+}
+
+// Answer delivers the answer to the session that raised the request, then
+// records it. Delivering first keeps the request open if the send fails, and
+// means a turn that ends while the answer waits to be pasted still sees the
+// request open, so it does not raise a review.
+func (s *Service) Answer(
+	ctx context.Context,
+	id string,
+	a request.Answer,
+) (*store.Request, int, error) {
+	if !s.claim(id) {
+		return nil, 0, validate.Errorf("%s is already being answered", id)
+	}
+	defer s.release(id)
+
+	req, err := s.store.GetRequest(ctx, id)
+	if err != nil {
+		return nil, 0, err
+	}
+	if req.State != store.RequestOpen {
+		return nil, 0, validate.Errorf("%s is already %s", id, req.State)
+	}
+	shape, err := request.Decode(req.Type, req.Payload)
+	if err != nil {
+		return nil, 0, err
+	}
+	if err := request.ValidateAnswer(shape, a); err != nil {
+		return nil, 0, err
+	}
+	attempts, err := s.send(ctx, req.SessionID, answerMessage(req.ID, shape, a))
+	if err != nil {
+		return nil, 0, fmt.Errorf("deliver the answer to %s (%s is still open): %w", req.SessionID, id, err)
+	}
+	answer, err := json.Marshal(a)
+	if err != nil {
+		return nil, attempts, fmt.Errorf("encode answer: %w", err)
+	}
+	now := s.now()
+	answered, err := s.store.UpdateRequest(ctx, id, store.EventRequestAnswered, func(r *store.Request) error {
+		r.State = store.RequestAnswered
+		r.Answer = answer
+		r.AnsweredAt = now
+		return nil
+	})
+	if err != nil {
+		return nil, attempts, fmt.Errorf("record the answer to %s, which was delivered: %w", id, err)
+	}
+	return answered, attempts, nil
+}
+
+func answerMessage(
+	id string,
+	shape request.Shape,
+	a request.Answer,
+) string {
+	switch shape := shape.(type) {
+	case *request.Review:
+		if shape.Approved(a) {
+			return reviewApproved(id, shape.Next)
+		}
+		return reviewRedirected(id, a.Text)
+	default:
+		return questionAnswered(id, shape.Title(), a.Choice(shape.Choices()))
+	}
+}
+
+func (s *Service) claim(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.answering[id] {
+		return false
+	}
+	s.answering[id] = true
+	return true
+}
+
+func (s *Service) release(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.answering, id)
+}
+
+func (s *Service) SetBrief(
+	ctx context.Context,
+	sessionID string,
+	f brief.Fields,
+) (*store.Brief, error) {
+	if err := f.Validate(); err != nil {
+		return nil, err
+	}
+	sess, err := s.liveSession(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if sess.Role != store.SessionRoleMain {
+		return nil, validate.Errorf("only the main session writes the brief; %s is a %s session", sess.ID, sess.Role)
+	}
+	now := s.now()
+	return s.store.UpdateBrief(ctx, sess.TaskID, store.EventBriefUpdated, func(b *store.Brief) error {
+		b.Goal, b.Status = f.Goal, f.Status
+		b.Done, b.Next, b.Decided = f.Done, f.Next, f.Decided
+		b.SessionID, b.Turn = sess.ID, sess.Turn
+		b.Stale = false
+		b.UpdatedAt = now
+		return nil
+	})
+}
+
+// BeforeTurnEnd returns a reason to block the main session's turn from ending
+// when the brief was not rewritten during it. It blocks once per turn; the
+// second time the turn ends and the brief is marked stale.
+func (s *Service) BeforeTurnEnd(ctx context.Context, sessionID string) (string, error) {
+	sess, err := s.store.GetSession(ctx, sessionID)
+	if err != nil {
+		return "", err
+	}
+	if sess.Role != store.SessionRoleMain || sess.Ended() {
+		return "", nil
+	}
+	current, err := s.briefOrEmpty(ctx, sess.TaskID)
+	if err != nil {
+		return "", err
+	}
+	if current.WrittenIn(sess.ID, sess.Turn) {
+		return "", nil
+	}
+	if current.StopBlockedIn(sess.ID, sess.Turn) {
+		_, err := s.store.UpdateBrief(ctx, sess.TaskID, store.EventBriefStale, func(b *store.Brief) error {
+			b.Stale = true
+			return nil
+		})
+		return "", err
+	}
+	_, err = s.store.UpdateBrief(ctx, sess.TaskID, store.EventBriefStopBlocked, func(b *store.Brief) error {
+		b.StopBlockedSession, b.StopBlockedTurn = sess.ID, sess.Turn
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return briefMissing(fieldsOf(current)), nil
+}
+
+// AfterTurnEnd raises a review when the main session's turn ended with nothing
+// open, so finished work always reaches Ben.
+func (s *Service) AfterTurnEnd(ctx context.Context, sessionID string) error {
+	sess, err := s.store.GetSession(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	if sess.Role != store.SessionRoleMain {
+		return nil
+	}
+	open, err := s.store.ListRequests(ctx, store.RequestFilter{TaskID: sess.TaskID})
+	if err != nil {
+		return err
+	}
+	if len(open) > 0 {
+		return nil
+	}
+	current, err := s.briefOrEmpty(ctx, sess.TaskID)
+	if err != nil {
+		return err
+	}
+	review := request.Review{Summary: request.SummaryWithin(current.Status)}
+	if review.Summary == "" {
+		review.Summary = noBriefSummary
+	}
+	if len(current.Next) > 0 {
+		review.Next = current.Next[0]
+	}
+	payload, err := json.Marshal(review)
+	if err != nil {
+		return fmt.Errorf("encode review: %w", err)
+	}
+	req, err := s.store.CreateRequest(ctx, store.Request{
+		TaskID:    sess.TaskID,
+		SessionID: sess.ID,
+		Type:      store.RequestReview,
+		Payload:   payload,
+		RaisedBy:  store.RaisedByDaemon,
+	})
+	if err != nil {
+		return fmt.Errorf("raise review: %w", err)
+	}
+	slog.Info("turn ended with nothing asked; raised a review", "task", sess.TaskID, "session", sess.ID, "request", req.ID)
+	return nil
+}
+
+type TaskView struct {
+	store.Task
+	State      task.State `json:"state"`
+	Reason     string     `json:"reason"`
+	BriefStale bool       `json:"brief_stale,omitempty"`
+}
+
+func (s *Service) TaskView(ctx context.Context, t store.Task) (TaskView, error) {
+	sessions, err := s.store.ListSessions(ctx, store.SessionFilter{TaskID: t.ID})
+	if err != nil {
+		return TaskView{}, err
+	}
+	open, err := s.store.ListRequests(ctx, store.RequestFilter{TaskID: t.ID})
+	if err != nil {
+		return TaskView{}, err
+	}
+	current, err := s.briefOrEmpty(ctx, t.ID)
+	if err != nil {
+		return TaskView{}, err
+	}
+	in := task.Input{Stage: string(t.Stage), BriefNext: current.Next}
+	for _, sess := range sessions {
+		in.Sessions = append(in.Sessions, task.Session{Running: sess.TurnState == store.TurnRunning})
+	}
+	for _, r := range open {
+		in.OpenRequests = append(in.OpenRequests, task.Request{Title: ViewRequest(r).Title, CreatedAt: r.CreatedAt})
+	}
+	state, reason := task.Reduce(in)
+	return TaskView{Task: t, State: state, Reason: reason, BriefStale: current.Stale}, nil
+}
+
+type RequestView struct {
+	store.Request
+	Title   string   `json:"title"`
+	Choices []string `json:"choices"`
+}
+
+func ViewRequest(r store.Request) RequestView {
+	shape, err := request.Decode(r.Type, r.Payload)
+	if err != nil {
+		return RequestView{Request: r, Title: string(r.Type), Choices: []string{}}
+	}
+	return RequestView{Request: r, Title: shape.Title(), Choices: shape.Choices()}
+}
+
+func (s *Service) liveSession(ctx context.Context, id string) (*store.Session, error) {
+	sess, err := s.store.GetSession(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if sess.Ended() {
+		return nil, validate.Errorf("session %s has ended", id)
+	}
+	return sess, nil
+}
+
+func (s *Service) briefOrEmpty(ctx context.Context, taskID string) (*store.Brief, error) {
+	b, err := s.store.GetBrief(ctx, taskID)
+	if errors.Is(err, store.ErrNotFound) {
+		return &store.Brief{TaskID: taskID}, nil
+	}
+	return b, err
+}
+
+func fieldsOf(b *store.Brief) brief.Fields {
+	return brief.Fields{Goal: b.Goal, Status: b.Status, Done: b.Done, Next: b.Next, Decided: b.Decided}
+}

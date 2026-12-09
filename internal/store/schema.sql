@@ -47,3 +47,33 @@ CREATE TABLE IF NOT EXISTS session (
 );
 
 CREATE INDEX IF NOT EXISTS session_task_id ON session (task_id);
+
+CREATE TABLE IF NOT EXISTS request (
+    id          TEXT PRIMARY KEY,
+    task_id     TEXT NOT NULL REFERENCES task (id),
+    session_id  TEXT NOT NULL DEFAULT '',
+    type        TEXT NOT NULL,
+    payload     TEXT NOT NULL,
+    state       TEXT NOT NULL,
+    answer      TEXT NOT NULL DEFAULT '',
+    raised_by   TEXT NOT NULL,
+    created_at  TEXT NOT NULL,
+    answered_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS request_task_state ON request (task_id, state);
+
+CREATE TABLE IF NOT EXISTS brief (
+    task_id              TEXT PRIMARY KEY REFERENCES task (id),
+    goal                 TEXT NOT NULL DEFAULT '',
+    status               TEXT NOT NULL DEFAULT '',
+    done                 TEXT NOT NULL DEFAULT '[]',
+    next                 TEXT NOT NULL DEFAULT '[]',
+    decided              TEXT NOT NULL DEFAULT '[]',
+    session_id           TEXT NOT NULL DEFAULT '',
+    turn                 INTEGER NOT NULL DEFAULT 0,
+    stale                INTEGER NOT NULL DEFAULT 0,
+    stop_blocked_session TEXT NOT NULL DEFAULT '',
+    stop_blocked_turn    INTEGER NOT NULL DEFAULT 0,
+    updated_at           TEXT NOT NULL DEFAULT ''
+);

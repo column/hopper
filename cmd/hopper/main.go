@@ -62,6 +62,16 @@ func daemonClient() (*client.Client, error) {
 	return client.New(sock), nil
 }
 
+// agentSession is the session an agent command speaks for. hopper sets
+// HOPPER_SESSION in every session it starts.
+func agentSession(command string) (string, error) {
+	id := os.Getenv("HOPPER_SESSION")
+	if id == "" {
+		return "", fmt.Errorf("hopper %s runs inside a hopper session, and HOPPER_SESSION is not set", command)
+	}
+	return id, nil
+}
+
 func init() {
 	rootCmd.PersistentFlags().BoolP("verbose", "v", false, "Log at debug level")
 }

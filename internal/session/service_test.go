@@ -49,7 +49,7 @@ func newTestService(t *testing.T) (*Service, *recordingRunner, *store.Session) {
 		}
 	})
 	runner := &recordingRunner{events: make(chan Event)}
-	svc := NewService(st, runner)
+	svc := NewService(st, runner, nil)
 	svc.now = func() time.Time { return time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC) }
 	task, err := st.CreateTask(ctx, store.Task{Title: "t", Worktree: t.TempDir()})
 	if err != nil {
@@ -67,7 +67,7 @@ func TestHookRules(t *testing.T) {
 	svc, runner, sess := newTestService(t)
 	hook := func(event, payload string) {
 		t.Helper()
-		if err := svc.Hook(ctx, sess.ID, event, []byte(payload)); err != nil {
+		if _, err := svc.Hook(ctx, sess.ID, event, []byte(payload)); err != nil {
 			t.Fatalf("hook %s: %v", event, err)
 		}
 	}
@@ -103,10 +103,10 @@ func TestHookRules(t *testing.T) {
 		t.Errorf("runner observed %v, want %v (no /clear end, nothing after the end)", runner.observed, wantObserved)
 	}
 
-	if err := svc.Hook(ctx, sess.ID, "PreToolUse", nil); !errors.Is(err, harness.ErrUnknownHook) {
+	if _, err := svc.Hook(ctx, sess.ID, "PreToolUse", nil); !errors.Is(err, harness.ErrUnknownHook) {
 		t.Errorf("unknown hook: got %v, want ErrUnknownHook", err)
 	}
-	if err := svc.Hook(ctx, "s-missing", "Stop", nil); !errors.Is(err, store.ErrNotFound) {
+	if _, err := svc.Hook(ctx, "s-missing", "Stop", nil); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("unknown session: got %v, want ErrNotFound", err)
 	}
 }
@@ -146,5 +146,64 @@ func TestRunAdoptsLiveSessionsAndRecordsRunnerEnds(t *testing.T) {
 	}
 	if ended != 1 {
 		t.Errorf("got %d session.ended events, want 1", ended)
+	}
+}
+
+type fakeGate struct {
+	blocks []string
+	before int
+	after  int
+}
+
+func (g *fakeGate) BeforeTurnEnd(context.Context, string) (string, error) {
+	g.before++
+	if len(g.blocks) == 0 {
+		return "", nil
+	}
+	block := g.blocks[0]
+	g.blocks = g.blocks[1:]
+	return block, nil
+}
+
+func (g *fakeGate) AfterTurnEnd(context.Context, string) error {
+	g.after++
+	return nil
+}
+
+func TestABlockedStopKeepsTheTurnRunning(t *testing.T) {
+	ctx := context.Background()
+	svc, runner, sess := newTestService(t)
+	gate := &fakeGate{blocks: []string{"rewrite the brief"}}
+	svc.gate = gate
+	hook := func(event string) string {
+		t.Helper()
+		block, err := svc.Hook(ctx, sess.ID, event, []byte(`{"session_id":"n-1"}`))
+		if err != nil {
+			t.Fatalf("hook %s: %v", event, err)
+		}
+		return block
+	}
+
+	hook("UserPromptSubmit")
+	if block := hook("Stop"); block != "rewrite the brief" {
+		t.Fatalf("first stop: block %q", block)
+	}
+	if s, err := svc.store.GetSession(ctx, sess.ID); err != nil || s.TurnState != store.TurnRunning {
+		t.Errorf("after a blocked stop: %+v, %v; want still running", s, err)
+	}
+	if slices.Contains(runner.observed, harness.SignalTurnEnded) || gate.after != 0 {
+		t.Errorf("a blocked stop reached the runner (%v) or the after-check (%d)", runner.observed, gate.after)
+	}
+
+	if block := hook("Stop"); block != "" {
+		t.Fatalf("second stop: block %q", block)
+	}
+	hook("UserPromptSubmit")
+	hook("StopFailure")
+	if gate.before != 2 || gate.after != 2 {
+		t.Errorf("gate asked before %d and after %d times; want 2 and 2 (a StopFailure cannot be blocked)", gate.before, gate.after)
+	}
+	if n := countOf(runner.observed, harness.SignalTurnEnded); n != 2 {
+		t.Errorf("runner saw %d turn ends, want 2", n)
 	}
 }

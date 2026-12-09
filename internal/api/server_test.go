@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -15,6 +16,8 @@ import (
 	"github.com/column/hopper/internal/client"
 	"github.com/column/hopper/internal/harness"
 	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/task"
+	"github.com/column/hopper/internal/workflow"
 )
 
 type fakeSessions struct {
@@ -23,6 +26,7 @@ type fakeSessions struct {
 	hooks   []string
 	sends   []string
 	hookErr error
+	block   string
 }
 
 func (f *fakeSessions) StartForTask(ctx context.Context, taskID string) (*store.Session, error) {
@@ -36,11 +40,11 @@ func (f *fakeSessions) Send(_ context.Context, id, msg string) (int, error) {
 	return 2, nil
 }
 
-func (f *fakeSessions) Hook(_ context.Context, id, event string, payload json.RawMessage) error {
+func (f *fakeSessions) Hook(_ context.Context, id, event string, payload json.RawMessage) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.hooks = append(f.hooks, id+" "+event+" "+string(payload))
-	return f.hookErr
+	return f.block, f.hookErr
 }
 
 func startServer(t *testing.T) string {
@@ -72,7 +76,8 @@ func startServerWithSessions(t *testing.T) (string, *fakeSessions) {
 	ctx, cancel := context.WithCancel(context.Background())
 	served := make(chan error, 1)
 	sessions := &fakeSessions{store: st}
-	go func() { served <- api.New(st, sessions).Serve(ctx, sock) }()
+	flow := workflow.New(st, sessions.Send)
+	go func() { served <- api.New(st, sessions, flow).Serve(ctx, sock) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-served; err != nil {
@@ -106,19 +111,19 @@ func TestTaskCreateThenList(t *testing.T) {
 		t.Fatalf("task.create: %v", err)
 	}
 	created := result.Task
-	if created.ID == "" || created.Title != "hello" || created.Worktree != dir || created.Stage != store.StageQueued {
+	if created.ID == "" || created.Title != "hello" || created.Worktree != dir || created.Stage != store.StageCoding {
 		t.Errorf("created = %+v", created)
 	}
 	if result.Session == nil || result.Session.TaskID != created.ID {
 		t.Errorf("session = %+v, want one started for %s", result.Session, created.ID)
 	}
 
-	var tasks []store.Task
+	var tasks []workflow.TaskView
 	if err := c.Call(ctx, "task.list", nil, &tasks); err != nil {
 		t.Fatalf("task.list: %v", err)
 	}
-	if len(tasks) != 1 || tasks[0].ID != created.ID {
-		t.Errorf("tasks = %+v, want [%s]", tasks, created.ID)
+	if len(tasks) != 1 || tasks[0].ID != created.ID || tasks[0].State != task.NeedsYou || tasks[0].Reason != "idle, nothing asked" {
+		t.Errorf("tasks = %+v, want [%s] needing you while idle", tasks, created.ID)
 	}
 }
 
@@ -215,5 +220,74 @@ func TestEventListPagesTheLog(t *testing.T) {
 	}
 	if len(events) != 2 || events[0].Seq != 2 || events[0].Type != store.EventSessionCreated || events[1].Type != store.EventTaskCreated {
 		t.Errorf("events = %+v, want seq 2 session.created then task.created", events)
+	}
+}
+
+func TestRequestAndBriefMethods(t *testing.T) {
+	ctx := context.Background()
+	sock, sessions := startServerWithSessions(t)
+	c := client.New(sock)
+	var created api.TaskCreated
+	if err := c.Call(ctx, "task.create", map[string]string{"title": "t", "dir": t.TempDir()}, &created); err != nil {
+		t.Fatalf("task.create: %v", err)
+	}
+	sessionID := created.Session.ID
+	invalid := func(method string, params any, want string) {
+		t.Helper()
+		err := c.Call(ctx, method, params, nil)
+		var apiErr *api.Error
+		if !errors.As(err, &apiErr) || apiErr.Code != api.CodeInvalidParams || !strings.Contains(apiErr.Message, want) {
+			t.Errorf("%s: got %v, want invalid_params naming %q", method, err, want)
+		}
+	}
+
+	seven := []string{"1", "2", "3", "4", "5", "6", "7"}
+	invalid("request.ask", map[string]any{"session_id": sessionID, "text": "q?", "options": seven}, "7 options; the limit is 6")
+	invalid("request.ask", map[string]any{"session_id": sessionID, "text": strings.Repeat("x", 500), "options": []string{"a", "b"}}, "question is 500 characters; the limit is 400")
+	invalid("brief.set", map[string]any{"session_id": sessionID, "goal": "g"}, "status is required")
+
+	var asked store.Request
+	params := map[string]any{"session_id": sessionID, "text": "Tabs or spaces?", "options": []string{"Tabs", "Spaces"}}
+	if err := c.Call(ctx, "request.ask", params, &asked); err != nil {
+		t.Fatalf("request.ask: %v", err)
+	}
+	var listed []workflow.RequestView
+	if err := c.Call(ctx, "request.list", nil, &listed); err != nil {
+		t.Fatalf("request.list: %v", err)
+	}
+	if len(listed) != 1 || listed[0].Title != "Tabs or spaces?" || !slices.Equal(listed[0].Choices, []string{"Tabs", "Spaces"}) {
+		t.Errorf("listed = %+v", listed)
+	}
+	var tasks []workflow.TaskView
+	if err := c.Call(ctx, "task.list", nil, &tasks); err != nil || len(tasks) != 1 || tasks[0].Reason != "Tabs or spaces?" {
+		t.Errorf("task.list = %+v, %v; want the question as the reason", tasks, err)
+	}
+
+	var answered api.AnswerResult
+	if err := c.Call(ctx, "request.answer", map[string]any{"request_id": asked.ID, "option": 2}, &answered); err != nil {
+		t.Fatalf("request.answer: %v", err)
+	}
+	sessions.mu.Lock()
+	sends := slices.Clone(sessions.sends)
+	sessions.mu.Unlock()
+	if answered.Request.State != store.RequestAnswered || len(sends) != 1 || !strings.HasSuffix(sends[0], ": 2. Spaces") {
+		t.Errorf("answered = %+v, sends = %q", answered.Request, sends)
+	}
+	invalid("request.answer", map[string]any{"request_id": asked.ID, "option": 1}, "already answered")
+
+	if err := c.Call(ctx, "brief.set", map[string]any{"session_id": sessionID, "goal": "g", "status": "s", "next": []string{"n"}}, nil); err != nil {
+		t.Fatalf("brief.set: %v", err)
+	}
+	var b store.Brief
+	if err := c.Call(ctx, "brief.get", map[string]string{"session_id": sessionID}, &b); err != nil || b.Goal != "g" || b.TaskID != created.Task.ID {
+		t.Errorf("brief.get = %+v, %v", b, err)
+	}
+
+	sessions.mu.Lock()
+	sessions.block = "rewrite the brief"
+	sessions.mu.Unlock()
+	var hook api.HookResult
+	if err := c.Call(ctx, "session.event", map[string]string{"session_id": sessionID, "event": "Stop"}, &hook); err != nil || hook.Block != "rewrite the brief" {
+		t.Errorf("session.event = %+v, %v; want the block passed through", hook, err)
 	}
 }

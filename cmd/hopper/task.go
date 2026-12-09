@@ -10,7 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/column/hopper/internal/api"
-	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/workflow"
 )
 
 var taskCmd = &cobra.Command{
@@ -57,7 +57,7 @@ var taskLsCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		var tasks []store.Task
+		var tasks []workflow.TaskView
 		if err := c.Call(cmd.Context(), "task.list", map[string]bool{"all": all}, &tasks); err != nil {
 			return err
 		}
@@ -66,12 +66,19 @@ var taskLsCmd = &cobra.Command{
 			return nil
 		}
 		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(w, "ID\tSTAGE\tAGE\tTITLE\tDIR")
+		fmt.Fprintln(w, "ID\tSTAGE\tAGE\tTITLE\tBRIEF\tSTATE")
 		for _, t := range tasks {
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", t.ID, t.Stage, age(t.CreatedAt), t.Title, t.Worktree)
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s: %s\n", t.ID, t.Stage, age(t.CreatedAt), t.Title, briefMark(t), t.State, t.Reason)
 		}
 		return w.Flush()
 	},
+}
+
+func briefMark(t workflow.TaskView) string {
+	if t.BriefStale {
+		return "stale"
+	}
+	return "ok"
 }
 
 func age(since time.Time) string {

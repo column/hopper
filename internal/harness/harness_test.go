@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/column/hopper/skills"
 )
 
 func TestParseClaudeHook(t *testing.T) {
@@ -18,12 +20,12 @@ func TestParseClaudeHook(t *testing.T) {
 	}{
 		{"SessionStart", `{"session_id":"n-1","source":"startup"}`, Signal{Kind: SignalSessionStarted, NativeID: "n-1"}},
 		{"UserPromptSubmit", `{"session_id":"n-1","prompt":"say hi"}`, Signal{Kind: SignalTurnStarted, NativeID: "n-1", Prompt: "say hi"}},
-		{"Stop", `{"session_id":"n-1","stop_hook_active":false}`, Signal{Kind: SignalTurnEnded, NativeID: "n-1"}},
+		{"Stop", `{"session_id":"n-1","stop_hook_active":false}`, Signal{Kind: SignalTurnEnded, NativeID: "n-1", CanBlock: true}},
 		{"StopFailure", `{"session_id":"n-1"}`, Signal{Kind: SignalTurnEnded, NativeID: "n-1"}},
 		{"PermissionRequest", `{"session_id":"n-1","tool_name":"Bash"}`, Signal{Kind: SignalPermissionRequested, NativeID: "n-1"}},
 		{"SessionEnd", `{"session_id":"n-1","reason":"other"}`, Signal{Kind: SignalSessionEnded, NativeID: "n-1", Reason: "other"}},
 		{"SessionEnd", `{"session_id":"n-1","reason":"clear"}`, Signal{Kind: SignalIgnored, NativeID: "n-1", Reason: "clear"}},
-		{"Stop", ``, Signal{Kind: SignalTurnEnded}},
+		{"Stop", ``, Signal{Kind: SignalTurnEnded, CanBlock: true}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.event+" "+tt.payload, func(t *testing.T) {
@@ -157,5 +159,43 @@ func TestTrustClaudeFolderCreatesAMissingConfig(t *testing.T) {
 	data, err := os.ReadFile(path)
 	if err != nil || !strings.Contains(string(data), `"hasTrustDialogAccepted": true`) {
 		t.Errorf("config = %s, %v", data, err)
+	}
+}
+
+func TestClaudeStopBlockIsClaudesBlockDecision(t *testing.T) {
+	out, err := ClaudeStopBlock("run `hopper brief set` first")
+	if err != nil {
+		t.Fatalf("encode: %v", err)
+	}
+	var got struct {
+		Decision string `json:"decision"`
+		Reason   string `json:"reason"`
+	}
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatalf("decode %s: %v", out, err)
+	}
+	if got.Decision != "block" || got.Reason != "run `hopper brief set` first" {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestInstallClaudeSkillsWritesEachSkill(t *testing.T) {
+	root := t.TempDir()
+	stale := filepath.Join(root, ".claude", "skills", "hopper", "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(stale), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stale, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := InstallClaudeSkills(root, skills.FS); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	data, err := os.ReadFile(stale)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(data), "---\nname: hopper\n") {
+		t.Errorf("hopper skill not replaced; starts %q", data[:min(len(data), 40)])
 	}
 }

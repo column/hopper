@@ -27,7 +27,16 @@ func (srv *Server) sessionEvent(ctx context.Context, params json.RawMessage) (an
 	if err := required("event", p.Event); err != nil {
 		return nil, err
 	}
-	return nil, srv.sessions.Hook(ctx, p.SessionID, p.Event, p.Payload)
+	block, err := srv.sessions.Hook(ctx, p.SessionID, p.Event, p.Payload)
+	if err != nil {
+		return nil, err
+	}
+	return HookResult{Block: block}, nil
+}
+
+// HookResult carries a reason to keep the turn going when the hook may block it.
+type HookResult struct {
+	Block string `json:"block,omitempty"`
 }
 
 type SendResult struct {

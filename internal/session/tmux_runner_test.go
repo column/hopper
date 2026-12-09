@@ -9,12 +9,16 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/column/hopper/internal/api"
+	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/task"
 	"github.com/column/hopper/internal/tmux"
+	"github.com/column/hopper/internal/workflow"
 )
 
 var hopperBin string
@@ -44,7 +48,11 @@ type rig struct {
 	tmux   *tmux.Tmux
 	runner *TmuxRunner
 	svc    *Service
+	flow   *workflow.Service
 	task   *store.Task
+
+	mu      sync.Mutex
+	trusted []string
 }
 
 func newRig(t *testing.T, harnessArgs ...string) *rig {
@@ -69,18 +77,19 @@ func newRig(t *testing.T, harnessArgs ...string) *rig {
 	}
 	tm := tmux.New(fmt.Sprintf("hopper-test-%d-%d", os.Getpid(), time.Now().UnixNano()))
 	runner := NewTmuxRunner(tm, home, hopperBin)
-	runner.command = func(string) ([]string, error) {
+	runner.command = func(string, string) ([]string, error) {
 		return append([]string{"sh", fakeHarness, hopperBin}, harnessArgs...), nil
 	}
-	runner.trust = func(string) error { return nil }
 	runner.confirmTimeout = time.Second
 	runner.pollInterval = 100 * time.Millisecond
-	svc := NewService(st, runner)
+	var svc *Service
+	flow := workflow.New(st, func(ctx context.Context, id, msg string) (int, error) { return svc.Send(ctx, id, msg) })
+	svc = NewService(st, runner, flow)
 
 	sock := filepath.Join(home, "hopper.sock")
 	done := make(chan struct{}, 3)
 	for _, run := range []func(context.Context) error{
-		func(ctx context.Context) error { return api.New(st, svc).Serve(ctx, sock) },
+		func(ctx context.Context) error { return api.New(st, svc, flow).Serve(ctx, sock) },
 		runner.Run,
 		svc.Run,
 	} {
@@ -110,7 +119,14 @@ func newRig(t *testing.T, harnessArgs ...string) *rig {
 	if err != nil {
 		t.Fatalf("create task: %v", err)
 	}
-	return &rig{store: st, tmux: tm, runner: runner, svc: svc, task: task}
+	r := &rig{store: st, tmux: tm, runner: runner, svc: svc, flow: flow, task: task}
+	runner.trust = func(dir string) error {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.trusted = append(r.trusted, dir)
+		return nil
+	}
+	return r
 }
 
 func waitUntil(
@@ -273,12 +289,104 @@ func TestPollIgnoresASessionStillLaunching(t *testing.T) {
 	}
 }
 
-func countOf(types []store.EventType, want store.EventType) int {
+func countOf[T comparable](items []T, want T) int {
 	n := 0
-	for _, typ := range types {
-		if typ == want {
+	for _, item := range items {
+		if item == want {
 			n++
 		}
 	}
 	return n
+}
+
+// TestAskAnswerAndTheBriefThroughTheHooks drives the real hopper binary: the
+// fake harness runs hopper ask and hopper brief set, and its Stop hook is
+// blocked by the daemon until the brief is written.
+func TestAskAnswerAndTheBriefThroughTheHooks(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t)
+	sess, err := r.svc.StartForTask(ctx, r.task.ID)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	r.mu.Lock()
+	trusted := slices.Clone(r.trusted)
+	r.mu.Unlock()
+	if !slices.Equal(trusted, []string{r.task.Worktree, r.runner.skillsRoot}) {
+		t.Errorf("trusted %q, want the worktree and the skills root", trusted)
+	}
+	if _, err := os.Stat(filepath.Join(r.runner.skillsRoot, ".claude", "skills", "hopper", "SKILL.md")); err != nil {
+		t.Errorf("hopper skill not installed: %v", err)
+	}
+	waitForTurn := func(turn int) {
+		t.Helper()
+		waitUntil(t, fmt.Sprintf("turn %d ends", turn), func() bool {
+			s := r.session(t, sess.ID)
+			return s.Turn == turn && s.TurnState == store.TurnIdle
+		})
+	}
+	open := func() []store.Request {
+		t.Helper()
+		requests, err := r.store.ListRequests(ctx, store.RequestFilter{TaskID: r.task.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return requests
+	}
+	view := func() workflow.TaskView {
+		t.Helper()
+		v, err := r.flow.TaskView(ctx, *r.task)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+
+	if _, err := r.svc.Send(ctx, sess.ID, "ask Tabs or spaces?"); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	waitForTurn(1)
+	asked := open()
+	if len(asked) != 1 || asked[0].Type != store.RequestQuestion || asked[0].RaisedBy != store.RaisedByAgent {
+		t.Fatalf("open after asking = %+v, want the agent's question only", asked)
+	}
+	if v := view(); v.State != task.NeedsYou || v.Reason != "Tabs or spaces?" || !v.BriefStale {
+		t.Errorf("after asking without a brief: %+v", v)
+	}
+	pane, err := r.tmux.CapturePane(ctx, sess.TmuxName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(pane, `blocked: {"decision":"block","reason":"Do not end your turn`) {
+		t.Errorf("the Stop hook did not print Claude's block decision:\n%s", pane)
+	}
+
+	if _, _, err := r.flow.Answer(ctx, asked[0].ID, request.Answer{Option: 1}); err != nil {
+		t.Fatalf("answer: %v", err)
+	}
+	waitForTurn(2)
+	waitUntil(t, "the daemon raises a review", func() bool { return len(open()) > 0 })
+	reviews := open()
+	if len(reviews) != 1 || reviews[0].Type != store.RequestReview || reviews[0].RaisedBy != store.RaisedByDaemon {
+		t.Fatalf("open after the answered turn = %+v, want one daemon review", reviews)
+	}
+
+	if _, err := r.svc.Send(ctx, sess.ID, "brief all good"); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	waitForTurn(3)
+	b, err := r.store.GetBrief(ctx, r.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Stale || b.Status != "all good" || !b.WrittenIn(sess.ID, 3) {
+		t.Errorf("brief after writing it = %+v", b)
+	}
+	if n := len(open()); n != 1 {
+		t.Errorf("%d requests open, want just the earlier review", n)
+	}
+	types := r.eventTypes(t)
+	if blocks, stale := countOf(types, store.EventBriefStopBlocked), countOf(types, store.EventBriefStale); blocks != 2 || stale != 2 {
+		t.Errorf("%d stop blocks and %d stale marks, want 2 of each (turns 1 and 2)", blocks, stale)
+	}
 }

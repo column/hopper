@@ -4,12 +4,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/workflow"
 )
 
 var eventsCmd = &cobra.Command{
@@ -37,8 +39,32 @@ var eventsCmd = &cobra.Command{
 }
 
 func eventDetail(e store.Event) string {
+	switch {
+	case strings.HasPrefix(string(e.Type), "session."):
+		return sessionDetail(e.Payload)
+	case strings.HasPrefix(string(e.Type), "request."):
+		var r store.Request
+		if err := json.Unmarshal(e.Payload, &r); err != nil {
+			return ""
+		}
+		return fmt.Sprintf("request=%s type=%s by=%s state=%s %s", r.ID, r.Type, r.RaisedBy, r.State, workflow.ViewRequest(r).Title)
+	case strings.HasPrefix(string(e.Type), "brief."):
+		var b store.Brief
+		if err := json.Unmarshal(e.Payload, &b); err != nil {
+			return ""
+		}
+		detail := fmt.Sprintf("written_in=%s/%d stale=%t", b.SessionID, b.Turn, b.Stale)
+		if e.Type == store.EventBriefStopBlocked {
+			detail += fmt.Sprintf(" blocked_turn=%s/%d", b.StopBlockedSession, b.StopBlockedTurn)
+		}
+		return detail
+	}
+	return ""
+}
+
+func sessionDetail(payload json.RawMessage) string {
 	var s store.Session
-	if err := json.Unmarshal(e.Payload, &s); err != nil || s.Harness == "" {
+	if err := json.Unmarshal(payload, &s); err != nil || s.Harness == "" {
 		return ""
 	}
 	detail := fmt.Sprintf("session=%s turn=%d state=%s", s.ID, s.Turn, s.TurnState)

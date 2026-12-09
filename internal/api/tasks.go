@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/workflow"
 )
 
 const maxTitleLength = 200
@@ -40,6 +41,7 @@ func (srv *Server) taskCreate(ctx context.Context, params json.RawMessage) (any,
 	task, err := srv.store.CreateTask(ctx, store.Task{
 		Kind:     store.TaskKindTask,
 		Title:    p.Title,
+		Stage:    store.StageCoding,
 		Worktree: filepath.Clean(p.Dir),
 	})
 	if err != nil {
@@ -68,8 +70,13 @@ func (srv *Server) taskList(ctx context.Context, params json.RawMessage) (any, e
 	if err != nil {
 		return nil, err
 	}
-	if tasks == nil {
-		tasks = []store.Task{}
+	views := make([]workflow.TaskView, 0, len(tasks))
+	for _, t := range tasks {
+		view, err := srv.flow.TaskView(ctx, t)
+		if err != nil {
+			return nil, err
+		}
+		views = append(views, view)
 	}
-	return tasks, nil
+	return views, nil
 }

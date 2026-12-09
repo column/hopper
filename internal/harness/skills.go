@@ -1,0 +1,31 @@
+package harness
+
+import (
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+)
+
+// InstallClaudeSkills copies every <name>/SKILL.md in skills to
+// <root>/.claude/skills/<name>/SKILL.md, replacing what an earlier hopper wrote.
+func InstallClaudeSkills(root string, skills fs.FS) error {
+	paths, err := fs.Glob(skills, "*/SKILL.md")
+	if err != nil {
+		return fmt.Errorf("list skills: %w", err)
+	}
+	for _, path := range paths {
+		data, err := fs.ReadFile(skills, path)
+		if err != nil {
+			return fmt.Errorf("read skill %s: %w", path, err)
+		}
+		dest := filepath.Join(root, ".claude", "skills", filepath.FromSlash(path))
+		if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
+			return fmt.Errorf("create %s: %w", filepath.Dir(dest), err)
+		}
+		if err := writeFileAtomic(dest, data, 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
+}

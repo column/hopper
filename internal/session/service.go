@@ -14,14 +14,27 @@ import (
 
 var errAlreadyEnded = errors.New("session already ended")
 
+// TurnGate decides what happens around the end of a turn. BeforeTurnEnd
+// returns a reason to keep the turn going, or "" to let it end.
+type TurnGate interface {
+	BeforeTurnEnd(ctx context.Context, sessionID string) (string, error)
+	AfterTurnEnd(ctx context.Context, sessionID string) error
+}
+
 type Service struct {
 	store  *store.Store
 	runner Runner
+	gate   TurnGate
 	now    func() time.Time
 }
 
-func NewService(st *store.Store, runner Runner) *Service {
-	return &Service{store: st, runner: runner, now: time.Now}
+// NewService takes a nil gate when turn ends need no checks.
+func NewService(
+	st *store.Store,
+	runner Runner,
+	gate TurnGate,
+) *Service {
+	return &Service{store: st, runner: runner, gate: gate, now: time.Now}
 }
 
 func (s *Service) StartForTask(ctx context.Context, taskID string) (*store.Session, error) {
@@ -71,18 +84,22 @@ func (s *Service) Send(
 }
 
 // Hook applies one harness hook report to the session and hands it to the
-// runner. Reports for a session that has already ended are dropped.
+// runner. Reports for a session that has already ended are dropped. For a turn
+// end the harness lets hopper refuse, it returns the reason to keep going.
 func (s *Service) Hook(
 	ctx context.Context,
 	id, event string,
 	payload json.RawMessage,
-) error {
+) (string, error) {
 	sig, err := harness.ParseClaudeHook(event, payload)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if sig.Kind == harness.SignalIgnored {
-		return nil
+		return "", nil
+	}
+	if block := s.maybeBlockTurnEnd(ctx, id, sig); block != "" {
+		return block, nil
 	}
 	now := s.now()
 	eventType, apply := transition(sig, now)
@@ -95,16 +112,42 @@ func (s *Service) Hook(
 		return nil
 	})
 	if errors.Is(err, errAlreadyEnded) {
-		return nil
+		return "", nil
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
 	if sig.Kind == harness.SignalPermissionRequested {
 		slog.Warn("permission request in a bypass-permissions session", "session", id)
 	}
 	s.runner.Observe(Event{SessionID: id, Signal: sig})
-	return nil
+	if sig.Kind == harness.SignalTurnEnded && s.gate != nil {
+		if err := s.gate.AfterTurnEnd(ctx, id); err != nil {
+			return "", fmt.Errorf("after the turn of %s ended: %w", id, err)
+		}
+	}
+	return "", nil
+}
+
+// maybeBlockTurnEnd lets the turn end when the check fails: a turn the daemon
+// never sees end would show as working forever.
+func (s *Service) maybeBlockTurnEnd(
+	ctx context.Context,
+	id string,
+	sig harness.Signal,
+) string {
+	if sig.Kind != harness.SignalTurnEnded || !sig.CanBlock || s.gate == nil {
+		return ""
+	}
+	block, err := s.gate.BeforeTurnEnd(ctx, id)
+	if err != nil {
+		slog.Error("check before turn end", "session", id, "err", err)
+		return ""
+	}
+	if block != "" {
+		slog.Info("kept a turn going", "session", id)
+	}
+	return block
 }
 
 func transition(sig harness.Signal, now time.Time) (store.EventType, func(*store.Session)) {

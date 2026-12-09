@@ -12,6 +12,7 @@ import (
 
 	"github.com/column/hopper/internal/harness"
 	"github.com/column/hopper/internal/tmux"
+	"github.com/column/hopper/skills"
 )
 
 const (
@@ -27,8 +28,9 @@ type TmuxRunner struct {
 	home         string
 	hopperBin    string
 	settingsPath string
+	skillsRoot   string
 
-	command        func(settingsPath string) ([]string, error)
+	command        func(settingsPath, skillsRoot string) ([]string, error)
 	trust          func(dir string) error
 	confirmTimeout time.Duration
 	pasteSettle    time.Duration
@@ -62,6 +64,7 @@ func NewTmuxRunner(
 		home:           home,
 		hopperBin:      hopperBin,
 		settingsPath:   filepath.Join(home, "claude-settings.json"),
+		skillsRoot:     filepath.Join(home, "claude"),
 		command:        harness.ClaudeCommand,
 		trust:          trustClaudeFolder,
 		confirmTimeout: defaultConfirmTimeout,
@@ -96,10 +99,13 @@ func (r *TmuxRunner) StartSession(ctx context.Context, spec Spec) (Ref, error) {
 	if err := r.writeSettings(); err != nil {
 		return Ref{}, err
 	}
-	if err := r.trust(spec.Dir); err != nil {
-		return Ref{}, fmt.Errorf("trust %s: %w", spec.Dir, err)
+	// Claude Code asks before it loads an --add-dir it has not seen, as it does for the working folder.
+	for _, dir := range []string{spec.Dir, r.skillsRoot} {
+		if err := r.trust(dir); err != nil {
+			return Ref{}, fmt.Errorf("trust %s: %w", dir, err)
+		}
 	}
-	argv, err := r.command(r.settingsPath)
+	argv, err := r.command(r.settingsPath, r.skillsRoot)
 	if err != nil {
 		return Ref{}, err
 	}
@@ -126,7 +132,10 @@ func (r *TmuxRunner) StartSession(ctx context.Context, spec Spec) (Ref, error) {
 func (r *TmuxRunner) writeSettings() error {
 	r.settingsMu.Lock()
 	defer r.settingsMu.Unlock()
-	return harness.WriteClaudeSettings(r.settingsPath, r.hopperBin)
+	if err := harness.WriteClaudeSettings(r.settingsPath, r.hopperBin); err != nil {
+		return err
+	}
+	return harness.InstallClaudeSkills(r.skillsRoot, skills.FS)
 }
 
 func (r *TmuxRunner) markLaunched(id string) {
