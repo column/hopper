@@ -1,15 +1,19 @@
 import { type RefObject, useEffect, useRef, useState } from "react";
-import type { Answer, Request, RunRequest, Session, TaskDetail } from "../api";
+import type { Answer, Request, Session, TaskDetail } from "../api";
 import { isDown, isUp, useKeys } from "../keys";
 import { Question } from "../requests/Question";
 import { Review } from "../requests/Review";
+import { type OutputTarget, Run } from "../requests/Run";
 import { type TermTab, TerminalPane } from "../terminal/TerminalPane";
 import { age } from "../time";
 import { Brief } from "./Brief";
+import { Runs } from "./Runs";
 
 interface Props {
   detail: TaskDetail;
   now: number;
+  // Bumped whenever a run on this laptop changes.
+  runsTick: number;
   onBack: () => void;
   onAnswer: (request: Request, a: Answer) => Promise<void>;
 }
@@ -24,9 +28,13 @@ function mainSession(sessions: Session[]): Session | undefined {
 }
 
 const termToggleKey = "`";
-const termTabKeys: Record<string, TermTab> = { s: "session", h: "shell" };
+const termTabKeys: Record<string, TermTab> = { s: "session", h: "shell", o: "output" };
 
-export function Task({ detail, now, onBack, onAnswer }: Props) {
+function sameTarget(a: OutputTarget | null, b: OutputTarget) {
+  return a !== null && a.runId === b.runId && a.step === b.step;
+}
+
+export function Task({ detail, now, runsTick, onBack, onAnswer }: Props) {
   const { task, brief } = detail;
   const requests = oldestFirst(task.requests);
   const session = mainSession(detail.sessions);
@@ -34,6 +42,7 @@ export function Task({ detail, now, onBack, onAnswer }: Props) {
   const [termTab, setTermTab] = useState<TermTab>("session");
   const [termFocus, setTermFocus] = useState(0);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [output, setOutput] = useState<OutputTarget | null>(null);
   const active = requests.find((r) => r.id === activeId) ?? requests[0];
   const activeRef = useRef<HTMLElement>(null);
 
@@ -45,6 +54,16 @@ export function Task({ detail, now, onBack, onAnswer }: Props) {
     setTermOpen(true);
     setTermTab(tab);
     setTermFocus((n) => n + 1);
+  };
+
+  const showOutput = (target: OutputTarget) => {
+    setOutput(target);
+    showTerm("output");
+  };
+
+  // A step starting moves the pane to its output, once.
+  const onExecuting = (target: OutputTarget) => {
+    if (!sameTarget(output, target)) showOutput(target);
   };
 
   useKeys((e) => {
@@ -84,15 +103,30 @@ export function Task({ detail, now, onBack, onAnswer }: Props) {
       </header>
       <div className={termOpen ? "task-body with-term" : requests.length > 0 ? "task-body split" : "task-body"}>
         <div className="task-side">
-          <Brief brief={brief} />
-          {requests.length > 0 && <Requests requests={requests} active={active} activeRef={activeRef} onAnswer={onAnswer} />}
+          <div className="task-info">
+            <Brief brief={brief} />
+            <Runs
+              taskId={task.id}
+              openIds={requests.filter((r) => r.type === "run").map((r) => r.id)}
+              runsTick={runsTick}
+              now={now}
+              onOpen={showOutput}
+              onExecuting={onExecuting}
+            />
+          </div>
+          {requests.length > 0 && (
+            <Requests
+              requests={requests}
+              active={active}
+              activeRef={activeRef}
+              runsTick={runsTick}
+              onAnswer={onAnswer}
+              onExecuting={onExecuting}
+              onOpen={showOutput}
+            />
+          )}
         </div>
-        {termOpen &&
-          (session ? (
-            <TerminalPane sessionId={session.id} tab={termTab} focusRequest={termFocus} onTab={showTerm} />
-          ) : (
-            <section className="term-pane empty">This task has no live session to attach to.</section>
-          ))}
+        {termOpen && <TerminalPane sessionId={session?.id} tab={termTab} output={output} focusRequest={termFocus} onTab={showTerm} />}
       </div>
       <p className="hint">
         {requests.length > 1 ? "j/k move between requests · " : ""}
@@ -106,10 +140,13 @@ interface RequestsProps {
   requests: Request[];
   active: Request | undefined;
   activeRef: RefObject<HTMLElement | null>;
+  runsTick: number;
   onAnswer: (request: Request, a: Answer) => Promise<void>;
+  onExecuting: (target: OutputTarget) => void;
+  onOpen: (target: OutputTarget) => void;
 }
 
-function Requests({ requests, active, activeRef, onAnswer }: RequestsProps) {
+function Requests({ requests, active, activeRef, runsTick, onAnswer, onExecuting, onOpen }: RequestsProps) {
   return (
     <section className="requests">
       {requests.map((r) => {
@@ -121,7 +158,11 @@ function Requests({ requests, active, activeRef, onAnswer }: RequestsProps) {
             className={`card${isActive ? " active" : ""}`}
             aria-current={isActive}
           >
-            <Card request={r} active={isActive} submit={(a) => onAnswer(r, a)} />
+            {r.type === "run" ? (
+              <Run request={r} active={isActive} runsTick={runsTick} onExecuting={onExecuting} onOpen={onOpen} />
+            ) : (
+              <Card request={r} active={isActive} submit={(a) => onAnswer(r, a)} />
+            )}
           </section>
         );
       })}
@@ -135,15 +176,6 @@ function Card({ request, active, submit }: { request: Request; active: boolean; 
       return <Question request={request} active={active} submit={submit} />;
     case "review":
       return <Review request={request} active={active} submit={submit} />;
-    case "run":
-      return (
-        <>
-          <p className="card-text">{(request.payload as RunRequest).reason}</p>
-          <p className="card-context">
-            Approve it in a terminal with <code>hopper up approve {request.id}</code>.
-          </p>
-        </>
-      );
     default:
       return <p className="card-text">{request.title}</p>;
   }

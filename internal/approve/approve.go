@@ -78,6 +78,8 @@ type RunStatus struct {
 	TaskID    string    `json:"task_id"`
 	SessionID string    `json:"session_id,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
+	// DecidedAt is set on a past run: when Ben first decided it.
+	DecidedAt time.Time `json:"decided_at,omitzero"`
 	Site      run.Site  `json:"site"`
 	Reason    string    `json:"reason"`
 	Evidence  string    `json:"evidence"`

@@ -16,6 +16,9 @@ const (
 	PageLink    PageEventType = "link"
 	PageChange  PageEventType = "change"
 	PageBastion PageEventType = "bastion"
+	// PageRuns tells the page that a run on this laptop changed: a decision,
+	// a step starting or ending, or its progress.
+	PageRuns PageEventType = "runs"
 )
 
 // Change tells the page that the daemon recorded something, so it reads the
@@ -66,6 +69,10 @@ func (h *Hub) Apply(_ context.Context, e store.Event) error {
 // Bastion tells every page the bastion's new status.
 func (h *Hub) Bastion(st any) {
 	h.publish(PageEvent{Type: PageBastion, Data: st})
+}
+
+func (h *Hub) RunsChanged() {
+	h.publish(PageEvent{Type: PageRuns, Data: struct{}{}})
 }
 
 func (h *Hub) publish(e PageEvent) {

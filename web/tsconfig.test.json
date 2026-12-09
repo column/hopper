@@ -3,7 +3,7 @@
   "compilerOptions": {
     "noEmit": false,
     "outDir": ".test-out",
-    "rootDir": "src/terminal"
+    "rootDir": "src"
   },
-  "include": ["src/terminal/connection.ts"]
+  "include": ["src/terminal/connection.ts", "src/text.ts"]
 }

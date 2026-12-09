@@ -24,11 +24,12 @@ export function useSend(submit: Submit) {
 
 interface TextBoxProps {
   label: string;
+  limit?: number;
   onSend: (text: string) => void;
   onCancel: () => void;
 }
 
-export function TextBox({ label, onSend, onCancel }: TextBoxProps) {
+export function TextBox({ label, limit = answerTextLimit, onSend, onCancel }: TextBoxProps) {
   const [text, setText] = useState("");
   return (
     <div className="textbox">
@@ -36,7 +37,7 @@ export function TextBox({ label, onSend, onCancel }: TextBoxProps) {
         aria-label={label}
         autoFocus
         rows={3}
-        maxLength={answerTextLimit}
+        maxLength={limit}
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {

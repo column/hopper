@@ -203,10 +203,7 @@ func (s *Service) prepare(
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return run.Command{}, nil, run.StepFiles{}, fmt.Errorf("create %s: %w", dir, err)
 	}
-	files := run.StepFiles{
-		Stdout: filepath.Join(dir, fmt.Sprintf("step-%d.stdout", i+1)),
-		Stderr: filepath.Join(dir, fmt.Sprintf("step-%d.stderr", i+1)),
-	}
+	files := stepFiles(dir, i+1)
 	return cmd, resolvedJSON(&target), files, nil
 }
 
@@ -323,6 +320,11 @@ func (s *Service) update(
 	}
 	s.changed()
 	return true
+}
+
+func stepFiles(dir string, step int) run.StepFiles {
+	name := filepath.Join(dir, fmt.Sprintf("step-%d", step))
+	return run.StepFiles{Stdout: name + ".stdout", Stderr: name + ".stderr", Output: name + ".output"}
 }
 
 func (s *Service) runDir(requestID string) string {

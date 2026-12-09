@@ -48,6 +48,7 @@ type Server struct {
 	assets        fs.FS
 	heartbeat     time.Duration
 	termKeepAlive time.Duration
+	outputPoll    time.Duration
 }
 
 // New makes the server for the page at host, the listener's 127.0.0.1:port.
@@ -74,6 +75,7 @@ func New(
 		assets:        assets,
 		heartbeat:     heartbeatInterval,
 		termKeepAlive: termKeepAlive,
+		outputPoll:    outputPoll,
 	}, nil
 }
 
@@ -92,6 +94,8 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("GET /api/runs/{id}", s.getRun)
 	apiMux.HandleFunc("POST /api/runs/{id}/approve", s.approveRun)
 	apiMux.HandleFunc("POST /api/runs/{id}/deny", s.denyRun)
+	apiMux.HandleFunc("GET /api/runs/{id}/steps/{step}/output", s.runOutput)
+	apiMux.HandleFunc("GET /api/tasks/{id}/runs", s.taskRuns)
 	apiMux.HandleFunc("GET /api/term/{session}", s.term)
 	apiMux.HandleFunc("GET /api/bastion", s.bastionStatus)
 	apiMux.HandleFunc("POST /api/bastion/start", s.startBastion)

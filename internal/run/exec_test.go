@@ -50,12 +50,16 @@ func TestComposeStepRefusesAMissingOrSmuggledValue(t *testing.T) {
 
 func TestExecuteKeepsOutputAndTail(t *testing.T) {
 	dir := t.TempDir()
-	files := StepFiles{Stdout: filepath.Join(dir, "stdout"), Stderr: filepath.Join(dir, "stderr")}
+	files := StepFiles{Stdout: filepath.Join(dir, "stdout"), Stderr: filepath.Join(dir, "stderr"), Output: filepath.Join(dir, "output")}
 	var progress []string
 	exec := func(_ context.Context, _ Command, out Output) (ExecResult, error) {
-		out.Stdout.Write([]byte("hello\n"))
+		if _, err := out.Stdout.Write([]byte("hello\n")); err != nil {
+			return ExecResult{}, err
+		}
 		time.Sleep(30 * time.Millisecond)
-		out.Stderr.Write([]byte("warn\x1b[31m\n"))
+		if _, err := out.Stderr.Write([]byte("warn\x1b[31m\n")); err != nil {
+			return ExecResult{}, err
+		}
 		return ExecResult{ExitCode: 3}, nil
 	}
 	got := Execute(context.Background(), exec, Command{}, files, 10*time.Millisecond, func(tail string) {
@@ -69,8 +73,9 @@ func TestExecuteKeepsOutputAndTail(t *testing.T) {
 	}
 	stdout, _ := os.ReadFile(files.Stdout)
 	stderr, _ := os.ReadFile(files.Stderr)
-	if string(stdout) != "hello\n" || string(stderr) != "warn\x1b[31m\n" {
-		t.Errorf("files = %q, %q; want the raw output", stdout, stderr)
+	output, _ := os.ReadFile(files.Output)
+	if string(stdout) != "hello\n" || string(stderr) != "warn\x1b[31m\n" || string(output) != "hello\nwarn\x1b[31m\n" {
+		t.Errorf("files = %q, %q, %q; want the raw output, and both streams in order", stdout, stderr, output)
 	}
 	if again := Execute(context.Background(), exec, Command{}, files, time.Second, func(string) {}); again.Err == nil {
 		t.Error("ran over an existing output file")

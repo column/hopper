@@ -70,10 +70,57 @@ export interface Review {
   next?: string;
 }
 
-export interface RunRequest {
+export interface Resolved {
+  account_id?: string;
+  account_name?: string;
+  role?: string;
+  region?: string;
+  context?: string;
+  cluster?: string;
+  server?: string;
+  namespace?: string;
+}
+
+export type StepState = "awaiting approval" | "approved" | "running" | "succeeded" | "failed" | "denied" | "skipped" | "unknown";
+
+export interface StepStatus {
+  step: number;
+  run_id: string;
+  tool: string;
+  action?: string;
+  argv?: string[];
+  resolved?: Resolved;
+  capture?: Record<string, string>;
+  state: StepState;
+  exit_code?: number;
+  started_at?: string;
+  ended_at?: string;
+  summary?: string;
+  output_dir?: string;
+  reported: boolean;
+}
+
+// RunStatus is a run as this laptop composed and resolved it.
+export interface RunStatus {
+  id: string;
+  task_id: string;
+  session_id?: string;
+  created_at: string;
+  decided_at?: string;
   site: string;
   reason: string;
-  steps: unknown[];
+  evidence: string;
+  expected?: string;
+  digest?: string;
+  problem?: string;
+  // What Ben should know before approving the steps left.
+  warning?: string;
+  next: number;
+  steps: StepStatus[];
+}
+
+export function finalState(s: StepState): boolean {
+  return s === "succeeded" || s === "failed" || s === "denied" || s === "skipped" || s === "unknown";
 }
 
 export type Answer = { option: number } | { text: string };
@@ -168,12 +215,67 @@ export function listRuns(): Promise<RunSummary[]> {
   return call<RunSummary[]>("/api/runs");
 }
 
+export function getRun(id: string): Promise<RunStatus> {
+  return call<RunStatus>(`/api/runs/${encodeURIComponent(id)}`);
+}
+
+export function getTaskRuns(taskId: string): Promise<RunStatus[]> {
+  return call<RunStatus[]>(`/api/tasks/${encodeURIComponent(taskId)}/runs`);
+}
+
+// approveRun sends the digest of the run as the page showed it; hopper up
+// refuses it if the run would now compose or resolve to anything else.
+export function approveRun(id: string, digest: string, step: boolean): Promise<RunStatus> {
+  return call<RunStatus>(`/api/runs/${encodeURIComponent(id)}/approve`, {
+    method: "POST",
+    body: JSON.stringify({ digest, step }),
+  });
+}
+
+export function denyRun(id: string, reason: string): Promise<RunStatus> {
+  return call<RunStatus>(`/api/runs/${encodeURIComponent(id)}/deny`, {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+  });
+}
+
+export interface StepEnd {
+  state: StepState;
+  exit_code?: number;
+  started_at?: string;
+  ended_at?: string;
+}
+
+export interface OutputHandlers {
+  // reset is called when the stream (re)opens: it sends the output from the start.
+  reset: () => void;
+  output: (text: string, skipped: number) => void;
+  state: (s: StepEnd) => void;
+}
+
+// streamOutput follows one step's output until the step ends.
+export function streamOutput(runId: string, step: number, h: OutputHandlers): () => void {
+  const source = new EventSource(`/api/runs/${encodeURIComponent(runId)}/steps/${step}/output`);
+  source.onopen = h.reset;
+  source.addEventListener("output", (e) => {
+    const o = JSON.parse((e as MessageEvent).data) as { text: string; skipped?: number };
+    h.output(o.text, o.skipped ?? 0);
+  });
+  source.addEventListener("state", (e) => {
+    const s = JSON.parse((e as MessageEvent).data) as StepEnd;
+    h.state(s);
+    if (finalState(s.state)) source.close();
+  });
+  return () => source.close();
+}
+
 export interface StreamHandlers {
   open: () => void;
   closed: () => void;
   link: (l: Link) => void;
   change: (c: Change) => void;
   bastion: (b: BastionStatus) => void;
+  runs: () => void;
 }
 
 export function subscribe(h: StreamHandlers): () => void {
@@ -183,5 +285,6 @@ export function subscribe(h: StreamHandlers): () => void {
   source.addEventListener("link", (e) => h.link(JSON.parse((e as MessageEvent).data)));
   source.addEventListener("change", (e) => h.change(JSON.parse((e as MessageEvent).data)));
   source.addEventListener("bastion", (e) => h.bastion(JSON.parse((e as MessageEvent).data)));
+  source.addEventListener("runs", h.runs);
   return () => source.close();
 }

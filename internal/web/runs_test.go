@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/column/hopper/internal/approve"
@@ -14,6 +16,29 @@ import (
 type fakeRuns struct {
 	calls []string
 	err   error
+
+	mu     sync.Mutex
+	output approve.StepOutput
+}
+
+func (f *fakeRuns) setOutput(o approve.StepOutput) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.output = o
+}
+
+func (f *fakeRuns) StepOutput(_ context.Context, id string, step int) (approve.StepOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if id != "r-1" || step != 1 {
+		return approve.StepOutput{}, fmt.Errorf("%s step %d: %w", id, step, approve.ErrNotFound)
+	}
+	return f.output, f.err
+}
+
+func (f *fakeRuns) History(_ context.Context, taskID string) ([]approve.RunStatus, error) {
+	f.calls = append(f.calls, "history "+taskID)
+	return []approve.RunStatus{{ID: "r-1", TaskID: taskID}}, f.err
 }
 
 func (f *fakeRuns) List(context.Context) ([]approve.RunStatus, error) {
@@ -52,7 +77,11 @@ func TestRunCallsPassTheDigestAndMapRefusals(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("deny: %d %s", resp.StatusCode, body)
 	}
-	want := []string{"approve r-1 abc step=true", "deny r-1 use the read role"}
+	resp, body = h.do(call{method: "GET", path: "/api/tasks/t-1/runs", cookie: h.cookie})
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, `"task_id":"t-1"`) {
+		t.Fatalf("task runs: %d %s", resp.StatusCode, body)
+	}
+	want := []string{"approve r-1 abc step=true", "deny r-1 use the read role", "history t-1"}
 	if !slices.Equal(h.runs.calls, want) {
 		t.Errorf("calls = %q, want %q", h.runs.calls, want)
 	}

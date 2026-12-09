@@ -130,7 +130,7 @@ func runUp(
 		Dir:     filepath.Join(home, bastionDir),
 		Changed: func(st site.BastionStatus) { hub.Bastion(st) },
 	})
-	runs, reporter, err := openRuns(ctx, home, cursors.DB(), daemon, []site.Site{site.NewLaptop(), bastion})
+	runs, reporter, err := openRuns(ctx, home, cursors.DB(), daemon, []site.Site{site.NewLaptop(), bastion}, hub.RunsChanged)
 	if err != nil {
 		ln.Close()
 		return err
@@ -204,13 +204,15 @@ func runUp(
 
 // openRuns sets up the laptop's runs: the approval and run log tables beside
 // the cursor, the sites, and the reporter. A step an earlier hopper up
-// left running is marked unknown before anything new can start.
+// left running is marked unknown before anything new can start. changed is
+// called, beside the reporter, whenever a run changes.
 func openRuns(
 	ctx context.Context,
 	home string,
 	db *sql.DB,
 	daemon *client.Daemon,
 	sites []site.Site,
+	changed func(),
 ) (*approve.Service, *runlog.Reporter, error) {
 	log, err := runlog.Open(ctx, db)
 	if err != nil {
@@ -223,7 +225,10 @@ func openRuns(
 		Daemon:  daemon,
 		Sites:   sites,
 		RunsDir: filepath.Join(home, runsDir),
-		Changed: reporter.Wake,
+		Changed: func() {
+			reporter.Wake()
+			changed()
+		},
 	})
 	if err != nil {
 		return nil, nil, err

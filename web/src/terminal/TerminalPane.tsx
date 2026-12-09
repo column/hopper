@@ -2,27 +2,35 @@ import { FitAddon } from "@xterm/addon-fit";
 import { type ITheme, Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { useEffect, useRef, useState } from "react";
+import type { OutputTarget } from "../requests/Run";
 import { connectTerm, type TermStatus } from "./connection";
+import { RunPane } from "./RunPane";
 
-export type TermTab = "session" | "shell";
+export type TermTab = "session" | "shell" | "output";
+
+type XtermTab = Exclude<TermTab, "output">;
 
 const tabs: { tab: TermTab; label: string; key: string }[] = [
   { tab: "session", label: "session", key: "s" },
   { tab: "shell", label: "shell", key: "h" },
+  { tab: "output", label: "run output", key: "o" },
 ];
 
 interface PaneProps {
-  sessionId: string;
+  // The live main session; without one only run output can be shown.
+  sessionId?: string;
   tab: TermTab;
+  // The step whose output the output tab shows.
+  output: OutputTarget | null;
   // Bumped to move focus into the active tab.
   focusRequest: number;
   onTab: (tab: TermTab) => void;
 }
 
-export function TerminalPane({ sessionId, tab, focusRequest, onTab }: PaneProps) {
+export function TerminalPane({ sessionId, tab, output, focusRequest, onTab }: PaneProps) {
   const [opened, setOpened] = useState<Set<TermTab>>(() => new Set([tab]));
   const [focused, setFocused] = useState(false);
-  const [statuses, setStatuses] = useState<Record<TermTab, TermStatus>>({
+  const [statuses, setStatuses] = useState<Record<XtermTab, TermStatus>>({
     session: { state: "connecting" },
     shell: { state: "connecting" },
   });
@@ -39,24 +47,32 @@ export function TerminalPane({ sessionId, tab, focusRequest, onTab }: PaneProps)
             <kbd>{t.key}</kbd> {t.label}
           </button>
         ))}
-        <TermStatusLine status={statuses[tab]} />
+        {tab !== "output" && sessionId && <TermStatusLine status={statuses[tab]} />}
       </nav>
-      {tabs
-        .filter((t) => opened.has(t.tab))
-        .map((t) => (
-          <TermView
-            key={`${sessionId}-${t.tab}`}
-            sessionId={sessionId}
-            shell={t.tab === "shell"}
-            active={t.tab === tab}
-            focusRequest={focusRequest}
-            onFocus={setFocused}
-            onStatus={(s) => setStatuses((all) => ({ ...all, [t.tab]: s }))}
-          />
+      {sessionId &&
+        tabs
+          .filter((t): t is { tab: XtermTab; label: string; key: string } => t.tab !== "output" && opened.has(t.tab))
+          .map((t) => (
+            <TermView
+              key={`${sessionId}-${t.tab}`}
+              sessionId={sessionId}
+              shell={t.tab === "shell"}
+              active={t.tab === tab}
+              focusRequest={focusRequest}
+              onFocus={setFocused}
+              onStatus={(s) => setStatuses((all) => ({ ...all, [t.tab]: s }))}
+            />
+          ))}
+      {tab !== "output" && !sessionId && <p className="term-empty">This task has no live session to attach to.</p>}
+      {tab === "output" &&
+        (output ? (
+          <RunPane key={`${output.runId}-${output.step}`} target={output} />
+        ) : (
+          <p className="term-empty">No run output yet. Approve a run, or open one under Runs.</p>
         ))}
       <p className="hint term-hint">
-        {focused ? "⌘b back to the page" : "click or s/h to type · ` close"}
-        {statuses[tab].state === "closed" && " · enter reconnects"}
+        {focused ? "⌘b back to the page" : tab === "output" ? "s/h terminal · ` close" : "click or s/h to type · o run output · ` close"}
+        {tab !== "output" && sessionId && statuses[tab].state === "closed" && " · enter reconnects"}
       </p>
     </section>
   );

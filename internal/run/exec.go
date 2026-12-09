@@ -62,10 +62,12 @@ func (r *Request) ComposeStep(i int, captured map[string]string) (Command, error
 	return cmd, nil
 }
 
-// StepFiles are where a step's full output is kept.
+// StepFiles are where a step's full output is kept. Output holds both
+// streams in the order they arrived, as a terminal would show them.
 type StepFiles struct {
 	Stdout string
 	Stderr string
+	Output string
 }
 
 // Execution is how one step ran: its result, the end of its output, and the
@@ -76,8 +78,9 @@ type Execution struct {
 	Err    error
 }
 
-// Execute runs cmd through exec, writes stdout and stderr to files, and calls
-// progress with the end of the output every interval while it changes.
+// Execute runs cmd through exec, writes stdout, stderr and both together to
+// files, and calls progress with the end of the output every interval while
+// it changes.
 func Execute(
 	ctx context.Context,
 	exec ExecFunc,
@@ -96,14 +99,20 @@ func Execute(
 		return Execution{Err: err}
 	}
 	defer stderr.Close()
+	combined, err := createOutputFile(files.Output)
+	if err != nil {
+		return Execution{Err: err}
+	}
+	defer combined.Close()
+	output := &syncWriter{w: combined}
 
 	tail := &tailBuffer{limit: 2 * TailLimit}
 	done := make(chan struct{})
 	var watching sync.WaitGroup
 	watching.Go(func() { reportProgress(done, tail, interval, progress) })
 	result, err := exec(ctx, cmd, Output{
-		Stdout: io.MultiWriter(stdout, tail),
-		Stderr: io.MultiWriter(stderr, tail),
+		Stdout: io.MultiWriter(stdout, output, tail),
+		Stderr: io.MultiWriter(stderr, output, tail),
 	})
 	close(done)
 	watching.Wait()
@@ -138,6 +147,19 @@ func reportProgress(
 			}
 		}
 	}
+}
+
+// syncWriter lets stdout and stderr, copied on their own goroutines, share
+// one file.
+type syncWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (s *syncWriter) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.w.Write(p)
 }
 
 // tailBuffer keeps the last bytes written to it, from both of a command's

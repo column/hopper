@@ -24,6 +24,8 @@ type Runs interface {
 	Get(ctx context.Context, id string) (approve.RunStatus, error)
 	Approve(ctx context.Context, id, digest string, stepOnly bool) (approve.RunStatus, error)
 	Deny(ctx context.Context, id, reason string) (approve.RunStatus, error)
+	StepOutput(ctx context.Context, id string, step int) (approve.StepOutput, error)
+	History(ctx context.Context, taskID string) ([]approve.RunStatus, error)
 }
 
 func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {

@@ -48,6 +48,7 @@ function App() {
   const [now, setNow] = useState(Date.now);
   const [bastion, setBastion] = useState<BastionStatus | null>(null);
   const [runs, setRuns] = useState<RunSummary[]>([]);
+  const [runsTick, setRunsTick] = useState(0);
   const answeredTask = useRef<string | null>(null);
   const selectedRef = useRef(selectedId);
   selectedRef.current = selectedId;
@@ -129,6 +130,7 @@ function App() {
       open: () => {
         setPageLive(true);
         getBastion().then(setBastion, () => setBastion(null));
+        setRunsTick((n) => n + 1);
         soon();
       },
       closed: () => setPageLive(false),
@@ -137,8 +139,14 @@ function App() {
         if (l.connected) soon();
       },
       change: soon,
+      // Whether a bastion run can be approved depends on the bastion's state.
       bastion: (b) => {
         setBastion(b);
+        setRunsTick((n) => n + 1);
+        soon();
+      },
+      runs: () => {
+        setRunsTick((n) => n + 1);
         soon();
       },
     });
@@ -204,7 +212,7 @@ function App() {
             )
           : detail &&
             detail.task.id === route.id && (
-              <Task detail={detail} now={now} onBack={() => go({ page: "queue" })} onAnswer={onAnswer} />
+              <Task detail={detail} now={now} runsTick={runsTick} onBack={() => go({ page: "queue" })} onAnswer={onAnswer} />
             )}
       </main>
     </div>

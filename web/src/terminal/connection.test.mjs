@@ -1,7 +1,7 @@
 // Run with `npm test`, which compiles connection.ts first.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { connectTerm } from "../../.test-out/connection.js";
+import { connectTerm } from "../../.test-out/terminal/connection.js";
 
 class FakeSocket {
   static CONNECTING = 0;
