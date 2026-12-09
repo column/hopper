@@ -181,7 +181,7 @@ func approveRun(
 	}
 	stepOnly := st.Next > 1
 	for {
-		answer, err := ask(in, prompt)
+		answer, err := askChoice(in, prompt)
 		if err != nil {
 			return err
 		}
@@ -254,7 +254,7 @@ func askDeny(
 	in *bufio.Reader,
 	prompt string,
 ) error {
-	answer, err := ask(in, prompt)
+	answer, err := askChoice(in, prompt)
 	if err != nil {
 		return err
 	}
@@ -325,7 +325,12 @@ func ask(in *bufio.Reader, prompt string) (string, error) {
 	if err != nil && (!errors.Is(err, io.EOF) || line == "") {
 		return "", fmt.Errorf("read the answer: %w", err)
 	}
-	return strings.ToLower(strings.TrimSpace(line)), nil
+	return strings.TrimSpace(line), nil
+}
+
+func askChoice(in *bufio.Reader, prompt string) (string, error) {
+	answer, err := ask(in, prompt)
+	return strings.ToLower(answer), err
 }
 
 func printRunStatus(st approve.RunStatus) {
