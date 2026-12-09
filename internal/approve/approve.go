@@ -134,10 +134,7 @@ type Service struct {
 	active map[string]bool
 }
 
-func New(ctx context.Context, cfg Config) (*Service, error) {
-	if err := createApprovalTable(ctx, cfg.DB); err != nil {
-		return nil, err
-	}
+func New(cfg Config) *Service {
 	sites := map[run.Site]site.Site{}
 	for _, st := range cfg.Sites {
 		sites[st.Name()] = st
@@ -154,7 +151,7 @@ func New(ctx context.Context, cfg Config) (*Service, error) {
 		refresh:  make(chan struct{}, 1),
 		held:     map[string]workflow.RunView{},
 		active:   map[string]bool{},
-	}, nil
+	}
 }
 
 // Wake asks for the held runs to be read from the daemon again.

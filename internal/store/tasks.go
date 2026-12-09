@@ -44,6 +44,9 @@ type Task struct {
 	SnoozeReason string    `json:"snooze_reason,omitempty"`
 	CreatedAt    time.Time `json:"created_at"`
 	ClosedAt     time.Time `json:"closed_at,omitzero"`
+	// StartError is why the last start failed; StartAttempts counts them.
+	StartError    string `json:"start_error,omitempty"`
+	StartAttempts int    `json:"start_attempts,omitempty"`
 }
 
 type TaskFilter struct {
@@ -51,7 +54,7 @@ type TaskFilter struct {
 }
 
 const taskColumns = `id, kind, ticket, title, repo, parent_id, branch, worktree, stage, autonomy,
-pr_url, snooze_until, snooze_reason, created_at, closed_at`
+pr_url, snooze_until, snooze_reason, created_at, closed_at, start_error, start_attempts`
 
 var idEncoding = base32.NewEncoding("0123456789abcdefghjkmnpqrstvwxyz").WithPadding(base32.NoPadding)
 
@@ -73,7 +76,7 @@ func (s *Store) CreateTask(ctx context.Context, t Task) (*Task, error) {
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `
 INSERT INTO task (`+taskColumns+`)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, taskValues(&t)...)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, taskValues(&t)...)
 		if err != nil {
 			return fmt.Errorf("insert task: %w", err)
 		}
@@ -149,7 +152,9 @@ SET
     snooze_until = ?,
     snooze_reason = ?,
     created_at = ?,
-    closed_at = ?
+    closed_at = ?,
+    start_error = ?,
+    start_attempts = ?
 WHERE id = ?`, append(values[1:], id)...)
 		if err != nil {
 			return fmt.Errorf("update task %s: %w", id, err)
@@ -193,7 +198,7 @@ func scanTask(row rowScanner) (*Task, error) {
 	)
 	err := row.Scan(
 		&t.ID, &t.Kind, &t.Ticket, &t.Title, &t.Repo, &t.ParentID, &t.Branch, &t.Worktree, &t.Stage, &t.Autonomy,
-		&t.PRURL, &snoozeUntil, &t.SnoozeReason, &createdAt, &closedAt,
+		&t.PRURL, &snoozeUntil, &t.SnoozeReason, &createdAt, &closedAt, &t.StartError, &t.StartAttempts,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, err
@@ -223,6 +228,7 @@ func taskValues(t *Task) []any {
 	return []any{
 		t.ID, t.Kind, t.Ticket, t.Title, t.Repo, t.ParentID, t.Branch, t.Worktree, t.Stage, t.Autonomy,
 		t.PRURL, formatTime(t.SnoozeUntil), t.SnoozeReason, formatTime(t.CreatedAt), formatTime(t.ClosedAt),
+		t.StartError, t.StartAttempts,
 	}
 }
 

@@ -13,8 +13,7 @@ import (
 	"testing"
 	"time"
 
-	_ "modernc.org/sqlite"
-
+	"github.com/column/hopper/internal/client"
 	"github.com/column/hopper/internal/run"
 	"github.com/column/hopper/internal/runlog"
 	"github.com/column/hopper/internal/site"
@@ -138,16 +137,16 @@ type harness struct {
 func newHarness(t *testing.T, script ...scripted) *harness {
 	t.Helper()
 	dir := t.TempDir()
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "client.db")+"?_pragma=busy_timeout(5000)")
+	cursors, err := client.OpenCursors(context.Background(), filepath.Join(dir, "client.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	db.SetMaxOpenConns(1)
 	t.Cleanup(func() {
-		if err := db.Close(); err != nil {
-			t.Errorf("close db: %v", err)
+		if err := cursors.Close(); err != nil {
+			t.Errorf("close cursors: %v", err)
 		}
 	})
+	db := cursors.DB()
 	h := &harness{
 		t:      t,
 		ctx:    context.Background(),
@@ -155,9 +154,7 @@ func newHarness(t *testing.T, script ...scripted) *harness {
 		site:   &fakeSite{script: script, account: "111111111111", started: make(chan struct{}, 1)},
 		daemon: &fakeDaemon{},
 		dir:    dir,
-	}
-	if h.log, err = runlog.Open(h.ctx, db); err != nil {
-		t.Fatal(err)
+		log:    runlog.New(db),
 	}
 	h.svc = h.newService()
 	h.start()
@@ -166,7 +163,7 @@ func newHarness(t *testing.T, script ...scripted) *harness {
 
 func (h *harness) newService() *Service {
 	h.t.Helper()
-	svc, err := New(h.ctx, Config{
+	svc := New(Config{
 		DB:      h.db,
 		Log:     h.log,
 		Daemon:  h.daemon,
@@ -174,9 +171,6 @@ func (h *harness) newService() *Service {
 		RunsDir: filepath.Join(h.dir, "runs"),
 		Changed: func() {},
 	})
-	if err != nil {
-		h.t.Fatal(err)
-	}
 	svc.progress = 10 * time.Millisecond
 	return svc
 }

@@ -214,12 +214,9 @@ func openRuns(
 	sites []site.Site,
 	changed func(),
 ) (*approve.Service, *runlog.Reporter, error) {
-	log, err := runlog.Open(ctx, db)
-	if err != nil {
-		return nil, nil, err
-	}
+	log := runlog.New(db)
 	reporter := runlog.NewReporter(log, daemon.ReportStep)
-	runs, err := approve.New(ctx, approve.Config{
+	runs := approve.New(approve.Config{
 		DB:      db,
 		Log:     log,
 		Daemon:  daemon,
@@ -230,9 +227,6 @@ func openRuns(
 			changed()
 		},
 	})
-	if err != nil {
-		return nil, nil, err
-	}
 	if err := runs.Recover(ctx); err != nil {
 		return nil, nil, fmt.Errorf("recover runs from the last hopper up: %w", err)
 	}

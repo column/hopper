@@ -45,6 +45,9 @@ type Session struct {
 	LastEventAt time.Time   `json:"last_event_at,omitzero"`
 	CreatedAt   time.Time   `json:"created_at"`
 	EndedAt     time.Time   `json:"ended_at,omitzero"`
+	Model       string      `json:"model,omitempty"`
+	// ResumedFrom is the session this one resumed the conversation of.
+	ResumedFrom string `json:"resumed_from,omitempty"`
 }
 
 func (s *Session) Ended() bool {
@@ -57,7 +60,7 @@ type SessionFilter struct {
 }
 
 const sessionColumns = `id, task_id, role, harness, tmux_name, native_id, turn, turn_state,
-last_event_at, created_at, ended_at`
+last_event_at, created_at, ended_at, model, resumed_from`
 
 func (s *Store) CreateSession(ctx context.Context, sess Session) (*Session, error) {
 	if sess.TaskID == "" {
@@ -79,7 +82,7 @@ func (s *Store) CreateSession(ctx context.Context, sess Session) (*Session, erro
 		}
 		_, err := tx.ExecContext(ctx, `
 INSERT INTO session (`+sessionColumns+`)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, sessionValues(&sess)...)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, sessionValues(&sess)...)
 		if err != nil {
 			return fmt.Errorf("insert session: %w", err)
 		}
@@ -156,7 +159,9 @@ SET
     turn_state = ?,
     last_event_at = ?,
     created_at = ?,
-    ended_at = ?
+    ended_at = ?,
+    model = ?,
+    resumed_from = ?
 WHERE id = ?`, append(values[1:], id)...)
 		if err != nil {
 			return fmt.Errorf("update session %s: %w", id, err)
@@ -196,7 +201,7 @@ func scanSession(row rowScanner) (*Session, error) {
 	)
 	err := row.Scan(
 		&sess.ID, &sess.TaskID, &sess.Role, &sess.Harness, &sess.TmuxName, &sess.NativeID, &sess.Turn, &sess.TurnState,
-		&lastEventAt, &createdAt, &endedAt,
+		&lastEventAt, &createdAt, &endedAt, &sess.Model, &sess.ResumedFrom,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, err
@@ -225,7 +230,7 @@ func normalizeSessionTimes(sess *Session) {
 func sessionValues(sess *Session) []any {
 	return []any{
 		sess.ID, sess.TaskID, sess.Role, sess.Harness, sess.TmuxName, sess.NativeID, sess.Turn, sess.TurnState,
-		formatTime(sess.LastEventAt), formatTime(sess.CreatedAt), formatTime(sess.EndedAt),
+		formatTime(sess.LastEventAt), formatTime(sess.CreatedAt), formatTime(sess.EndedAt), sess.Model, sess.ResumedFrom,
 	}
 }
 

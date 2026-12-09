@@ -116,8 +116,8 @@ INSERT INTO schema_version (version) VALUES (1);`)
 	s := openTestStore(t, path)
 	t.Cleanup(func() { closeTestStore(t, s) })
 	var version int
-	if err := s.db.QueryRowContext(ctx, "SELECT version FROM schema_version").Scan(&version); err != nil || version != schemaVersion {
-		t.Errorf("version = %d, %v; want %d", version, err, schemaVersion)
+	if err := s.db.QueryRowContext(ctx, "SELECT version FROM schema_version").Scan(&version); err != nil || version != legacySchemaVersion {
+		t.Errorf("version = %d, %v; want %d", version, err, legacySchemaVersion)
 	}
 	if _, err := s.ListSessions(ctx, SessionFilter{}); err != nil {
 		t.Errorf("session table missing after upgrade: %v", err)

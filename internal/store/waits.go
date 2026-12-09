@@ -15,6 +15,14 @@ type WaitKind string
 // agent; its key is the run request's ID.
 const WaitRun WaitKind = "run"
 
+// The key of WaitBlockedBy is the blocking ticket; of the others, the PR number.
+const (
+	WaitBlockedBy WaitKind = "blocked-by"
+	WaitCI        WaitKind = "ci"
+	WaitReviewers WaitKind = "reviewers"
+	WaitMerge     WaitKind = "merge"
+)
+
 const (
 	EventWaitCreated EventType = "wait.created"
 	EventWaitEnded   EventType = "wait.ended"

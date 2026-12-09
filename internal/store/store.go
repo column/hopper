@@ -3,9 +3,10 @@ package store
 import (
 	"context"
 	"database/sql"
-	_ "embed"
+	"embed"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"sync"
@@ -13,12 +14,16 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
+
+	"github.com/column/hopper/internal/dbmigrate"
 )
 
-//go:embed schema.sql
-var schemaSQL string
+//go:embed migrations/*.sql
+var migrationFiles embed.FS
 
-const schemaVersion = 6
+// legacySchemaVersion is the schema_version a database had before numbered
+// migrations. It equals migration 0001.
+const legacySchemaVersion = 6
 
 const timeLayout = "2006-01-02T15:04:05.000000Z07:00"
 
@@ -55,7 +60,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	// One connection serialises every read and write, so the daemon never sees SQLITE_BUSY from itself.
 	db.SetMaxOpenConns(1)
 	s := &Store{db: db, lock: lock, now: time.Now, watchers: map[chan struct{}]struct{}{}}
-	if err := s.migrate(ctx); err != nil {
+	if err := s.migrate(ctx, path); err != nil {
 		_ = s.Close()
 		return nil, err
 	}
@@ -102,32 +107,87 @@ func lockFile(path string) (*os.File, error) {
 	return nil, fmt.Errorf("lock %s: %w", path, err)
 }
 
-func (s *Store) migrate(ctx context.Context) error {
+// migrate brings the database up to the newest file in migrations/. A
+// database from before migrations is recorded as having 0001, after today's
+// upgrade if it is older than legacySchemaVersion. Nothing is written before
+// the backup.
+func (s *Store) migrate(ctx context.Context, path string) error {
+	files, err := fs.Sub(migrationFiles, "migrations")
+	if err != nil {
+		return fmt.Errorf("read migrations: %w", err)
+	}
+	legacy, err := legacyVersion(ctx, s.db)
+	if err != nil {
+		return err
+	}
+	if legacy > legacySchemaVersion {
+		return &dbmigrate.NewerError{Have: legacy, Know: legacySchemaVersion}
+	}
+	pending, err := dbmigrate.Pending(ctx, s.db, files)
+	if err != nil {
+		return err
+	}
+	if legacy == legacySchemaVersion {
+		pending = pending[1:]
+	}
+	if err := dbmigrate.BackupBefore(ctx, s.db, path, pending); err != nil {
+		return err
+	}
+	if legacy > 0 {
+		if err := s.stampBaseline(ctx, files, legacy); err != nil {
+			return err
+		}
+	}
+	return dbmigrate.Apply(ctx, s.db, files)
+}
+
+// legacyVersion is the schema_version of a database that predates
+// schema_migrations, or 0.
+func legacyVersion(ctx context.Context, db *sql.DB) (int, error) {
+	var versionTables, migrationTables int
+	err := db.QueryRowContext(ctx, `
+SELECT
+    coalesce(sum(name = 'schema_version'), 0),
+    coalesce(sum(name = 'schema_migrations'), 0)
+FROM sqlite_master
+WHERE type = 'table'`).Scan(&versionTables, &migrationTables)
+	if err != nil {
+		return 0, fmt.Errorf("look for schema tables: %w", err)
+	}
+	if versionTables == 0 || migrationTables > 0 {
+		return 0, nil
+	}
+	var version int
+	err = db.QueryRowContext(ctx, "SELECT version FROM schema_version").Scan(&version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("read schema version: %w", err)
+	}
+	return version, nil
+}
+
+func (s *Store) stampBaseline(
+	ctx context.Context,
+	files fs.FS,
+	legacy int,
+) error {
+	migrations, err := dbmigrate.Load(files)
+	if err != nil {
+		return err
+	}
+	baseline := migrations[0]
 	return s.inTx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, schemaSQL); err != nil {
-			return fmt.Errorf("create schema: %w", err)
-		}
-		var version int
-		err := tx.QueryRowContext(ctx, "SELECT version FROM schema_version").Scan(&version)
-		if errors.Is(err, sql.ErrNoRows) {
-			_, err = tx.ExecContext(ctx, "INSERT INTO schema_version (version) VALUES (?)", schemaVersion)
-			if err != nil {
-				return fmt.Errorf("record schema version: %w", err)
+		if legacy < legacySchemaVersion {
+			if _, err := tx.ExecContext(ctx, baseline.SQL); err != nil {
+				return fmt.Errorf("create schema: %w", err)
 			}
-			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("read schema version: %w", err)
-		}
-		if version > schemaVersion {
-			return fmt.Errorf("database schema version %d is newer than this hopper understands (%d)", version, schemaVersion)
-		}
-		if version < schemaVersion {
-			if _, err := tx.ExecContext(ctx, "UPDATE schema_version SET version = ?", schemaVersion); err != nil {
+			if _, err := tx.ExecContext(ctx, "UPDATE schema_version SET version = ?", legacySchemaVersion); err != nil {
 				return fmt.Errorf("record schema version: %w", err)
 			}
 		}
-		return nil
+		return dbmigrate.Stamp(ctx, tx, baseline)
 	})
 }
 

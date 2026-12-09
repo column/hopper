@@ -2,7 +2,6 @@ package approve
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -10,22 +9,6 @@ import (
 	"github.com/column/hopper/internal/run"
 	"github.com/column/hopper/internal/runlog"
 )
-
-const schema = `
-CREATE TABLE IF NOT EXISTS approval (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    request_id TEXT NOT NULL,
-    task_id    TEXT NOT NULL,
-    site       TEXT NOT NULL,
-    step       INTEGER NOT NULL,
-    run_id     TEXT NOT NULL,
-    digest     TEXT NOT NULL,
-    decision   TEXT NOT NULL,
-    reason     TEXT NOT NULL DEFAULT '',
-    run        TEXT NOT NULL,
-    at         TEXT NOT NULL,
-    UNIQUE (request_id, step)
-);`
 
 type Decision string
 
@@ -134,11 +117,4 @@ func (s *Service) queryApprovals(
 		return nil, fmt.Errorf("read approvals: %w", err)
 	}
 	return list, nil
-}
-
-func createApprovalTable(ctx context.Context, db *sql.DB) error {
-	if _, err := db.ExecContext(ctx, schema); err != nil {
-		return fmt.Errorf("create approval table: %w", err)
-	}
-	return nil
 }

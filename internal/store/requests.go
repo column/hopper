@@ -12,16 +12,21 @@ import (
 type RequestType string
 
 const (
-	RequestQuestion RequestType = "question"
-	RequestReview   RequestType = "review"
-	RequestRun      RequestType = "run"
+	RequestQuestion  RequestType = "question"
+	RequestReview    RequestType = "review"
+	RequestRun       RequestType = "run"
+	RequestReviewers RequestType = "reviewers"
+	RequestMerge     RequestType = "merge"
+	RequestClose     RequestType = "close"
+	RequestError     RequestType = "error"
 )
 
 type RequestState string
 
 const (
-	RequestOpen     RequestState = "open"
-	RequestAnswered RequestState = "answered"
+	RequestOpen      RequestState = "open"
+	RequestAnswered  RequestState = "answered"
+	RequestCancelled RequestState = "cancelled"
 )
 
 type RaisedBy string

@@ -16,28 +16,6 @@ import (
 
 var ErrNotFound = errors.New("no run log entry")
 
-const schema = `
-CREATE TABLE IF NOT EXISTS runlog (
-    run_id           TEXT PRIMARY KEY,
-    request_id       TEXT NOT NULL,
-    task_id          TEXT NOT NULL,
-    step             INTEGER NOT NULL,
-    site             TEXT NOT NULL,
-    argv             TEXT NOT NULL,
-    target           TEXT NOT NULL,
-    digest           TEXT NOT NULL,
-    state            TEXT NOT NULL,
-    started_at       TEXT NOT NULL DEFAULT '',
-    ended_at         TEXT NOT NULL DEFAULT '',
-    exit_code        INTEGER,
-    stdout_path      TEXT NOT NULL DEFAULT '',
-    stderr_path      TEXT NOT NULL DEFAULT '',
-    summary          TEXT NOT NULL DEFAULT '',
-    version          INTEGER NOT NULL DEFAULT 1,
-    reported_version INTEGER NOT NULL DEFAULT 0,
-    UNIQUE (request_id, step)
-);`
-
 // Entry is one step. Version counts its changes; the reporter records the
 // version the daemon last accepted, so a change made while a report is in
 // flight is reported again.
@@ -57,6 +35,8 @@ type Entry struct {
 	StdoutPath      string          `json:"stdout_path,omitempty"`
 	StderrPath      string          `json:"stderr_path,omitempty"`
 	Summary         string          `json:"summary,omitempty"`
+	Decision        string          `json:"decision,omitempty"`
+	Bytes           int64           `json:"bytes,omitempty"`
 	Version         int             `json:"version"`
 	ReportedVersion int             `json:"reported_version"`
 }
@@ -65,15 +45,13 @@ type Log struct {
 	db *sql.DB
 }
 
-func Open(ctx context.Context, db *sql.DB) (*Log, error) {
-	if _, err := db.ExecContext(ctx, schema); err != nil {
-		return nil, fmt.Errorf("create runlog table: %w", err)
-	}
-	return &Log{db: db}, nil
+// New keeps the log in db, the laptop's file as client.OpenCursors migrates it.
+func New(db *sql.DB) *Log {
+	return &Log{db: db}
 }
 
 const columns = `run_id, request_id, task_id, step, site, argv, target, digest, state, started_at, ended_at,
-exit_code, stdout_path, stderr_path, summary, version, reported_version`
+exit_code, stdout_path, stderr_path, summary, decision, bytes, version, reported_version`
 
 func (l *Log) Create(ctx context.Context, e Entry) error {
 	return create(ctx, l.db, e)
@@ -106,9 +84,10 @@ func create(
 	}
 	_, err = db.ExecContext(ctx, `
 INSERT INTO runlog (`+columns+`)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0)`,
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0)`,
 		e.RunID, e.RequestID, e.TaskID, e.Step, e.Site, string(argv), string(e.Target), e.Digest, e.State,
 		formatTime(e.StartedAt), formatTime(e.EndedAt), exitCode(e.ExitCode), e.StdoutPath, e.StderrPath, e.Summary,
+		e.Decision, e.Bytes,
 	)
 	if err != nil {
 		return fmt.Errorf("record %s step %d: %w", e.RequestID, e.Step, err)
@@ -152,9 +131,11 @@ SET
     stdout_path = ?,
     stderr_path = ?,
     summary = ?,
+    decision = ?,
+    bytes = ?,
     version = ?
 WHERE run_id = ?`, string(argv), string(e.Target), e.State, formatTime(e.StartedAt), formatTime(e.EndedAt),
-		exitCode(e.ExitCode), e.StdoutPath, e.StderrPath, e.Summary, e.Version, runID)
+		exitCode(e.ExitCode), e.StdoutPath, e.StderrPath, e.Summary, e.Decision, e.Bytes, e.Version, runID)
 	if err != nil {
 		return nil, fmt.Errorf("update run log %s: %w", runID, err)
 	}
@@ -252,7 +233,8 @@ func scan(row rowScanner) (*Entry, error) {
 		code               sql.NullInt64
 	)
 	err := row.Scan(&e.RunID, &e.RequestID, &e.TaskID, &e.Step, &e.Site, &argv, &target, &e.Digest, &e.State,
-		&startedAt, &endedAt, &code, &e.StdoutPath, &e.StderrPath, &e.Summary, &e.Version, &e.ReportedVersion)
+		&startedAt, &endedAt, &code, &e.StdoutPath, &e.StderrPath, &e.Summary, &e.Decision, &e.Bytes, &e.Version,
+		&e.ReportedVersion)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}

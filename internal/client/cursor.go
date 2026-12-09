@@ -3,24 +3,27 @@ package client
 import (
 	"context"
 	"database/sql"
+	"embed"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"syscall"
 	"time"
 
 	_ "modernc.org/sqlite"
+
+	"github.com/column/hopper/internal/dbmigrate"
 )
 
 var ErrClientRunning = errors.New("another hopper up is running")
 
-const cursorSchema = `
-CREATE TABLE IF NOT EXISTS cursor (
-    stream     TEXT PRIMARY KEY,
-    seq        INTEGER NOT NULL,
-    updated_at TEXT NOT NULL
-);`
+// The laptop's file holds cursor, approval and runlog. 0001 is the three
+// tables as they were before migrations, so it applies to an older file too.
+//
+//go:embed migrations/*.sql
+var migrationFiles embed.FS
 
 // Cursors keeps, in the laptop's own SQLite file, the last daemon event the
 // client applied, so a restarted client carries on from there. Only one
@@ -44,9 +47,9 @@ func OpenCursors(ctx context.Context, path string) (*Cursors, error) {
 	}
 	db.SetMaxOpenConns(1)
 	c := &Cursors{db: db, lock: lock, now: time.Now}
-	if _, err := db.ExecContext(ctx, cursorSchema); err != nil {
+	if err := migrate(ctx, db, path); err != nil {
 		_ = c.Close()
-		return nil, fmt.Errorf("create cursor table in %s: %w", path, err)
+		return nil, fmt.Errorf("migrate %s: %w", path, err)
 	}
 	if err := os.Chmod(path, 0o600); err != nil {
 		_ = c.Close()
@@ -98,6 +101,25 @@ ON CONFLICT (stream) DO UPDATE SET
 		return fmt.Errorf("write cursor %s: %w", stream, err)
 	}
 	return nil
+}
+
+func migrate(
+	ctx context.Context,
+	db *sql.DB,
+	path string,
+) error {
+	files, err := fs.Sub(migrationFiles, "migrations")
+	if err != nil {
+		return fmt.Errorf("read migrations: %w", err)
+	}
+	pending, err := dbmigrate.Pending(ctx, db, files)
+	if err != nil {
+		return err
+	}
+	if err := dbmigrate.BackupBefore(ctx, db, path, pending); err != nil {
+		return err
+	}
+	return dbmigrate.Apply(ctx, db, files)
 }
 
 func lockFile(path string) (*os.File, error) {

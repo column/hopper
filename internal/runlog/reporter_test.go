@@ -2,15 +2,13 @@ package runlog
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"path/filepath"
 	"slices"
 	"testing"
 
-	_ "modernc.org/sqlite"
-
 	"github.com/column/hopper/internal/api"
+	"github.com/column/hopper/internal/client"
 	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/workflow"
 )
@@ -35,16 +33,12 @@ func (d *fakeDaemon) post(_ context.Context, runID string, rep workflow.StepRepo
 
 func openLog(t *testing.T) *Log {
 	t.Helper()
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "client.db"))
+	cursors, err := client.OpenCursors(context.Background(), filepath.Join(t.TempDir(), "client.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.Close() })
-	l, err := Open(context.Background(), db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return l
+	t.Cleanup(func() { cursors.Close() })
+	return New(cursors.DB())
 }
 
 func record(
