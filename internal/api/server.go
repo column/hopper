@@ -57,6 +57,7 @@ type Server struct {
 	sessions Sessions
 	flow     *workflow.Service
 	methods  map[string]Handler
+	status   DaemonStatus
 }
 
 type Sessions interface {

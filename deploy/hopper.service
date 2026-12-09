@@ -1,0 +1,25 @@
+[Unit]
+Description=hopper daemon
+Documentation=https://github.com/column/hopper/blob/main/deploy/README.md
+
+[Service]
+Type=exec
+# HOPPER_OWNER: the tailnet login allowed to call the HTTP API. Written by install.sh.
+EnvironmentFile=%h/.config/hopper/daemon.env
+# Tokens the agents use (LINEAR_API_KEY), passed on to every session.
+EnvironmentFile=-%h/.config/hopper/env
+# Sessions inherit this environment: claude and codex live in ~/.local/bin.
+Environment=PATH=%h/.local/bin:%h/go/bin:/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin
+Environment=LANG=C.UTF-8
+Environment=DISABLE_AUTOUPDATER=1
+ExecStart=%h/.local/bin/hopper daemon --listen tailnet:7467 --owner ${HOPPER_OWNER}
+Restart=always
+# At boot the daemon can start before tailscale has an address; it exits and is tried again.
+RestartSec=5
+# The tmux server that holds every agent session is forked by the daemon and
+# so lives in this unit's cgroup. Stopping or restarting the daemon must leave
+# it, and the agents, running.
+KillMode=process
+
+[Install]
+WantedBy=default.target

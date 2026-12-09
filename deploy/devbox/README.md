@@ -8,7 +8,7 @@
   ```
   (echo 'mkdir -p ~/devbox-bdoyle && cd ~/devbox-bdoyle'; for f in devbox-bdoyle-init.sh devbox-bdoyle-launch.sh; do echo "cat > $f <<'EOF_$f'"; cat $f; echo "EOF_$f"; done; echo 'chmod +x devbox-bdoyle-launch.sh && sha256sum devbox-bdoyle-init.sh devbox-bdoyle-launch.sh') > bastion-paste.sh
   ```
-- `agent-instructions.md`: the box's `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`. The GitHub token cannot run workflows, so agents hand Ben the command instead.
+- `agent-instructions.md`: the box's `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`, installed by `make deploy`. The GitHub token cannot run workflows, so agents hand Ben the command instead.
 
 ## Launch or relaunch
 
@@ -46,6 +46,8 @@ git clone https://github.com/column/column.git ~/column
 git clone https://github.com/column/hopper.git ~/hopper
 infocmp -x xterm-ghostty | ssh devbox-bdoyle -- tic -x -   # from the laptop
 ```
+
+Run `claude` once more after `/login` and accept the bypass-permissions warning (hopper starts sessions in that mode). Then install hopper with `make deploy` from the laptop ([`../README.md`](../README.md)).
 
 Claude logs in with your claude.ai account, not `claude setup-token`, so sessions get Slack and the other claude.ai connectors; a setup token only covers inference. Never put `CLAUDE_CODE_OAUTH_TOKEN` in `~/.config/hopper/env`: hopper drops it from sessions anyway, and every other Claude on the box would lose its connectors.
 

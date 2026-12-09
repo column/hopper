@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"context"
+	"errors"
+	"testing"
+)
 
 func TestHTTPListenAddr(t *testing.T) {
 	tests := []struct {
@@ -30,6 +34,31 @@ func TestHTTPListenAddr(t *testing.T) {
 			}
 			if err != nil || got != tt.want {
 				t.Errorf("got %q, %v; want %q", got, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestResolveTailnetHost(t *testing.T) {
+	ipv4 := func(context.Context) (string, error) { return "100.101.162.48", nil }
+	down := func(context.Context) (string, error) { return "", errors.New("tailscale is stopped") }
+	tests := []struct {
+		name    string
+		addr    string
+		lookup  func(context.Context) (string, error)
+		want    string
+		wantErr bool
+	}{
+		{name: "tailnet host", addr: "tailnet:7467", lookup: ipv4, want: "100.101.162.48:7467"},
+		{name: "an address is kept", addr: "100.64.0.5:7467", lookup: down, want: "100.64.0.5:7467"},
+		{name: "no HTTP", addr: "", lookup: down, want: ""},
+		{name: "tailscale down", addr: "tailnet:7467", lookup: down, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := resolveTailnetHost(context.Background(), tt.addr, tt.lookup)
+			if (err != nil) != tt.wantErr || got != tt.want {
+				t.Errorf("got %q, %v; want %q, error %v", got, err, tt.want, tt.wantErr)
 			}
 		})
 	}

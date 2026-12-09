@@ -45,6 +45,7 @@ func (srv *Server) registerMethods() map[string]Handler {
 		"run.list":       srv.runList,
 		"run.show":       srv.runShow,
 		"pairing.create": srv.pairingCreate,
+		"daemon.status":  srv.daemonStatus,
 	}
 }
 

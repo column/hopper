@@ -78,7 +78,7 @@ func startServerWithSessions(t *testing.T) (string, *fakeSessions) {
 	served := make(chan error, 1)
 	sessions := &fakeSessions{store: st}
 	flow := workflow.New(st, sessions.Send)
-	go func() { served <- api.New(st, sessions, flow).Serve(ctx, sock) }()
+	go func() { served <- api.New(st, sessions, flow).WithStatus(testStatus).Serve(ctx, sock) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-served; err != nil {
@@ -99,6 +99,18 @@ func startServerWithSessions(t *testing.T) (string, *fakeSessions) {
 			t.Fatalf("socket not ready with mode 0600: %v %v", info, err)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+var testStatus = api.DaemonStatus{Version: "test", PID: 42, DB: "/home/ben/.hopper/hopper.db", Listen: "100.64.0.5:7467"}
+
+func TestDaemonStatus(t *testing.T) {
+	var got api.DaemonStatus
+	if err := client.New(startServer(t)).Call(context.Background(), "daemon.status", nil, &got); err != nil {
+		t.Fatalf("daemon.status: %v", err)
+	}
+	if got != testStatus {
+		t.Errorf("got %+v, want %+v", got, testStatus)
 	}
 }
 

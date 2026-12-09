@@ -1,0 +1,320 @@
+package doctor
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/column/hopper/internal/api"
+	"github.com/column/hopper/internal/harness"
+	"github.com/column/hopper/internal/tailscale"
+)
+
+const (
+	commandTimeout = 15 * time.Second
+	minFreeBytes   = 10 << 30
+	unit           = "hopper"
+)
+
+var errNoDaemon = errors.New("the daemon is not reachable")
+
+type Config struct {
+	User    string
+	Tag     string
+	Version string
+}
+
+type Result struct {
+	Name   string
+	Detail string
+	Err    error
+}
+
+type Doctor struct {
+	cfg          Config
+	daemonStatus func(context.Context) (api.DaemonStatus, error)
+	command      func(ctx context.Context, name string, args ...string) ([]byte, error)
+	tailnetSelf  func(context.Context) (tailscale.Self, error)
+	diskSpace    func(path string) (free, total uint64, err error)
+	claudeSetup  func() error
+}
+
+func New(cfg Config, daemonStatus func(context.Context) (api.DaemonStatus, error)) *Doctor {
+	return &Doctor{
+		cfg:          cfg,
+		daemonStatus: daemonStatus,
+		command:      runCommand,
+		tailnetSelf:  tailscale.New().Self,
+		diskSpace:    diskSpace,
+		claudeSetup:  checkClaudeSetup,
+	}
+}
+
+type check struct {
+	name string
+	run  func(context.Context) (string, error)
+}
+
+func (d *Doctor) Run(ctx context.Context) []Result {
+	status, err := d.daemonStatus(ctx)
+	if err != nil {
+		status, err = api.DaemonStatus{}, fmt.Errorf("%w: %w", errNoDaemon, err)
+	}
+	daemon := daemonCheck{status: status, err: err}
+	checks := []check{
+		{"tmux", d.checkTmux},
+		{"git", d.checkGit},
+		{"gh auth", d.checkGH},
+		{"claude login", d.checkClaudeLogin},
+		{"claude setup", d.checkClaudeSetup},
+		{"codex login", d.checkCodexLogin},
+		{"tailscale", d.checkTailscale},
+		{"tailnet firewall", d.checkFirewall},
+		{"daemon", daemon.with(d.checkDaemon)},
+		{"systemd unit", func(ctx context.Context) (string, error) { return d.checkUnit(ctx, daemon) }},
+		{"lingering", d.checkLinger},
+		{"database volume", daemon.with(d.checkDatabaseVolume)},
+		{"disk space", daemon.with(d.checkDiskSpace)},
+	}
+	results := make([]Result, 0, len(checks))
+	for _, c := range checks {
+		detail, err := c.run(ctx)
+		results = append(results, Result{Name: c.name, Detail: detail, Err: err})
+	}
+	return results
+}
+
+type daemonCheck struct {
+	status api.DaemonStatus
+	err    error
+}
+
+func (dc daemonCheck) with(run func(context.Context, api.DaemonStatus) (string, error)) func(context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
+		if dc.err != nil {
+			return "", dc.err
+		}
+		return run(ctx, dc.status)
+	}
+}
+
+func (d *Doctor) checkTmux(ctx context.Context) (string, error) {
+	out, err := d.command(ctx, "tmux", "-V")
+	return firstLine(out), err
+}
+
+func (d *Doctor) checkGit(ctx context.Context) (string, error) {
+	out, err := d.command(ctx, "git", "--version")
+	return firstLine(out), err
+}
+
+func (d *Doctor) checkGH(ctx context.Context) (string, error) {
+	out, err := d.command(ctx, "gh", "auth", "status")
+	if err != nil {
+		return "", err
+	}
+	for line := range strings.Lines(string(out)) {
+		if _, account, ok := strings.Cut(line, "Logged in to "); ok {
+			return strings.TrimSpace(account), nil
+		}
+	}
+	return firstLine(out), nil
+}
+
+func (d *Doctor) checkClaudeLogin(ctx context.Context) (string, error) {
+	version, err := d.command(ctx, "claude", "--version")
+	if err != nil {
+		return "", err
+	}
+	out, err := d.command(ctx, "claude", "auth", "status")
+	if err != nil {
+		return "", err
+	}
+	var auth struct {
+		LoggedIn   bool   `json:"loggedIn"`
+		AuthMethod string `json:"authMethod"`
+		Email      string `json:"email"`
+	}
+	if err := json.Unmarshal(out, &auth); err != nil {
+		return "", fmt.Errorf("decode claude auth status: %w", err)
+	}
+	if !auth.LoggedIn {
+		return "", errors.New("claude is not logged in (run claude and /login)")
+	}
+	return fmt.Sprintf("%s, %s login as %s", firstLine(version), auth.AuthMethod, auth.Email), nil
+}
+
+func (d *Doctor) checkClaudeSetup(context.Context) (string, error) {
+	if err := d.claudeSetup(); err != nil {
+		return "", err
+	}
+	return "onboarding done, bypass-permissions warning accepted", nil
+}
+
+func checkClaudeSetup() error {
+	config, err := harness.ClaudeConfigPath()
+	if err != nil {
+		return err
+	}
+	settings, err := harness.ClaudeSettingsPath()
+	if err != nil {
+		return err
+	}
+	return harness.CheckClaudeSetup(config, settings)
+}
+
+func (d *Doctor) checkCodexLogin(ctx context.Context) (string, error) {
+	version, err := d.command(ctx, "codex", "--version")
+	if err != nil {
+		return "", err
+	}
+	out, err := d.command(ctx, "codex", "login", "status")
+	if err != nil {
+		return "", err
+	}
+	return firstLine(version) + ", " + firstLine(out), nil
+}
+
+func (d *Doctor) checkTailscale(ctx context.Context) (string, error) {
+	self, err := d.tailnetSelf(ctx)
+	if err != nil {
+		return "", err
+	}
+	if self.BackendState != "Running" {
+		return "", fmt.Errorf("tailscale is %s, not Running", self.BackendState)
+	}
+	if !slices.Contains(self.Tags, d.cfg.Tag) {
+		return "", fmt.Errorf("%s is tagged %v, not %s", self.DNSName, self.Tags, d.cfg.Tag)
+	}
+	return self.DNSName + ", " + d.cfg.Tag, nil
+}
+
+// checkFirewall can only see that the service loaded its rules: listing the
+// rules themselves needs root.
+func (d *Doctor) checkFirewall(ctx context.Context) (string, error) {
+	out, err := d.command(ctx, "systemctl", "is-active", "nftables")
+	if err != nil {
+		return "", err
+	}
+	return "nftables.service " + firstLine(out), nil
+}
+
+func (d *Doctor) checkDaemon(_ context.Context, status api.DaemonStatus) (string, error) {
+	if status.Version != d.cfg.Version {
+		return "", fmt.Errorf("the daemon runs %s and this binary is %s (systemctl --user restart %s)", status.Version, d.cfg.Version, unit)
+	}
+	if status.Listen == "" {
+		return "", errors.New("the daemon is not serving the HTTP API (--listen)")
+	}
+	return fmt.Sprintf("%s, pid %d, HTTP API on %s", status.Version, status.PID, status.Listen), nil
+}
+
+func (d *Doctor) checkUnit(ctx context.Context, daemon daemonCheck) (string, error) {
+	out, err := d.command(ctx, "systemctl", "--user", "show", unit, "--property=UnitFileState,ActiveState,MainPID")
+	if err != nil {
+		return "", err
+	}
+	props := map[string]string{}
+	for line := range strings.Lines(string(out)) {
+		k, v, _ := strings.Cut(strings.TrimSpace(line), "=")
+		props[k] = v
+	}
+	if props["UnitFileState"] != "enabled" {
+		return "", fmt.Errorf("%s.service is %q, not enabled", unit, props["UnitFileState"])
+	}
+	if props["ActiveState"] != "active" {
+		return "", fmt.Errorf("%s.service is %s (journalctl --user -u %s)", unit, props["ActiveState"], unit)
+	}
+	pid := props["MainPID"]
+	if daemon.err == nil && pid != strconv.Itoa(daemon.status.PID) {
+		return "", fmt.Errorf("the daemon on the socket is pid %d, not the unit's pid %s: another daemon holds the home", daemon.status.PID, pid)
+	}
+	return fmt.Sprintf("%s.service enabled and active, pid %s", unit, pid), nil
+}
+
+func (d *Doctor) checkLinger(ctx context.Context) (string, error) {
+	out, err := d.command(ctx, "loginctl", "show-user", d.cfg.User, "--property=Linger", "--value")
+	if err != nil {
+		return "", err
+	}
+	if firstLine(out) != "yes" {
+		return "", fmt.Errorf("lingering is off for %s, so the daemon stops at logout (sudo loginctl enable-linger %s)", d.cfg.User, d.cfg.User)
+	}
+	return "on for " + d.cfg.User, nil
+}
+
+// checkDatabaseVolume wants the database off the root disk: the home volume is
+// the one that outlives the instance and is snapshotted.
+func (d *Doctor) checkDatabaseVolume(ctx context.Context, status api.DaemonStatus) (string, error) {
+	out, err := d.command(ctx, "findmnt", "--noheadings", "--output", "TARGET,SOURCE", "--target", status.DB)
+	if err != nil {
+		return "", err
+	}
+	fields := strings.Fields(firstLine(out))
+	if len(fields) != 2 {
+		return "", fmt.Errorf("findmnt: unexpected output %q", firstLine(out))
+	}
+	target, source := fields[0], fields[1]
+	if target == "/" {
+		return "", fmt.Errorf("%s is on the root disk (%s), which is lost with the instance", status.DB, source)
+	}
+	return fmt.Sprintf("%s on %s mounted at %s", status.DB, source, target), nil
+}
+
+func (d *Doctor) checkDiskSpace(_ context.Context, status api.DaemonStatus) (string, error) {
+	dir := filepath.Dir(status.DB)
+	free, total, err := d.diskSpace(dir)
+	if err != nil {
+		return "", err
+	}
+	detail := fmt.Sprintf("%s free of %s on %s", gib(free), gib(total), dir)
+	if free < minFreeBytes {
+		return "", fmt.Errorf("only %s, under %s", detail, gib(minFreeBytes))
+	}
+	return detail, nil
+}
+
+func gib(n uint64) string {
+	return fmt.Sprintf("%.1f GiB", float64(n)/(1<<30))
+}
+
+func firstLine(out []byte) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+	return strings.TrimSpace(line)
+}
+
+func runCommand(ctx context.Context, name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Dir = "/"
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if err := cmd.Run(); err != nil {
+		what := strings.Join(append([]string{name}, args...), " ")
+		if output := strings.TrimSpace(out.String()); output != "" {
+			return out.Bytes(), fmt.Errorf("%s: %s: %w", what, output, err)
+		}
+		return out.Bytes(), fmt.Errorf("%s: %w", what, err)
+	}
+	return out.Bytes(), nil
+}
+
+func diskSpace(path string) (free, total uint64, err error) {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(path, &st); err != nil {
+		return 0, 0, fmt.Errorf("statfs %s: %w", path, err)
+	}
+	size := uint64(st.Bsize)
+	return st.Bavail * size, st.Blocks * size, nil
+}

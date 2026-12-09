@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os/exec"
 	"strings"
 	"time"
@@ -54,6 +55,57 @@ func parseWhoIs(out []byte) (Identity, error) {
 		return Identity{}, fmt.Errorf("tailscale whois: no node or user in %s", strings.TrimSpace(string(out)))
 	}
 	return Identity{LoginName: w.UserProfile.LoginName, Tags: w.Node.Tags}, nil
+}
+
+// IPv4 is this node's tailnet IPv4 address.
+func (t *Tailscale) IPv4(ctx context.Context) (string, error) {
+	out, err := t.Run(ctx, "ip", "-4")
+	if err != nil {
+		return "", err
+	}
+	return parseIPv4(out)
+}
+
+func parseIPv4(out []byte) (string, error) {
+	first, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+	ip := net.ParseIP(strings.TrimSpace(first))
+	if ip == nil || ip.To4() == nil {
+		return "", fmt.Errorf("tailscale ip -4: no IPv4 address in %q", strings.TrimSpace(string(out)))
+	}
+	return ip.String(), nil
+}
+
+type Self struct {
+	BackendState string
+	DNSName      string
+	Tags         []string
+}
+
+func (t *Tailscale) Self(ctx context.Context) (Self, error) {
+	out, err := t.Run(ctx, "status", "--self", "--peers=false", "--json")
+	if err != nil {
+		return Self{}, err
+	}
+	return parseSelf(out)
+}
+
+func parseSelf(out []byte) (Self, error) {
+	var s struct {
+		BackendState string
+		Self         *struct {
+			DNSName string
+			Tags    []string
+		}
+	}
+	if err := json.Unmarshal(out, &s); err != nil {
+		return Self{}, fmt.Errorf("decode tailscale status: %w", err)
+	}
+	self := Self{BackendState: s.BackendState}
+	if s.Self != nil {
+		self.DNSName = strings.TrimSuffix(s.Self.DNSName, ".")
+		self.Tags = s.Self.Tags
+	}
+	return self, nil
 }
 
 func (t *Tailscale) Run(ctx context.Context, args ...string) ([]byte, error) {

@@ -18,6 +18,7 @@ import (
 	"github.com/column/hopper/internal/httpapi"
 	"github.com/column/hopper/internal/session"
 	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/tailscale"
 	"github.com/column/hopper/internal/tmux"
 	"github.com/column/hopper/internal/workflow"
 )
@@ -25,6 +26,7 @@ import (
 const (
 	tmuxSocket    = "hopper"
 	devListenAddr = "127.0.0.1:7467"
+	tailnetHost   = "tailnet"
 )
 
 var daemonCmd = &cobra.Command{
@@ -37,8 +39,9 @@ Only one daemon can use a home directory at a time. SIGINT or SIGTERM stops it.
 
 --listen also serves the HTTP API for the laptop client at that address (on
 the devbox, its tailnet address). Callers need the token from 'hopper pair' and
-must be --owner on an untagged tailnet node. --dev skips the tailnet check and
-listens on localhost only (default ` + devListenAddr + `).`,
+must be --owner on an untagged tailnet node. A host of "` + tailnetHost + `" (--listen
+` + tailnetHost + `:7467) is this node's tailnet IPv4 address, looked up at start. --dev
+skips the tailnet check and listens on localhost only (default ` + devListenAddr + `).`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		listen, _ := cmd.Flags().GetString("listen")
@@ -50,6 +53,9 @@ listens on localhost only (default ` + devListenAddr + `).`,
 		}
 		ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 		defer stop()
+		if addr, err = resolveTailnetHost(ctx, addr, tailscale.New().IPv4); err != nil {
+			return err
+		}
 		return runDaemon(ctx, addr, httpapi.Config{Dev: dev, Owner: owner})
 	},
 }
@@ -73,6 +79,24 @@ func httpListenAddr(listen string, dev bool, owner string) (string, error) {
 		return "", fmt.Errorf("--dev listens on localhost only, not %s", host)
 	}
 	return listen, nil
+}
+
+// resolveTailnetHost replaces the host "tailnet" with this node's tailnet
+// address, which changes when the devbox is relaunched.
+func resolveTailnetHost(
+	ctx context.Context,
+	addr string,
+	tailnetIPv4 func(context.Context) (string, error),
+) (string, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || host != tailnetHost {
+		return addr, nil
+	}
+	ip, err := tailnetIPv4(ctx)
+	if err != nil {
+		return "", fmt.Errorf("find the tailnet address for --listen %s: %w", addr, err)
+	}
+	return net.JoinHostPort(ip, port), nil
 }
 
 func runDaemon(
@@ -141,7 +165,8 @@ func runDaemon(
 
 	sock := filepath.Join(home, "hopper.sock")
 	slog.Info("daemon started", "version", version, "pid", os.Getpid(), "db", dbPath, "socket", sock, "tmux_socket", tmuxSocket)
-	if err := api.New(st, sessions, flow).Serve(ctx, sock); err != nil {
+	status := api.DaemonStatus{Version: version, PID: os.Getpid(), DB: dbPath, Listen: httpAddr}
+	if err := api.New(st, sessions, flow).WithStatus(status).Serve(ctx, sock); err != nil {
 		return fmt.Errorf("serve api: %w", err)
 	}
 	slog.Info("daemon stopped")

@@ -1,7 +1,8 @@
 VERSION ?= $(shell date +%Y%m%d-%H%M%S)
+HOST ?= devbox-bdoyle
 LDFLAGS := -X main.version=$(VERSION)
 
-.PHONY: build build-all test vet install web
+.PHONY: build build-all test vet install web deploy
 
 # The page is built into internal/web/dist/page and embedded in the binary.
 # Without npm (the devbox) hopper builds without it: the daemon does not need
@@ -28,3 +29,8 @@ vet:
 
 install: web
 	go install -ldflags "$(LDFLAGS)" ./cmd/hopper
+
+# Installs this checkout on the laptop and on the devbox, where the daemon runs
+# under systemd, and pairs the laptop with it. deploy/README.md has the details.
+deploy: build-all install
+	deploy/deploy.sh $(HOST)

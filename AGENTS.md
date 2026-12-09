@@ -8,7 +8,7 @@ Nobody reviews hopper's code. A ticket is done when you have used the capability
 
 "The way Ben will" means on the devbox. A daemon on the laptop (`hopper daemon --dev`, a scratch `HOPPER_HOME`) is for development; it is not proof.
 
-1. `scripts/devbox-deploy.sh` builds this checkout, installs it on the laptop and on `devbox-bdoyle`, restarts the devbox daemon (tmux sessions keep running) and pairs the laptop if its token stopped working.
+1. `make deploy` builds this checkout, installs it on the laptop and on `devbox-bdoyle`, restarts the daemon's systemd unit there (tmux sessions keep running), runs `hopper doctor` on the box and pairs the laptop if its token stopped working. Every doctor check should say `ok`. Daemon logs: `ssh devbox-bdoyle 'journalctl --user -u hopper'`. `deploy/README.md` has the rest.
 2. Make or reuse a task on the box: `ssh devbox-bdoyle '~/.local/bin/hopper task new --title "<what to try>" --dir ~/hopper'`.
 3. Exercise the change from the laptop with `hopper up` (default home) against that daemon. Check the box's side over ssh (`tmux -L hopper capture-pane -p -t '=<session>:'`; quote the target, since zsh on the box expands `=word`).
 4. Hand over with the box on your build, a task there that shows the change, and no `hopper up` of yours still running (one client per home), so Ben only has to run `hopper up`.

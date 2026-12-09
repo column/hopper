@@ -46,3 +46,32 @@ func TestParseWhoIs(t *testing.T) {
 		})
 	}
 }
+
+func TestParseIPv4(t *testing.T) {
+	tests := []struct {
+		out     string
+		want    string
+		wantErr bool
+	}{
+		{out: "100.101.162.48\n", want: "100.101.162.48"},
+		{out: "", wantErr: true},
+		{out: "fd7a:115c:a1e0::df4d:a231\n", wantErr: true},
+		{out: "no current Tailscale IPs; state: Stopped\n", wantErr: true},
+	}
+	for _, tt := range tests {
+		got, err := parseIPv4([]byte(tt.out))
+		if (err != nil) != tt.wantErr || got != tt.want {
+			t.Errorf("parseIPv4(%q) = %q, %v; want %q, error %v", tt.out, got, err, tt.want, tt.wantErr)
+		}
+	}
+}
+
+func TestParseSelf(t *testing.T) {
+	got, err := parseSelf([]byte(`{"BackendState":"Running","Self":{"HostName":"devbox","DNSName":"devbox.tail.ts.net.","Tags":["tag:ben-devbox"]}}`))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if got.BackendState != "Running" || got.DNSName != "devbox.tail.ts.net" || !slices.Equal(got.Tags, []string{"tag:ben-devbox"}) {
+		t.Errorf("got %+v", got)
+	}
+}
