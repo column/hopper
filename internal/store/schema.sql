@@ -94,3 +94,9 @@ CREATE TABLE IF NOT EXISTS brief (
     stop_blocked_turn    INTEGER NOT NULL DEFAULT 0,
     updated_at           TEXT NOT NULL DEFAULT ''
 );
+
+CREATE TABLE IF NOT EXISTS pairing (
+    id         INTEGER PRIMARY KEY CHECK (id = 1),
+    token_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);

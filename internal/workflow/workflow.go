@@ -293,9 +293,11 @@ func (s *Service) AfterTurnEnd(ctx context.Context, sessionID string) error {
 
 type TaskView struct {
 	store.Task
-	State      task.State `json:"state"`
-	Reason     string     `json:"reason"`
-	BriefStale bool       `json:"brief_stale,omitempty"`
+	State      task.State    `json:"state"`
+	Reason     string        `json:"reason"`
+	Since      time.Time     `json:"since"`
+	BriefStale bool          `json:"brief_stale,omitempty"`
+	Requests   []RequestView `json:"requests"`
 }
 
 func (s *Service) TaskView(ctx context.Context, t store.Task) (TaskView, error) {
@@ -311,15 +313,25 @@ func (s *Service) TaskView(ctx context.Context, t store.Task) (TaskView, error) 
 	if err != nil {
 		return TaskView{}, err
 	}
-	in := task.Input{Stage: string(t.Stage), BriefNext: current.Next}
+	in := task.Input{Stage: string(t.Stage), CreatedAt: t.CreatedAt, BriefNext: current.Next}
 	for _, sess := range sessions {
-		in.Sessions = append(in.Sessions, task.Session{Running: sess.TurnState == store.TurnRunning})
+		in.Sessions = append(in.Sessions, task.Session{Running: sess.TurnState == store.TurnRunning, LastEventAt: sess.LastEventAt})
 	}
+	views := make([]RequestView, 0, len(open))
 	for _, r := range open {
-		in.OpenRequests = append(in.OpenRequests, task.Request{Title: ViewRequest(r).Title, CreatedAt: r.CreatedAt})
+		view := ViewRequest(r)
+		views = append(views, view)
+		in.OpenRequests = append(in.OpenRequests, task.Request{Title: view.Title, CreatedAt: r.CreatedAt})
 	}
-	state, reason := task.Reduce(in)
-	return TaskView{Task: t, State: state, Reason: reason, BriefStale: current.Stale}, nil
+	verdict := task.Reduce(in)
+	return TaskView{
+		Task:       t,
+		State:      verdict.State,
+		Reason:     verdict.Reason,
+		Since:      verdict.Since,
+		BriefStale: current.Stale,
+		Requests:   views,
+	}, nil
 }
 
 type RequestView struct {

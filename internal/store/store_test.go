@@ -246,3 +246,39 @@ func TestHomesWithURICharactersStayIsolated(t *testing.T) {
 		t.Errorf("root holds %d entries (%v), want only the %d homes", len(entries), err, len(homes))
 	}
 }
+
+func TestWatchEventsWakesAfterACommitUntilStopped(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t, filepath.Join(t.TempDir(), "hopper.db"))
+	t.Cleanup(func() { closeTestStore(t, s) })
+
+	wake, stop := s.WatchEvents()
+	for range 3 {
+		if _, err := s.AppendEvent(ctx, Event{Type: "test.event"}); err != nil {
+			t.Fatalf("append event: %v", err)
+		}
+	}
+	select {
+	case <-wake:
+	default:
+		t.Fatal("no wake after a commit")
+	}
+	select {
+	case <-wake:
+		t.Fatal("three commits woke the watcher more than once; wakes should coalesce")
+	default:
+	}
+	if seq, err := s.LastEventSeq(ctx); err != nil || seq != 3 {
+		t.Errorf("last event seq = %d, %v; want 3", seq, err)
+	}
+
+	stop()
+	if _, err := s.AppendEvent(ctx, Event{Type: "test.event"}); err != nil {
+		t.Fatalf("append event: %v", err)
+	}
+	select {
+	case <-wake:
+		t.Fatal("woke after stop")
+	default:
+	}
+}

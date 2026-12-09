@@ -1,0 +1,124 @@
+package httpapi
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+
+	"github.com/column/hopper/internal/api"
+	"github.com/column/hopper/internal/request"
+	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/task"
+	"github.com/column/hopper/internal/workflow"
+)
+
+type Action string
+
+const ActionAnswer Action = "answer"
+
+type Row struct {
+	workflow.TaskView
+	Actions []Action `json:"actions"`
+}
+
+// Seq is the last event the snapshot includes; a client streams events after
+// it to stay current.
+type View struct {
+	Seq  int64 `json:"seq"`
+	Rows []Row `json:"rows"`
+}
+
+type TaskDetail struct {
+	Seq      int64           `json:"seq"`
+	Task     Row             `json:"task"`
+	Brief    *store.Brief    `json:"brief"`
+	Sessions []store.Session `json:"sessions"`
+}
+
+var stateOrder = map[task.State]int{task.NeedsYou: 0, task.Working: 1, task.Waiting: 2}
+
+func (srv *Server) view(ctx context.Context, _ *http.Request) (any, error) {
+	seq, err := srv.store.LastEventSeq(ctx)
+	if err != nil {
+		return nil, err
+	}
+	tasks, err := srv.store.ListTasks(ctx, store.TaskFilter{})
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]Row, 0, len(tasks))
+	for _, t := range tasks {
+		r, err := srv.row(ctx, t)
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, r)
+	}
+	slices.SortStableFunc(rows, func(a, b Row) int {
+		return cmp.Or(cmp.Compare(stateOrder[a.State], stateOrder[b.State]), a.Since.Compare(b.Since))
+	})
+	return View{Seq: seq, Rows: rows}, nil
+}
+
+func (srv *Server) taskDetail(ctx context.Context, r *http.Request) (any, error) {
+	seq, err := srv.store.LastEventSeq(ctx)
+	if err != nil {
+		return nil, err
+	}
+	t, err := srv.store.GetTask(ctx, r.PathValue("id"))
+	if err != nil {
+		return nil, err
+	}
+	row, err := srv.row(ctx, *t)
+	if err != nil {
+		return nil, err
+	}
+	b, err := srv.store.GetBrief(ctx, t.ID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, err
+	}
+	sessions, err := srv.store.ListSessions(ctx, store.SessionFilter{TaskID: t.ID})
+	if err != nil {
+		return nil, err
+	}
+	if sessions == nil {
+		sessions = []store.Session{}
+	}
+	return TaskDetail{Seq: seq, Task: row, Brief: b, Sessions: sessions}, nil
+}
+
+func (srv *Server) row(ctx context.Context, t store.Task) (Row, error) {
+	v, err := srv.flow.TaskView(ctx, t)
+	if err != nil {
+		return Row{}, err
+	}
+	actions := []Action{}
+	if slices.ContainsFunc(v.Requests, answerable) {
+		actions = append(actions, ActionAnswer)
+	}
+	return Row{TaskView: v, Actions: actions}, nil
+}
+
+// A run is approved on the laptop, which composes its commands; the daemon
+// refuses to answer one.
+func answerable(r workflow.RequestView) bool {
+	return r.Type != store.RequestRun
+}
+
+func (srv *Server) answer(ctx context.Context, r *http.Request) (any, error) {
+	var a request.Answer
+	if err := decodeBody(r, &a); err != nil {
+		return nil, err
+	}
+	// Delivery waits for the session's turn to end, and carries on if the
+	// caller hangs up, as `hopper answer` does over the socket.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), answerTimeout)
+	defer cancel()
+	answered, attempts, err := srv.flow.Answer(ctx, r.PathValue("id"), a)
+	if err != nil {
+		return nil, err
+	}
+	return api.AnswerResult{Request: answered, Attempts: attempts}, nil
+}

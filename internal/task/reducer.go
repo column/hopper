@@ -15,7 +15,8 @@ const (
 )
 
 type Session struct {
-	Running bool
+	Running     bool
+	LastEventAt time.Time
 }
 
 type Request struct {
@@ -25,33 +26,54 @@ type Request struct {
 
 type Input struct {
 	Stage        string
+	CreatedAt    time.Time
 	Sessions     []Session
 	OpenRequests []Request
 	BriefNext    []string
 }
 
+// Verdict is who has the next move, why, and since when.
+type Verdict struct {
+	State  State
+	Reason string
+	Since  time.Time
+}
+
 // Reduce is the only place a task's state is computed; state is never stored.
 // The rules are DESIGN.md's "Stage and state" table, in order. Snoozes (1),
 // waits (4) and the concurrency cap (5) are not built yet.
-func Reduce(in Input) (State, string) {
+func Reduce(in Input) Verdict {
 	if len(in.OpenRequests) > 0 {
-		return NeedsYou, oldestRequest(in.OpenRequests)
+		oldest := slices.MinFunc(in.OpenRequests, func(a, b Request) int { return a.CreatedAt.Compare(b.CreatedAt) })
+		return Verdict{NeedsYou, requestReason(oldest, len(in.OpenRequests)), oldest.CreatedAt}
 	}
-	if slices.ContainsFunc(in.Sessions, func(s Session) bool { return s.Running }) {
-		return Working, workingReason(in.Stage, in.BriefNext)
+	running := slices.DeleteFunc(slices.Clone(in.Sessions), func(s Session) bool { return !s.Running })
+	if len(running) > 0 {
+		return Verdict{Working, workingReason(in.Stage, in.BriefNext), lastEvent(in.CreatedAt, running)}
 	}
 	if len(in.Sessions) == 0 {
-		return NeedsYou, "no session is running"
+		return Verdict{NeedsYou, "no session is running", in.CreatedAt}
 	}
-	return NeedsYou, "idle, nothing asked"
+	return Verdict{NeedsYou, "idle, nothing asked", lastEvent(in.CreatedAt, in.Sessions)}
 }
 
-func oldestRequest(open []Request) string {
-	oldest := slices.MinFunc(open, func(a, b Request) int { return a.CreatedAt.Compare(b.CreatedAt) })
-	if len(open) == 1 {
+func requestReason(oldest Request, open int) string {
+	if open == 1 {
 		return oldest.Title
 	}
-	return fmt.Sprintf("%s (+%d more)", oldest.Title, len(open)-1)
+	return fmt.Sprintf("%s (+%d more)", oldest.Title, open-1)
+}
+
+// Sessions record only the hooks that change their state (start, turn start,
+// turn end), so the last one marks when the current state began.
+func lastEvent(created time.Time, sessions []Session) time.Time {
+	latest := created
+	for _, s := range sessions {
+		if s.LastEventAt.After(latest) {
+			latest = s.LastEventAt
+		}
+	}
+	return latest
 }
 
 func workingReason(stage string, next []string) string {

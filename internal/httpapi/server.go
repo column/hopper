@@ -1,0 +1,171 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"time"
+
+	"github.com/column/hopper/internal/api"
+	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/tailscale"
+	"github.com/column/hopper/internal/workflow"
+)
+
+const (
+	requestTimeout    = 30 * time.Second
+	answerTimeout     = 30 * time.Minute
+	readHeaderTimeout = 10 * time.Second
+	idleTimeout       = 2 * time.Minute
+	shutdownGrace     = 5 * time.Second
+	maxBodyBytes      = 64 << 10
+)
+
+const (
+	CodeUnauthorized api.ErrorCode = "unauthorized"
+	CodeForbidden    api.ErrorCode = "forbidden"
+)
+
+type Config struct {
+	// Dev skips the tailnet identity check; the token is still required.
+	Dev bool
+	// Owner is the tailnet login allowed to call the daemon.
+	Owner string
+}
+
+type Server struct {
+	store     *store.Store
+	flow      *workflow.Service
+	auth      *auth
+	heartbeat time.Duration
+}
+
+func New(
+	st *store.Store,
+	flow *workflow.Service,
+	cfg Config,
+) (*Server, error) {
+	if !cfg.Dev && cfg.Owner == "" {
+		return nil, errors.New("the HTTP API needs an owner (a tailnet login) unless it runs in dev mode")
+	}
+	return &Server{
+		store:     st,
+		flow:      flow,
+		auth:      newAuth(st, cfg, tailscale.New().WhoIs),
+		heartbeat: heartbeatInterval,
+	}, nil
+}
+
+func (srv *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/view", serveJSON(srv.view))
+	mux.HandleFunc("GET /v1/tasks/{id}", serveJSON(srv.taskDetail))
+	mux.HandleFunc("POST /v1/requests/{id}/answer", serveJSON(srv.answer))
+	mux.HandleFunc("GET /v1/events", srv.events)
+	return srv.auth.wrap(mux)
+}
+
+// Serve returns once ctx is done and open requests have finished, or after a
+// grace period. Event streams end with ctx.
+func (srv *Server) Serve(ctx context.Context, ln net.Listener) error {
+	hs := &http.Server{
+		Handler:           srv.Handler(),
+		ReadHeaderTimeout: readHeaderTimeout,
+		IdleTimeout:       idleTimeout,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
+		ErrorLog:          slog.NewLogLogger(slog.Default().Handler(), slog.LevelWarn),
+	}
+	shutdownDone := make(chan struct{})
+	stopShutdown := context.AfterFunc(ctx, func() {
+		defer close(shutdownDone)
+		graceCtx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
+		defer cancel()
+		if err := hs.Shutdown(graceCtx); err != nil {
+			slog.Warn("http requests still open after shutdown grace period", "err", err)
+			closeServer(hs)
+		}
+	})
+	err := hs.Serve(ln)
+	if !errors.Is(err, http.ErrServerClosed) {
+		if stopShutdown() {
+			closeServer(hs)
+		}
+		return fmt.Errorf("serve http: %w", err)
+	}
+	<-shutdownDone
+	return nil
+}
+
+func closeServer(hs *http.Server) {
+	if err := hs.Close(); err != nil {
+		slog.Warn("close http server", "err", err)
+	}
+}
+
+type jsonHandler func(ctx context.Context, r *http.Request) (any, error)
+
+func serveJSON(h jsonHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+		defer cancel()
+		start := time.Now()
+		result, err := h(ctx, r)
+		slog.Debug("http request", "method", r.Method, "path", r.URL.Path, "duration", time.Since(start), "err", err)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
+	}
+}
+
+func decodeBody(r *http.Request, v any) error {
+	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, maxBodyBytes))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return &api.Error{Code: api.CodeInvalidParams, Message: "invalid request body: " + err.Error()}
+	}
+	return nil
+}
+
+func writeJSON(
+	w http.ResponseWriter,
+	status int,
+	v any,
+) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		slog.Debug("write http response", "err", err)
+	}
+}
+
+func writeError(w http.ResponseWriter, err error) {
+	var apiErr *api.Error
+	if !errors.As(err, &apiErr) {
+		apiErr = &api.Error{Code: api.CodeOf(err), Message: err.Error()}
+	}
+	if apiErr.Code == CodeUnauthorized {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+	}
+	writeJSON(w, httpStatus(apiErr.Code), apiErr)
+}
+
+func httpStatus(code api.ErrorCode) int {
+	switch code {
+	case api.CodeInvalidParams:
+		return http.StatusBadRequest
+	case api.CodeNotFound:
+		return http.StatusNotFound
+	case CodeUnauthorized:
+		return http.StatusUnauthorized
+	case CodeForbidden:
+		return http.StatusForbidden
+	default:
+		return http.StatusInternalServerError
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"sync"
 	"syscall"
 	"time"
 
@@ -17,7 +18,7 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
-const schemaVersion = 4
+const schemaVersion = 5
 
 const timeLayout = "2006-01-02T15:04:05.000000Z07:00"
 
@@ -30,6 +31,9 @@ type Store struct {
 	db   *sql.DB
 	lock *os.File
 	now  func() time.Time
+
+	watchMu  sync.Mutex
+	watchers map[chan struct{}]struct{}
 }
 
 type querier interface {
@@ -50,7 +54,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	}
 	// One connection serialises every read and write, so the daemon never sees SQLITE_BUSY from itself.
 	db.SetMaxOpenConns(1)
-	s := &Store{db: db, lock: lock, now: time.Now}
+	s := &Store{db: db, lock: lock, now: time.Now, watchers: map[chan struct{}]struct{}{}}
 	if err := s.migrate(ctx); err != nil {
 		_ = s.Close()
 		return nil, err
@@ -139,7 +143,34 @@ func (s *Store) inTx(ctx context.Context, fn func(*sql.Tx) error) error {
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit transaction: %w", err)
 	}
+	s.wakeWatchers()
 	return nil
+}
+
+// WatchEvents returns a channel that receives a value after any write commits.
+// Wakes coalesce, so a watcher reads EventsAfter its last sequence number
+// rather than counting wakes. Call stop to release the channel.
+func (s *Store) WatchEvents() (wake <-chan struct{}, stop func()) {
+	ch := make(chan struct{}, 1)
+	s.watchMu.Lock()
+	s.watchers[ch] = struct{}{}
+	s.watchMu.Unlock()
+	return ch, func() {
+		s.watchMu.Lock()
+		delete(s.watchers, ch)
+		s.watchMu.Unlock()
+	}
+}
+
+func (s *Store) wakeWatchers() {
+	s.watchMu.Lock()
+	defer s.watchMu.Unlock()
+	for ch := range s.watchers {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
 }
 
 func storedTime(t time.Time) time.Time {

@@ -1,0 +1,229 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/column/hopper/internal/api"
+	"github.com/column/hopper/internal/brief"
+	"github.com/column/hopper/internal/client"
+	"github.com/column/hopper/internal/run"
+	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/task"
+)
+
+func TestViewPutsNeedsYouFirstWithRequestsAndActions(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t, Config{Dev: true})
+	working, workingSess := h.task("working")
+	if _, err := h.store.UpdateSession(ctx, workingSess.ID, store.EventSessionTurnStarted, func(s *store.Session) error {
+		s.TurnState = store.TurnRunning
+		return nil
+	}); err != nil {
+		t.Fatalf("start turn: %v", err)
+	}
+	asking, askingSess := h.task("asking")
+	question := h.ask(askingSess.ID, "Tabs or spaces?", "tabs", "spaces")
+
+	var view View
+	h.getJSON("/v1/view", &view)
+	last, err := h.store.LastEventSeq(ctx)
+	if err != nil {
+		t.Fatalf("last seq: %v", err)
+	}
+	if view.Seq != last {
+		t.Errorf("view seq = %d, want the last event %d", view.Seq, last)
+	}
+	if len(view.Rows) != 2 {
+		t.Fatalf("rows = %+v, want 2", view.Rows)
+	}
+	first, second := view.Rows[0], view.Rows[1]
+	if first.ID != asking.ID || first.State != task.NeedsYou || first.Reason != "Tabs or spaces?" {
+		t.Errorf("first row = %s %q %q, want %s needing you for the question", first.ID, first.State, first.Reason, asking.ID)
+	}
+	if !first.Since.Equal(question.CreatedAt) {
+		t.Errorf("first row since %s, want the question's %s", first.Since, question.CreatedAt)
+	}
+	if len(first.Requests) != 1 || first.Requests[0].ID != question.ID || !slices.Equal(first.Requests[0].Choices, []string{"tabs", "spaces"}) {
+		t.Errorf("first row requests = %+v, want the question with its choices", first.Requests)
+	}
+	if !slices.Equal(first.Actions, []Action{ActionAnswer}) {
+		t.Errorf("first row actions = %v, want answer", first.Actions)
+	}
+	if second.ID != working.ID || second.State != task.Working || len(second.Actions) != 0 || second.Requests == nil {
+		t.Errorf("second row = %+v, want %s working with no requests or actions", second, working.ID)
+	}
+}
+
+func TestARunAloneOffersNoAnswer(t *testing.T) {
+	h := newHarness(t, Config{Dev: true})
+	tk, sess := h.task("needs a run")
+	_, err := h.flow.RaiseRun(context.Background(), sess.ID, run.Request{
+		Site:     run.SiteBastion,
+		Reason:   "Restart the staging deployment",
+		Evidence: "It is wedged",
+		Steps: []run.Step{
+			{Tool: run.ToolKubectl, Target: run.Target{Context: "eks-staging", Namespace: "api"}, Args: run.Args{"rollout", "restart", "deployment/api"}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("raise run: %v", err)
+	}
+
+	var view View
+	h.getJSON("/v1/view", &view)
+	if len(view.Rows) != 1 || view.Rows[0].ID != tk.ID {
+		t.Fatalf("rows = %+v, want the one task", view.Rows)
+	}
+	row := view.Rows[0]
+	if row.State != task.NeedsYou || len(row.Requests) != 1 || len(row.Actions) != 0 {
+		t.Errorf("row = %s with %d requests and actions %v, want needs you, the run, and no actions", row.State, len(row.Requests), row.Actions)
+	}
+}
+
+func TestTaskDetail(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t, Config{Dev: true})
+	tk, sess := h.task("detail")
+	question := h.ask(sess.ID, "Ship it?", "yes", "no")
+	if _, err := h.flow.SetBrief(ctx, sess.ID, brief.Fields{Goal: "ship the API", Status: "tests pass"}); err != nil {
+		t.Fatalf("set brief: %v", err)
+	}
+
+	var detail TaskDetail
+	h.getJSON("/v1/tasks/"+tk.ID, &detail)
+	if detail.Task.ID != tk.ID || detail.Task.State != task.NeedsYou {
+		t.Errorf("task = %+v", detail.Task)
+	}
+	if detail.Brief == nil || detail.Brief.Goal != "ship the API" {
+		t.Errorf("brief = %+v, want the goal", detail.Brief)
+	}
+	if len(detail.Task.Requests) != 1 || detail.Task.Requests[0].ID != question.ID {
+		t.Errorf("requests = %+v, want the question", detail.Task.Requests)
+	}
+	if len(detail.Sessions) != 1 || detail.Sessions[0].ID != sess.ID {
+		t.Errorf("sessions = %+v, want %s", detail.Sessions, sess.ID)
+	}
+
+	bare, _ := h.task("no brief")
+	var noBrief TaskDetail
+	h.getJSON("/v1/tasks/"+bare.ID, &noBrief)
+	if noBrief.Brief != nil {
+		t.Errorf("brief = %+v for a task that has none, want null", noBrief.Brief)
+	}
+
+	var apiErr api.Error
+	decodeResponse(t, h.do(http.MethodGet, "/v1/tasks/t-missing", h.token, ""), http.StatusNotFound, &apiErr)
+	if apiErr.Code != api.CodeNotFound {
+		t.Errorf("code = %q, want not_found", apiErr.Code)
+	}
+}
+
+func TestAnswerDeliversExactlyAsTheSocketDoes(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t, Config{Dev: true})
+	_, sess := h.task("asking")
+	overSocket := h.ask(sess.ID, "Which way?", "left", "right")
+	overHTTP := h.ask(sess.ID, "Which way?", "left", "right")
+	sock := h.serveSocket(t)
+
+	var socketResult api.AnswerResult
+	if err := client.New(sock).Call(ctx, "request.answer", map[string]any{"request_id": overSocket.ID, "option": 2}, &socketResult); err != nil {
+		t.Fatalf("answer over the socket: %v", err)
+	}
+	var httpResult api.AnswerResult
+	resp := h.do(http.MethodPost, "/v1/requests/"+overHTTP.ID+"/answer", h.token, `{"option":2}`)
+	decodeResponse(t, resp, http.StatusOK, &httpResult)
+
+	sends := h.sent()
+	if len(sends) != 2 {
+		t.Fatalf("sends = %q, want one per answer", sends)
+	}
+	if strings.ReplaceAll(sends[0], overSocket.ID, "<id>") != strings.ReplaceAll(sends[1], overHTTP.ID, "<id>") {
+		t.Errorf("the HTTP answer sent\n%s\nbut the socket answer sent\n%s", sends[1], sends[0])
+	}
+	if !strings.HasPrefix(sends[1], sess.ID+": ") || !strings.Contains(sends[1], "2. right") {
+		t.Errorf("send = %q, want option 2 delivered to %s", sends[1], sess.ID)
+	}
+	if httpResult.Request.State != store.RequestAnswered || httpResult.Attempts != socketResult.Attempts {
+		t.Errorf("result = %+v, want answered after %d attempt(s)", httpResult, socketResult.Attempts)
+	}
+}
+
+func TestAnswerRefusals(t *testing.T) {
+	h := newHarness(t, Config{Dev: true})
+	_, sess := h.task("asking")
+	q := h.ask(sess.ID, "Which way?", "left", "right")
+	tests := []struct {
+		name       string
+		id, body   string
+		wantStatus int
+	}{
+		{"an option that does not exist", q.ID, `{"option":3}`, http.StatusBadRequest},
+		{"an unknown field", q.ID, `{"opton":1}`, http.StatusBadRequest},
+		{"not JSON", q.ID, `option 1`, http.StatusBadRequest},
+		{"an unknown request", "r-missing", `{"option":1}`, http.StatusNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			decodeResponse(t, h.do(http.MethodPost, "/v1/requests/"+tt.id+"/answer", h.token, tt.body), tt.wantStatus, nil)
+		})
+	}
+	if sends := h.sent(); len(sends) != 0 {
+		t.Errorf("sends = %q, want none", sends)
+	}
+	got, err := h.store.GetRequest(context.Background(), q.ID)
+	if err != nil || got.State != store.RequestOpen {
+		t.Errorf("request = %+v, %v; want it still open", got, err)
+	}
+}
+
+type unusedSessions struct{}
+
+func (unusedSessions) StartForTask(context.Context, string) (*store.Session, error) {
+	panic("not used")
+}
+
+func (unusedSessions) Send(context.Context, string, string) (int, error) {
+	panic("not used")
+}
+
+func (unusedSessions) Hook(context.Context, string, string, json.RawMessage) (string, error) {
+	panic("not used")
+}
+
+// serveSocket serves the unix socket API over the harness's store and workflow,
+// so a test can compare it with the HTTP API.
+func (h *harness) serveSocket(t *testing.T) string {
+	t.Helper()
+	// macOS caps unix socket paths at 104 bytes, which t.TempDir() can exceed.
+	dir, err := os.MkdirTemp("", "hopper")
+	if err != nil {
+		t.Fatalf("make temp dir: %v", err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "hopper.sock")
+	ctx, cancel := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- api.New(h.store, unusedSessions{}, h.flow).Serve(ctx, sock) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-served; err != nil {
+			t.Errorf("serve socket: %v", err)
+		}
+	})
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(sock); err == nil {
+			return sock
+		}
+	}
+	t.Fatal("socket did not appear")
+	return ""
+}

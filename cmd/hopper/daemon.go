@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -13,13 +15,17 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/column/hopper/internal/api"
+	"github.com/column/hopper/internal/httpapi"
 	"github.com/column/hopper/internal/session"
 	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/tmux"
 	"github.com/column/hopper/internal/workflow"
 )
 
-const tmuxSocket = "hopper"
+const (
+	tmuxSocket    = "hopper"
+	devListenAddr = "127.0.0.1:7467"
+)
 
 var daemonCmd = &cobra.Command{
 	Use:   "daemon",
@@ -27,16 +33,53 @@ var daemonCmd = &cobra.Command{
 	Long: `Run the hopper daemon in the foreground.
 
 The daemon keeps its database and socket in $HOPPER_HOME (default ~/.hopper).
-Only one daemon can use a home directory at a time. SIGINT or SIGTERM stops it.`,
+Only one daemon can use a home directory at a time. SIGINT or SIGTERM stops it.
+
+--listen also serves the HTTP API for the laptop client at that address (on
+the devbox, its tailnet address). Callers need the token from 'hopper pair' and
+must be --owner on an untagged tailnet node. --dev skips the tailnet check and
+listens on localhost only (default ` + devListenAddr + `).`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
+		listen, _ := cmd.Flags().GetString("listen")
+		dev, _ := cmd.Flags().GetBool("dev")
+		owner, _ := cmd.Flags().GetString("owner")
+		addr, err := httpListenAddr(listen, dev, owner)
+		if err != nil {
+			return err
+		}
 		ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 		defer stop()
-		return runDaemon(ctx)
+		return runDaemon(ctx, addr, httpapi.Config{Dev: dev, Owner: owner})
 	},
 }
 
-func runDaemon(ctx context.Context) error {
+// httpListenAddr returns "" when the daemon serves only its socket.
+func httpListenAddr(listen string, dev bool, owner string) (string, error) {
+	if !dev {
+		if listen != "" && owner == "" {
+			return "", errors.New("--listen needs --owner, the tailnet login allowed to call the daemon (or --dev for local work)")
+		}
+		return listen, nil
+	}
+	if listen == "" {
+		return devListenAddr, nil
+	}
+	host, _, err := net.SplitHostPort(listen)
+	if err != nil {
+		return "", fmt.Errorf("--listen %q: %w", listen, err)
+	}
+	if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+		return "", fmt.Errorf("--dev listens on localhost only, not %s", host)
+	}
+	return listen, nil
+}
+
+func runDaemon(
+	ctx context.Context,
+	httpAddr string,
+	httpCfg httpapi.Config,
+) error {
 	home, err := homeDir()
 	if err != nil {
 		return err
@@ -67,17 +110,26 @@ func runDaemon(ctx context.Context) error {
 	})
 	sessions = session.NewService(st, runner, flow)
 
-	ctx, cancel := context.WithCancel(ctx)
-	var loops sync.WaitGroup
-	defer func() {
-		cancel()
-		loops.Wait()
-	}()
-	for name, run := range map[string]func(context.Context) error{
+	loops := map[string]func(context.Context) error{
 		"tmux runner":      runner.Run,
 		"session recorder": sessions.Run,
-	} {
-		loops.Go(func() {
+	}
+	if httpAddr != "" {
+		serveHTTP, err := listenHTTP(st, flow, httpAddr, httpCfg)
+		if err != nil {
+			return err
+		}
+		loops["http api"] = serveHTTP
+	}
+
+	ctx, cancel := context.WithCancel(ctx)
+	var running sync.WaitGroup
+	defer func() {
+		cancel()
+		running.Wait()
+	}()
+	for name, run := range loops {
+		running.Go(func() {
 			if err := run(ctx); err != nil {
 				slog.Error("daemon loop stopped", "loop", name, "err", err)
 				cancel()
@@ -94,6 +146,28 @@ func runDaemon(ctx context.Context) error {
 	return nil
 }
 
+// listenHTTP binds before the daemon starts, so a bad address stops it at once.
+func listenHTTP(
+	st *store.Store,
+	flow *workflow.Service,
+	addr string,
+	cfg httpapi.Config,
+) (func(context.Context) error, error) {
+	srv, err := httpapi.New(st, flow, cfg)
+	if err != nil {
+		return nil, err
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, fmt.Errorf("listen on %s: %w", addr, err)
+	}
+	slog.Info("http api listening", "addr", ln.Addr().String(), "dev", cfg.Dev, "owner", cfg.Owner)
+	return func(ctx context.Context) error { return srv.Serve(ctx, ln) }, nil
+}
+
 func init() {
+	daemonCmd.Flags().String("listen", "", "Also serve the HTTP API at this host:port")
+	daemonCmd.Flags().Bool("dev", false, "Serve the HTTP API on localhost without the tailnet check")
+	daemonCmd.Flags().String("owner", "", "Tailnet login allowed to call the HTTP API")
 	rootCmd.AddCommand(daemonCmd)
 }

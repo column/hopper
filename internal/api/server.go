@@ -168,7 +168,7 @@ func (srv *Server) handleLine(ctx context.Context, line []byte) Response {
 	}
 	slog.Debug("request", "method", req.Method, "duration", time.Since(start), "err", err)
 	if err != nil {
-		return Response{ID: req.ID, Error: &Error{Code: errorCode(err), Message: err.Error()}}
+		return Response{ID: req.ID, Error: &Error{Code: CodeOf(err), Message: err.Error()}}
 	}
 	return Response{ID: req.ID, Result: raw}
 }

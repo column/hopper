@@ -78,6 +78,14 @@ LIMIT ?`, seq, limit)
 	return events, nil
 }
 
+func (s *Store) LastEventSeq(ctx context.Context) (int64, error) {
+	var seq int64
+	if err := s.db.QueryRowContext(ctx, "SELECT COALESCE(MAX(seq), 0) FROM event").Scan(&seq); err != nil {
+		return 0, fmt.Errorf("read last event seq: %w", err)
+	}
+	return seq, nil
+}
+
 func appendEvent(
 	ctx context.Context,
 	q querier,

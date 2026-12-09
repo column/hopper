@@ -7,8 +7,9 @@ import (
 
 func TestReduce(t *testing.T) {
 	t0 := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
-	idle := []Session{{Running: false}}
-	running := []Session{{Running: false}, {Running: true}}
+	created := t0.Add(-time.Hour)
+	idle := []Session{{Running: false, LastEventAt: t0.Add(2 * time.Minute)}}
+	running := []Session{{Running: false, LastEventAt: t0.Add(3 * time.Minute)}, {Running: true, LastEventAt: t0.Add(time.Minute)}}
 	tests := []struct {
 		rule       int
 		name       string
@@ -16,12 +17,13 @@ func TestReduce(t *testing.T) {
 		in         Input
 		wantState  State
 		wantReason string
+		wantSince  time.Time
 	}{
 		{rule: 1, name: "snoozed until a date that has not passed", pending: "snoozes are not built yet"},
 		{
 			rule: 2, name: "one open request",
 			in:        Input{Stage: "coding", Sessions: idle, OpenRequests: []Request{{Title: "Tabs or spaces?", CreatedAt: t0}}},
-			wantState: NeedsYou, wantReason: "Tabs or spaces?",
+			wantState: NeedsYou, wantReason: "Tabs or spaces?", wantSince: t0,
 		},
 		{
 			rule: 2, name: "the oldest of several requests, plus a count",
@@ -30,34 +32,39 @@ func TestReduce(t *testing.T) {
 				{Title: "oldest", CreatedAt: t0},
 				{Title: "newest", CreatedAt: t0.Add(time.Hour)},
 			}},
-			wantState: NeedsYou, wantReason: "oldest (+2 more)",
+			wantState: NeedsYou, wantReason: "oldest (+2 more)", wantSince: t0,
 		},
 		{
 			rule: 2, name: "an open request wins over a running turn",
 			in:        Input{Stage: "coding", Sessions: running, OpenRequests: []Request{{Title: "q", CreatedAt: t0}}},
-			wantState: NeedsYou, wantReason: "q",
+			wantState: NeedsYou, wantReason: "q", wantSince: t0,
 		},
 		{
 			rule: 3, name: "a session mid-turn shows the stage and the next step",
 			in:        Input{Stage: "coding", Sessions: running, BriefNext: []string{"write the reducer", "test it"}},
-			wantState: Working, wantReason: "coding: write the reducer",
+			wantState: Working, wantReason: "coding: write the reducer", wantSince: t0.Add(time.Minute),
 		},
 		{
 			rule: 3, name: "a session mid-turn with no brief yet",
-			in:        Input{Stage: "coding", Sessions: running},
-			wantState: Working, wantReason: "coding",
+			in:        Input{Stage: "coding", CreatedAt: created, Sessions: running},
+			wantState: Working, wantReason: "coding", wantSince: t0.Add(time.Minute),
 		},
 		{rule: 4, name: "a wait exists", pending: "waits are not built yet"},
 		{rule: 5, name: "queued over the concurrency cap", pending: "the concurrency cap is not built yet"},
 		{
 			rule: 6, name: "idle with nothing asked",
-			in:        Input{Stage: "coding", Sessions: idle},
-			wantState: NeedsYou, wantReason: "idle, nothing asked",
+			in:        Input{Stage: "coding", CreatedAt: created, Sessions: idle},
+			wantState: NeedsYou, wantReason: "idle, nothing asked", wantSince: t0.Add(2 * time.Minute),
 		},
 		{
 			rule: 6, name: "no live session",
-			in:        Input{Stage: "coding"},
-			wantState: NeedsYou, wantReason: "no session is running",
+			in:        Input{Stage: "coding", CreatedAt: created},
+			wantState: NeedsYou, wantReason: "no session is running", wantSince: created,
+		},
+		{
+			rule: 6, name: "a session that has not reported yet is as old as the task",
+			in:        Input{Stage: "coding", CreatedAt: created, Sessions: []Session{{}}},
+			wantState: NeedsYou, wantReason: "idle, nothing asked", wantSince: created,
 		},
 	}
 	for _, tt := range tests {
@@ -65,9 +72,10 @@ func TestReduce(t *testing.T) {
 			if tt.pending != "" {
 				t.Skipf("rule %d pending: %s", tt.rule, tt.pending)
 			}
-			state, reason := Reduce(tt.in)
-			if state != tt.wantState || reason != tt.wantReason {
-				t.Errorf("rule %d: got %q %q, want %q %q", tt.rule, state, reason, tt.wantState, tt.wantReason)
+			got := Reduce(tt.in)
+			want := Verdict{tt.wantState, tt.wantReason, tt.wantSince}
+			if got != want {
+				t.Errorf("rule %d: got %+v, want %+v", tt.rule, got, want)
 			}
 		})
 	}

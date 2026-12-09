@@ -40,6 +40,7 @@ func (srv *Server) registerMethods() map[string]Handler {
 		"brief.set":      srv.briefSet,
 		"brief.get":      srv.briefGet,
 		"run.raise":      srv.runRaise,
+		"pairing.create": srv.pairingCreate,
 	}
 }
 
@@ -64,7 +65,7 @@ func invalidf(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", errInvalidParams, fmt.Sprintf(format, args...))
 }
 
-func errorCode(err error) ErrorCode {
+func CodeOf(err error) ErrorCode {
 	switch {
 	case errors.Is(err, errInvalidParams), errors.Is(err, harness.ErrUnknownHook), errors.Is(err, validate.ErrInvalid):
 		return CodeInvalidParams
