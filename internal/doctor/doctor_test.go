@@ -3,6 +3,8 @@ package doctor
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -19,6 +21,7 @@ type box struct {
 	self      tailscale.Self
 	free      uint64
 	setupErr  error
+	env       string
 }
 
 func healthyBox() *box {
@@ -40,11 +43,17 @@ func healthyBox() *box {
 		status:  api.DaemonStatus{Version: "v1", PID: 4242, DB: "/home/ben/.hopper/hopper.db", Listen: "100.64.0.5:7467"},
 		self:    tailscale.Self{BackendState: "Running", DNSName: "devbox-ben.tail.ts.net", Tags: []string{"tag:ben-devbox"}},
 		free:    179 << 30,
+		env:     "LINEAR_API_KEY=lin_api_x\n",
 	}
 }
 
-func (b *box) doctor() *Doctor {
-	d := New(Config{User: "ben", Tag: "tag:ben-devbox", Version: "v1"}, func(context.Context) (api.DaemonStatus, error) {
+func (b *box) doctor(t *testing.T) *Doctor {
+	t.Helper()
+	envFile := filepath.Join(t.TempDir(), "env")
+	if err := os.WriteFile(envFile, []byte(b.env), 0o600); err != nil {
+		t.Fatalf("write env file: %v", err)
+	}
+	d := New(Config{User: "ben", Tag: "tag:ben-devbox", Version: "v1", EnvFile: envFile}, func(context.Context) (api.DaemonStatus, error) {
 		return b.status, b.statusErr
 	})
 	d.command = func(_ context.Context, name string, args ...string) ([]byte, error) {
@@ -72,7 +81,7 @@ func failures(results []Result) []string {
 }
 
 func TestHealthyBoxPasses(t *testing.T) {
-	results := healthyBox().doctor().Run(context.Background())
+	results := healthyBox().doctor(t).Run(context.Background())
 	if got := failures(results); len(got) > 0 {
 		for _, r := range results {
 			t.Logf("%s: %s %v", r.Name, r.Detail, r.Err)
@@ -164,6 +173,11 @@ func TestEachProblemFailsItsCheck(t *testing.T) {
 			want:     []string{"lingering"},
 		},
 		{
+			name:     "oauth token in the env file",
+			breakBox: func(b *box) { b.env = "LINEAR_API_KEY=lin_api_x\nexport CLAUDE_CODE_OAUTH_TOKEN=sk-ant-x\n" },
+			want:     []string{"agent env"},
+		},
+		{
 			name: "database on the root disk",
 			breakBox: func(b *box) {
 				b.outputs["findmnt --noheadings --output TARGET,SOURCE --target /home/ben/.hopper/hopper.db"] = "/ /dev/nvme0n1p1\n"
@@ -185,7 +199,7 @@ func TestEachProblemFailsItsCheck(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			b := healthyBox()
 			tt.breakBox(b)
-			got := failures(b.doctor().Run(context.Background()))
+			got := failures(b.doctor(t).Run(context.Background()))
 			if strings.Join(got, ",") != strings.Join(tt.want, ",") {
 				t.Errorf("failed %v, want %v", got, tt.want)
 			}

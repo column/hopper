@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -23,6 +24,7 @@ const (
 	commandTimeout = 15 * time.Second
 	minFreeBytes   = 10 << 30
 	unit           = "hopper"
+	oauthTokenVar  = "CLAUDE_CODE_OAUTH_TOKEN"
 )
 
 var errNoDaemon = errors.New("the daemon is not reachable")
@@ -31,6 +33,8 @@ type Config struct {
 	User    string
 	Tag     string
 	Version string
+	// EnvFile is the file the unit loads into the daemon's environment.
+	EnvFile string
 }
 
 type Result struct {
@@ -82,6 +86,7 @@ func (d *Doctor) Run(ctx context.Context) []Result {
 		{"daemon", daemon.with(d.checkDaemon)},
 		{"systemd unit", func(ctx context.Context) (string, error) { return d.checkUnit(ctx, daemon) }},
 		{"lingering", d.checkLinger},
+		{"agent env", d.checkEnvFile},
 		{"database volume", daemon.with(d.checkDatabaseVolume)},
 		{"disk space", daemon.with(d.checkDiskSpace)},
 	}
@@ -250,6 +255,32 @@ func (d *Doctor) checkLinger(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("lingering is off for %s, so the daemon stops at logout (sudo loginctl enable-linger %s)", d.cfg.User, d.cfg.User)
 	}
 	return "on for " + d.cfg.User, nil
+}
+
+// checkEnvFile keeps CLAUDE_CODE_OAUTH_TOKEN out of the env file. Interactive
+// shells on the box source it too, and a claude run with the token loses the
+// claude.ai login's connectors.
+func (d *Doctor) checkEnvFile(context.Context) (string, error) {
+	data, err := os.ReadFile(d.cfg.EnvFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return "no " + d.cfg.EnvFile, nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read env file: %w", err)
+	}
+	var names []string
+	for line := range strings.Lines(string(data)) {
+		line = strings.TrimPrefix(strings.TrimSpace(line), "export ")
+		name, _, ok := strings.Cut(line, "=")
+		if !ok || strings.HasPrefix(name, "#") {
+			continue
+		}
+		if name == oauthTokenVar {
+			return "", fmt.Errorf("%s sets %s; remove it so claude on the box uses its claude.ai login", d.cfg.EnvFile, oauthTokenVar)
+		}
+		names = append(names, name)
+	}
+	return fmt.Sprintf("%s sets %s", d.cfg.EnvFile, strings.Join(names, ", ")), nil
 }
 
 // checkDatabaseVolume wants the database off the root disk: the home volume is

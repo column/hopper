@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/user"
+	"path/filepath"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
@@ -19,8 +20,9 @@ var doctorCmd = &cobra.Command{
 	Long: `Check that the devbox can run hopper: tmux, git, gh auth, both harnesses
 logged in, Claude past its one-time dialogs, tailscale up with the box's tag,
 the tailnet firewall loaded, the daemon reachable on its socket and running
-this binary under the systemd user unit with lingering on, its database on the
-home volume rather than the root disk, and free disk space.`,
+this binary under the systemd user unit with lingering on, no Claude OAuth
+token in ~/.config/hopper/env, its database on the home volume rather than the
+root disk, and free disk space.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		u, err := user.Current()
@@ -40,7 +42,13 @@ home volume rather than the root disk, and free disk space.`,
 			err := c.Call(ctx, "daemon.status", nil, &s)
 			return s, err
 		}
-		results := doctor.New(doctor.Config{User: u.Username, Tag: tag, Version: version}, status).Run(cmd.Context())
+		cfg := doctor.Config{
+			User:    u.Username,
+			Tag:     tag,
+			Version: version,
+			EnvFile: filepath.Join(u.HomeDir, ".config", "hopper", "env"),
+		}
+		results := doctor.New(cfg, status).Run(cmd.Context())
 
 		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 		failed := 0
