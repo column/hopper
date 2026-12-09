@@ -77,9 +77,13 @@ func (s *Server) serveRun(
 		writeError(w, status, code, err.Error())
 		return
 	}
+	writeJSON(w, result)
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(result); err != nil {
-		slog.Debug("write run reply", "err", err)
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		slog.Debug("write reply", "err", err)
 	}
 }
 

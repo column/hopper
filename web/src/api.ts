@@ -89,6 +89,28 @@ export interface Change {
   type: string;
 }
 
+export type BastionState = "down" | "starting" | "up" | "lost" | "stopping";
+
+export interface BastionStatus {
+  state: BastionState;
+  expires_at?: string;
+  idle_stop_at?: string;
+  queued: number;
+  running: number;
+  knows_targets: boolean;
+  message?: string;
+  problem?: string;
+  pin_prompt?: string;
+}
+
+// RunSummary is the part of a laptop run the page reads so far.
+export interface RunSummary {
+  id: string;
+  site: string;
+  next: number;
+  problem?: string;
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -130,11 +152,28 @@ export function answer(requestId: string, a: Answer): Promise<unknown> {
   });
 }
 
+export function getBastion(): Promise<BastionStatus> {
+  return call<BastionStatus>("/api/bastion");
+}
+
+export function bastionAction(action: "start" | "stop" | "decline"): Promise<BastionStatus> {
+  return call<BastionStatus>(`/api/bastion/${action}`, { method: "POST", body: "{}" });
+}
+
+export function enterPIN(pin: string): Promise<BastionStatus> {
+  return call<BastionStatus>("/api/bastion/pin", { method: "POST", body: JSON.stringify({ pin }) });
+}
+
+export function listRuns(): Promise<RunSummary[]> {
+  return call<RunSummary[]>("/api/runs");
+}
+
 export interface StreamHandlers {
   open: () => void;
   closed: () => void;
   link: (l: Link) => void;
   change: (c: Change) => void;
+  bastion: (b: BastionStatus) => void;
 }
 
 export function subscribe(h: StreamHandlers): () => void {
@@ -143,5 +182,6 @@ export function subscribe(h: StreamHandlers): () => void {
   source.onerror = h.closed;
   source.addEventListener("link", (e) => h.link(JSON.parse((e as MessageEvent).data)));
   source.addEventListener("change", (e) => h.change(JSON.parse((e as MessageEvent).data)));
+  source.addEventListener("bastion", (e) => h.bastion(JSON.parse((e as MessageEvent).data)));
   return () => source.close();
 }

@@ -256,3 +256,26 @@ func TestLoadLocalResolverReadsTheFilesTheCLIsRead(t *testing.T) {
 		t.Errorf("sources = %v, want %v", r.Kube.Sources, want)
 	}
 }
+
+func TestRemoteResolverUsesOnlyWhatTheOtherMachineReported(t *testing.T) {
+	r := RemoteResolver("the bastion's config", []AWSProfile{
+		{Name: "default", AccountID: "539749253309", Role: "bastion-access"},
+		{Name: "prod", AccountID: "539749253309", Role: "bastion-access"},
+		{Name: "odd", AccountID: "5397", Role: "bastion-access"},
+	}, []string{"eks-prod"})
+
+	got, err := r.Resolve(Step{Tool: ToolAWS, Target: Target{Profile: "default", Region: "us-west-2"}}, Command{})
+	if err != nil || got.AccountName != "prod" || got.Role != "bastion-access" {
+		t.Errorf("default = %+v, %v; want the account named after prod", got, err)
+	}
+	if _, err := r.Resolve(Step{Tool: ToolAWS, Target: Target{Profile: "odd"}}, Command{}); !errors.Is(err, validate.ErrInvalid) {
+		t.Errorf("a profile with no 12-digit account resolved: %v", err)
+	}
+	got, err = r.Resolve(Step{Tool: ToolKubectl, Target: Target{Context: "eks-prod"}}, Command{})
+	if err != nil || got != (Resolved{Context: "eks-prod"}) {
+		t.Errorf("kubectl = %+v, %v; want the context and no guessed namespace", got, err)
+	}
+	if _, err := r.Resolve(Step{Tool: ToolKubectl, Target: Target{Context: "eks-staging"}}, Command{}); err == nil || !strings.Contains(err.Error(), "the bastion's config") {
+		t.Errorf("unknown context = %v", err)
+	}
+}

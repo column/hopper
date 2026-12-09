@@ -2,6 +2,7 @@ package run
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -10,6 +11,9 @@ import (
 	"time"
 	"unicode"
 )
+
+// ErrOutcomeUnknown means a command may have run, but how it ended was lost.
+var ErrOutcomeUnknown = errors.New("whether it ran, and how it ended, is unknown")
 
 // TailLimit is how much of the end of a step's output goes back to the agent.
 const TailLimit = 2048

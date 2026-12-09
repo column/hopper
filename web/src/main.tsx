@@ -1,6 +1,22 @@
 import { StrictMode, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { type Answer, ApiError, answer, getTask, getView, type Link, type Request, subscribe, type TaskDetail, type View } from "./api";
+import {
+  type Answer,
+  ApiError,
+  answer,
+  type BastionStatus,
+  getBastion,
+  getTask,
+  getView,
+  type Link,
+  listRuns,
+  type Request,
+  type RunSummary,
+  subscribe,
+  type TaskDetail,
+  type View,
+} from "./api";
+import { BastionCard, BastionClock } from "./Bastion";
 import { useKeys } from "./keys";
 import { Queue } from "./queue/Queue";
 import { Task } from "./task/Task";
@@ -30,6 +46,8 @@ function App() {
   const [pageLive, setPageLive] = useState(true);
   const [link, setLink] = useState<Link>({ connected: false });
   const [now, setNow] = useState(Date.now);
+  const [bastion, setBastion] = useState<BastionStatus | null>(null);
+  const [runs, setRuns] = useState<RunSummary[]>([]);
   const answeredTask = useRef<string | null>(null);
   const selectedRef = useRef(selectedId);
   selectedRef.current = selectedId;
@@ -59,6 +77,7 @@ function App() {
 
   const load = async (r: Route, version: number) => {
     const current = () => version === routeVersion.current;
+    listRuns().then(setRuns, () => setRuns([]));
     try {
       if (r.page === "queue") {
         const v = await getView();
@@ -109,6 +128,7 @@ function App() {
     const unsubscribe = subscribe({
       open: () => {
         setPageLive(true);
+        getBastion().then(setBastion, () => setBastion(null));
         soon();
       },
       closed: () => setPageLive(false),
@@ -117,6 +137,10 @@ function App() {
         if (l.connected) soon();
       },
       change: soon,
+      bastion: (b) => {
+        setBastion(b);
+        soon();
+      },
     });
     return () => {
       clearTimeout(timer);
@@ -154,9 +178,13 @@ function App() {
     <div className={route.page === "task" ? "app wide" : "app"}>
       <header className="bar">
         <span className="brand">hopper</span>
-        <Connection pageLive={pageLive} link={link} />
+        <span className="bar-right">
+          {bastion && <BastionClock status={bastion} now={now} />}
+          <Connection pageLive={pageLive} link={link} />
+        </span>
       </header>
       <main>
+        {bastion && <BastionCard status={bastion} runs={runs} now={now} />}
         {loadError && <p className="error">{describe(loadError)}</p>}
         {route.page === "queue"
           ? view && (

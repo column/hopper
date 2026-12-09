@@ -43,6 +43,7 @@ type Server struct {
 	relay         RelayFunc
 	runs          Runs
 	dial          DialFunc
+	bastion       Bastion
 	hub           *Hub
 	assets        fs.FS
 	heartbeat     time.Duration
@@ -55,6 +56,7 @@ func New(
 	relay RelayFunc,
 	runs Runs,
 	dial DialFunc,
+	bastion Bastion,
 	hub *Hub,
 	assets fs.FS,
 ) (*Server, error) {
@@ -67,6 +69,7 @@ func New(
 		relay:         relay,
 		runs:          runs,
 		dial:          dial,
+		bastion:       bastion,
 		hub:           hub,
 		assets:        assets,
 		heartbeat:     heartbeatInterval,
@@ -90,6 +93,11 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("POST /api/runs/{id}/approve", s.approveRun)
 	apiMux.HandleFunc("POST /api/runs/{id}/deny", s.denyRun)
 	apiMux.HandleFunc("GET /api/term/{session}", s.term)
+	apiMux.HandleFunc("GET /api/bastion", s.bastionStatus)
+	apiMux.HandleFunc("POST /api/bastion/start", s.startBastion)
+	apiMux.HandleFunc("POST /api/bastion/stop", s.stopBastion)
+	apiMux.HandleFunc("POST /api/bastion/decline", s.declineBastion)
+	apiMux.HandleFunc("POST /api/bastion/pin", s.enterPIN)
 
 	mux := http.NewServeMux()
 	mux.Handle("/api/", s.guard.requireSession(apiMux))

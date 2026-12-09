@@ -45,6 +45,10 @@ func (l *Laptop) Ready(context.Context) (Status, error) {
 	return Status{Ready: true}, nil
 }
 
+func (l *Laptop) Await(context.Context) error { return nil }
+
+func (l *Laptop) Warning([]run.Command) string { return "" }
+
 // Exec runs the argument list directly, with no shell, in its own process
 // group so a Ctrl-C meant for hopper up does not reach it. Cancelling ctx
 // kills the group.

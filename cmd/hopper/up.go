@@ -29,6 +29,7 @@ const (
 	upStateFile     = "up.json"
 	cursorsFile     = "client.db"
 	runsDir         = "runs"
+	bastionDir      = "bastion"
 	defaultPageAddr = "127.0.0.1:0"
 )
 
@@ -124,13 +125,17 @@ func runUp(
 		return err
 	}
 	daemon := client.NewDaemon(cfg)
-	runs, reporter, err := openRuns(ctx, home, cursors.DB(), daemon)
+	hub := web.NewHub()
+	bastion := site.NewBastion(site.BastionConfig{
+		Dir:     filepath.Join(home, bastionDir),
+		Changed: func(st site.BastionStatus) { hub.Bastion(st) },
+	})
+	runs, reporter, err := openRuns(ctx, home, cursors.DB(), daemon, []site.Site{site.NewLaptop(), bastion})
 	if err != nil {
 		ln.Close()
 		return err
 	}
-	hub := web.NewHub()
-	srv, err := web.New(ln.Addr().String(), daemon.Relay, runs, daemon.DialTerm, hub, assets)
+	srv, err := web.New(ln.Addr().String(), daemon.Relay, runs, daemon.DialTerm, bastion, hub, assets)
 	if err != nil {
 		ln.Close()
 		return err
@@ -174,6 +179,7 @@ func runUp(
 		"daemon follower": follower.Run,
 		"runs":            runs.Run,
 		"run reporter":    reporter.Run,
+		"bastion":         bastion.Run,
 	}
 	for name, run := range loops {
 		running.Go(func() {
@@ -197,13 +203,14 @@ func runUp(
 }
 
 // openRuns sets up the laptop's runs: the approval and run log tables beside
-// the cursor, the laptop site, and the reporter. A step an earlier hopper up
+// the cursor, the sites, and the reporter. A step an earlier hopper up
 // left running is marked unknown before anything new can start.
 func openRuns(
 	ctx context.Context,
 	home string,
 	db *sql.DB,
 	daemon *client.Daemon,
+	sites []site.Site,
 ) (*approve.Service, *runlog.Reporter, error) {
 	log, err := runlog.Open(ctx, db)
 	if err != nil {
@@ -214,7 +221,7 @@ func openRuns(
 		DB:      db,
 		Log:     log,
 		Daemon:  daemon,
-		Sites:   []site.Site{site.NewLaptop()},
+		Sites:   sites,
 		RunsDir: filepath.Join(home, runsDir),
 		Changed: reporter.Wake,
 	})

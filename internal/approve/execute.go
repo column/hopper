@@ -92,6 +92,13 @@ func (s *Service) runStep(ctx context.Context, job stepJob) {
 	v, i := job.view, job.index
 	step := v.Run.Steps[i]
 	record := context.WithoutCancel(ctx)
+	site := s.sites[v.Run.Site]
+	if err := site.Await(ctx); err != nil {
+		if ctx.Err() == nil {
+			s.fail(record, job, "hopper: "+err.Error())
+		}
+		return
+	}
 	cmd, target, files, err := s.prepare(ctx, job)
 	if err != nil {
 		s.fail(record, job, "hopper: "+err.Error())
@@ -106,7 +113,6 @@ func (s *Service) runStep(ctx context.Context, job stepJob) {
 	}
 	slog.Info("step started", "request", v.ID, "step", i+1, "argv", run.FormatArgv(cmd.Argv))
 
-	site := s.sites[v.Run.Site]
 	exe := run.Execute(ctx, site.Exec, cmd, files, s.progress, func(tail string) {
 		s.update(record, job.runID, func(e *runlog.Entry) { e.Summary = tail })
 	})
@@ -238,6 +244,8 @@ func stepOutcome(
 	switch {
 	case exe.Err != nil && ctx.Err() != nil:
 		return store.RunUnknown, nil, withNote(exe.Tail, interruptedNote)
+	case errors.Is(exe.Err, run.ErrOutcomeUnknown):
+		return store.RunUnknown, nil, withNote(exe.Tail, exe.Err.Error()+". hopper never runs it again by itself.")
 	case exe.Err != nil:
 		return store.RunFailed, nil, withNote(exe.Tail, exe.Err.Error())
 	}

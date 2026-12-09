@@ -86,6 +86,9 @@ type RunStatus struct {
 	// Problem is why this laptop cannot run it, such as a profile missing
 	// from its AWS config. Such a run can only be denied.
 	Problem string `json:"problem,omitempty"`
+	// Warning is what Ben should know before approving the steps left, such
+	// as the bastion's hour ending.
+	Warning string `json:"warning,omitempty"`
 	// Next is the step awaiting Ben's decision, or 0 if none is.
 	Next  int          `json:"next"`
 	Steps []StepStatus `json:"steps"`
@@ -483,6 +486,9 @@ func (s *Service) status(ctx context.Context, v workflow.RunView) (RunStatus, er
 	st.Next = nextDecision(st.Steps)
 	if st.Next > 1 && problem == "" {
 		s.fillCaptured(ctx, v, &st.Steps[st.Next-1])
+	}
+	if st.Next > 0 && problem == "" {
+		st.Warning = s.sites[v.Run.Site].Warning(commands[st.Next-1:])
 	}
 	return st, nil
 }

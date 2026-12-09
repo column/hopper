@@ -40,17 +40,18 @@ type harness struct {
 	dialed   []string
 	daemon   func(ctx context.Context, conn *websocket.Conn)
 	dialErr  error
+	bastion  *fakeBastion
 }
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	h := &harness{t: t, hub: NewHub(), reply: client.Reply{Status: http.StatusOK, Body: []byte(`{"seq":3,"rows":[]}`)}, runs: &fakeRuns{}}
+	h := &harness{t: t, hub: NewHub(), reply: client.Reply{Status: http.StatusOK, Body: []byte(`{"seq":3,"rows":[]}`)}, runs: &fakeRuns{}, bastion: &fakeBastion{}}
 	ts := httptest.NewUnstartedServer(nil)
 	assets := fstest.MapFS{
 		"index.html":    {Data: []byte("<!doctype html><title>hopper</title>")},
 		"assets/app.js": {Data: []byte("console.log('hopper')")},
 	}
-	srv, err := New(ts.Listener.Addr().String(), h.relay, h.runs, h.dial, h.hub, assets)
+	srv, err := New(ts.Listener.Addr().String(), h.relay, h.runs, h.dial, h.bastion, h.hub, assets)
 	if err != nil {
 		t.Fatalf("new server: %v", err)
 	}

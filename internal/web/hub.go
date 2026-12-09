@@ -13,8 +13,9 @@ const subscriberBuffer = 64
 type PageEventType string
 
 const (
-	PageLink   PageEventType = "link"
-	PageChange PageEventType = "change"
+	PageLink    PageEventType = "link"
+	PageChange  PageEventType = "change"
+	PageBastion PageEventType = "bastion"
 )
 
 // Change tells the page that the daemon recorded something, so it reads the
@@ -60,6 +61,11 @@ func (h *Hub) SetLink(l client.Link) {
 func (h *Hub) Apply(_ context.Context, e store.Event) error {
 	h.publish(PageEvent{Type: PageChange, Data: Change{Seq: e.Seq, TaskID: e.TaskID, Type: e.Type}})
 	return nil
+}
+
+// Bastion tells every page the bastion's new status.
+func (h *Hub) Bastion(st any) {
+	h.publish(PageEvent{Type: PageBastion, Data: st})
 }
 
 func (h *Hub) publish(e PageEvent) {

@@ -168,7 +168,14 @@ func describeResolved(tool run.Tool, r run.Resolved) string {
 	if tool == run.ToolAWS {
 		return fmt.Sprintf("resolves to account %s (%s), role %s, region %s", r.AccountID, r.AccountName, r.Role, r.Region)
 	}
-	return fmt.Sprintf("resolves to cluster %s at %s, namespace %s", r.Cluster, r.Server, r.Namespace)
+	namespace := r.Namespace
+	if namespace == "" {
+		namespace = "the context's default"
+	}
+	if r.Cluster == "" {
+		return fmt.Sprintf("resolves to context %s, namespace %s", r.Context, namespace)
+	}
+	return fmt.Sprintf("resolves to cluster %s at %s, namespace %s", r.Cluster, r.Server, namespace)
 }
 
 func init() {

@@ -172,7 +172,7 @@ func approveRun(
 		return nil
 	}
 	if st.Problem != "" {
-		fmt.Printf("\nThis run cannot run on this laptop: %s\n", st.Problem)
+		fmt.Printf("\nThis run cannot be approved: %s\n", st.Problem)
 		return askDeny(ctx, page, st, in, "Deny it? [d]eny / [N]o, leave it pending: ")
 	}
 	prompt := fmt.Sprintf("\nRun all %d steps? [y]es / [s]tep through / [d]eny / [N]o, leave it pending: ", len(st.Steps)-st.Next+1)
@@ -218,7 +218,12 @@ func approveAndFollow(
 		return st, err
 	}
 	printed := map[int]approve.StepState{}
+	toldToStart := false
 	for {
+		if !toldToStart && st.Site == run.SiteBastion && waitingToStart(st) {
+			fmt.Println("\nWaiting for the bastion. If it is not up, start it in the page: one PIN and one touch.")
+			toldToStart = true
+		}
 		for _, ss := range st.Steps {
 			if printed[ss.Step] == ss.State || ss.State == approve.StepAwaiting || ss.State == approve.StepApproved {
 				continue
@@ -239,6 +244,11 @@ func approveAndFollow(
 			return st, err
 		}
 	}
+}
+
+func waitingToStart(st approve.RunStatus) bool {
+	return slices.ContainsFunc(st.Steps, func(ss approve.StepStatus) bool { return ss.State == approve.StepApproved }) &&
+		!slices.ContainsFunc(st.Steps, func(ss approve.StepStatus) bool { return ss.State == approve.StepRunning })
 }
 
 func executing(st approve.RunStatus) bool {
@@ -350,6 +360,9 @@ func printRunStatus(st approve.RunStatus) {
 	}
 	if st.Digest != "" {
 		fmt.Printf("\nDigest %s\n", st.Digest)
+	}
+	if st.Warning != "" {
+		fmt.Printf("\nWarning: %s\n", st.Warning)
 	}
 }
 

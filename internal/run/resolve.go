@@ -78,23 +78,59 @@ func ParseAWSConfig(source string, data []byte) (AWSConfig, error) {
 	if err != nil {
 		return AWSConfig{}, fmt.Errorf("parse %s: %w", source, err)
 	}
+	profiles := make([]AWSProfile, 0, len(order))
+	for _, name := range order {
+		profiles = append(profiles, awsProfileFrom(name, sections[name]))
+	}
+	return newAWSConfig(source, profiles), nil
+}
+
+// newAWSConfig names each account after the first profile, other than
+// default, that uses it. A repeated profile name keeps its first entry.
+func newAWSConfig(source string, profiles []AWSProfile) AWSConfig {
 	cfg := AWSConfig{Source: source, profiles: map[string]AWSProfile{}}
 	firstName := map[string]string{}
-	for _, name := range order {
-		p := awsProfileFrom(name, sections[name])
-		cfg.profiles[name] = p
+	for _, p := range profiles {
+		if _, dup := cfg.profiles[p.Name]; dup {
+			continue
+		}
+		cfg.profiles[p.Name] = p
 		if p.AccountID == "" {
 			continue
 		}
 		if prev, seen := firstName[p.AccountID]; !seen || prev == "default" {
-			firstName[p.AccountID] = name
+			firstName[p.AccountID] = p.Name
 		}
 	}
 	for name, p := range cfg.profiles {
 		p.AccountName = firstName[p.AccountID]
 		cfg.profiles[name] = p
 	}
-	return cfg, nil
+	return cfg
+}
+
+// RemoteResolver resolves against the targets another machine reported: its
+// AWS profiles with their accounts and roles, and the names of its kube
+// contexts. A profile whose account is not a 12-digit ID resolves to
+// nothing. It knows no cluster behind a context, so a kubectl step resolves
+// to its context and the namespace it names.
+func RemoteResolver(
+	source string,
+	profiles []AWSProfile,
+	contexts []string,
+) Resolver {
+	checked := make([]AWSProfile, 0, len(profiles))
+	for _, p := range profiles {
+		if !accountIDPattern.MatchString(p.AccountID) || p.Role == "" {
+			p.AccountID, p.Role = "", ""
+		}
+		checked = append(checked, p)
+	}
+	kube := KubeConfig{Sources: []string{source}, contexts: map[string]kubeContext{}, namesOnly: true}
+	for _, name := range contexts {
+		kube.contexts[name] = kubeContext{}
+	}
+	return Resolver{AWS: newAWSConfig(source, checked), Kube: kube}
 }
 
 func awsProfileFrom(name string, keys map[string]string) AWSProfile {
@@ -184,6 +220,8 @@ type KubeConfig struct {
 	Sources  []string
 	contexts map[string]kubeContext
 	clusters map[string]string
+	// namesOnly is a config known only by its context names.
+	namesOnly bool
 }
 
 type kubeContext struct {
@@ -232,6 +270,9 @@ func (k KubeConfig) resolve(context, namespace string) (Resolved, error) {
 	c, ok := k.contexts[context]
 	if !ok {
 		return Resolved{}, validate.Errorf("context %q is not in %s", context, k.describeSources())
+	}
+	if k.namesOnly {
+		return Resolved{Context: context, Namespace: namespace}, nil
 	}
 	server, ok := k.clusters[c.Cluster]
 	if !ok {

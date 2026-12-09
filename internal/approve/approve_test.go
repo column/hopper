@@ -29,6 +29,7 @@ type scripted struct {
 	block bool
 	// hold holds the command until it is closed.
 	hold chan struct{}
+	err  error
 }
 
 type fakeSite struct {
@@ -37,6 +38,9 @@ type fakeSite struct {
 	script  []scripted
 	account string
 	started chan struct{}
+	// await, when set, is the site not being up yet.
+	await   chan error
+	warning string
 }
 
 func (f *fakeSite) Name() run.Site { return run.SiteLaptop }
@@ -56,6 +60,20 @@ func (f *fakeSite) Resolve(
 
 func (f *fakeSite) Ready(context.Context) (site.Status, error) { return site.Status{Ready: true}, nil }
 
+func (f *fakeSite) Await(ctx context.Context) error {
+	if f.await == nil {
+		return nil
+	}
+	select {
+	case err := <-f.await:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (f *fakeSite) Warning([]run.Command) string { return f.warning }
+
 func (f *fakeSite) Exec(
 	ctx context.Context,
 	cmd run.Command,
@@ -69,8 +87,12 @@ func (f *fakeSite) Exec(
 	}
 	f.mu.Unlock()
 	start := time.Now()
-	fmt.Fprint(out.Stdout, next.stdout)
-	fmt.Fprint(out.Stderr, next.stderr)
+	if _, err := fmt.Fprint(out.Stdout, next.stdout); err != nil {
+		return run.ExecResult{}, err
+	}
+	if _, err := fmt.Fprint(out.Stderr, next.stderr); err != nil {
+		return run.ExecResult{}, err
+	}
 	if next.block {
 		f.started <- struct{}{}
 		<-ctx.Done()
@@ -80,7 +102,7 @@ func (f *fakeSite) Exec(
 		f.started <- struct{}{}
 		<-next.hold
 	}
-	return run.ExecResult{ExitCode: next.code, StartedAt: start, EndedAt: time.Now()}, nil
+	return run.ExecResult{ExitCode: next.code, StartedAt: start, EndedAt: time.Now()}, next.err
 }
 
 func (f *fakeSite) ran() [][]string {
@@ -121,7 +143,11 @@ func newHarness(t *testing.T, script ...scripted) *harness {
 		t.Fatal(err)
 	}
 	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close db: %v", err)
+		}
+	})
 	h := &harness{
 		t:      t,
 		ctx:    context.Background(),
@@ -576,5 +602,50 @@ func TestADecisionIsNotKeptWithoutItsRunLogEntry(t *testing.T) {
 	decided, err := h.svc.approvals(h.ctx, v.ID)
 	if err != nil || len(decided) != 0 {
 		t.Errorf("approvals = %+v, %v; want the denial rolled back with its entry", decided, err)
+	}
+}
+
+func TestAnApprovedStepWaitsForItsSiteAndFailsIfBenDeclinesToStartIt(t *testing.T) {
+	h := newHarness(t)
+	h.site.await = make(chan error)
+	v := h.offer(clustersThenNodes())
+	if _, err := h.svc.Approve(h.ctx, v.ID, h.status(v.ID).Digest, false); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if st := h.status(v.ID); st.Steps[0].State != StepApproved || len(h.site.ran()) != 0 {
+		t.Fatalf("while the site is down: step 1 %s, ran %q; want it approved and waiting", st.Steps[0].State, h.site.ran())
+	}
+	h.site.await <- site.ErrBastionDeclined
+	st := h.settle(v.ID)
+	if want := []StepState{StepState(store.RunFailed), StepState(store.RunSkipped)}; !slices.Equal(h.states(st), want) {
+		t.Errorf("states = %v, want %v", h.states(st), want)
+	}
+	if !strings.Contains(st.Steps[0].Summary, "the bastion was not started") || len(h.site.ran()) != 0 {
+		t.Errorf("summary %q, ran %q", st.Steps[0].Summary, h.site.ran())
+	}
+}
+
+func TestAStepWhoseOutcomeTheSiteLostEndsUnknown(t *testing.T) {
+	h := newHarness(t, scripted{stdout: "half", err: fmt.Errorf("%w: the bastion it ran on has stopped", run.ErrOutcomeUnknown)})
+	v := h.offer(clustersThenNodes())
+	if _, err := h.svc.Approve(h.ctx, v.ID, h.status(v.ID).Digest, false); err != nil {
+		t.Fatal(err)
+	}
+	st := h.settle(v.ID)
+	if st.Steps[0].State != StepState(store.RunUnknown) || st.Steps[0].ExitCode != nil {
+		t.Fatalf("step 1 = %s exit %v; want unknown", st.Steps[0].State, st.Steps[0].ExitCode)
+	}
+	if !strings.Contains(st.Steps[0].Summary, "half") || !strings.Contains(st.Steps[0].Summary, "never runs it again") {
+		t.Errorf("summary = %q", st.Steps[0].Summary)
+	}
+}
+
+func TestTheSitesWarningIsShownBeforeApproval(t *testing.T) {
+	h := newHarness(t)
+	h.site.warning = "The bastion stops for good in 4 minutes"
+	v := h.offer(clustersThenNodes())
+	if st := h.status(v.ID); st.Warning != h.site.warning {
+		t.Errorf("warning = %q", st.Warning)
 	}
 }
