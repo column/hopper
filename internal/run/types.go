@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 
 	"go.yaml.in/yaml/v3"
 
@@ -88,7 +89,38 @@ func Parse(data []byte) (*Request, error) {
 	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
 		return nil, validate.Errorf("the run file must hold one YAML document")
 	}
+	if err := refuseCutText(data); err != nil {
+		return nil, err
+	}
 	return &r, nil
+}
+
+var textFields = []string{"reason", "evidence", "expected"}
+
+// refuseCutText catches an unquoted " #" in a text field, which YAML reads as
+// the start of a comment, so the card would show the text cut short.
+func refuseCutText(data []byte) error {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return validate.Errorf("read run file: %s", err)
+	}
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil
+	}
+	fields := doc.Content[0].Content
+	for i := 0; i+1 < len(fields); i += 2 {
+		key, value := fields[i], fields[i+1]
+		if !slices.Contains(textFields, key.Value) {
+			continue
+		}
+		if value.Style == 0 && value.LineComment != "" {
+			return validate.Errorf(
+				"line %d: %s stops at %q because YAML reads \" #\" as a comment; quote the whole value, or put the comment on its own line",
+				value.Line, key.Value, value.Value,
+			)
+		}
+	}
+	return nil
 }
 
 func (s Site) valid() bool {

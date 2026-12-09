@@ -79,6 +79,24 @@ steps:
 	}
 }
 
+func TestParseAllowsCommentsThatCutNothing(t *testing.T) {
+	r, err := Parse([]byte(`site: laptop  # where it runs
+# chat #9, #28
+reason: "Three commands (chat #9, #28)"  # from RUNS.md
+evidence: 'seen in log #4123'
+steps:
+  - tool: aws  # read only
+    target: {profile: staging, region: us-west-2}
+    args: [eks, list-clusters]
+`))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if r.Reason != "Three commands (chat #9, #28)" || r.Evidence != "seen in log #4123" {
+		t.Errorf("reason %q, evidence %q", r.Reason, r.Evidence)
+	}
+}
+
 func TestParseRefuses(t *testing.T) {
 	tests := []struct {
 		name string
@@ -95,6 +113,9 @@ func TestParseRefuses(t *testing.T) {
 		{"a map in args", "steps:\n  - args: [get, {a: b}]\n", "each argument must be a single string"},
 		{"an alias in args", "steps:\n  - args: [&a get, *a]\n", "each argument must be a single string"},
 		{"not YAML", "site: [laptop\n", "read run file"},
+		{"a comment cutting the reason", "site: laptop\nreason: Three commands (chat #9, #28)\n", `line 2: reason stops at "Three commands (chat"`},
+		{"a comment cutting the evidence", "evidence: seen in log #4123\n", `evidence stops at "seen in log"`},
+		{"a comment cutting the expected result", "expected: CPU limit is 1200 # after patch\n", `expected stops at "CPU limit is 1200"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
