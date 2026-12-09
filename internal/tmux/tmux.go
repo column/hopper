@@ -141,7 +141,9 @@ func paneTarget(name string) string {
 
 // serverEnv is the environment a tmux server starts with, which every session
 // inherits. A daemon started from inside a Claude Code session must not pass
-// that session's identity on to the sessions it launches.
+// that session's identity on to the sessions it launches. Dropping
+// CLAUDE_CODE_OAUTH_TOKEN also makes sessions use the user's claude.ai login,
+// which carries Slack and the other connectors; the token does not.
 func serverEnv(environ []string) []string {
 	var env []string
 	for _, kv := range environ {

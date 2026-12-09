@@ -130,7 +130,7 @@ func TestHasSessionWithNoServerIsFalse(t *testing.T) {
 
 func TestServerEnvDropsTheLaunchingSessionsIdentity(t *testing.T) {
 	got := serverEnv([]string{
-		"PATH=/bin", "CLAUDECODE=1", "CLAUDE_CODE_SESSION_ID=x", "CLAUDE_CONFIG_DIR=/c",
+		"PATH=/bin", "CLAUDECODE=1", "CLAUDE_CODE_SESSION_ID=x", "CLAUDE_CODE_OAUTH_TOKEN=t", "CLAUDE_CONFIG_DIR=/c",
 		"TMUX=/tmp/s,1,0", "HOPPER_SESSION=s-1", "HOPPER_HOME=/h", "ANTHROPIC_MODEL=m",
 	})
 	want := []string{"PATH=/bin", "CLAUDE_CONFIG_DIR=/c", "HOPPER_HOME=/h", "ANTHROPIC_MODEL=m"}

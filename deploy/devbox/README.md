@@ -34,9 +34,8 @@ A relaunch keeps logins, tokens, repos and Go tools (all on the home volume). On
 ssh -L 1455:localhost:1455 devbox-bdoyle
 
 install -d -m 700 ~/.config/hopper && install -m 600 /dev/null ~/.config/hopper/env
-claude setup-token
-read -rs CT && echo "CLAUDE_CODE_OAUTH_TOKEN=$CT" >> ~/.config/hopper/env && unset CT
 echo 'set -a; . ~/.config/hopper/env; set +a' >> ~/.zshrc
+claude                           # /login, Claude account; open the URL in the laptop browser and paste the code back
 codex login                      # open the URL in the laptop browser; callback goes over the tunnel
 read -rs LK && echo "LINEAR_API_KEY=$LK" >> ~/.config/hopper/env && unset LK
 read -rs "GT?GitHub token: " && echo "$GT" | gh auth login --with-token && unset GT
@@ -47,6 +46,8 @@ git clone https://github.com/column/column.git ~/column
 git clone https://github.com/column/hopper.git ~/hopper
 infocmp -x xterm-ghostty | ssh devbox-bdoyle -- tic -x -   # from the laptop
 ```
+
+Claude logs in with your claude.ai account, not `claude setup-token`, so sessions get Slack and the other claude.ai connectors; a setup token only covers inference. Never put `CLAUDE_CODE_OAUTH_TOKEN` in `~/.config/hopper/env`: hopper drops it from sessions anyway, and every other Claude on the box would lose its connectors.
 
 GitHub token: fine-grained at github.com/settings/personal-access-tokens/new, resource owner `column`, all repositories, Contents and Pull requests read/write, Actions read, nothing else.
 
