@@ -81,9 +81,18 @@ func outputText(t *testing.T, e sseEvent) string {
 	return o.Text
 }
 
+// pollByHand makes the stream read the files again only when the test sends
+// on the returned channel; the send returns once the stream has taken it.
+func pollByHand(h *harness) chan<- time.Time {
+	h.t.Helper()
+	ticks := make(chan time.Time)
+	h.srv.outputTicks = func() (<-chan time.Time, func()) { return ticks, func() {} }
+	return ticks
+}
+
 func TestRunOutputStreamsWhileTheStepRuns(t *testing.T) {
 	h := newHarness(t)
-	h.srv.outputPoll = 5 * time.Millisecond
+	poll := pollByHand(h)
 	path := filepath.Join(t.TempDir(), "step-1.output")
 	h.runs.setOutput(approve.StepOutput{State: store.RunApproved})
 
@@ -101,6 +110,7 @@ func TestRunOutputStreamsWhileTheStepRuns(t *testing.T) {
 	}
 	started := time.Now()
 	h.runs.setOutput(approve.StepOutput{Files: []string{path}, State: store.RunRunning, StartedAt: started})
+	poll <- time.Time{}
 	if got := outputText(t, next(t, events)); got != "hello " {
 		t.Errorf("output %q, want what was written so far without the cut character", got)
 	}
@@ -120,6 +130,7 @@ func TestRunOutputStreamsWhileTheStepRuns(t *testing.T) {
 	}
 	code := 0
 	h.runs.setOutput(approve.StepOutput{Files: []string{path}, State: store.RunSucceeded, ExitCode: &code, StartedAt: started, EndedAt: started.Add(time.Second)})
+	poll <- time.Time{}
 	if got := outputText(t, next(t, events)); got != "é\nbye\n" {
 		t.Errorf("output %q, want the rest", got)
 	}
@@ -186,7 +197,7 @@ func TestRunOutputSendsTheEndOfEachLongFile(t *testing.T) {
 
 func TestRunOutputCutsABurstWrittenBetweenReads(t *testing.T) {
 	h := newHarness(t)
-	h.srv.outputPoll = 5 * time.Millisecond
+	poll := pollByHand(h)
 	path := filepath.Join(t.TempDir(), "step-1.output")
 	if err := os.WriteFile(path, []byte("first\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -209,6 +220,7 @@ func TestRunOutputCutsABurstWrittenBetweenReads(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.runs.setOutput(approve.StepOutput{Files: []string{path}, State: store.RunSucceeded})
+	poll <- time.Time{}
 	got, skipped := collect(t, events)
 	if skipped != int64(len(burst)-outputWindow) || len(got) != outputWindow || !strings.HasSuffix(got, "last\n") {
 		t.Errorf("sent %d bytes, skipped %d; want only the burst's last %d bytes", len(got), skipped, outputWindow)

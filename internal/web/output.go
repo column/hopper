@@ -66,8 +66,8 @@ func (s *Server) runOutput(w http.ResponseWriter, r *http.Request) {
 	stream := &eventStream{w: w, rc: http.NewResponseController(w)}
 	tail := &outputTail{}
 	var sent *stepStateEvent
-	ticker := time.NewTicker(s.outputPoll)
-	defer ticker.Stop()
+	ticks, stop := s.outputTicks()
+	defer stop()
 	for {
 		final := out.Final()
 		if err := tail.send(stream, out.Files, final); err != nil {
@@ -87,7 +87,7 @@ func (s *Server) runOutput(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-ticks:
 		}
 		if out, err = s.runs.StepOutput(ctx, id, step); err != nil {
 			if ctx.Err() == nil {
@@ -95,6 +95,13 @@ func (s *Server) runOutput(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
+	}
+}
+
+func pollEvery(d time.Duration) func() (<-chan time.Time, func()) {
+	return func() (<-chan time.Time, func()) {
+		t := time.NewTicker(d)
+		return t.C, t.Stop
 	}
 }
 

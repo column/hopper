@@ -48,7 +48,7 @@ type Server struct {
 	assets        fs.FS
 	heartbeat     time.Duration
 	termKeepAlive time.Duration
-	outputPoll    time.Duration
+	outputTicks   func() (<-chan time.Time, func())
 }
 
 // New makes the server for the page at host, the listener's 127.0.0.1:port.
@@ -75,7 +75,7 @@ func New(
 		assets:        assets,
 		heartbeat:     heartbeatInterval,
 		termKeepAlive: termKeepAlive,
-		outputPoll:    outputPoll,
+		outputTicks:   pollEvery(outputPoll),
 	}, nil
 }
 
