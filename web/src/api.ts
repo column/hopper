@@ -115,6 +115,10 @@ export interface RunStatus {
   problem?: string;
   // What Ben should know before approving the steps left.
   warning?: string;
+  // The tailnet its cluster steps need, and why an approved step waits for it.
+  tailnet?: string;
+  waiting?: string;
+  switch?: PendingSwitch;
   next: number;
   steps: StepStatus[];
 }
@@ -127,6 +131,33 @@ export type Answer = { option: number } | { text: string };
 
 export interface Link {
   connected: boolean;
+  error?: string;
+}
+
+export type SwitchMode = "ask" | "auto";
+
+export interface PendingSwitch {
+  to: string;
+  runs: string[];
+  drop_seconds: number;
+  needs_click: boolean;
+  switching: boolean;
+}
+
+export interface WaitingRun {
+  run_id: string;
+  tailnet: string;
+  reason: string;
+}
+
+export interface TailnetView {
+  current?: string;
+  home: string;
+  mode: SwitchMode;
+  switched?: { from: string; to: string; at: string };
+  batch?: string[];
+  pending?: PendingSwitch;
+  waiting?: WaitingRun[];
   error?: string;
 }
 
@@ -269,6 +300,14 @@ export function streamOutput(runId: string, step: number, h: OutputHandlers): ()
   return () => source.close();
 }
 
+export function confirmSwitch(tailnet: string): Promise<TailnetView> {
+  return call<TailnetView>("/api/tailnet/switch", { method: "POST", body: JSON.stringify({ tailnet }) });
+}
+
+export function setSwitchMode(mode: SwitchMode): Promise<TailnetView> {
+  return call<TailnetView>("/api/tailnet/mode", { method: "POST", body: JSON.stringify({ mode }) });
+}
+
 export interface StreamHandlers {
   open: () => void;
   closed: () => void;
@@ -276,6 +315,7 @@ export interface StreamHandlers {
   change: (c: Change) => void;
   bastion: (b: BastionStatus) => void;
   runs: () => void;
+  tailnet: (t: TailnetView) => void;
 }
 
 export function subscribe(h: StreamHandlers): () => void {
@@ -286,5 +326,6 @@ export function subscribe(h: StreamHandlers): () => void {
   source.addEventListener("change", (e) => h.change(JSON.parse((e as MessageEvent).data)));
   source.addEventListener("bastion", (e) => h.bastion(JSON.parse((e as MessageEvent).data)));
   source.addEventListener("runs", h.runs);
+  source.addEventListener("tailnet", (e) => h.tailnet(JSON.parse((e as MessageEvent).data)));
   return () => source.close();
 }

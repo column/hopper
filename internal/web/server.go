@@ -102,6 +102,9 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("POST /api/bastion/stop", s.stopBastion)
 	apiMux.HandleFunc("POST /api/bastion/decline", s.declineBastion)
 	apiMux.HandleFunc("POST /api/bastion/pin", s.enterPIN)
+	apiMux.HandleFunc("GET /api/tailnet", s.getTailnet)
+	apiMux.HandleFunc("POST /api/tailnet/switch", s.confirmSwitch)
+	apiMux.HandleFunc("POST /api/tailnet/mode", s.setSwitchMode)
 
 	mux := http.NewServeMux()
 	mux.Handle("/api/", s.guard.requireSession(apiMux))
@@ -190,10 +193,11 @@ func (s *Server) forward(
 	}
 }
 
-// events streams to the page: the daemon link first, then a change for every
-// daemon event the client applies.
+// events streams to the page: the daemon link and the tailnet first, then a
+// change for every daemon event the client applies and the tailnet whenever
+// it changes.
 func (s *Server) events(w http.ResponseWriter, r *http.Request) {
-	ch, link, unsubscribe := s.hub.Subscribe()
+	ch, first, unsubscribe := s.hub.Subscribe()
 	defer unsubscribe()
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -209,8 +213,10 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		}
 		return rc.Flush()
 	}
-	if err := send(PageEvent{Type: PageLink, Data: link}); err != nil {
-		return
+	for _, e := range first {
+		if err := send(e); err != nil {
+			return
+		}
 	}
 	heartbeat := time.NewTicker(s.heartbeat)
 	defer heartbeat.Stop()

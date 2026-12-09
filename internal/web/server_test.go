@@ -17,8 +17,10 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/column/hopper/internal/approve"
 	"github.com/column/hopper/internal/client"
 	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/tailnet"
 )
 
 type relayCall struct {
@@ -259,9 +261,10 @@ func TestRelayReportsAnUnreachableDaemon(t *testing.T) {
 	}
 }
 
-func TestPageEventsSendTheLinkThenEachChange(t *testing.T) {
+func TestPageEventsSendTheLinkAndTailnetThenEachChange(t *testing.T) {
 	h := newHarness(t)
 	h.hub.SetLink(client.Link{Connected: true})
+	h.hub.SetTailnet(approve.TailnetView{Current: tailnet.PCI, Home: tailnet.Main, Mode: tailnet.ModeAsk})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.url+"/api/events", nil)
@@ -306,6 +309,9 @@ func TestPageEventsSendTheLinkThenEachChange(t *testing.T) {
 
 	if f := next(); f != "event: link\ndata: {\"connected\":true}\n" {
 		t.Errorf("first frame = %q", f)
+	}
+	if f := next(); f != "event: tailnet\ndata: {\"current\":\"_column_pci\",\"home\":\"column.com\",\"mode\":\"ask\"}\n" {
+		t.Errorf("second frame = %q", f)
 	}
 	if err := h.hub.Apply(ctx, store.Event{Seq: 7, TaskID: "t1", Type: store.EventRequestRaised}); err != nil {
 		t.Fatalf("apply: %v", err)

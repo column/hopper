@@ -10,6 +10,7 @@ import (
 
 	"github.com/column/hopper/internal/api"
 	"github.com/column/hopper/internal/approve"
+	"github.com/column/hopper/internal/tailnet"
 	"github.com/column/hopper/internal/validate"
 )
 
@@ -26,6 +27,9 @@ type Runs interface {
 	Deny(ctx context.Context, id, reason string) (approve.RunStatus, error)
 	StepOutput(ctx context.Context, id string, step int) (approve.StepOutput, error)
 	History(ctx context.Context, taskID string) ([]approve.RunStatus, error)
+	Tailnet() approve.TailnetView
+	ConfirmSwitch(to tailnet.Name) (approve.TailnetView, error)
+	SetSwitchMode(mode tailnet.Mode) (approve.TailnetView, error)
 }
 
 func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
@@ -61,6 +65,32 @@ func (s *Server) denyRun(w http.ResponseWriter, r *http.Request) {
 	s.serveRun(w, r, func(ctx context.Context) (any, error) {
 		return s.runs.Deny(ctx, r.PathValue("id"), body.Reason)
 	})
+}
+
+func (s *Server) getTailnet(w http.ResponseWriter, r *http.Request) {
+	s.serveRun(w, r, func(context.Context) (any, error) { return s.runs.Tailnet(), nil })
+}
+
+// confirmSwitch is Ben's click to switch away from the main tailnet for the
+// runs waiting on another.
+func (s *Server) confirmSwitch(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Tailnet tailnet.Name `json:"tailnet"`
+	}
+	if !decodeRequest(w, r, &body) {
+		return
+	}
+	s.serveRun(w, r, func(context.Context) (any, error) { return s.runs.ConfirmSwitch(body.Tailnet) })
+}
+
+func (s *Server) setSwitchMode(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Mode tailnet.Mode `json:"mode"`
+	}
+	if !decodeRequest(w, r, &body) {
+		return
+	}
+	s.serveRun(w, r, func(context.Context) (any, error) { return s.runs.SetSwitchMode(body.Mode) })
 }
 
 func (s *Server) serveRun(

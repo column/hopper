@@ -17,6 +17,7 @@ import (
 
 	"github.com/column/hopper/internal/client"
 	"github.com/column/hopper/internal/run"
+	"github.com/column/hopper/internal/tailnet"
 	"github.com/column/hopper/internal/validate"
 )
 
@@ -142,6 +143,10 @@ func NewBastion(cfg BastionConfig) *Bastion {
 }
 
 func (b *Bastion) Name() run.Site { return run.SiteBastion }
+
+// Tailnet is empty: the bastion reaches its clusters itself, so no step
+// waits for the laptop's tailnet.
+func (b *Bastion) Tailnet() tailnet.Name { return "" }
 
 // Ready reports whether an approved step can be taken: it runs now, or
 // waits for Ben to start the bastion.

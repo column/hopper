@@ -18,6 +18,7 @@ import (
 	"github.com/column/hopper/internal/runlog"
 	"github.com/column/hopper/internal/site"
 	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/tailnet"
 	"github.com/column/hopper/internal/workflow"
 )
 
@@ -32,17 +33,28 @@ type scripted struct {
 }
 
 type fakeSite struct {
+	name    run.Site
+	tailnet tailnet.Name
+	// suffix is the MagicDNS suffix of the tailnet its clusters are on.
+	suffix string
+	ts     *fakeTailscale
+
 	mu      sync.Mutex
 	execs   [][]string
+	ranOn   []tailnet.Name
 	script  []scripted
 	account string
 	started chan struct{}
+	// notReady, when set, is why Tailscale cannot serve the site.
+	notReady string
 	// await, when set, is the site not being up yet.
 	await   chan error
 	warning string
 }
 
-func (f *fakeSite) Name() run.Site { return run.SiteLaptop }
+func (f *fakeSite) Name() run.Site { return f.name }
+
+func (f *fakeSite) Tailnet() tailnet.Name { return f.tailnet }
 
 func (f *fakeSite) Resolve(
 	_ context.Context,
@@ -54,10 +66,17 @@ func (f *fakeSite) Resolve(
 	if step.Tool == run.ToolAWS {
 		return run.Resolved{AccountID: f.account, AccountName: step.Target.Profile, Role: "ReadOnly", Region: step.Target.Region}, nil
 	}
-	return run.Resolved{Context: step.Target.Context, Cluster: "staging", Server: "https://staging.example", Namespace: "default"}, nil
+	return run.Resolved{Context: step.Target.Context, Cluster: step.Target.Context, Server: "https://" + step.Target.Context + "." + f.suffix, Namespace: "default"}, nil
 }
 
-func (f *fakeSite) Ready(context.Context) (site.Status, error) { return site.Status{Ready: true}, nil }
+func (f *fakeSite) Ready(context.Context) (site.Status, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.notReady != "" {
+		return site.Status{Detail: f.notReady, Tailnet: f.tailnet}, nil
+	}
+	return site.Status{Ready: true}, nil
+}
 
 func (f *fakeSite) Await(ctx context.Context) error {
 	if f.await == nil {
@@ -78,8 +97,10 @@ func (f *fakeSite) Exec(
 	cmd run.Command,
 	out run.Output,
 ) (run.ExecResult, error) {
+	on := f.ts.on()
 	f.mu.Lock()
 	f.execs = append(f.execs, cmd.Argv)
+	f.ranOn = append(f.ranOn, on)
 	next := scripted{}
 	if len(f.script) > 0 {
 		next, f.script = f.script[0], f.script[1:]
@@ -110,6 +131,95 @@ func (f *fakeSite) ran() [][]string {
 	return slices.Clone(f.execs)
 }
 
+func (f *fakeSite) tailnets() []tailnet.Name {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.ranOn)
+}
+
+// fakeTailscale is the laptop's Tailscale: the tailnet it is on, and every
+// switch and readiness wait hopper asked for.
+type fakeTailscale struct {
+	mu       sync.Mutex
+	current  tailnet.Name
+	state    string
+	switches []tailnet.Name
+	waited   [][]string
+	fail     error
+	// failAfter is an error the CLI returns after the switch took effect.
+	failAfter  error
+	unresolved map[string]bool
+	// needsLogin is a tailnet whose profile needs a login, so Tailscale
+	// does not run there.
+	needsLogin tailnet.Name
+}
+
+func (f *fakeTailscale) Current(context.Context) (tailnet.Status, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return tailnet.Status{Tailnet: f.current, State: f.state}, nil
+}
+
+func (f *fakeTailscale) Switch(_ context.Context, name tailnet.Name) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail != nil {
+		return f.fail
+	}
+	f.switches = append(f.switches, name)
+	f.current, f.state = name, "Running"
+	if name == f.needsLogin {
+		f.state = "NeedsLogin"
+	}
+	return f.failAfter
+}
+
+func (f *fakeTailscale) WaitReady(ctx context.Context, _ tailnet.Name, hosts []string) error {
+	f.mu.Lock()
+	f.waited = append(f.waited, hosts)
+	f.mu.Unlock()
+	return f.Resolve(ctx, hosts)
+}
+
+func (f *fakeTailscale) Resolve(_ context.Context, hosts []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, host := range hosts {
+		if f.unresolved[host] {
+			return errors.New(host + " does not resolve yet")
+		}
+	}
+	return nil
+}
+
+func (f *fakeTailscale) setResolves(host string, ok bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.unresolved == nil {
+		f.unresolved = map[string]bool{}
+	}
+	f.unresolved[host] = !ok
+}
+
+// set is Ben switching the tailnet himself.
+func (f *fakeTailscale) set(name tailnet.Name) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.current = name
+}
+
+func (f *fakeTailscale) on() tailnet.Name {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.current
+}
+
+func (f *fakeTailscale) switched() []tailnet.Name {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.switches)
+}
+
 type fakeDaemon struct {
 	mu   sync.Mutex
 	runs []workflow.RunView
@@ -127,6 +237,8 @@ type harness struct {
 	db     *sql.DB
 	log    *runlog.Log
 	site   *fakeSite
+	pci    *fakeSite
+	ts     *fakeTailscale
 	daemon *fakeDaemon
 	svc    *Service
 	dir    string
@@ -147,11 +259,14 @@ func newHarness(t *testing.T, script ...scripted) *harness {
 		}
 	})
 	db := cursors.DB()
+	ts := &fakeTailscale{current: tailnet.Main, state: "Running"}
 	h := &harness{
 		t:      t,
 		ctx:    context.Background(),
 		db:     db,
-		site:   &fakeSite{script: script, account: "111111111111", started: make(chan struct{}, 1)},
+		ts:     ts,
+		site:   &fakeSite{name: run.SiteLaptop, tailnet: tailnet.Main, suffix: "tail3d4e4.ts.net", ts: ts, script: script, account: "111111111111", started: make(chan struct{}, 1)},
+		pci:    &fakeSite{name: run.SitePCI, tailnet: tailnet.PCI, suffix: "tail95b85b.ts.net", ts: ts, account: "767828725818", started: make(chan struct{}, 1)},
 		daemon: &fakeDaemon{},
 		dir:    dir,
 		log:    runlog.New(db),
@@ -164,14 +279,22 @@ func newHarness(t *testing.T, script ...scripted) *harness {
 func (h *harness) newService() *Service {
 	h.t.Helper()
 	svc := New(Config{
-		DB:      h.db,
-		Log:     h.log,
-		Daemon:  h.daemon,
-		Sites:   []site.Site{h.site},
-		RunsDir: filepath.Join(h.dir, "runs"),
-		Changed: func() {},
+		DB:             h.db,
+		Log:            h.log,
+		Daemon:         h.daemon,
+		Sites:          []site.Site{h.site, h.pci},
+		RunsDir:        filepath.Join(h.dir, "runs"),
+		Changed:        func() {},
+		Tailscale:      h.ts,
+		SwitchRecord:   h.recordPath(),
+		Settings:       filepath.Join(h.dir, "settings.json"),
+		TailnetChanged: func(TailnetView) {},
 	})
 	svc.progress = 10 * time.Millisecond
+	svc.switcher.poll = 5 * time.Millisecond
+	if err := svc.switcher.load(); err != nil {
+		h.t.Fatal(err)
+	}
 	return svc
 }
 
@@ -194,6 +317,10 @@ func (h *harness) start() {
 		}
 		time.Sleep(time.Millisecond)
 	}
+}
+
+func (h *harness) recordPath() string {
+	return filepath.Join(h.dir, "tailnet-switch.json")
 }
 
 func (h *harness) shutdown() {

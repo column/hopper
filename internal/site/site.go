@@ -7,15 +7,27 @@ import (
 	"context"
 
 	"github.com/column/hopper/internal/run"
+	"github.com/column/hopper/internal/tailnet"
 )
 
 type Status struct {
 	Ready  bool   `json:"ready"`
 	Detail string `json:"detail,omitempty"`
+	// Tailnet is the tailnet the site needs; Current is the one the laptop
+	// is on, empty if it could not be read.
+	Tailnet tailnet.Name `json:"tailnet"`
+	Current tailnet.Name `json:"current,omitempty"`
+}
+
+// OnlyWrongTailnet is whether the site would be ready on its own tailnet,
+// which hopper can switch to or wait for.
+func (s Status) OnlyWrongTailnet() bool {
+	return !s.Ready && s.Current != "" && s.Current != s.Tailnet
 }
 
 type Site interface {
 	Name() run.Site
+	Tailnet() tailnet.Name
 	// Resolve says where a composed step lands on this site.
 	Resolve(ctx context.Context, step run.Step, cmd run.Command) (run.Resolved, error)
 	Ready(ctx context.Context) (Status, error)

@@ -6,19 +6,28 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
 )
 
-const defaultTimeout = 5 * time.Second
+const (
+	defaultTimeout = 5 * time.Second
+	// appCLI is where the Mac app keeps its CLI when it is not on PATH.
+	appCLI = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+)
 
 type Tailscale struct {
 	timeout time.Duration
 }
 
 func New() *Tailscale {
-	return &Tailscale{timeout: defaultTimeout}
+	return NewWithTimeout(defaultTimeout)
+}
+
+func NewWithTimeout(timeout time.Duration) *Tailscale {
+	return &Tailscale{timeout: timeout}
 }
 
 type Identity struct {
@@ -111,7 +120,7 @@ func parseSelf(out []byte) (Self, error) {
 func (t *Tailscale) Run(ctx context.Context, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, t.timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "tailscale", args...)
+	cmd := exec.CommandContext(ctx, cliPath(), args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -120,4 +129,14 @@ func (t *Tailscale) Run(ctx context.Context, args ...string) ([]byte, error) {
 		return nil, fmt.Errorf("tailscale %s: %s: %w", args[0], combined, err)
 	}
 	return stdout.Bytes(), nil
+}
+
+func cliPath() string {
+	if path, err := exec.LookPath("tailscale"); err == nil {
+		return path
+	}
+	if _, err := os.Stat(appCLI); err == nil {
+		return appCLI
+	}
+	return "tailscale"
 }

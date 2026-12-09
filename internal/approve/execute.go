@@ -9,11 +9,14 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/column/hopper/internal/run"
 	"github.com/column/hopper/internal/runlog"
+	"github.com/column/hopper/internal/site"
 	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/tailnet"
 	"github.com/column/hopper/internal/workflow"
 )
 
@@ -27,6 +30,8 @@ type stepJob struct {
 	index  int
 	runID  string
 	digest string
+	// approved is how many steps from index on are approved to run.
+	approved int
 }
 
 // start runs the request's approved steps in the background unless they are
@@ -41,28 +46,128 @@ func (s *Service) start(id string) {
 }
 
 // execute runs approved steps in order until it reaches one that is not
-// approved or a step that did not succeed. Approve adds steps under the same
-// lock that ends this loop, so a step approved as it finishes is not missed.
+// approved or a step that did not succeed. A step that reaches a cluster on
+// a tailnet waits for the laptop to be on it, and the run then holds that
+// tailnet to its last step, so its steps share one switch. A step that needs
+// no tailnet runs on whichever the laptop is on, never across a switch.
+// Approve adds steps under the same lock that ends this loop, so a step
+// approved as it finishes is not missed, and the run lets go of its tailnet
+// under that lock too, so it never lets go of the next execution's.
 func (s *Service) execute(ctx context.Context, id string) {
+	var held tailnet.Name
 	for {
-		s.mu.Lock()
-		if ctx.Err() != nil {
-			delete(s.active, id)
-			s.mu.Unlock()
+		job, ok := s.nextJob(ctx, id, held != "")
+		if !ok {
 			return
 		}
-		job, err := s.nextApproved(context.WithoutCancel(ctx), id)
-		if err != nil || job == nil {
-			delete(s.active, id)
-			s.mu.Unlock()
-			if err != nil {
-				slog.Error("find the next approved step", "request", id, "err", err)
+		need, hosts := s.tailnetFor(ctx, job)
+		if need != "" && held == need && !s.switcher.on(ctx, need) {
+			slog.Warn("the tailnet changed before the step started; holding it until the laptop is back on its tailnet", "request", id, "step", job.index+1, "tailnet", need)
+			held = ""
+		}
+		if need != "" && held != need {
+			if err := s.switcher.acquire(ctx, id, need, hosts, job.approved); err != nil {
+				s.mu.Lock()
+				s.endLocked(id, false)
+				s.mu.Unlock()
+				return
 			}
-			return
+			held = need
+			continue
 		}
-		s.mu.Unlock()
-		s.runStep(ctx, *job)
+		s.runStep(ctx, *job, held == "")
 	}
+}
+
+// endLocked marks the run's execution over, letting go of its tailnet
+// first. s.mu is held, so no new execution of the run starts in between.
+func (s *Service) endLocked(id string, holding bool) {
+	if holding {
+		s.switcher.release(id)
+	}
+	delete(s.active, id)
+}
+
+// nextJob is the next approved step, or false once there is none and the
+// run is no longer active.
+func (s *Service) nextJob(
+	ctx context.Context,
+	id string,
+	holding bool,
+) (*stepJob, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ctx.Err() != nil {
+		s.endLocked(id, holding)
+		return nil, false
+	}
+	job, err := s.nextApproved(context.WithoutCancel(ctx), id)
+	if err != nil || job == nil {
+		s.endLocked(id, holding)
+		if err != nil {
+			slog.Error("find the next approved step", "request", id, "err", err)
+		}
+		return nil, false
+	}
+	return job, true
+}
+
+// tailnetFor is the tailnet the step's cluster is on, if any, and the API
+// hosts of the run's approved kubectl steps on it, which must resolve before
+// they run on a tailnet hopper switched to.
+//
+// A run that no longer composes or resolves to what Ben approved needs
+// none: the step goes straight to prepare, which fails it, rather than
+// waiting for a tailnet or a host that changed.
+func (s *Service) tailnetFor(ctx context.Context, job *stepJob) (tailnet.Name, []string) {
+	commands, resolved, problem := s.compose(ctx, job.view)
+	if problem != "" || Digest(job.view.Run, commands, resolved) != job.digest {
+		return "", nil
+	}
+	needs := stepTailnets(s.sites[job.view.Run.Site], job.view.Run.Steps, resolved)
+	if job.index >= len(needs) || needs[job.index] == "" {
+		return "", nil
+	}
+	need := needs[job.index]
+	var hosts []string
+	for i := job.index; i < min(len(needs), job.index+job.approved); i++ {
+		if needs[i] == need {
+			hosts = append(hosts, tailnet.Host(resolved[i].Server))
+		}
+	}
+	slices.Sort(hosts)
+	return need, slices.Compact(hosts)
+}
+
+// stepTailnets is, for each step, the tailnet its cluster is on. aws steps,
+// clusters with public endpoints and sites that do not run on the laptop's
+// tailnet need none.
+func stepTailnets(
+	on site.Site,
+	steps []run.Step,
+	resolved []run.Resolved,
+) []tailnet.Name {
+	needs := make([]tailnet.Name, len(resolved))
+	if on == nil || on.Tailnet() == "" {
+		return needs
+	}
+	for i := range resolved {
+		if i < len(steps) && steps[i].Tool == run.ToolKubectl {
+			needs[i], _ = tailnet.ForServer(resolved[i].Server)
+		}
+	}
+	return needs
+}
+
+func approvedFrom(entries []runlog.Entry, i int) int {
+	n := 0
+	for _, e := range entries[i:] {
+		if e.Step != i+n+1 || e.State != store.RunApproved {
+			break
+		}
+		n++
+	}
+	return n
 }
 
 // nextApproved is the first approved step, provided every step before it
@@ -78,7 +183,7 @@ func (s *Service) nextApproved(ctx context.Context, id string) (*stepJob, error)
 			return nil, nil
 		case e.State == store.RunSucceeded:
 		case e.State == store.RunApproved:
-			return &stepJob{view: s.held[id], index: i, runID: e.RunID, digest: e.Digest}, nil
+			return &stepJob{view: s.held[id], index: i, runID: e.RunID, digest: e.Digest, approved: approvedFrom(entries, i)}, nil
 		default:
 			return nil, nil
 		}
@@ -88,7 +193,13 @@ func (s *Service) nextApproved(ctx context.Context, id string) (*stepJob, error)
 
 // runStep records the step as running before it starts, so a crash leaves
 // it running in the log and it is marked unknown, never run again.
-func (s *Service) runStep(ctx context.Context, job stepJob) {
+// A step that holds no tailnet keeps the laptop on whichever it is on while
+// it runs, once its site is up.
+func (s *Service) runStep(
+	ctx context.Context,
+	job stepJob,
+	steady bool,
+) {
 	v, i := job.view, job.index
 	step := v.Run.Steps[i]
 	record := context.WithoutCancel(ctx)
@@ -98,6 +209,12 @@ func (s *Service) runStep(ctx context.Context, job stepJob) {
 			s.fail(record, job, "hopper: "+err.Error())
 		}
 		return
+	}
+	if steady {
+		if err := s.switcher.stay(ctx, v.ID); err != nil {
+			return
+		}
+		defer s.switcher.release(v.ID)
 	}
 	cmd, target, files, err := s.prepare(ctx, job)
 	if err != nil {
@@ -259,7 +376,11 @@ func stepOutcome(
 // Recover runs before Run, when nothing executes: a step the log shows
 // running was interrupted, and an approved step that never started will not
 // start now. Both are recorded so the agent is told; neither runs again.
+// It also reads the tailnet switch an earlier hopper up left in place.
 func (s *Service) Recover(ctx context.Context) error {
+	if err := s.switcher.load(); err != nil {
+		return err
+	}
 	running, err := s.log.ListInState(ctx, store.RunRunning)
 	if err != nil {
 		return err

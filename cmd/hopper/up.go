@@ -22,15 +22,18 @@ import (
 	"github.com/column/hopper/internal/runlog"
 	"github.com/column/hopper/internal/site"
 	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/tailnet"
 	"github.com/column/hopper/internal/web"
 )
 
 const (
-	upStateFile     = "up.json"
-	cursorsFile     = "client.db"
-	runsDir         = "runs"
-	bastionDir      = "bastion"
-	defaultPageAddr = "127.0.0.1:0"
+	upStateFile      = "up.json"
+	cursorsFile      = "client.db"
+	runsDir          = "runs"
+	bastionDir       = "bastion"
+	switchRecordFile = "tailnet-switch.json"
+	settingsFile     = "settings.json"
+	defaultPageAddr  = "127.0.0.1:0"
 )
 
 var upCmd = &cobra.Command{
@@ -126,11 +129,13 @@ func runUp(
 	}
 	daemon := client.NewDaemon(cfg)
 	hub := web.NewHub()
+	tailscale := tailnet.New()
 	bastion := site.NewBastion(site.BastionConfig{
 		Dir:     filepath.Join(home, bastionDir),
 		Changed: func(st site.BastionStatus) { hub.Bastion(st) },
 	})
-	runs, reporter, err := openRuns(ctx, home, cursors.DB(), daemon, []site.Site{site.NewLaptop(), bastion}, hub.RunsChanged)
+	sites := []site.Site{site.NewLaptop(tailscale), site.NewPCI(tailscale), bastion}
+	runs, reporter, err := openRuns(ctx, home, cursors.DB(), daemon, sites, tailscale, hub)
 	if err != nil {
 		ln.Close()
 		return err
@@ -203,16 +208,18 @@ func runUp(
 }
 
 // openRuns sets up the laptop's runs: the approval and run log tables beside
-// the cursor, the sites, and the reporter. A step an earlier hopper up
-// left running is marked unknown before anything new can start. changed is
-// called, beside the reporter, whenever a run changes.
+// the cursor, the sites, the tailnet switching for the laptop's sites, and
+// the reporter. A step an earlier hopper up left running is marked unknown
+// before anything new can start, and a tailnet switch it left in place is
+// undone as Run starts. The hub hears whenever a run or the tailnet changes.
 func openRuns(
 	ctx context.Context,
 	home string,
 	db *sql.DB,
 	daemon *client.Daemon,
 	sites []site.Site,
-	changed func(),
+	tailscale *tailnet.Client,
+	hub *web.Hub,
 ) (*approve.Service, *runlog.Reporter, error) {
 	log := runlog.New(db)
 	reporter := runlog.NewReporter(log, daemon.ReportStep)
@@ -224,8 +231,12 @@ func openRuns(
 		RunsDir: filepath.Join(home, runsDir),
 		Changed: func() {
 			reporter.Wake()
-			changed()
+			hub.RunsChanged()
 		},
+		Tailscale:      tailscale,
+		SwitchRecord:   filepath.Join(home, switchRecordFile),
+		Settings:       filepath.Join(home, settingsFile),
+		TailnetChanged: hub.SetTailnet,
 	})
 	if err := runs.Recover(ctx); err != nil {
 		return nil, nil, fmt.Errorf("recover runs from the last hopper up: %w", err)

@@ -20,6 +20,7 @@ import (
 	"github.com/column/hopper/internal/runlog"
 	"github.com/column/hopper/internal/site"
 	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/tailnet"
 	"github.com/column/hopper/internal/validate"
 	"github.com/column/hopper/internal/workflow"
 )
@@ -59,7 +60,14 @@ type Config struct {
 	Sites   []site.Site
 	RunsDir string
 	// Changed is called whenever the run log changes, to report it.
-	Changed func()
+	Changed   func()
+	Tailscale Tailscale
+	// SwitchRecord is the file that remembers a tailnet switch hopper made,
+	// and Settings the file that keeps whether it asks first.
+	SwitchRecord string
+	Settings     string
+	// TailnetChanged is called with the tailnet view whenever it changes.
+	TailnetChanged func(TailnetView)
 }
 
 type StepState string
@@ -81,10 +89,17 @@ type RunStatus struct {
 	// DecidedAt is set on a past run: when Ben first decided it.
 	DecidedAt time.Time `json:"decided_at,omitzero"`
 	Site      run.Site  `json:"site"`
-	Reason    string    `json:"reason"`
-	Evidence  string    `json:"evidence"`
-	Expected  string    `json:"expected,omitempty"`
-	Digest    string    `json:"digest,omitempty"`
+	// Tailnet is the tailnet the site needs.
+	Tailnet tailnet.Name `json:"tailnet,omitempty"`
+	// Waiting says why approved steps have not started: the tailnet they
+	// need, and what hopper is waiting for to reach it.
+	Waiting string `json:"waiting,omitempty"`
+	// Switch is the tailnet switch this run waits for, if Ben must confirm it.
+	Switch   *PendingSwitch `json:"switch,omitempty"`
+	Reason   string         `json:"reason"`
+	Evidence string         `json:"evidence"`
+	Expected string         `json:"expected,omitempty"`
+	Digest   string         `json:"digest,omitempty"`
 	// Problem is why this laptop cannot run it, such as a profile missing
 	// from its AWS config. Such a run can only be denied.
 	Problem string `json:"problem,omitempty"`
@@ -124,6 +139,7 @@ type Service struct {
 	now      func() time.Time
 	progress time.Duration
 	refresh  chan struct{}
+	switcher *switcher
 
 	executions sync.WaitGroup
 
@@ -149,6 +165,7 @@ func New(cfg Config) *Service {
 		now:      time.Now,
 		progress: progressInterval,
 		refresh:  make(chan struct{}, 1),
+		switcher: newSwitcher(cfg.Tailscale, cfg.SwitchRecord, cfg.Settings, cfg.TailnetChanged, cfg.Changed),
 		held:     map[string]workflow.RunView{},
 		active:   map[string]bool{},
 	}
@@ -162,13 +179,20 @@ func (s *Service) Wake() {
 	}
 }
 
-// Run keeps the held runs current and is the lifetime of every execution:
-// when ctx ends, running commands are killed and their steps end unknown.
+// Run keeps the held runs current, switches tailnets for them, and is the
+// lifetime of every execution: when ctx ends, running commands are killed,
+// their steps end unknown, and a tailnet switch hopper made is undone.
 func (s *Service) Run(ctx context.Context) error {
 	s.mu.Lock()
 	s.base = ctx
 	s.mu.Unlock()
-	defer s.executions.Wait()
+	var switching sync.WaitGroup
+	switching.Go(func() { s.switcher.run(ctx) })
+	defer func() {
+		s.executions.Wait()
+		switching.Wait()
+		s.switcher.undo(context.WithoutCancel(ctx))
+	}()
 	ticker := time.NewTicker(refreshInterval)
 	defer ticker.Stop()
 	for {
@@ -289,16 +313,12 @@ func (s *Service) Approve(
 	if digest != st.Digest {
 		return RunStatus{}, fmt.Errorf("%w (given %.12s, now %.12s)", ErrDigestMismatch, digest, st.Digest)
 	}
-	ready, err := s.sites[st.Site].Ready(ctx)
-	if err != nil {
-		return RunStatus{}, err
-	}
-	if !ready.Ready {
-		return RunStatus{}, refused("site %s is not ready: %s", st.Site, ready.Detail)
-	}
 	last := len(st.Steps)
 	if stepOnly {
 		last = st.Next
+	}
+	if err := s.checkReady(ctx, v, st, last); err != nil {
+		return RunStatus{}, err
 	}
 	var (
 		decisions []approval
@@ -319,6 +339,31 @@ func (s *Service) Approve(
 	}
 	s.start(id)
 	return s.status(ctx, s.held[id])
+}
+
+// Tailnet is the laptop's tailnet and the runs waiting for one.
+func (s *Service) Tailnet() TailnetView {
+	return s.switcher.view()
+}
+
+// ConfirmSwitch is Ben's click to switch to the tailnet runs wait for.
+func (s *Service) ConfirmSwitch(to tailnet.Name) (TailnetView, error) {
+	if err := s.switcher.confirm(to); err != nil {
+		return TailnetView{}, err
+	}
+	return s.switcher.view(), nil
+}
+
+// SetSwitchMode sets whether hopper asks before it switches away from the
+// main tailnet.
+func (s *Service) SetSwitchMode(mode tailnet.Mode) (TailnetView, error) {
+	if mode != tailnet.ModeAsk && mode != tailnet.ModeAuto {
+		return TailnetView{}, validate.Errorf("mode %q: use %s or %s", mode, tailnet.ModeAsk, tailnet.ModeAuto)
+	}
+	if err := s.switcher.setMode(mode); err != nil {
+		return TailnetView{}, err
+	}
+	return s.switcher.view(), nil
 }
 
 // Deny decides against the next step awaiting a decision; the daemon skips
@@ -429,6 +474,45 @@ func (s *Service) holdOrRefresh(ctx context.Context, id string) error {
 	return nil
 }
 
+// checkReady refuses an approval the site cannot take. A site on the
+// laptop's tailnets checks only for steps that need a tailnet, since the
+// rest run whatever state Tailscale is in.
+func (s *Service) checkReady(
+	ctx context.Context,
+	v workflow.RunView,
+	st RunStatus,
+	last int,
+) error {
+	on := s.sites[st.Site]
+	if on.Tailnet() != "" && !s.needTailnet(on, v, st, last) {
+		return nil
+	}
+	ready, err := on.Ready(ctx)
+	if err != nil {
+		return err
+	}
+	if !ready.Ready && !ready.OnlyWrongTailnet() {
+		return refused("site %s is not ready: %s", st.Site, ready.Detail)
+	}
+	return nil
+}
+
+func (s *Service) needTailnet(
+	on site.Site,
+	v workflow.RunView,
+	st RunStatus,
+	last int,
+) bool {
+	resolved := make([]run.Resolved, len(st.Steps))
+	for i, ss := range st.Steps {
+		if ss.Resolved != nil {
+			resolved[i] = *ss.Resolved
+		}
+	}
+	needs := stepTailnets(on, v.Run.Steps, resolved)
+	return slices.ContainsFunc(needs[st.Next-1:last], func(n tailnet.Name) bool { return n != "" })
+}
+
 // status composes and resolves the run now and merges in this laptop's
 // decisions and run log with the daemon's step states.
 func (s *Service) status(ctx context.Context, v workflow.RunView) (RunStatus, error) {
@@ -449,9 +533,14 @@ func (s *Service) status(ctx context.Context, v workflow.RunView) (RunStatus, er
 		Reason:    v.Run.Reason,
 		Evidence:  v.Run.Evidence,
 		Expected:  v.Run.Expected,
+		Waiting:   s.switcher.reason(v.ID),
+		Switch:    s.switcher.pendingFor(v.ID),
 	}
 	commands, resolved, problem := s.compose(ctx, v)
 	st.Problem = problem
+	for _, need := range stepTailnets(s.sites[v.Run.Site], v.Run.Steps, resolved) {
+		st.Tailnet = cmp.Or(st.Tailnet, need)
+	}
 	if problem == "" {
 		st.Digest = Digest(v.Run, commands, resolved)
 	}

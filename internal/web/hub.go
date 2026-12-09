@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 
+	"github.com/column/hopper/internal/approve"
 	"github.com/column/hopper/internal/client"
 	"github.com/column/hopper/internal/store"
 )
@@ -18,7 +19,8 @@ const (
 	PageBastion PageEventType = "bastion"
 	// PageRuns tells the page that a run on this laptop changed: a decision,
 	// a step starting or ending, or its progress.
-	PageRuns PageEventType = "runs"
+	PageRuns    PageEventType = "runs"
+	PageTailnet PageEventType = "tailnet"
 )
 
 // Change tells the page that the daemon recorded something, so it reads the
@@ -37,21 +39,35 @@ type PageEvent struct {
 // Hub fans events out to every open page. A page that falls behind is
 // dropped; its EventSource reconnects and it reads everything again.
 type Hub struct {
-	mu   sync.Mutex
-	subs map[chan PageEvent]struct{}
-	link client.Link
+	mu      sync.Mutex
+	subs    map[chan PageEvent]struct{}
+	link    client.Link
+	tailnet *approve.TailnetView
 }
 
 func NewHub() *Hub {
 	return &Hub{subs: map[chan PageEvent]struct{}{}}
 }
 
-func (h *Hub) Subscribe() (<-chan PageEvent, client.Link, func()) {
+// Subscribe returns the events to come and the ones a page needs first: the
+// daemon link and, once known, the tailnet.
+func (h *Hub) Subscribe() (<-chan PageEvent, []PageEvent, func()) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	ch := make(chan PageEvent, subscriberBuffer)
 	h.subs[ch] = struct{}{}
-	return ch, h.link, func() { h.drop(ch) }
+	first := []PageEvent{{Type: PageLink, Data: h.link}}
+	if h.tailnet != nil {
+		first = append(first, PageEvent{Type: PageTailnet, Data: *h.tailnet})
+	}
+	return ch, first, func() { h.drop(ch) }
+}
+
+func (h *Hub) SetTailnet(v approve.TailnetView) {
+	h.mu.Lock()
+	h.tailnet = &v
+	h.mu.Unlock()
+	h.publish(PageEvent{Type: PageTailnet, Data: v})
 }
 
 func (h *Hub) SetLink(l client.Link) {

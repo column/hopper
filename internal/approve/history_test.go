@@ -86,7 +86,7 @@ func TestHistoryOutlivesTheDaemonsCopyAndARestart(t *testing.T) {
 		t.Errorf("states = %v, want %v", h.states(got), want)
 	}
 	step2 := got.Steps[1]
-	if step2.Resolved == nil || step2.Resolved.Cluster != "staging" || !strings.HasSuffix(step2.Argv[len(step2.Argv)-1], "staging-main") || step2.OutputDir == "" || step2.Action != "get nodes" {
+	if step2.Resolved == nil || step2.Resolved.Cluster != "eks-staging" || !strings.HasSuffix(step2.Argv[len(step2.Argv)-1], "staging-main") || step2.OutputDir == "" || step2.Action != "get nodes" {
 		t.Errorf("step 2 = %+v; want what ran, where, and its output", step2)
 	}
 	if want := []StepState{StepState(store.RunDenied), StepState(store.RunSkipped)}; !slices.Equal(h.states(past[0]), want) || past[0].Steps[0].Summary != "Not now" {

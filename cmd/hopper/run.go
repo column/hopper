@@ -14,7 +14,9 @@ import (
 
 	"github.com/column/hopper/internal/api"
 	"github.com/column/hopper/internal/run"
+	"github.com/column/hopper/internal/site"
 	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/tailnet"
 )
 
 var runCmd = &cobra.Command{
@@ -61,7 +63,7 @@ arrives as your next message.`,
 			return err
 		}
 		if dryRun {
-			return printDryRun(r, commands, resolve)
+			return printDryRun(cmd.Context(), r, commands, resolve)
 		}
 		return raiseRun(cmd, r, wait)
 	},
@@ -111,18 +113,20 @@ func raiseRun(
 }
 
 func printDryRun(
+	ctx context.Context,
 	r *run.Request,
 	commands []run.Command,
 	resolve bool,
 ) error {
-	var resolver run.Resolver
+	var resolver site.Site
 	if resolve {
-		if r.Site != run.SiteLaptop && r.Site != run.SitePCI {
+		switch r.Site {
+		case run.SiteLaptop:
+			resolver = site.NewLaptop(tailnet.New())
+		case run.SitePCI:
+			resolver = site.NewPCI(tailnet.New())
+		default:
 			return fmt.Errorf("site %s resolves against that site's own config, which hopper cannot read yet; only laptop and pci runs resolve here", r.Site)
-		}
-		var err error
-		if resolver, err = run.LoadLocalResolver(); err != nil {
-			return err
 		}
 	}
 	fmt.Printf("Run on %s: %s\n", r.Site, r.Reason)
@@ -140,7 +144,7 @@ func printDryRun(
 		if !resolve {
 			continue
 		}
-		resolved, err := resolver.Resolve(step, c)
+		resolved, err := resolver.Resolve(ctx, step, c)
 		if err != nil {
 			return fmt.Errorf("step %d: %w", i+1, err)
 		}

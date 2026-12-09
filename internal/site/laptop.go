@@ -9,23 +9,47 @@ import (
 	"time"
 
 	"github.com/column/hopper/internal/run"
+	"github.com/column/hopper/internal/tailnet"
+	"github.com/column/hopper/internal/validate"
 )
 
-// killWait bounds how long a killed command's output pipes may stay open.
-const killWait = 5 * time.Second
+const (
+	// killWait bounds how long a killed command's output pipes may stay open.
+	killWait = 5 * time.Second
+	// pciAccount is the AWS account of the cardholder data environment.
+	pciAccount = "767828725818"
+)
+
+type TailnetReader interface {
+	Current(ctx context.Context) (tailnet.Status, error)
+}
 
 // Laptop runs commands on this machine with its own AWS config and
-// kubeconfig, as the aws CLI and kubectl would.
+// kubeconfig, as the aws CLI and kubectl would. The laptop and pci sites
+// are both one: they differ in the targets they accept and the tailnet they
+// need.
 type Laptop struct {
+	name         run.Site
+	tailnet      tailnet.Name
+	pci          bool
+	tailscale    TailnetReader
 	loadResolver func() (run.Resolver, error)
 	now          func() time.Time
 }
 
-func NewLaptop() *Laptop {
-	return &Laptop{loadResolver: run.LoadLocalResolver, now: time.Now}
+func NewLaptop(ts TailnetReader) *Laptop {
+	return &Laptop{name: run.SiteLaptop, tailnet: tailnet.Main, tailscale: ts, loadResolver: run.LoadLocalResolver, now: time.Now}
 }
 
-func (l *Laptop) Name() run.Site { return run.SiteLaptop }
+// NewPCI is the site for the PCI account and the clusters on the PCI
+// tailnet, with Ben's own profiles and contexts.
+func NewPCI(ts TailnetReader) *Laptop {
+	return &Laptop{name: run.SitePCI, tailnet: tailnet.PCI, pci: true, tailscale: ts, loadResolver: run.LoadLocalResolver, now: time.Now}
+}
+
+func (l *Laptop) Name() run.Site { return l.name }
+
+func (l *Laptop) Tailnet() tailnet.Name { return l.tailnet }
 
 // Resolve reads the configs again each time, so what Ben approves matches
 // the files as they are now.
@@ -38,11 +62,63 @@ func (l *Laptop) Resolve(
 	if err != nil {
 		return run.Resolved{}, err
 	}
-	return resolver.Resolve(step, cmd)
+	resolved, err := resolver.Resolve(step, cmd)
+	if err != nil {
+		return run.Resolved{}, err
+	}
+	if err := l.checkScope(step, resolved); err != nil {
+		return run.Resolved{}, err
+	}
+	return resolved, nil
 }
 
-func (l *Laptop) Ready(context.Context) (Status, error) {
-	return Status{Ready: true}, nil
+// checkScope keeps PCI targets on the pci site and everything else off it,
+// so a site always names what it touches and the tailnet it needs.
+func (l *Laptop) checkScope(step run.Step, r run.Resolved) error {
+	if isPCI(step, r) == l.pci {
+		return nil
+	}
+	other := run.SitePCI
+	if l.pci {
+		other = run.SiteLaptop
+	}
+	switch {
+	case step.Tool == run.ToolAWS && l.pci:
+		return validate.Errorf("profile %q is in account %s, not the PCI account %s; use site: %s", step.Target.Profile, r.AccountID, pciAccount, other)
+	case step.Tool == run.ToolAWS:
+		return validate.Errorf("profile %q is in the PCI account %s; use site: %s", step.Target.Profile, r.AccountID, other)
+	case l.pci:
+		return validate.Errorf("context %q's cluster %s is not on the PCI tailnet; use site: %s", step.Target.Context, r.Server, other)
+	default:
+		return validate.Errorf("context %q's cluster %s is on the PCI tailnet; use site: %s", step.Target.Context, r.Server, other)
+	}
+}
+
+func isPCI(step run.Step, r run.Resolved) bool {
+	if step.Tool == run.ToolAWS {
+		return r.AccountID == pciAccount
+	}
+	name, ok := tailnet.ForServer(r.Server)
+	return ok && name == tailnet.PCI
+}
+
+func (l *Laptop) Ready(ctx context.Context) (Status, error) {
+	st := Status{Tailnet: l.tailnet}
+	current, err := l.tailscale.Current(ctx)
+	if err != nil {
+		st.Detail = fmt.Sprintf("read the tailnet: %s", err)
+		return st, nil
+	}
+	st.Current = current.Tailnet
+	switch {
+	case current.Tailnet != l.tailnet:
+		st.Detail = fmt.Sprintf("the laptop is on %s; %s needs %s", current.Tailnet, l.name, l.tailnet)
+	case !current.Running():
+		st.Detail = "Tailscale is " + current.State
+	default:
+		st.Ready = true
+	}
+	return st, nil
 }
 
 func (l *Laptop) Await(context.Context) error { return nil }

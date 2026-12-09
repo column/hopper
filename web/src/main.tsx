@@ -13,12 +13,14 @@ import {
   type Request,
   type RunSummary,
   subscribe,
+  type TailnetView,
   type TaskDetail,
   type View,
 } from "./api";
 import { BastionCard, BastionClock } from "./Bastion";
 import { useKeys } from "./keys";
 import { Queue } from "./queue/Queue";
+import { Connection, offHome, SwitchModeToggle, TailnetNotice } from "./tailnet/Tailnet";
 import { Task } from "./task/Task";
 import "./style.css";
 
@@ -45,6 +47,7 @@ function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [pageLive, setPageLive] = useState(true);
   const [link, setLink] = useState<Link>({ connected: false });
+  const [tailnet, setTailnet] = useState<TailnetView | null>(null);
   const [now, setNow] = useState(Date.now);
   const [bastion, setBastion] = useState<BastionStatus | null>(null);
   const [runs, setRuns] = useState<RunSummary[]>([]);
@@ -149,6 +152,11 @@ function App() {
         setRunsTick((n) => n + 1);
         soon();
       },
+      // A run waiting for its tailnet says why in its status.
+      tailnet: (t) => {
+        setTailnet(t);
+        setRunsTick((n) => n + 1);
+      },
     });
     return () => {
       clearTimeout(timer);
@@ -188,12 +196,14 @@ function App() {
         <span className="brand">hopper</span>
         <span className="bar-right">
           {bastion && <BastionClock status={bastion} now={now} />}
-          <Connection pageLive={pageLive} link={link} />
+          <SwitchModeToggle view={tailnet} />
+          <Connection pageLive={pageLive} link={link} tailnet={tailnet} />
         </span>
       </header>
+      <TailnetNotice view={tailnet} />
       <main>
         {bastion && <BastionCard status={bastion} runs={runs} now={now} />}
-        {loadError && <p className="error">{describe(loadError)}</p>}
+        {loadError && <p className="error">{describe(loadError, tailnet)}</p>}
         {route.page === "queue"
           ? view && (
               <>
@@ -230,18 +240,13 @@ function chooseRow(v: View, current: string | null, answered: string | null): st
   return v.rows[0]?.id ?? null;
 }
 
-function describe(e: ApiError): string {
+function describe(e: ApiError, tailnet: TailnetView | null): string {
   if (e.status === 401) return "Open this page from `hopper up`.";
+  if (e.code === "unavailable" && offHome(tailnet)) {
+    return `The daemon is on ${tailnet.home} and the laptop is on ${tailnet.current}, so the queue cannot load. It comes back, with any results, once the laptop is on ${tailnet.home} again.`;
+  }
   if (e.code === "not_found") return "This task is gone. Esc goes back to the queue.";
   return e.message;
-}
-
-function Connection({ pageLive, link }: { pageLive: boolean; link: Link }) {
-  if (!pageLive) return <span className="link down">hopper up is not running</span>;
-  if (!link.connected) {
-    return <span className="link down">{link.error ? `reconnecting to the daemon: ${link.error}` : "connecting to the daemon"}</span>;
-  }
-  return <span className="link up">live</span>;
 }
 
 createRoot(document.getElementById("root")!).render(

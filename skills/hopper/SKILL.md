@@ -44,7 +44,7 @@ hopper run --dry-run -f run.yaml   # prints the exact argument lists; raises not
 hopper run -f run.yaml             # raises the run; then end your turn
 ```
 
-- **`site`**: where it runs. `laptop` runs on Ben's laptop, `bastion` on a bastion with its admin roles, `pci` on the laptop against the PCI accounts. A profile name can mean a different role on each site: `staging` is read-only on the laptop and admin on the bastion.
+- **`site`**: where it runs. `laptop` runs on Ben's laptop, `bastion` on a bastion with its admin roles, `pci` on the laptop against the PCI account (profile `pci-prod`) and the clusters on the PCI tailnet (`eks-pci-*` contexts). PCI targets must use `site: pci`, and `pci` takes nothing else; hopper refuses the run otherwise. A profile name can mean a different role on each site: `staging` is read-only on the laptop and admin on the bastion.
 - **`reason`** (at most 300 characters) is what Ben sees in his queue. **`evidence`** (at most 600) is what you checked that makes this safe. **`expected`** (optional, at most 160) is what success looks like.
 - **1 to 10 steps.** They run in order and stop at the first failure.
 - **`tool`** is `aws` or `kubectl`. Nothing else is supported yet.
@@ -57,7 +57,7 @@ hopper run -f run.yaml             # raises the run; then end your turn
 
 If hopper refuses the file, the error names the step, the argument and the rule or limit. Fix it and try again. After `hopper run -f` succeeds, **end your turn**: the result arrives as your next message. For a quick read-only run, `hopper run --wait 5m -f run.yaml` waits up to that long (at most 10m) and prints the result; if Ben has not answered by then it says so, and you end your turn.
 
-Only `site: laptop` runs today. A `bastion` or `pci` run waits until hopper can reach those sites.
+`laptop` and `pci` runs run today. A `bastion` or `proxy` run waits until hopper can reach those sites. A `kubectl` step against a PCI cluster needs the laptop on the PCI tailnet, so hopper switches it there for those steps and back afterwards, and their result can arrive a little later. `aws` steps run from any tailnet with no switch, so a run of only `aws` steps comes back as quickly as a `laptop` run.
 
 The result gives each step's exit code, how long it took and the end of its output. The full output stays on Ben's laptop. What it means:
 

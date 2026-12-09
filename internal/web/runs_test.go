@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/column/hopper/internal/approve"
+	"github.com/column/hopper/internal/tailnet"
 	"github.com/column/hopper/internal/validate"
 )
 
@@ -63,6 +64,41 @@ func (f *fakeRuns) Approve(
 func (f *fakeRuns) Deny(_ context.Context, id, reason string) (approve.RunStatus, error) {
 	f.calls = append(f.calls, "deny "+id+" "+reason)
 	return approve.RunStatus{ID: id}, f.err
+}
+
+func (f *fakeRuns) Tailnet() approve.TailnetView {
+	f.calls = append(f.calls, "tailnet")
+	return approve.TailnetView{Home: tailnet.Main}
+}
+
+func (f *fakeRuns) ConfirmSwitch(to tailnet.Name) (approve.TailnetView, error) {
+	f.calls = append(f.calls, "confirm "+string(to))
+	return approve.TailnetView{}, f.err
+}
+
+func (f *fakeRuns) SetSwitchMode(mode tailnet.Mode) (approve.TailnetView, error) {
+	f.calls = append(f.calls, "mode "+string(mode))
+	return approve.TailnetView{Mode: mode}, f.err
+}
+
+func TestTailnetCallsReachTheRuns(t *testing.T) {
+	h := newHarness(t)
+	write := map[string]string{"Origin": h.origin()}
+	if resp, body := h.do(call{method: "GET", path: "/api/tailnet", cookie: h.cookie}); resp.StatusCode != http.StatusOK || !strings.Contains(body, `"home":"column.com"`) {
+		t.Errorf("tailnet: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := h.do(call{method: "POST", path: "/api/tailnet/switch", body: `{"tailnet":"_column_pci"}`, cookie: h.cookie, header: write}); resp.StatusCode != http.StatusOK {
+		t.Errorf("confirm: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := h.do(call{method: "POST", path: "/api/tailnet/mode", body: `{"mode":"auto"}`, cookie: h.cookie, header: write}); resp.StatusCode != http.StatusOK {
+		t.Errorf("mode: %d %s", resp.StatusCode, body)
+	}
+	if want := []string{"tailnet", "confirm _column_pci", "mode auto"}; !slices.Equal(h.runs.calls, want) {
+		t.Errorf("calls = %q, want %q", h.runs.calls, want)
+	}
+	if resp, _ := h.do(call{method: "POST", path: "/api/tailnet/switch", body: `{"tailnet":"_column_pci"}`, cookie: h.cookie}); resp.StatusCode == http.StatusOK {
+		t.Error("a switch was confirmed without the page's origin")
+	}
 }
 
 func TestRunCallsPassTheDigestAndMapRefusals(t *testing.T) {

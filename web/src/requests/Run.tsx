@@ -112,11 +112,13 @@ export function Run({ request, active, runsTick, onExecuting, onOpen }: Props) {
     <div className="run">
       <p className="run-head">
         Run on <strong>{status.site}</strong> · {status.steps.length} step{status.steps.length === 1 ? "" : "s"}
+        {status.tailnet && <> · needs {status.tailnet}</>}
         {status.digest && <span className="digest"> · digest {status.digest.slice(0, 12)}</span>}
       </p>
       <RunText status={status} />
       {status.problem && <p className="error">It cannot be approved: {status.problem}</p>}
       {status.warning && <p className="warning">{status.warning}</p>}
+      {status.waiting && <p className="warning">{status.waiting}</p>}
       <ol className="steps">
         {status.steps.map((s) => (
           <Step key={s.step} step={s} next={s.step === status.next} onOpen={() => onOpen({ runId: status.id, step: s.step })} />
