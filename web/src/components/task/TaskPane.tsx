@@ -239,6 +239,7 @@ function BriefAndWork({ row, now, cards, loaded }: { row: Row; now: number; card
 // card's actions pinned at the bottom, each saying what it does.
 function ActionColumn({ row, detail, now, cards, activeId, notice, term, onActivate, onAnswer, onDecided, watched, onApproved, onClosing }: Props) {
   const [bar, setBar] = useState<HTMLElement | null>(null);
+  const [confirming, setConfirming] = useState(false);
   const active = cards.find((r) => r.id === activeId) ?? cards[0];
   // [ and ] move between the task's cards, so one sitting below is reachable.
   const sections = useRef(new Map<string, HTMLElement>());
@@ -303,7 +304,7 @@ function ActionColumn({ row, detail, now, cards, activeId, notice, term, onActiv
         {acting && (
           <div className="sticky bottom-0 shrink-0 border-t bg-gray-25 px-6 py-3.5 dark:bg-white/[0.03]">
             {notice && <ErrorText className="mt-0 mb-2">Not sent: {notice}</ErrorText>}
-            {cards.length > 1 && <p className="mb-2 text-[12px] text-muted-foreground">Answering {cards.indexOf(active) + 1} of {cards.length}; [ and ] switch cards</p>}
+            {cards.length > 1 && !confirming && <p className="mb-2 text-[12px] text-muted-foreground">Answering {cards.indexOf(active) + 1} of {cards.length}; [ and ] switch cards</p>}
             {need && <TaskBastion need={need} />}
             {cards.length === 0 && !need && row.state === "needs you" && <p className={cn("text-[13px]", closeShown && "mb-2.5")}>Needs you: {row.reason}</p>}
             {closes && (
@@ -315,10 +316,11 @@ function ActionColumn({ row, detail, now, cards, activeId, notice, term, onActiv
                   shown={closeShown}
                   yieldD={active?.type === "run"}
                   onClosing={onClosing}
+                  onConfirming={setConfirming}
                 />
               </div>
             )}
-            <div ref={setBar} />
+            <div ref={setBar} className={cn(confirming && "hidden")} />
           </div>
         )}
       </div>

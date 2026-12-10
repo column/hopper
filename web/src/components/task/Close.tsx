@@ -16,6 +16,9 @@ interface Props {
   yieldD: boolean;
   // onClosing is called as the close is sent.
   onClosing?: () => void;
+  // onConfirming says whether the confirm is open, so the cards' actions
+  // can step aside while it has the keyboard.
+  onConfirming?: (open: boolean) => void;
 }
 
 type Step = "idle" | "asking" | "blocked";
@@ -24,7 +27,7 @@ type Step = "idle" | "asking" | "blocked";
 // keeps the worktree, esc backs out. A task that cannot close says why. With
 // unpushed work in the worktree the confirm names it, Enter closes and
 // deletes it as tape does, and d does nothing.
-export function Close({ row, detail, shown, yieldD, onClosing }: Props) {
+export function Close({ row, detail, shown, yieldD, onClosing, onConfirming }: Props) {
   const client = useQueryClient();
   const [step, setStep] = useState<Step>("idle");
   const [sending, setSending] = useState(false);
@@ -68,6 +71,12 @@ export function Close({ row, detail, shown, yieldD, onClosing }: Props) {
       setSending(false);
     }
   };
+
+  const confirming = step !== "idle";
+  useEffect(() => {
+    onConfirming?.(confirming);
+    return () => onConfirming?.(false);
+  }, [confirming, onConfirming]);
 
   useEffect(() => {
     if (!confirmed || checking) return;
