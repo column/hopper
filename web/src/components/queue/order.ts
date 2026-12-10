@@ -21,6 +21,19 @@ export function orderTasks(rows: Row[]): Row[] {
   return [...asking, ...rest].sort((a, b) => rank(a) - rank(b));
 }
 
+const newestFirst = (a: Row, b: Row) => Date.parse(b.created_at) - Date.parse(a.created_at);
+
+// orderQueue keeps chats apart from tasks: the tasks in orderTasks' order,
+// then the chats, those that need Ben first and otherwise the newest first.
+export function orderQueue(rows: Row[]): { tasks: Row[]; chats: Row[] } {
+  const chats = rows.filter((r) => r.kind === "chat");
+  const needsBen = (r: Row) => (r.state === "needs you" ? 0 : 1);
+  return {
+    tasks: orderTasks(rows.filter((r) => r.kind !== "chat")),
+    chats: [...chats].sort((a, b) => needsBen(a) - needsBen(b) || newestFirst(a, b)),
+  };
+}
+
 // openCards is a task's open requests not already answered, oldest first.
 export function openCards(row: Row, sent: ReadonlySet<string>): Request[] {
   return oldest(row.requests).filter((r) => !sent.has(r.id));

@@ -3,6 +3,7 @@ import { useDefaultLayout } from "react-resizable-panels";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { cn } from "@/lib/utils";
 import type { Answer, Request, Review, Row, Session, TaskDetail } from "~/api/client";
+import { ChatActions } from "~/chat/ChatActions";
 import { BarTarget } from "~/components/action/bar";
 import { TypeIcon } from "~/components/icons";
 import { RequestCard } from "~/components/requests/Card";
@@ -140,7 +141,7 @@ function ActionColumn({ row, detail, now, cards, activeId, notice, term, onActiv
   return (
     <BarTarget.Provider value={bar}>
       <div className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto">
-        {cards.length === 0 && !need && <p className="px-6 pt-5 text-[13px] text-muted-foreground">Nothing waiting on you</p>}
+        {cards.length === 0 && !need && row.kind !== "chat" && <p className="px-6 pt-5 text-[13px] text-muted-foreground">Nothing waiting on you</p>}
         {cards.map((r) => (
           <section
             key={r.id}
@@ -162,6 +163,7 @@ function ActionColumn({ row, detail, now, cards, activeId, notice, term, onActiv
             />
           </section>
         ))}
+        {row.kind === "chat" && <ChatActions key={row.id} row={row} />}
         {acting && (
           <div className="sticky bottom-0 shrink-0 border-t bg-gray-25 px-6 py-3.5 dark:bg-white/[0.03]">
             {notice && <ErrorText className="mt-0 mb-2">Not sent: {notice}</ErrorText>}

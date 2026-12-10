@@ -15,6 +15,7 @@
     "src/components/queue/order.ts",
     "src/components/task/loop.ts",
     "src/components/task/closing.ts",
-    "src/components/requests/selection.ts"
+    "src/components/requests/selection.ts",
+    "src/chat/parents.ts"
   ]
 }

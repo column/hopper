@@ -2,11 +2,13 @@ import { useEffect, useMemo, useState } from "react";
 import { useDefaultLayout } from "react-resizable-panels";
 import { useNavigate, useParams } from "react-router";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
-import { type Answer, type ApiError, type Request, type TailnetView } from "~/api/client";
+import { type Answer, type ApiError, type Request, type Row, type TailnetView } from "~/api/client";
 import { useLive } from "~/api/live";
 import { useAnswer, useTask, useView } from "~/api/queries";
 import { Header } from "~/components/layout/Header";
-import { nextWaiting, openCards, orderTasks } from "~/components/queue/order";
+import { QueueActions } from "~/chat/QueueActions";
+import { QuickTaskForm } from "~/chat/QuickTaskForm";
+import { nextWaiting, openCards, orderQueue } from "~/components/queue/order";
 import { QueueList } from "~/components/queue/QueueList";
 import { ErrorText } from "~/components/requests/common";
 import { offHome, TailnetNotice } from "~/components/status/Tailnet";
@@ -40,14 +42,22 @@ export function QueuePage() {
   const [sent, setSent] = useState<ReadonlySet<string>>(new Set());
   const [activeId, setActiveId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [composing, setComposing] = useState(false);
 
-  const tasks = useMemo(() => orderTasks(view.data?.rows ?? []), [view.data]);
+  const queue = useMemo(() => orderQueue(view.data?.rows ?? []), [view.data]);
+  const tasks = useMemo(() => [...queue.tasks, ...queue.chats], [queue]);
   const row = tasks.find((t) => t.id === taskId) ?? null;
   const cards = row ? openCards(row, sent) : [];
   const select = (id: string) => {
     setActiveId(null);
     setNotice(null);
     navigate(`/tasks/${id}`, { replace: true });
+  };
+  // pick is Ben choosing a task, which closes the quick-task form; the
+  // selection moving on by itself leaves a draft alone.
+  const pick = (id: string) => {
+    setComposing(false);
+    select(id);
   };
 
   // The first task is selected until Ben picks one, and again if the
@@ -100,11 +110,13 @@ export function QueuePage() {
       >
         <ResizablePanel id="queue" defaultSize="22%" minSize="220px" className={PANE}>
           {view.error && <ErrorText className="m-3">{describe(view.error, tailnet)}</ErrorText>}
-          {view.data && <QueueList tasks={tasks} selectedId={row?.id ?? null} sent={sent} now={now} onSelect={select} />}
+          <QueueActions onChat={(r: Row) => pick(r.id)} onNewTask={() => setComposing(true)} />
+          {view.data && <QueueList tasks={queue.tasks} chats={queue.chats} selectedId={row?.id ?? null} sent={sent} now={now} onSelect={pick} />}
         </ResizablePanel>
         <ResizableHandle className={HANDLE} />
         <ResizablePanel id="task" defaultSize="78%" minSize="480px" className={PANE}>
-          {row && (
+          {composing && <QuickTaskForm selected={row} onFiled={(r) => pick(r.id)} onCancel={() => setComposing(false)} />}
+          {row && !composing && (
             <TaskPane
               key={row.id}
               row={row}

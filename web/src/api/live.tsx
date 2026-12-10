@@ -51,6 +51,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
         refetch(client, keys.view);
         refetch(client, keys.tasks);
         refetch(client, keys.runs);
+        refetch(client, keys.parents);
       }, refreshDelay);
     };
     const unsubscribe = subscribe({

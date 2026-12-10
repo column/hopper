@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 
-// A key handler returns true when it used the key. Keys typed into a text box,
-// held with a modifier, or used by another handler are left alone. A handler
+// A key handler returns true when it used the key. Keys typed into a text box or
+// a select, held with a modifier, or used by another handler are left alone. A handler
 // registered with first sees keys before the others, whenever it mounted.
 export function useKeys(handler: (e: KeyboardEvent) => boolean, first = false) {
   const latest = useRef(handler);
@@ -13,7 +13,7 @@ export function useKeys(handler: (e: KeyboardEvent) => boolean, first = false) {
       if (e.defaultPrevented) return;
       if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
       const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === "TEXTAREA" || target.tagName === "INPUT")) return;
+      if (target && ["TEXTAREA", "INPUT", "SELECT"].includes(target.tagName)) return;
       if (latest.current(e)) e.preventDefault();
     };
     window.addEventListener("keydown", onKey, { capture: first });

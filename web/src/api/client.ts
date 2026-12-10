@@ -19,6 +19,8 @@ export interface Row {
   kind: string;
   title: string;
   ticket?: string;
+  repo?: string;
+  parent_id?: string;
   pr_url?: string;
   stage?: string;
   state: State;
@@ -43,6 +45,31 @@ export interface Loop {
 export interface View {
   seq: number;
   rows: Row[];
+}
+
+// Parent is a Linear issue or project hopper files tasks under.
+export interface Parent {
+  id: string;
+  ticket?: string;
+  title: string;
+  kind: "issue" | "project";
+  untracked_at?: string;
+}
+
+// QuickTask is a ticket Ben files from the page: its issue goes in Todo under
+// a tracked parent, and its task is queued. repo is empty for the default.
+export interface QuickTask {
+  title: string;
+  text: string;
+  parent: string;
+  repo: string;
+}
+
+// Promotion makes a chat a ticket under a parent issue or a project.
+export interface Promotion {
+  title: string;
+  parent?: string;
+  project?: string;
 }
 
 export interface Brief {
@@ -344,6 +371,28 @@ export function answer(requestId: string, a: Answer): Promise<unknown> {
 // closeTask closes a task with no open PR, as its close card would.
 export function closeTask(taskId: string, opts: { keep_worktree?: boolean }): Promise<unknown> {
   return call<unknown>(`/api/tasks/${encodeURIComponent(taskId)}/actions/close`, { method: "POST", body: JSON.stringify(opts) });
+}
+
+// createChat starts a chat, claiming the warm spare when one is ready.
+export function createChat(): Promise<Row> {
+  return call<Row>("/api/tasks", { method: "POST", body: JSON.stringify({ kind: "chat" }) });
+}
+
+export function createQuickTask(q: QuickTask): Promise<Row> {
+  return call<Row>("/api/tasks", { method: "POST", body: JSON.stringify({ kind: "task", ...q }) });
+}
+
+// say queues Ben's text for a chat's agent.
+export function say(taskId: string, text: string): Promise<Row> {
+  return call<Row>(`/api/tasks/${encodeURIComponent(taskId)}/actions/say`, { method: "POST", body: JSON.stringify({ text }) });
+}
+
+export function promote(taskId: string, p: Promotion): Promise<Row> {
+  return call<Row>(`/api/tasks/${encodeURIComponent(taskId)}/actions/promote`, { method: "POST", body: JSON.stringify(p) });
+}
+
+export function listParents(signal?: AbortSignal): Promise<Parent[]> {
+  return call<Parent[]>("/api/parents", { signal });
 }
 
 export function skipReview(taskId: string): Promise<Loop> {
