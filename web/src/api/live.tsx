@@ -1,6 +1,6 @@
 import { type QueryClient, type QueryKey, useQueryClient } from "@tanstack/react-query";
 import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
-import { type BastionStatus, getBastion, type Link, type PageLink, subscribe, type TailnetView } from "./client";
+import { type BastionStatus, getBastion, type Link, type PageLink, type PageUpdate, subscribe, type TailnetView } from "./client";
 import { keys } from "./queries";
 
 // Changes arrive in bursts; one refresh follows the burst, and a long burst
@@ -13,9 +13,11 @@ export interface Live {
   link: Link;
   tailnet: TailnetView | null;
   bastion: BastionStatus | null;
+  // update is a daemon build hopper up has not caught up with, if any.
+  update: PageUpdate | null;
 }
 
-const LiveContext = createContext<Live>({ page: "live", link: { connected: false }, tailnet: null, bastion: null });
+const LiveContext = createContext<Live>({ page: "live", link: { connected: false }, tailnet: null, bastion: null, update: null });
 
 export function useLive(): Live {
   return useContext(LiveContext);
@@ -34,7 +36,7 @@ function refetch(client: QueryClient, queryKey: QueryKey) {
 // pushes and refreshes the queries a change touches.
 export function LiveProvider({ children }: { children: ReactNode }) {
   const client = useQueryClient();
-  const [live, setLive] = useState<Live>({ page: "live", link: { connected: false }, tailnet: null, bastion: null });
+  const [live, setLive] = useState<Live>({ page: "live", link: { connected: false }, tailnet: null, bastion: null, update: null });
 
   useEffect(() => {
     const update = (patch: Partial<Live>) => setLive((l) => ({ ...l, ...patch }));
@@ -79,6 +81,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
         refreshRuns();
         refreshSoon();
       },
+      update: (u) => update({ update: u.commit ? u : null }),
       tailnet: (tailnet) => {
         update({ tailnet });
         refreshRuns();

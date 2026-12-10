@@ -733,6 +733,15 @@ export interface StreamHandlers {
   bastion: (b: BastionStatus) => void;
   runs: () => void;
   tailnet: (t: TailnetView) => void;
+  update: (u: PageUpdate) => void;
+}
+
+// PageUpdate is a daemon build this hopper up has not caught up with: about
+// to update itself, or, with error, unable to. Empty once it has caught up.
+export interface PageUpdate {
+  version?: string;
+  commit?: string;
+  error?: string;
 }
 
 const firstRetry = 1000;
@@ -778,6 +787,7 @@ export function subscribe(h: StreamHandlers): () => void {
     s.addEventListener("bastion", (e) => h.bastion(JSON.parse((e as MessageEvent).data)));
     s.addEventListener("runs", h.runs);
     s.addEventListener("tailnet", (e) => h.tailnet(JSON.parse((e as MessageEvent).data)));
+    s.addEventListener("update", (e) => h.update(JSON.parse((e as MessageEvent).data)));
   };
   connect();
   return () => {
