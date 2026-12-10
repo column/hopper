@@ -10,7 +10,7 @@ import (
 
 const (
 	maxPicks       = 10
-	maxSuggestions = 10
+	MaxSuggestions = 50
 	prTitleLimit   = 200
 )
 
@@ -73,8 +73,8 @@ func (r *Reviewers) Validate() error {
 	if err := r.PR.validate(); err != nil {
 		return err
 	}
-	if len(r.Suggested) > maxSuggestions {
-		return validate.Errorf("at most %d suggested reviewers, not %d", maxSuggestions, len(r.Suggested))
+	if len(r.Suggested) > MaxSuggestions {
+		return validate.Errorf("at most %d suggested reviewers, not %d", MaxSuggestions, len(r.Suggested))
 	}
 	for _, s := range r.Suggested {
 		if !login.MatchString(s) {

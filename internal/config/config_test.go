@@ -172,6 +172,7 @@ func TestErrorsNameTheKey(t *testing.T) {
 		{"an App over repos in two orgs", "repos:\n  x: {path: /x, github: a/x}\n  y: {path: /y, github: b/y}\ngithub: {app_id: 7, app_key: /k.pem}\n",
 			"github.app_org: must be set when the repos are not all in one org (they are in [a b])"},
 		{"an App org that is a path", "github: {app_id: 7, app_key: /k.pem, app_org: ../x}\n", `github.app_org: "../x" is not an org name`},
+		{"a review team without its org", "github: {review_team: core-eng}\n", "github.review_team: must be a team as org/slug"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -183,6 +184,16 @@ func TestErrorsNameTheKey(t *testing.T) {
 				t.Errorf("error %q does not contain %q", err, tt.want)
 			}
 		})
+	}
+}
+
+func TestReviewTeam(t *testing.T) {
+	cfg, err := parse([]byte("github: {review_team: column/rhino-eng}\n"), home)
+	if err != nil || cfg.GitHub.ReviewTeam != "column/rhino-eng" {
+		t.Errorf("review_team = %q, %v", cfg.GitHub.ReviewTeam, err)
+	}
+	if cfg, err := parse([]byte(designExample), home); err != nil || cfg.GitHub.ReviewTeam != "" {
+		t.Errorf("unset review_team = %q, %v", cfg.GitHub.ReviewTeam, err)
 	}
 }
 

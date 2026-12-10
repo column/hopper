@@ -24,6 +24,8 @@ type recordingGH struct {
 	fail  string
 	// list is what `gh pr list` prints; empty prints no PRs.
 	list string
+	// members is what reading a team's members prints.
+	members string
 }
 
 func (g *recordingGH) Run(_ context.Context, _ string, args ...string) ([]byte, error) {
@@ -33,6 +35,9 @@ func (g *recordingGH) Run(_ context.Context, _ string, args ...string) ([]byte, 
 	}
 	if len(args) > 1 && args[0] == "pr" && args[1] == "list" {
 		return []byte(cmp.Or(g.list, "[]")), nil
+	}
+	if len(args) > 1 && args[0] == "api" && strings.Contains(args[1], "/teams/") {
+		return []byte(cmp.Or(g.members, "[]")), nil
 	}
 	return nil, nil
 }
@@ -547,5 +552,33 @@ func TestTheTaskViewCarriesItsPRAndWaits(t *testing.T) {
 	}
 	if want := v.PR.CheckedAt.Add(prStaleMin); !v.PR.StaleAfter.Equal(want) {
 		t.Errorf("stale after = %v, want %v: three 30s polls are under the minimum", v.PR.StaleAfter, want)
+	}
+}
+
+// TestTheReviewersCardListsTheReviewTeam: with github.review_team set, Ben's
+// card lists reviewbot, then the team by login, without the PR's author.
+func TestTheReviewersCardListsTheReviewTeam(t *testing.T) {
+	t.Parallel()
+	r := newPRRig(t, "reviewbot: true")
+	r.reconfigure("repos:\n  hopper: {path: %s, github: column/hopper, reviewbot: true}\ngithub: {poll: 30s, review_team: column/core-eng}\n", r.origin.Clone)
+	r.gh.members = `[{"login":"zed"},{"login":"ben"},{"login":"Alice"},{"login":"column-reviewbot"},{"login":"carol"}]`
+	r.apply(openPR(nil))
+	rv := payloadOf[request.Reviewers](t, r.only(store.RequestReviewers))
+	if want := []string{pr.ReviewbotLogin, "Alice", "carol", "zed"}; !slices.Equal(rv.Suggested, want) {
+		t.Errorf("suggested = %v, want %v", rv.Suggested, want)
+	}
+	if len(r.gh.calls) != 1 || !slices.Equal(r.gh.calls[0], []string{"api", "orgs/column/teams/core-eng/members?per_page=100"}) {
+		t.Errorf("gh calls = %q", r.gh.calls)
+	}
+}
+
+func TestAReviewTeamGitHubWillNotReadFallsBackToCodeOwners(t *testing.T) {
+	t.Parallel()
+	r := newPRRig(t, "reviewbot: true")
+	r.reconfigure("repos:\n  hopper: {path: %s, github: column/hopper, reviewbot: true}\ngithub: {poll: 30s, review_team: column/core-eng}\n", r.origin.Clone)
+	r.gh.fail = "/teams/"
+	r.apply(openPR(nil))
+	if rv := payloadOf[request.Reviewers](t, r.only(store.RequestReviewers)); !slices.Equal(rv.Suggested, []string{pr.ReviewbotLogin}) {
+		t.Errorf("suggested = %v, want the code-owner suggestions", rv.Suggested)
 	}
 }

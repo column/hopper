@@ -76,6 +76,8 @@ github: {poll: 30s, app_id: 6145536, app_key: ~/.config/hopper/github-app.pem}
 
 `app_org` defaults to the one org of `repos:`. The daemon refuses to start if the key is missing or readable by anyone but its owner. It mints an installation token itself (an RS256 JWT from the key, then `GET /orgs/column/installation` and `POST /app/installations/<id>/access_tokens`), caches it until 5 minutes before it expires, mints again once on a 401, and keeps it in memory: it never goes into a session's environment, a log or the database. The App answers the daemon's own reads only: PR state, checks, reviews and review requests. Pushes, `gh pr create`, requesting reviewers and the merge card's `gh pr merge` stay on the gh login, so a merge is Ben's. With no `app_id`, every read uses the gh login as before.
 
+`review_team: column/<slug>` under `github:` makes Ben's reviewers card list column-reviewbot (in a repo with `reviewbot: true`) and then that team's members in alphabetical order, without the PR's author. The daemon reads the members through the App (or the gh login) each time it raises a card, and falls back to the code owners if GitHub won't answer. When before_reviewers is off, hopper's own picks still come from the code owners, never the team.
+
 `hopper doctor`'s `github app` line checks that the key is 0600, a token mints and the installation reaches every repo in `repos:`. The key is readable by the box's user, so an agent that went looking could use it; the App's permissions are read-only for that reason.
 
 ## Column dev environment (ENG-39216)

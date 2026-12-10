@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/column/hopper/internal/config"
@@ -477,5 +478,23 @@ func TestTheCoderAnsweringBenGoesBackToBenWithAgentReviewLeftOn(t *testing.T) {
 	}
 	if open := h.open(); len(open) != 1 || open[0].Type != store.RequestReview {
 		t.Errorf("open = %+v, want Ben's next round; loop %+v", open, h.loop())
+	}
+}
+
+// TestBeforeReviewersOffNeverAsksTheReviewTeam: hopper's own picks come from
+// code owners, never the review team, which it would ask all of.
+func TestBeforeReviewersOffNeverAsksTheReviewTeam(t *testing.T) {
+	r := newPRRig(t, "reviewbot: true")
+	r.reconfigure("repos:\n  hopper: {path: %s, github: column/hopper, reviewbot: true}\ngithub: {poll: 30s, review_team: column/core-eng}\n", r.origin.Clone)
+	r.gh.members = `[{"login":"alice"},{"login":"carol"}]`
+	r.set(task.SettingBeforeReviewers, false)
+	r.apply(openPR(nil))
+	for _, c := range r.gh.calls {
+		if strings.Contains(strings.Join(c, " "), "alice") || strings.Contains(strings.Join(c, " "), "/teams/") {
+			t.Errorf("gh call %q reads or asks the team", c)
+		}
+	}
+	if auto := autoEvents(t, r.store, r.task.ID); len(auto) != 1 || auto[0].Did != "asked column-reviewbot to review PR #7" {
+		t.Errorf("recorded = %+v", auto)
 	}
 }

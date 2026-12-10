@@ -119,6 +119,10 @@ type GitHub struct {
 	// App is the GitHub App the daemon reads PRs through; the zero value
 	// reads them with the gh login.
 	App GitHubApp
+	// ReviewTeam, "org/slug", is the team Ben picks reviewers from: his
+	// reviewers card lists reviewbot, then its members by login. Empty
+	// suggests code owners instead.
+	ReviewTeam string
 }
 
 // GitHubApp is a read-only GitHub App installed on Org. ID 0 is none.
@@ -277,11 +281,15 @@ type linearFile struct {
 	AgentStates []string      `yaml:"agent_states"`
 }
 
+var teamPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$`)
+
 type githubFile struct {
 	Poll   time.Duration `yaml:"poll"`
 	AppID  int64         `yaml:"app_id"`
 	AppKey string        `yaml:"app_key"`
 	AppOrg string        `yaml:"app_org"`
+	// ReviewTeam is GitHub.ReviewTeam.
+	ReviewTeam string `yaml:"review_team"`
 }
 
 type spareFile struct {
@@ -336,7 +344,7 @@ func fromFile(f file, home string) (Config, error) {
 			BeforeMerge:     Checkpoint(f.Checkpoints.BeforeMerge),
 		},
 		Linear:     Linear(f.Linear),
-		GitHub:     GitHub{Poll: f.GitHub.Poll},
+		GitHub:     GitHub{Poll: f.GitHub.Poll, ReviewTeam: f.GitHub.ReviewTeam},
 		Spare:      Spare{Harness: f.Spare.Harness, MaxAge: f.Spare.MaxAge},
 		Supervisor: Supervisor(f.Supervisor),
 		repos:      map[string]Repo{},
@@ -422,6 +430,7 @@ func fromFile(f file, home string) (Config, error) {
 	check(cfg.Linear.CloseState != "", "linear.close_state", "must be set")
 	check(!slices.Contains(cfg.Linear.AgentStates, ""), "linear.agent_states", "must not hold an empty state")
 	check(cfg.GitHub.Poll > 0, "github.poll", "must be positive")
+	check(cfg.GitHub.ReviewTeam == "" || teamPattern.MatchString(cfg.GitHub.ReviewTeam), "github.review_team", "must be a team as org/slug, like column/core-eng")
 	cfg.GitHub.App = githubApp(f.GitHub, cfg.repos, home, check)
 	check(cfg.Spare.MaxAge > 0, "spare.max_age", "must be positive")
 	check(cfg.Supervisor.MaxFailures >= 1, "supervisor.max_failures", "must be at least 1, got %d", cfg.Supervisor.MaxFailures)

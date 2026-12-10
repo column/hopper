@@ -364,14 +364,15 @@ func (s *Service) prCards(
 	for _, st := range steps {
 		switch st.Kind {
 		case pr.AskReviewers:
-			card := request.Reviewers{PR: link, CI: string(now.CI), Reviewbot: repo.Reviewbot, Why: request.Why(st.Why), Key: st.Key,
-				Suggested: s.suggestReviewers(ctx, t, now, repo)}
+			card := request.Reviewers{PR: link, CI: string(now.CI), Reviewbot: repo.Reviewbot, Why: request.Why(st.Why), Key: st.Key}
 			if !settings.BeforeReviewers {
+				card.Suggested = s.suggestReviewers(ctx, t, now, repo)
 				if step := s.autoReviewers(ctx, t.ID, now, card); step != nil {
 					cards = append(cards, step)
 					continue
 				}
 			}
+			card.Suggested = s.reviewerChoices(ctx, t, now, repo)
 			cards = append(cards, raiseCard(t.ID, store.RequestReviewers, &card))
 		case pr.AskMerge:
 			b, err := s.briefOrEmpty(ctx, t.ID)
@@ -540,6 +541,29 @@ func createCard(ctx context.Context, tx store.Tx, taskID string, typ store.Reque
 
 // suggestReviewers is reviewbot, when the repo has it, then the code owners
 // of the files the PR changes, without the PR's author.
+// reviewerChoices is who Ben's reviewers card lists: the review team, when
+// the config names one and GitHub answers, else the suggested code owners.
+// hopper's own picks never come from the team: it would ask all of it.
+func (s *Service) reviewerChoices(ctx context.Context, t store.Task, now pr.Status, repo config.Repo) []string {
+	team := s.cfg.GitHub.ReviewTeam
+	reads := s.ghRead
+	if reads == nil {
+		reads = s.gh
+	}
+	if team == "" || reads == nil {
+		return s.suggestReviewers(ctx, t, now, repo)
+	}
+	ctx, cancel := context.WithTimeout(ctx, ghCallTimeout)
+	defer cancel()
+	members, err := pr.TeamMembers(ctx, reads, team)
+	if err != nil {
+		slog.Warn("read the review team for the reviewers card; suggesting code owners", "task", t.ID, "team", team, "err", err)
+		return s.suggestReviewers(ctx, t, now, repo)
+	}
+	choices := pr.TeamChoices(members, now.Author, repo.Reviewbot)
+	return choices[:min(len(choices), request.MaxSuggestions)]
+}
+
 func (s *Service) suggestReviewers(ctx context.Context, t store.Task, now pr.Status, repo config.Repo) []string {
 	var out []string
 	if repo.Reviewbot {

@@ -2,7 +2,9 @@ package pr
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -10,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/column/hopper/internal/gh"
 	"github.com/column/hopper/internal/git"
 )
 
@@ -159,4 +162,46 @@ func patternRegexp(p string) (*regexp.Regexp, bool) {
 	}
 	re, err := regexp.Compile(b.String())
 	return re, err == nil
+}
+
+// TeamMembers are the logins of team ("org/slug") on GitHub, the first 100.
+func TeamMembers(ctx context.Context, g gh.Runner, team string) ([]string, error) {
+	org, slug, ok := strings.Cut(team, "/")
+	if !ok {
+		return nil, fmt.Errorf("team %q is not org/slug", team)
+	}
+	out, err := g.Run(ctx, "", "api", "orgs/"+org+"/teams/"+slug+"/members?per_page=100")
+	if err != nil {
+		return nil, err
+	}
+	var members []struct {
+		Login string `json:"login"`
+	}
+	if err := json.Unmarshal(out, &members); err != nil {
+		return nil, fmt.Errorf("parse members of %s: %w", team, err)
+	}
+	logins := make([]string, 0, len(members))
+	for _, m := range members {
+		logins = append(logins, m.Login)
+	}
+	return logins, nil
+}
+
+// TeamChoices is the reviewers card's list from a team: reviewbot first when
+// the repo has it, then the members by login, leaving out the PR's author.
+func TeamChoices(members []string, author string, reviewbot bool) []string {
+	var out []string
+	if reviewbot {
+		out = append(out, ReviewbotLogin)
+	}
+	var rest []string
+	for _, m := range members {
+		if m == "" || strings.EqualFold(m, author) || strings.EqualFold(m, ReviewbotLogin) ||
+			slices.ContainsFunc(rest, func(r string) bool { return strings.EqualFold(r, m) }) {
+			continue
+		}
+		rest = append(rest, m)
+	}
+	slices.SortFunc(rest, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
+	return append(out, rest...)
 }
