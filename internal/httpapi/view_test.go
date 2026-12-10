@@ -309,7 +309,16 @@ func TestCloseWaitsForAnUnfinishedRun(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("raise run: %v", err)
 	}
-	decodeResponse(t, h.do(http.MethodPost, "/v1/tasks/"+tk.ID+"/actions/close", h.token, `{}`), http.StatusBadRequest, nil)
+	var detail TaskDetail
+	h.getJSON("/v1/tasks/"+tk.ID, &detail)
+	if !strings.Contains(detail.CloseBlocked, "steps not finished") {
+		t.Errorf("close_blocked = %q, want the unfinished run", detail.CloseBlocked)
+	}
+	var refused api.Error
+	decodeResponse(t, h.do(http.MethodPost, "/v1/tasks/"+tk.ID+"/actions/close", h.token, `{}`), http.StatusBadRequest, &refused)
+	if refused.Message != detail.CloseBlocked {
+		t.Errorf("the close was refused with %q, but the page shows %q", refused.Message, detail.CloseBlocked)
+	}
 	if got, err := h.store.GetTask(context.Background(), tk.ID); err != nil || got.Stage == store.StageClosed || len(h.stopped) != 0 {
 		t.Errorf("task = %+v, %v, stopped %v; want it left open", got, err, h.stopped)
 	}

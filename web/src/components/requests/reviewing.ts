@@ -49,7 +49,7 @@ export function commentsChoice(r: ReviewLike, drafts: number): Choice {
   return { label, does: `The agent gets your ${plural(drafts, "comment")} as your answer` };
 }
 
-// diffDoc is the diff `d` opens from a review card: the card's own diff
+// diffDoc is the diff `v` opens from a review card: the card's own diff
 // item, else the task's newest diff snapshot.
 export function diffDoc(
   items: { kind: string; doc_id?: string }[],

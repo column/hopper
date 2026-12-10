@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/column/hopper/internal/linear"
+	"github.com/column/hopper/internal/run"
 	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/task"
 	"github.com/column/hopper/internal/testkit/fakelinear"
@@ -438,6 +439,65 @@ func TestAChatThatFailsToClearKeepsItsRowUntilItIsCleared(t *testing.T) {
 	}
 	if _, err := os.Stat(r.task(old).Worktree); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the old spare's worktree is still there: %v", err)
+	}
+}
+
+func TestClosingAChatByHandWaitsForItsRunsAndEndsPromotion(t *testing.T) {
+	r := newChatRig(t, "default_repo: hopper\n")
+	fake := r.withLinear()
+	fake.AddIssue(fakelinear.Issue{Identifier: "ENG-1", Title: "Phase 1", State: "In Progress"})
+	chat, err := r.flow.NewChat(r.ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess := r.liveSession(chat.ID)
+	raised, err := r.flow.RaiseRun(r.ctx, sess.ID, run.Request{
+		Site:    run.SiteLaptop,
+		Summary: "List the staging clusters",
+		Steps:   []run.Step{{Title: "List the clusters", Tool: run.ToolAWS, Target: run.Target{Profile: "staging", Region: "us-west-2"}, Args: run.Args{"eks", "list-clusters"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if why, err := r.flow.CloseBlocked(r.ctx, *r.task(chat.ID)); err != nil || !strings.Contains(why, raised.ID) {
+		t.Errorf("close blocked = %q, %v; want the run", why, err)
+	}
+	if _, err := r.flow.CloseChat(r.ctx, chat.ID); !errors.Is(err, validate.ErrInvalid) {
+		t.Fatalf("closing a chat with a run not finished: %v", err)
+	}
+	if got := r.task(chat.ID); !got.ClosedAt.IsZero() || slices.Contains(r.stopped(), chat.ID) {
+		t.Fatalf("a refused close closed the chat: %+v, stopped %v", got, r.stopped())
+	}
+	steps, err := r.store.ListRuns(r.ctx, raised.ID)
+	if err != nil || len(steps) != 1 {
+		t.Fatalf("steps = %+v, %v", steps, err)
+	}
+	if _, err := r.flow.ReportRunStep(r.ctx, steps[0].ID, StepReport{State: store.RunDenied, Summary: "not now"}); err != nil {
+		t.Fatal(err)
+	}
+
+	r.stopErr = errors.New("tmux did not answer")
+	if _, err := r.flow.CloseChat(r.ctx, chat.ID); err == nil {
+		t.Fatal("the close reported success though the session did not stop")
+	}
+	if _, err := r.flow.Promote(r.ctx, Promotion{TaskID: chat.ID, Title: "x", Parent: "ENG-1"}); !errors.Is(err, validate.ErrInvalid) {
+		t.Errorf("promoting a chat being closed: %v", err)
+	}
+	if created := fake.Created(); len(created) != 0 {
+		t.Errorf("promoting a closed chat filed %v", created)
+	}
+
+	r.stopErr = nil
+	closed, err := r.flow.CloseChat(r.ctx, chat.ID)
+	if err == nil {
+		t.Fatalf("closing a closed chat again: %+v", closed)
+	}
+	r.pollSpare()
+	if _, err := r.store.GetChat(r.ctx, chat.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("the chat row is still there: %v", err)
+	}
+	if _, err := os.Stat(chat.Worktree); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the worktree is still there: %v", err)
 	}
 }
 

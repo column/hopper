@@ -124,6 +124,9 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("POST /api/tasks/{id}/actions/close", s.relayWrite(closeTimeout, func(r *http.Request) string {
 		return "/v1/tasks/" + url.PathEscape(r.PathValue("id")) + "/actions/close"
 	}))
+	apiMux.HandleFunc("POST /api/chats/{id}/close", s.relayWrite(closeTimeout, func(r *http.Request) string {
+		return "/v1/chats/" + url.PathEscape(r.PathValue("id")) + "/close"
+	}))
 	apiMux.HandleFunc("POST /api/tasks/{id}/actions/diff", s.relayWrite(writeTimeout, func(r *http.Request) string {
 		return "/v1/tasks/" + url.PathEscape(r.PathValue("id")) + "/actions/diff"
 	}))

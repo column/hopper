@@ -55,6 +55,9 @@ type TaskDetail struct {
 	// nowhere. CloseRemoves says closing removes the worktree hopper made.
 	CloseState   string `json:"close_state,omitempty"`
 	CloseRemoves bool   `json:"close_removes"`
+	// CloseBlocked is why the task or chat cannot be closed by hand now;
+	// empty when it can.
+	CloseBlocked string `json:"close_blocked,omitempty"`
 	// Agents is who holds each role, and its session's state. Harnesses are
 	// the ones a role can be switched to.
 	Agents    []workflow.AgentView `json:"agents"`
@@ -162,10 +165,14 @@ func (srv *Server) taskDetail(ctx context.Context, r *http.Request) (any, error)
 		return nil, err
 	}
 	closeState, closeRemoves := srv.flow.ClosePlan(*t)
+	closeBlocked, err := srv.flow.CloseBlocked(ctx, *t)
+	if err != nil {
+		return nil, err
+	}
 	return TaskDetail{
 		Seq: seq, Task: row, Brief: b, Sessions: sessions, Links: links, Notes: notes, Docs: docs, Threads: threads, PR: p, Waits: waits,
 		Questions:  questions,
-		CloseState: closeState, CloseRemoves: closeRemoves, Agents: agents, Harnesses: srv.flow.Harnesses(),
+		CloseState: closeState, CloseRemoves: closeRemoves, CloseBlocked: closeBlocked, Agents: agents, Harnesses: srv.flow.Harnesses(),
 	}, nil
 }
 
@@ -255,6 +262,12 @@ func (srv *Server) closeTask(ctx context.Context, r *http.Request) (any, error) 
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), answerTimeout)
 	defer cancel()
 	return srv.flow.CloseTask(ctx, r.PathValue("id"), o)
+}
+
+// closeChat closes a chat by hand; the close carries on if the caller hangs
+// up.
+func (srv *Server) closeChat(ctx context.Context, r *http.Request) (any, error) {
+	return srv.flow.CloseChat(ctx, r.PathValue("id"))
 }
 
 // snapshotDiff records the task's diff now.

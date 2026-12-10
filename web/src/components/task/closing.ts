@@ -11,3 +11,22 @@ export function closeDoes(ticket: string | undefined, closeState: string | undef
   if (ticket && closeState) parts.push(`move ${ticket} to ${closeState} unless it is done`);
   return parts.join(", ").replace(/, ([^,]*)$/, " and $1");
 }
+
+// closeAsk is the confirm step's question; keepOnly is when only keeping the
+// worktree is offered.
+export function closeAsk(title: string, keepOnly = false): string {
+  return keepOnly ? `Close ${title}? w keeps the worktree, Esc to cancel` : `Close ${title}? d or ⏎ to confirm, Esc to cancel`;
+}
+
+// closeBlocked is why d cannot close the row, or "" when it can. The task's
+// detail says why; until it loads, an open PR on the row does.
+export function closeBlocked(
+  row: { kind: string; actions: string[]; pr?: { number: number; state: string } },
+  detailBlocked: string | undefined,
+): string {
+  if (detailBlocked) return detailBlocked;
+  if (row.kind === "chat") return "";
+  if (row.actions.includes("close")) return "";
+  if (row.pr?.state === "open") return `PR #${row.pr.number} is open; merge it from its card, or close the PR on GitHub first`;
+  return "hopper does not offer to close it now";
+}

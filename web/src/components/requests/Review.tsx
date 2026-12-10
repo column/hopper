@@ -44,7 +44,7 @@ export function Review({ request, active, submit }: Props) {
       setRedirecting(true);
       return true;
     }
-    if (e.key === "d" && diff) {
+    if (e.key === "v" && diff) {
       navigate(`/tasks/${encodeURIComponent(request.task_id)}/docs/${encodeURIComponent(diff)}`);
       return true;
     }
@@ -74,7 +74,7 @@ export function Review({ request, active, submit }: Props) {
       )}
       {diff && !r.items?.some((it) => it.doc_id === diff) && (
         <p className="mt-2 text-[12px] text-muted-foreground">
-          <Kbd>d</Kbd> opens the diff
+          <Kbd>v</Kbd> opens the diff
         </p>
       )}
       {active && (
@@ -143,7 +143,7 @@ function Item({ item, taskId, threads, diffKey }: { item: ReviewItem; taskId: st
         ) : (
           <strong className="min-w-0 font-medium [overflow-wrap:anywhere]">{title}</strong>
         )}
-        {diffKey && <Kbd className="shrink-0">d</Kbd>}
+        {diffKey && <Kbd className="shrink-0">v</Kbd>}
         {on.length > 0 && (
           <span className="ml-auto text-[12px] whitespace-nowrap text-muted-foreground">
             {on.length === 1 ? "1 thread" : `${on.length} threads`}

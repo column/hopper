@@ -1,7 +1,9 @@
 package e2e
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -168,6 +170,53 @@ func TestChats(t *testing.T) {
 	}
 	if created := fake.Created(); !slices.Equal(created, []string{"ENG-2"}) {
 		t.Errorf("fake Linear created %v", created)
+	}
+}
+
+// TestCloseChat: Ben closes one chat with `hopper chat close` and another
+// from the page. Each chat's session ends, its worktree goes and it leaves the
+// view; a task is not closed as a chat.
+func TestCloseChat(t *testing.T) {
+	fake := fakelinear.New(t)
+	d, _, worktrees := startLinearDaemon(t, fake, "")
+
+	out := d.hopper("chat", "new")
+	m := regexp.MustCompile(`^Chat (t-\S+) in `).FindStringSubmatch(out)
+	if m == nil {
+		t.Fatalf("hopper chat new printed %q", out)
+	}
+	byCLI := m[1]
+	var row viewRow
+	d.http("POST", "/v1/tasks", map[string]string{"kind": "chat"}, &row)
+	byPage := row.ID
+	for _, id := range []string{byCLI, byPage} {
+		d.waitForEvent("the chat's session launches", func(e event) bool { return e.Type == "session.launched" && e.Task == id })
+	}
+
+	if got := d.hopper("chat", "close", byCLI); got != "Closed chat "+byCLI+"\n" {
+		t.Errorf("hopper chat close printed %q", got)
+	}
+	d.http("POST", "/v1/chats/"+byPage+"/close", nil, &row)
+	for _, id := range []string{byCLI, byPage} {
+		d.waitForEvent("the chat's session ends", func(e event) bool { return e.Type == "session.ended" && e.Task == id })
+		d.waitForEvent("the chat's row is deleted", func(e event) bool { return e.Type == "chat.deleted" && e.Task == id })
+		if _, err := os.Stat(filepath.Join(worktrees, "hopper", id)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the worktree of %s is still there: %v", id, err)
+		}
+	}
+	var view chatView
+	d.http("GET", "/v1/view", nil, &view)
+	if len(view.Chats) != 0 {
+		t.Errorf("chats after closing both = %v", view.Chats)
+	}
+
+	m = regexp.MustCompile(`^Queued (t-\S+):`).FindStringSubmatch(d.hopper("task", "new", "--title", "A task", "--repo", "hopper"))
+	if m == nil {
+		t.Fatal("hopper task new printed no task")
+	}
+	task := m[1]
+	if _, err := d.run("chat", "close", task); err == nil || !strings.Contains(err.Error(), "only chats are closed this way") {
+		t.Errorf("closing a task as a chat: %v", err)
 	}
 }
 

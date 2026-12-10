@@ -44,13 +44,10 @@ func (s *Service) CloseTask(ctx context.Context, taskID string, o CloseOptions) 
 	if t.Kind != store.TaskKindTask {
 		return nil, validate.Errorf("%s is a %s; only tasks are closed this way", taskID, t.Kind)
 	}
-	if t.Stage == store.StageClosed {
-		return nil, validate.Errorf("%s is already closed", taskID)
-	}
-	if p, err := s.store.GetPR(ctx, taskID); err != nil && !errors.Is(err, store.ErrNotFound) {
+	if why, err := s.CloseBlocked(ctx, *t); err != nil {
 		return nil, err
-	} else if p != nil && p.State == store.PROpen {
-		return nil, validate.Errorf("%s has PR #%d open; merge it from its card, or close the PR on GitHub first", taskID, p.Number)
+	} else if why != "" {
+		return nil, validate.Errorf("%s", why)
 	}
 	if err := s.checkNoOpenPR(ctx, *t); err != nil {
 		return nil, err
@@ -73,6 +70,39 @@ func (s *Service) CloseTask(ctx context.Context, taskID string, o CloseOptions) 
 		return nil, err
 	}
 	return s.store.GetTask(ctx, taskID)
+}
+
+// CloseBlocked is why the task or chat cannot be closed by hand now, or ""
+// when it can. It reads only what hopper has recorded; CloseTask also asks
+// GitHub for a PR the watcher has not seen yet.
+func (s *Service) CloseBlocked(ctx context.Context, t store.Task) (string, error) {
+	switch t.Kind {
+	case store.TaskKindChat:
+		if !t.ClosedAt.IsZero() {
+			return fmt.Sprintf("%s is already closed", t.ID), nil
+		}
+	case store.TaskKindTask:
+		if t.Stage == store.StageClosed {
+			return fmt.Sprintf("%s is already closed", t.ID), nil
+		}
+		p, err := s.store.GetPR(ctx, t.ID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return "", err
+		}
+		if p != nil && p.State == store.PROpen {
+			return fmt.Sprintf("%s has PR #%d open; merge it from its card, or close the PR on GitHub first", t.ID, p.Number), nil
+		}
+	default:
+		return fmt.Sprintf("%s is a %s; only tasks and chats are closed by hand", t.ID, t.Kind), nil
+	}
+	running, err := s.store.ListRequests(ctx, store.RequestFilter{TaskID: t.ID, Type: store.RequestRun, IncludeClosed: true, Unfinished: true})
+	if err != nil {
+		return "", err
+	}
+	if len(running) > 0 {
+		return fmt.Sprintf("%s has run %s with steps not finished; deny or finish them first", t.ID, running[0].ID), nil
+	}
+	return "", nil
 }
 
 // ClosePlan is what closing the task would do beyond stopping it: the state

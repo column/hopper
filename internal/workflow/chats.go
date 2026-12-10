@@ -123,6 +123,42 @@ func cleanupContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(ctx), chatCleanup)
 }
 
+// CloseChat closes a chat by hand: it stops the chat's sessions, removes its
+// worktree and deletes its chat row. A chat with a run not finished stays
+// open. A clearing cut short is finished by the spare loop.
+func (s *Service) CloseChat(ctx context.Context, taskID string) (*store.Task, error) {
+	ctx, cancel := cleanupContext(ctx)
+	defer cancel()
+	t, err := s.closeChat(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.clearChat(ctx, *t, "Ben closed the chat"); err != nil {
+		return nil, err
+	}
+	return s.store.GetTask(ctx, taskID)
+}
+
+// closeChat marks the chat closed under the lock a promotion holds, so a chat
+// is never closed while it is being made a task, nor promoted once closed.
+func (s *Service) closeChat(ctx context.Context, taskID string) (*store.Task, error) {
+	s.ingestMu.Lock()
+	defer s.ingestMu.Unlock()
+	t, err := s.store.GetTask(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if t.Kind != store.TaskKindChat {
+		return nil, validate.Errorf("%s is a %s; only chats are closed this way", taskID, t.Kind)
+	}
+	if why, err := s.CloseBlocked(ctx, *t); err != nil {
+		return nil, err
+	} else if why != "" {
+		return nil, validate.Errorf("%s", why)
+	}
+	return s.store.CloseChat(ctx, taskID, false)
+}
+
 // dropChat closes a chat, then stops its sessions and removes its worktree.
 // The task is closed first, so nothing restarts a session being stopped. With
 // spareOnly it leaves a spare Ben has claimed since alone.
@@ -627,6 +663,9 @@ func (s *Service) promotedChat(ctx context.Context, p Promotion) (*store.Task, e
 	}
 	if t.Worktree == "" {
 		return nil, validate.Errorf("chat %s has no worktree yet", t.ID)
+	}
+	if !t.ClosedAt.IsZero() {
+		return nil, validate.Errorf("chat %s is closed", t.ID)
 	}
 	return t, nil
 }

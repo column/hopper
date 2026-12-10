@@ -97,6 +97,9 @@ func TestClosingByHandOptionsAndTheTicketGuard(t *testing.T) {
 func TestClosingByHandRefusesAnOpenPR(t *testing.T) {
 	r := newPRRig(t, "reviewers: skip")
 	r.apply(openPR(nil))
+	if why, err := r.flow.CloseBlocked(r.ctx, *r.task0(r.task.ID)); err != nil || !strings.Contains(why, "has PR #7 open") {
+		t.Errorf("close blocked = %q, %v; want PR #7", why, err)
+	}
 	if _, err := r.flow.CloseTask(r.ctx, r.task.ID, CloseOptions{}); !errors.Is(err, validate.ErrInvalid) {
 		t.Fatalf("close with PR #7 open: %v", err)
 	}

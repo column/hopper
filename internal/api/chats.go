@@ -31,6 +31,21 @@ func (srv *Server) chatTitle(ctx context.Context, params json.RawMessage) (any, 
 	return srv.flow.TitleChat(ctx, p.SessionID, p.Title)
 }
 
+// chatClose closes a chat by hand: its sessions stop, and its worktree and
+// row go.
+func (srv *Server) chatClose(ctx context.Context, params json.RawMessage) (any, error) {
+	var p struct {
+		ID string `json:"id"`
+	}
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	if err := required("id", p.ID); err != nil {
+		return nil, err
+	}
+	return srv.flow.CloseChat(ctx, p.ID)
+}
+
 // taskPromote makes a chat a ticket, named by task_id or by a session of it.
 func (srv *Server) taskPromote(ctx context.Context, params json.RawMessage) (any, error) {
 	var p struct {

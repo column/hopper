@@ -124,6 +124,8 @@ export interface TaskDetail {
   // worktree hopper made.
   close_state?: string;
   close_removes?: boolean;
+  // Why the task or chat cannot be closed by hand now; absent when it can.
+  close_blocked?: string;
   threads?: Thread[];
   questions?: TaskQuestion[];
   agents?: Agent[];
@@ -480,6 +482,11 @@ export function getUnpushed(taskId: string, signal?: AbortSignal): Promise<{ unp
 // closeTask closes a task with no open PR, as its close card would.
 export function closeTask(taskId: string, opts: { keep_worktree?: boolean }): Promise<unknown> {
   return call<unknown>(`/api/tasks/${encodeURIComponent(taskId)}/actions/close`, { method: "POST", body: JSON.stringify(opts) });
+}
+
+// closeChat ends a chat: its session stops and its worktree goes.
+export function closeChat(chatId: string): Promise<unknown> {
+  return call<unknown>(`/api/chats/${encodeURIComponent(chatId)}/close`, { method: "POST" });
 }
 
 // createChat starts a chat, claiming the warm spare when one is ready.

@@ -20,7 +20,7 @@ import { Gallery } from "~/review/Gallery";
 import { Brief } from "./Brief";
 import { Links } from "./Links";
 import { Notes } from "./Notes";
-import { CloseTask } from "./CloseTask";
+import { Close } from "./Close";
 import { SkipReview } from "./SkipReview";
 import { StageChip } from "./StageChip";
 
@@ -168,8 +168,9 @@ function ActionColumn({ row, detail, now, cards, activeId, notice, term, onActiv
   const active = cards.find((r) => r.id === activeId) ?? cards[0];
   const skippable = cards.length === 0 && row.actions.includes("skip-review");
   const need = useBastionNeed(row.id);
-  const closable = cards.length === 0 && !need && row.actions.includes("close");
-  const acting = cards.length > 0 || row.state === "needs you" || skippable || closable || need !== null || notice !== null;
+  const closes = row.kind === "chat" || (row.kind === "task" && row.stage !== "closed");
+  const closeShown = closes && cards.length === 0 && !need;
+  const acting = cards.length > 0 || row.state === "needs you" || skippable || closeShown || need !== null || notice !== null;
   return (
     <BarTarget.Provider value={bar}>
       <div className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto">
@@ -201,11 +202,17 @@ function ActionColumn({ row, detail, now, cards, activeId, notice, term, onActiv
             {notice && <ErrorText className="mt-0 mb-2">Not sent: {notice}</ErrorText>}
             {cards.length > 1 && <p className="mb-2 text-[12px] text-muted-foreground">Answering {cards.indexOf(active) + 1} of {cards.length}; click a card to switch</p>}
             {need && <TaskBastion need={need} />}
-            {cards.length === 0 && !need && row.state === "needs you" && <p className={cn("text-[13px]", (skippable || closable) && "mb-2.5")}>Needs you: {row.reason}</p>}
+            {cards.length === 0 && !need && row.state === "needs you" && <p className={cn("text-[13px]", (skippable || closeShown) && "mb-2.5")}>Needs you: {row.reason}</p>}
             {skippable && <SkipReview key={row.id} row={row} />}
-            {closable && (
-              <div className={cn(skippable && "mt-2")}>
-                <CloseTask key={row.id} row={row} detail={detail?.task.id === row.id ? detail : null} />
+            {closes && (
+              <div className={cn(skippable && "mt-2", cards.length > 0 && "empty:hidden mb-2.5")}>
+                <Close
+                  key={row.id}
+                  row={row}
+                  detail={detail?.task.id === row.id ? detail : null}
+                  shown={closeShown}
+                  yieldD={active?.type === "run"}
+                />
               </div>
             )}
             <div ref={setBar} />

@@ -13,7 +13,7 @@ import (
 
 var chatCmd = &cobra.Command{
 	Use:   "chat",
-	Short: "Start, name and promote chats",
+	Short: "Start, name, promote and close chats",
 }
 
 var chatNewCmd = &cobra.Command{
@@ -60,6 +60,26 @@ var chatTitleCmd = &cobra.Command{
 			return err
 		}
 		fmt.Printf("Chat %s is now %q\n", t.ID, t.Title)
+		return nil
+	},
+}
+
+var chatCloseCmd = &cobra.Command{
+	Use:   "close <id>",
+	Short: "Close a chat: stop its session and remove its worktree",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		c, err := daemonClient()
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(cmd.Context(), api.ChatCloseTimeout)
+		defer cancel()
+		var t store.Task
+		if err := c.Call(ctx, "chat.close", map[string]string{"id": args[0]}, &t); err != nil {
+			return err
+		}
+		fmt.Printf("Closed chat %s\n", t.ID)
 		return nil
 	},
 }
@@ -111,6 +131,6 @@ func init() {
 	chatPromoteCmd.Flags().String("project", "", "Project: a tracked one's title, or a URL or slug ID")
 	chatPromoteCmd.Flags().String("repo", "", "The chat's repo (optional)")
 	_ = chatPromoteCmd.MarkFlagRequired("title")
-	chatCmd.AddCommand(chatNewCmd, chatTitleCmd, chatPromoteCmd)
+	chatCmd.AddCommand(chatNewCmd, chatTitleCmd, chatCloseCmd, chatPromoteCmd)
 	rootCmd.AddCommand(chatCmd)
 }

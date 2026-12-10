@@ -1,7 +1,4 @@
-# Evaluated once, so the laptop and box builds of one deploy share a version.
-ifeq ($(origin VERSION),undefined)
-VERSION := $(shell date +%Y%m%d-%H%M%S)
-endif
+VERSION ?= $(shell date +%Y%m%d-%H%M%S)
 HOST ?= devbox-bdoyle
 LDFLAGS := -X main.version=$(VERSION)
 
@@ -45,9 +42,5 @@ install: web
 
 # Installs this checkout on the laptop and on the devbox, where the daemon runs
 # under systemd, and pairs the laptop with it. deploy/README.md has the details.
-# One deploy at a time from this laptop: the laptop install and the box's run
-# under a lock (the box takes its own as well).
-deploy: build-all
-	python3 deploy/with-lock.py "$(HOME)/.cache/hopper-deploy.lock" \
-		sh -c 'go install -ldflags "$(LDFLAGS)" ./cmd/hopper && deploy/deploy.sh $(HOST)'
-
+deploy: build-all install
+	deploy/deploy.sh $(HOST)

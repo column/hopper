@@ -32,12 +32,16 @@ var methodTimeouts = map[string]time.Duration{
 	"run.wait":       MaxRunWait + time.Minute,
 	"chat.new":       ChatStartTimeout,
 	"task.promote":   PromoteTimeout,
+	"chat.close":     ChatCloseTimeout,
 }
 
 const (
 	// ChatStartTimeout is how long a chat that is not a claimed spare has to
 	// start.
 	ChatStartTimeout = 15 * time.Minute
+	// ChatCloseTimeout covers stopping a chat's sessions and removing its
+	// worktree.
+	ChatCloseTimeout = 2 * time.Minute
 	// PromoteTimeout covers a promotion's Linear calls and branch checkout.
 	PromoteTimeout = 2 * time.Minute
 )
