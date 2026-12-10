@@ -22,6 +22,7 @@ import (
 
 	"github.com/column/hopper/internal/testkit/fakeagent"
 	"github.com/column/hopper/internal/testkit/fakegh"
+	"github.com/column/hopper/internal/testkit/tmuxtest"
 )
 
 const (
@@ -40,6 +41,11 @@ var (
 )
 
 func TestMain(m *testing.M) {
+	cleanupTmux, err := tmuxtest.Isolate()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	dir, err := os.MkdirTemp("", "hopper-e2e-bin")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -60,6 +66,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	code := m.Run()
+	cleanupTmux()
 	os.RemoveAll(dir)
 	os.Exit(code)
 }

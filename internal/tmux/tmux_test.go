@@ -10,7 +10,20 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/column/hopper/internal/testkit/tmuxtest"
 )
+
+func TestMain(m *testing.M) {
+	cleanupTmux, err := tmuxtest.Isolate()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	code := m.Run()
+	cleanupTmux()
+	os.Exit(code)
+}
 
 func newTestTmux(t *testing.T) *Tmux {
 	t.Helper()

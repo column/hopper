@@ -19,6 +19,7 @@ import (
 	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/task"
 	"github.com/column/hopper/internal/testkit/fakeagent"
+	"github.com/column/hopper/internal/testkit/tmuxtest"
 	"github.com/column/hopper/internal/tmux"
 	"github.com/column/hopper/internal/workflow"
 )
@@ -26,6 +27,11 @@ import (
 var hopperBin, fakeAgentBin string
 
 func TestMain(m *testing.M) {
+	cleanupTmux, err := tmuxtest.Isolate()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	dir, err := os.MkdirTemp("", "hopper-bin")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -41,6 +47,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	code := m.Run()
+	cleanupTmux()
 	os.RemoveAll(dir)
 	os.Exit(code)
 }

@@ -20,9 +20,21 @@ import (
 	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/tailscale"
+	"github.com/column/hopper/internal/testkit/tmuxtest"
 	"github.com/column/hopper/internal/tmux"
 	"github.com/column/hopper/internal/workflow"
 )
+
+func TestMain(m *testing.M) {
+	cleanupTmux, err := tmuxtest.Isolate()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	code := m.Run()
+	cleanupTmux()
+	os.Exit(code)
+}
 
 const owner = "ben@example.com"
 
