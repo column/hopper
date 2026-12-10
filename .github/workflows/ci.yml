@@ -21,8 +21,8 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - name: Install tmux for the session integration tests
-        run: sudo apt-get update && sudo apt-get install -y tmux && tmux -V
+      - name: Install tmux for the session integration tests and zsh for the web quoting test
+        run: sudo apt-get update && sudo apt-get install -y tmux zsh && tmux -V && zsh --version
       - run: make vet
       - run: make test
       - run: make build-all VERSION=${{ github.sha }}
