@@ -12,6 +12,10 @@ export interface Chip {
 
 const minute = 60_000;
 
+// openingGrace is how long the coder has to open the PR after Ben approves
+// before the chip warns that it is not open.
+const openingGrace = 10 * minute;
+
 // stageChip is the task's chip, from what hopper already holds: the stage,
 // the stored PR and the PR waits. A chat has none.
 export function stageChip(row: Row, now: number): Chip | null {
@@ -25,8 +29,9 @@ export function stageChip(row: Row, now: number): Chip | null {
     case "coding":
       return { label: "Coding", tone: "plain" };
     case "review":
-      return { label: row.loop?.phase === "agent" ? "In review · agent" : "In review · you", tone: "plain" };
+      return { label: `In review · ${reviewParty(row)}`, tone: "plain" };
     case "pr":
+      if (!pr || pr.number === 0) return opening(row, now);
       return prChip(pr, row.requests.some((r) => r.type === "merge"), now);
     case "landing":
       return { label: "Landing", tone: "plain" };
@@ -34,8 +39,23 @@ export function stageChip(row: Row, now: number): Chip | null {
   return null;
 }
 
-function prChip(pr: PRView | undefined, mergeCard: boolean, now: number): Chip {
-  if (!pr || pr.number === 0) return { label: "PR not open yet", tone: "warn" };
+// reviewParty is whose move it is in the review: the agents', the coder's
+// once Ben has sent it comments, or Ben's.
+function reviewParty(row: Row): string {
+  if (row.loop?.phase === "agent") return "agent";
+  if (row.loop?.waiting_on === "coder") return "coder";
+  return "you";
+}
+
+// opening is the chip between Ben's approval and the PR showing up: neutral
+// while the coder is opening it, a warning once that has taken a while.
+function opening(row: Row, now: number): Chip {
+  const since = Date.parse(row.since);
+  if (Number.isNaN(since) || now - since < openingGrace) return { label: "Opening the PR", tone: "plain" };
+  return { label: "PR not open yet", tone: "warn" };
+}
+
+function prChip(pr: PRView, mergeCard: boolean, now: number): Chip {
   const name = `PR #${pr.number}`;
   if (pr.state === "closed") return { label: `${name} closed`, tone: "warn", href: pr.url };
   const [sub, tone] = prSub(pr, mergeCard);
@@ -61,4 +81,28 @@ function prSub(pr: PRView, mergeCard: boolean): [string, ChipTone] {
   if (pr.review === "REVIEW_REQUIRED") return ["needs a reviewer", "warn"];
   if (pr.ci === "passing") return ["CI passed", "plain"];
   return ["open", "plain"];
+}
+
+// statusBesideChip is the brief's status without what an open PR's chip
+// already says: that the PR is open, its link, and that it waits on CI or
+// review. What is left is the status; nothing left hides it.
+export function statusBesideChip(status: string, pr: PRView | undefined): string {
+  if (!status || !pr || pr.number === 0 || pr.state !== "open") return status;
+  return status
+    .split("\n")
+    .map((line) => {
+      const bullet = /^\s*[-*]\s+/.exec(line)?.[0] ?? "";
+      const kept = line
+        .slice(bullet.length)
+        .split(/(?<=[.;])\s+/)
+        .filter((s) => s.trim() && !restatesPR(s, pr.url));
+      return kept.length > 0 ? bullet + kept.join(" ") : "";
+    })
+    .filter((line) => line.trim())
+    .join("\n");
+}
+
+function restatesPR(sentence: string, url: string): boolean {
+  const s = sentence.trim();
+  return s.includes(url) || /^(the\s+)?PR\b[^.;]*\bopen(ed)?\b/i.test(s) || /^wait(ing)?\s+(on|for)\s+(CI|checks|reviews?|reviewers)\b/i.test(s);
 }

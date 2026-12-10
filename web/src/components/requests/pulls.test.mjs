@@ -1,7 +1,7 @@
 // Run with `npm test`, which compiles pulls.ts first.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { closeDoes, commentCleared, parseLogins, requestDoes, toggle, whyText } from "../../../.test-out/components/requests/pulls.js";
+import { ciText, closeDoes, commentCleared, parseLogins, requestDoes, toggle, whyText } from "../../../.test-out/components/requests/pulls.js";
 
 test("why the reviewers card is up", () => {
   assert.equal(whyText("reviewbot_deferred"), "column-reviewbot deferred to a person");
@@ -34,4 +34,10 @@ test("the buttons say what they do", () => {
   assert.equal(commentCleared("Merged.", "Shipped."), false);
   assert.equal(commentCleared("", ""), false);
   assert.equal(commentCleared(undefined, ""), false);
+});
+
+test("the cards name CI's state as the chip does", () => {
+  assert.equal(ciText("pending"), "CI running");
+  assert.equal(ciText("failing"), "CI failed");
+  assert.equal(ciText("passing"), "CI passed");
 });

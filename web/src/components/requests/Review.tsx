@@ -7,7 +7,8 @@ import { useTask } from "~/api/queries";
 import { BarRow, InBar } from "~/components/action/bar";
 import { AppLinks } from "~/components/task/Links";
 import { useKeys } from "~/lib/keys";
-import { Action, BarActions, CardText, Status, type Submit, TextBox, useSend } from "./common";
+import { Markdown } from "~/review/Blocks";
+import { Action, BarActions, Status, type Submit, TextBox, useSend } from "./common";
 import { approval, commentsChoice, diffDoc, draftCount, forBenText, nextIsForBen, redirect } from "./reviewing";
 
 interface Props {
@@ -58,7 +59,7 @@ export function Review({ request, active, submit }: Props) {
   return (
     <div>
       <p className="mb-1 text-[12px] text-muted-foreground">{overview(r, request.raised_by)}</p>
-      <CardText>{r.summary}</CardText>
+      <Markdown text={r.summary} className="text-[14px] font-medium" />
       {r.next && nextIsForBen(r.next) && (
         <p className="mt-1.5 text-[13px] whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">
           For you: <span className="text-foreground">{forBenText(r.next)}</span>

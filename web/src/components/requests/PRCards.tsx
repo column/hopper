@@ -5,8 +5,9 @@ import { cn } from "@/lib/utils";
 import type { CloseCard, MergeCard, PRLink, Request, ReviewersCard } from "~/api/client";
 import { BarRow, InBar } from "~/components/action/bar";
 import { useKeys } from "~/lib/keys";
+import { Markdown } from "~/review/Blocks";
 import { Action, Actions, BarActions, CardText, ErrorText, Fields, Status, type Submit, TextBox, useSend } from "./common";
-import { closeCommentLimit, closeDoes, commentCleared, keepOpenLimit, maxPicks, parseLogins, requestDoes, shortSHA, toggle, whyText } from "./pulls";
+import { ciText, closeCommentLimit, closeDoes, commentCleared, keepOpenLimit, maxPicks, parseLogins, requestDoes, shortSHA, toggle, whyText } from "./pulls";
 
 interface Props {
   request: Request;
@@ -88,7 +89,7 @@ export function Reviewers({ request, active, submit }: Props) {
   return (
     <div>
       <Overview>
-        PR #{c.pr.number} · CI {c.ci} · {whyText(c.why)}
+        PR #{c.pr.number} · {ciText(c.ci)} · {whyText(c.why)}
       </Overview>
       <PRTitle pr={c.pr} />
       <ItemBox title={people.length > 0 ? "Who to ask" : "No suggestions: add someone with t"}>
@@ -172,7 +173,7 @@ export function Merge({ request, active, submit }: Props) {
   });
 
   const rows: [string, React.ReactNode][] = [
-    ["CI", c.ci],
+    ["CI", ciText(c.ci).replace(/^CI /, "")],
     ["Approved", c.approvals?.length ? c.approvals.join(", ") : "nobody"],
     ["Head", <span className="font-mono">{shortSHA(c.head)}</span>],
   ];
@@ -182,7 +183,7 @@ export function Merge({ request, active, submit }: Props) {
         PR #{c.pr.number} · ready to merge
       </Overview>
       <PRTitle pr={c.pr} />
-      {c.summary && <p className="mt-1.5 text-[13px] whitespace-pre-wrap text-muted-foreground">{c.summary}</p>}
+      {c.summary && <Markdown text={c.summary} className="mt-1.5 text-[13px] text-muted-foreground" />}
       <Fields rows={rows} />
       {active && (
         <InBar>
@@ -258,7 +259,7 @@ export function Close({ request, active, submit }: Props) {
               </Actions>
             </>
           ) : (
-            <pre className="mt-1.5 font-mono text-[12px] leading-snug whitespace-pre-wrap [overflow-wrap:anywhere]">{comment}</pre>
+            <Markdown text={comment} className="mt-1.5 text-[13px]" />
           )}
         </ItemBox>
       )}

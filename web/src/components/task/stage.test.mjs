@@ -1,7 +1,7 @@
 // Run with `npm test`, which compiles stage.ts first.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { stageChip } from "../../../.test-out/components/task/stage.js";
+import { stageChip, statusBesideChip } from "../../../.test-out/components/task/stage.js";
 
 const now = Date.parse("2026-12-09T12:00:00Z");
 const pr = (over = {}) => ({
@@ -27,7 +27,10 @@ test("the stages before a PR", () => {
   assert.equal(label(row({ stage: "review", loop: { phase: "agent" } })), "In review · agent");
   assert.equal(label(row({ stage: "review", loop: { phase: "ben" } })), "In review · you");
   assert.equal(label(row({ stage: "review" })), "In review · you");
-  assert.equal(label(row({ pr: undefined })), "PR not open yet");
+  assert.equal(label(row({ stage: "review", loop: { phase: "ben", waiting_on: "coder" } })), "In review · coder");
+  assert.equal(stageChip(row({ pr: undefined, since: "2026-12-09T11:58:00Z" }), now).tone, "plain");
+  assert.equal(label(row({ pr: undefined, since: "2026-12-09T11:58:00Z" })), "Opening the PR");
+  assert.deepEqual(stageChip(row({ pr: undefined, since: "2026-12-09T11:45:00Z" }), now), { label: "PR not open yet", tone: "warn" });
   assert.equal(stageChip(row({ kind: "chat", stage: "" }), now), null);
 });
 
@@ -49,4 +52,14 @@ test("a stale read says so, and a merged or closed PR ends the line", () => {
   assert.equal(label(row({ stage: "closed", pr: pr({ state: "merged" }) })), "Merged #40242");
   assert.equal(label(row({ stage: "closed", closed_at: "2026-12-09T11:00:00Z" })), "Closed");
   assert.equal(label(row({ pr: pr({ state: "closed" }) })), "PR #40242 closed");
+});
+
+test("the status leaves out what an open PR's chip says", () => {
+  const p = pr();
+  assert.equal(statusBesideChip(`PR open: ${p.url}. Waiting on CI and review.`, p), "");
+  assert.equal(statusBesideChip("- PR is open, CI running\n- Next: answer alice's comment", p), "- Next: answer alice's comment");
+  assert.equal(statusBesideChip("PR #40242 open; next: rebase on main", p), "next: rebase on main");
+  assert.equal(statusBesideChip("- Renamed x to y", p), "- Renamed x to y");
+  assert.equal(statusBesideChip(`PR open: ${p.url}.`, undefined), `PR open: ${p.url}.`);
+  assert.equal(statusBesideChip(`PR open: ${p.url}.`, pr({ state: "merged" })), `PR open: ${p.url}.`);
 });

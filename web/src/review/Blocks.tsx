@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
-import { type Block, type Inline, parseInline } from "./markdown";
+import { type Block, type Inline, parseInline, splitBlocks } from "./markdown";
 
 const link = "text-blue-600 underline-offset-2 hover:underline dark:text-blue-300";
 
@@ -69,6 +69,18 @@ function Table({ text }: { text: string }) {
         ))}
       </tbody>
     </table>
+  );
+}
+
+// Markdown renders a short markdown text, such as a brief's bullets on a card,
+// as blocks.
+export function Markdown({ text, className }: { text: string; className?: string }) {
+  return (
+    <div className={cn("grid gap-1 [overflow-wrap:anywhere]", className)}>
+      {splitBlocks(text).map((b) => (
+        <BlockView key={b.from} block={b} />
+      ))}
+    </div>
   );
 }
 

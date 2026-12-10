@@ -43,6 +43,12 @@ export function requestDoes(picks: string[], number: number): string {
   return `Ask ${picks.join(", ")} for a review on PR #${number}; hopper waits for them`;
 }
 
+// ciText is the PR's CI state in the words the task's chip uses.
+export function ciText(ci: string): string {
+  const words: Record<string, string> = { pending: "CI running", failing: "CI failed", passing: "CI passed", none: "no CI" };
+  return words[ci] ?? `CI ${ci || "unknown"}`;
+}
+
 export function shortSHA(head: string): string {
   return head.slice(0, 7);
 }

@@ -14,18 +14,23 @@ const quietTitle: Partial<Record<Note["state"], string>> = {
   info: "For your information; nothing to do",
 };
 
+const passedTitle = "CI has passed since";
+
 // Notes are what reached the task from outside, newest first (the daemon lists
 // them oldest first). A nudged or info note is greyed: the agent reads it in
-// its ticket, or it asks nothing, so Ben need not act on it.
-export function Notes({ notes, now }: { notes: Note[]; now: number }) {
+// its ticket, or it asks nothing, so Ben need not act on it. So is a failed
+// check once the PR's CI passes.
+export function Notes({ notes, now, ci }: { notes: Note[]; now: number; ci?: string }) {
   if (notes.length === 0) return null;
   const newest = [...notes].reverse();
   return (
     <div className="mt-6">
       <h3 className="mb-1.5 text-[12px] text-muted-foreground">Notes</h3>
       <ul className="grid gap-3">
-        {newest.map((n) => (
-          <li key={n.id} title={quietTitle[n.state]} className={cn("text-[13px]", quietTitle[n.state] && "text-muted-foreground")}>
+        {newest.map((n) => {
+          const title = n.source === "ci_failed" && ci === "passing" ? passedTitle : quietTitle[n.state];
+          return (
+          <li key={n.id} title={title} className={cn("text-[13px]", title && "text-muted-foreground")}>
             <p className="text-[12px] text-muted-foreground">
               {n.url ? (
                 <a href={n.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 underline-offset-2 hover:text-foreground hover:underline">
@@ -38,7 +43,8 @@ export function Notes({ notes, now }: { notes: Note[]; now: number }) {
             </p>
             {n.source === "ci_failed" ? <p className="mt-0.5 [overflow-wrap:anywhere]">{n.body} failed</p> : <NoteBody note={n} />}
           </li>
-        ))}
+          );
+        })}
       </ul>
     </div>
   );
@@ -67,6 +73,12 @@ function NoteBody({ note }: { note: Note }) {
   );
 }
 
+const sourceNames: Record<string, string> = { ci_failed: "CI", pr_comments: "GitHub", linear: "Linear" };
+
+// meta is who a note is from and when. A failed check is from CI, with the
+// app that ran it.
 function meta(n: Note, now: number) {
-  return `${n.author || n.source} · ${age(n.created_at, now)}`;
+  const source = sourceNames[n.source] ?? n.source;
+  const who = n.source === "ci_failed" ? (n.author ? `CI · ${n.author}` : "CI") : n.author || source;
+  return `${who} · ${age(n.created_at, now)}`;
 }

@@ -23,6 +23,7 @@ import { Notes } from "./Notes";
 import { Close } from "./Close";
 import { SkipReview } from "./SkipReview";
 import { StageChip } from "./StageChip";
+import { statusBesideChip } from "./stage";
 
 interface Props {
   row: Row;
@@ -150,8 +151,8 @@ function BriefColumn({ row, docId, error, now, cards, loaded }: Props & { loaded
       {error && <ErrorText>{error}</ErrorText>}
       {loaded && (
         <div className="mt-4">
-          <Brief brief={loaded.brief} shown={shownInCards(row.requests)} />
-          <Notes notes={loaded.notes ?? []} now={now} />
+          <Brief brief={loaded.brief && { ...loaded.brief, status: statusBesideChip(loaded.brief.status, row.pr) }} shown={shownInCards(row.requests)} />
+          <Notes notes={loaded.notes ?? []} now={now} ci={row.pr?.ci} />
         </div>
       )}
       {loaded && <Links taskId={row.id} links={loaded.links ?? []} oKey={!cards.some((c) => c.type === "close")} />}
