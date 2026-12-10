@@ -7,7 +7,7 @@ The daemon runs on the devbox as a systemd user unit, so it keeps running with t
 | Binary | `~/.local/bin/hopper` |
 | Unit | `~/.config/systemd/user/hopper.service` (from [`hopper.service`](hopper.service)) |
 | Owner allowed to call the HTTP API | `~/.config/hopper/daemon.env` (`HOPPER_OWNER`, written by the install) |
-| Tokens for agents (`LINEAR_API_KEY`) | `~/.config/hopper/env`, mode 0600, passed to every session. Never `CLAUDE_CODE_OAUTH_TOKEN`: `hopper doctor` fails if it is there |
+| Tokens (`LINEAR_API_KEY`) | `~/.config/hopper/env`, mode 0600. The daemon uses it to ingest tracked parents, move started tickets to In Progress and answer `hopper ticket`; every session inherits it. Never `CLAUDE_CODE_OAUTH_TOKEN`: `hopper doctor` fails if it is there |
 | Database | `~/.hopper/hopper.db`, on the home volume (hourly snapshots) |
 | Agent sessions | tmux server `-L hopper`: `tmux -L hopper ls` |
 | Agent instructions | `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` (from [`devbox/agent-instructions.md`](devbox/agent-instructions.md)) |

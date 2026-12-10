@@ -25,9 +25,11 @@ type Row struct {
 
 // Seq is the last event the snapshot includes; a client streams events after
 // it to stay current.
+// Groups list every row's ID once, under its parent.
 type View struct {
-	Seq  int64 `json:"seq"`
-	Rows []Row `json:"rows"`
+	Seq    int64   `json:"seq"`
+	Rows   []Row   `json:"rows"`
+	Groups []Group `json:"groups"`
 }
 
 type TaskDetail struct {
@@ -59,7 +61,11 @@ func (srv *Server) view(ctx context.Context, _ *http.Request) (any, error) {
 	slices.SortStableFunc(rows, func(a, b Row) int {
 		return cmp.Or(cmp.Compare(stateOrder[a.State], stateOrder[b.State]), a.Since.Compare(b.Since))
 	})
-	return View{Seq: seq, Rows: rows}, nil
+	groups, err := srv.groups(ctx, rows)
+	if err != nil {
+		return nil, err
+	}
+	return View{Seq: seq, Rows: rows, Groups: groups}, nil
 }
 
 func (srv *Server) taskDetail(ctx context.Context, r *http.Request) (any, error) {

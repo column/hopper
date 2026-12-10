@@ -6,7 +6,7 @@ Documentation=https://github.com/column/hopper/blob/main/deploy/README.md
 Type=exec
 # HOPPER_OWNER: the tailnet login allowed to call the HTTP API. Written by install.sh.
 EnvironmentFile=%h/.config/hopper/daemon.env
-# Tokens the agents use (LINEAR_API_KEY), passed on to every session.
+# Tokens (LINEAR_API_KEY): the daemon reads Linear with it, and every session inherits it.
 EnvironmentFile=-%h/.config/hopper/env
 # Sessions inherit this environment: claude and codex live in ~/.local/bin.
 Environment=PATH=%h/.local/bin:%h/go/bin:/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin

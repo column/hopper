@@ -738,3 +738,57 @@ func TestTaskViewsReadTheLineOnce(t *testing.T) {
 		t.Errorf("reasons %v, want %v", got, want)
 	}
 }
+
+func TestAHoldThatLandsAfterTheQueueWasReadStopsTheStart(t *testing.T) {
+	r := newStartRig(t, "")
+	queued := r.queue("ENG-1", "Held late")
+	q, err := r.flow.startQueue(r.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(q.line) != 1 {
+		t.Fatalf("line = %v", q.line)
+	}
+	hold := map[store.WaitKind][]store.Wait{store.WaitTicket: {{Key: "Backlog", Reason: "Not in Todo (Backlog)"}}}
+	if _, err := r.store.UpdateWaits(r.ctx, queued.ID, hold); err != nil {
+		t.Fatal(err)
+	}
+	started, err := r.flow.maybeStart(r.ctx, q.line[0])
+	if started || err != nil {
+		t.Fatalf("maybeStart = %t, %v", started, err)
+	}
+	if got := r.task(queued.ID); got.Stage != store.StageQueued || got.StartAttempts != 0 || r.started != nil {
+		t.Errorf("a held task: %+v; sessions started for %v", got, r.started)
+	}
+}
+
+func TestAStartWhoseRepoChangedWaitsForTheNextLook(t *testing.T) {
+	r := newStartRig(t, "")
+	other := gitorigin.New(t)
+	r.reconfigure("repos:\n  hopper: {path: %s}\n  other: {path: %s}\n", r.origin.Clone, other.Clone)
+	moving := r.queue("ENG-1", "Moving")
+	q, err := r.flow.startQueue(r.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.store.UpdateTask(r.ctx, moving.ID, func(t *store.Task) error {
+		t.Repo = "other"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	started, err := r.flow.maybeStart(r.ctx, q.line[0])
+	if started || err != nil {
+		t.Fatalf("maybeStart = %t, %v", started, err)
+	}
+	got := r.task(moving.ID)
+	if got.Stage != store.StageQueued || got.Repo != "other" || got.Worktree != "" || got.StartAttempts != 0 || r.started != nil {
+		t.Fatalf("a task whose repo changed: %+v; sessions started for %v", got, r.started)
+	}
+
+	r.poll()
+	got = r.task(moving.ID)
+	if got.Stage != store.StageCoding || got.Repo != "other" || got.Worktree != filepath.Join(r.worktrees, "other", "ENG-1") {
+		t.Errorf("the next look: %+v", got)
+	}
+}

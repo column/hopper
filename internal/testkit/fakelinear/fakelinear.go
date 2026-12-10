@@ -1,0 +1,513 @@
+// Package fakelinear is an in-process Linear GraphQL server that answers the
+// operations hopper's client sends, by operation name, from issues and
+// projects a test sets up. It records every operation and every state move.
+package fakelinear
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// Issue is a ticket in the fake. Parent is the parent's identifier and
+// Project a project's ID. BlockedBy lists the identifiers of the issues that
+// block it, and Related those related to it in some other way. NotMine marks
+// an issue assigned to someone other than the key's user.
+type Issue struct {
+	ID          string
+	Identifier  string
+	Title       string
+	Description string
+	State       string
+	Labels      []string
+	Parent      string
+	Project     string
+	BlockedBy   []string
+	Related     []string
+	NotMine     bool
+	Comments    []Comment
+}
+
+type Comment struct {
+	Author    string
+	Body      string
+	Bot       bool
+	CreatedAt time.Time
+}
+
+type Project struct {
+	ID     string
+	SlugID string
+	Name   string
+}
+
+// Move is one state change a client asked for.
+type Move struct {
+	Identifier string
+	From, To   string
+}
+
+// stateTypes is the team's workflow, by state name.
+var stateTypes = map[string]string{
+	"Triage":      "triage",
+	"Backlog":     "backlog",
+	"Todo":        "unstarted",
+	"In Progress": "started",
+	"In Review":   "started",
+	"Validation":  "completed",
+	"Done":        "completed",
+	"Canceled":    "canceled",
+}
+
+type Server struct {
+	t   testing.TB
+	srv *httptest.Server
+
+	mu          sync.Mutex
+	issues      []*Issue
+	projects    []Project
+	ops         []string
+	moves       []Move
+	rateLimited int
+}
+
+// New starts a fake that stops when the test ends.
+func New(t testing.TB) *Server {
+	s := &Server{t: t}
+	s.srv = httptest.NewServer(http.HandlerFunc(s.serve))
+	t.Cleanup(s.srv.Close)
+	return s
+}
+
+func (s *Server) URL() string { return s.srv.URL }
+
+// AddIssue adds an issue, giving it an ID and Todo when they are empty.
+func (s *Server) AddIssue(i Issue) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if i.ID == "" {
+		i.ID = "issue-" + strings.ToLower(i.Identifier)
+	}
+	if i.State == "" {
+		i.State = "Todo"
+	}
+	if _, ok := stateTypes[i.State]; !ok {
+		s.t.Fatalf("fakelinear: unknown state %q", i.State)
+	}
+	s.issues = append(s.issues, &i)
+}
+
+func (s *Server) AddProject(p Project) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.projects = append(s.projects, p)
+}
+
+// SetState moves an issue as someone in Linear would.
+func (s *Server) SetState(identifier, state string) {
+	s.update(identifier, func(i *Issue) { i.State = state })
+}
+
+func (s *Server) SetTitle(identifier, title string) {
+	s.update(identifier, func(i *Issue) { i.Title = title })
+}
+
+func (s *Server) SetLabels(identifier string, labels ...string) {
+	s.update(identifier, func(i *Issue) { i.Labels = labels })
+}
+
+// SetBlockedBy replaces the issues that block an issue.
+func (s *Server) SetBlockedBy(identifier string, blockers ...string) {
+	s.update(identifier, func(i *Issue) { i.BlockedBy = blockers })
+}
+
+// SetRelated replaces the issues related to an issue other than as blockers.
+func (s *Server) SetRelated(identifier string, related ...string) {
+	s.update(identifier, func(i *Issue) { i.Related = related })
+}
+
+// SetParent files an issue under another parent issue.
+func (s *Server) SetParent(identifier, parent string) {
+	s.update(identifier, func(i *Issue) { i.Parent = parent })
+}
+
+func (s *Server) update(identifier string, f func(*Issue)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := s.issue(identifier)
+	if i == nil {
+		s.t.Fatalf("fakelinear: no issue %s", identifier)
+	}
+	f(i)
+}
+
+// State is an issue's state now.
+func (s *Server) State(identifier string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if i := s.issue(identifier); i != nil {
+		return i.State
+	}
+	return ""
+}
+
+// RateLimit makes the next n operations fail as Linear does when the key is
+// over its budget.
+func (s *Server) RateLimit(n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rateLimited = n
+}
+
+// Ops is the name of every operation received, in order.
+func (s *Server) Ops() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.ops)
+}
+
+// Moves is every state change a client made.
+func (s *Server) Moves() []Move {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.moves)
+}
+
+var opName = regexp.MustCompile(`^\s*(?:query|mutation)\s+(\w+)`)
+
+type reply struct {
+	Data   any        `json:"data,omitempty"`
+	Errors []gqlError `json:"errors,omitempty"`
+}
+
+type gqlError struct {
+	Message    string         `json:"message"`
+	Extensions map[string]any `json:"extensions,omitempty"`
+}
+
+func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Query     string         `json:"query"`
+		Variables map[string]any `json:"variables"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	m := opName.FindStringSubmatch(req.Query)
+	if m == nil {
+		write(w, http.StatusBadRequest, reply{Errors: []gqlError{{Message: "fakelinear: the operation has no name"}}})
+		return
+	}
+	op := m[1]
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ops = append(s.ops, op)
+	if r.Header.Get("Authorization") == "" {
+		write(w, http.StatusBadRequest, reply{Errors: []gqlError{{Message: "Authentication required"}}})
+		return
+	}
+	if s.rateLimited > 0 {
+		s.rateLimited--
+		write(w, http.StatusBadRequest, reply{Errors: []gqlError{{Message: "Rate limit exceeded", Extensions: map[string]any{"code": "RATELIMITED"}}}})
+		return
+	}
+	data, err := s.answer(op, req.Variables)
+	if err != nil {
+		write(w, http.StatusOK, reply{Errors: []gqlError{{Message: err.Error()}}})
+		return
+	}
+	write(w, http.StatusOK, reply{Data: data})
+}
+
+func write(w http.ResponseWriter, status int, body reply) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
+}
+
+func (s *Server) answer(op string, vars map[string]any) (any, error) {
+	str := func(name string) string { v, _ := vars[name].(string); return v }
+	switch op {
+	case "IssueChildren":
+		p := s.issue(str("id"))
+		if p == nil {
+			return map[string]any{"issue": nil}, nil
+		}
+		children, err := s.page(vars, func(i *Issue) bool { return i.Parent == p.Identifier })
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"issue": map[string]any{
+			"id": p.ID, "identifier": p.Identifier, "title": p.Title,
+			"children": children,
+		}}, nil
+	case "ProjectIssues":
+		p := s.project(str("id"))
+		if p == nil {
+			return map[string]any{"project": nil}, nil
+		}
+		issues, err := s.page(vars, func(i *Issue) bool { return i.Project == p.ID })
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"project": map[string]any{
+			"id": p.ID, "slugId": p.SlugID, "name": p.Name,
+			"issues": issues,
+		}}, nil
+	case "IssueBlockers":
+		ids, err := idsIn(vars)
+		if err != nil {
+			return nil, err
+		}
+		var nodes []any
+		for _, id := range ids {
+			i := s.issue(id)
+			if i == nil {
+				continue
+			}
+			rels, err := s.relations(i, vars)
+			if err != nil {
+				return nil, err
+			}
+			nodes = append(nodes, map[string]any{"id": i.ID, "inverseRelations": rels})
+		}
+		return map[string]any{"issues": map[string]any{"nodes": nonNil(nodes)}}, nil
+	case "IssueRelations":
+		i := s.issue(str("id"))
+		if i == nil {
+			return map[string]any{"issue": nil}, nil
+		}
+		rels, err := s.relations(i, vars)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"issue": map[string]any{"inverseRelations": rels}}, nil
+	case "Issue":
+		i := s.issue(str("id"))
+		if i == nil {
+			return map[string]any{"issue": nil}, nil
+		}
+		return map[string]any{"issue": map[string]any{"id": i.ID, "identifier": i.Identifier, "title": i.Title}}, nil
+	case "Project":
+		p := s.project(str("id"))
+		if p == nil {
+			return map[string]any{"project": nil}, nil
+		}
+		return map[string]any{"project": map[string]any{"id": p.ID, "slugId": p.SlugID, "name": p.Name}}, nil
+	case "Ticket":
+		i := s.issue(str("id"))
+		if i == nil {
+			return map[string]any{"issue": nil}, nil
+		}
+		var comments []any
+		for _, c := range i.Comments {
+			node := map[string]any{"body": c.Body, "createdAt": c.CreatedAt.Format(time.RFC3339), "user": nil, "botActor": nil}
+			if c.Bot {
+				node["botActor"] = map[string]any{"name": c.Author}
+			} else {
+				node["user"] = map[string]any{"name": c.Author}
+			}
+			comments = append(comments, node)
+		}
+		return map[string]any{"issue": map[string]any{
+			"id": i.ID, "identifier": i.Identifier, "title": i.Title, "description": i.Description,
+			"url":      "https://linear.app/fake/issue/" + i.Identifier,
+			"state":    map[string]any{"name": i.State},
+			"comments": map[string]any{"nodes": nonNil(comments)},
+		}}, nil
+	case "IssueStates":
+		i := s.issue(str("id"))
+		if i == nil {
+			return map[string]any{"issue": nil}, nil
+		}
+		var states []any
+		for name := range stateTypes {
+			states = append(states, map[string]any{"id": "state-" + name, "name": name})
+		}
+		return map[string]any{"issue": map[string]any{
+			"id":    i.ID,
+			"state": map[string]any{"name": i.State, "type": stateTypes[i.State]},
+			"team":  map[string]any{"states": map[string]any{"nodes": states}},
+		}}, nil
+	case "MoveIssue":
+		i := s.issue(str("id"))
+		to, ok := strings.CutPrefix(str("stateId"), "state-")
+		if i == nil || !ok || stateTypes[to] == "" {
+			return nil, fmt.Errorf("fakelinear: cannot move %q to %q", str("id"), str("stateId"))
+		}
+		s.moves = append(s.moves, Move{Identifier: i.Identifier, From: i.State, To: to})
+		i.State = to
+		return map[string]any{"issueUpdate": map[string]any{"success": true}}, nil
+	}
+	return nil, fmt.Errorf("fakelinear: unknown operation %s", op)
+}
+
+// relations answers one page of the issues that block i, $relations at a
+// time from the offset in $after. Related is a relation of another type, put
+// first so a client that drops the type check is caught.
+func (s *Server) relations(i *Issue, vars map[string]any) (map[string]any, error) {
+	size, _ := vars["relations"].(float64)
+	if size <= 0 {
+		return nil, fmt.Errorf("fakelinear: relations wants $relations, got %v", vars["relations"])
+	}
+	offset := 0
+	if after, _ := vars["after"].(string); after != "" {
+		n, err := strconv.Atoi(after)
+		if err != nil {
+			return nil, fmt.Errorf("fakelinear: bad cursor %q", after)
+		}
+		offset = n
+	}
+	var all []any
+	for _, r := range i.Related {
+		other := s.issue(r)
+		if other == nil {
+			return nil, fmt.Errorf("fakelinear: %s is related to %s, which is not set up", i.Identifier, r)
+		}
+		all = append(all, map[string]any{
+			"type":  "related",
+			"issue": map[string]any{"identifier": other.Identifier, "state": map[string]any{"name": other.State}},
+		})
+	}
+	for _, b := range i.BlockedBy {
+		blocker := s.issue(b)
+		if blocker == nil {
+			return nil, fmt.Errorf("fakelinear: %s is blocked by %s, which is not set up", i.Identifier, b)
+		}
+		all = append(all, map[string]any{
+			"type":  "blocks",
+			"issue": map[string]any{"identifier": blocker.Identifier, "state": map[string]any{"name": blocker.State}},
+		})
+	}
+	end := min(offset+int(size), len(all))
+	info := map[string]any{"hasNextPage": end < len(all), "endCursor": ""}
+	if end < len(all) {
+		info["endCursor"] = strconv.Itoa(end)
+	}
+	return map[string]any{"pageInfo": info, "nodes": nonNil(all[min(offset, end):end])}, nil
+}
+
+// page answers one page of a listing: the issues in it that pass the query's
+// filter, from the offset in $after, at most $first of them. The fake insists
+// on the filters hopper's client sends, so a client that drops one fails.
+func (s *Server) page(vars map[string]any, in func(*Issue) bool) (map[string]any, error) {
+	first, _ := vars["first"].(float64)
+	if first <= 0 {
+		return nil, fmt.Errorf("fakelinear: listing wants $first, got %v", vars["first"])
+	}
+	offset := 0
+	if after, _ := vars["after"].(string); after != "" {
+		n, err := strconv.Atoi(after)
+		if err != nil {
+			return nil, fmt.Errorf("fakelinear: bad cursor %q", after)
+		}
+		offset = n
+	}
+	filter, _ := vars["filter"].(map[string]any)
+	skip, err := stateTypesOut(filter)
+	if err != nil {
+		return nil, err
+	}
+	_, mine := filter["assignee"]
+	var match []*Issue
+	for _, i := range s.issues {
+		if in(i) && !slices.Contains(skip, stateTypes[i.State]) && (!mine || !i.NotMine) {
+			match = append(match, i)
+		}
+	}
+	end := min(offset+int(first), len(match))
+	nodes := []any{}
+	for _, i := range match[min(offset, end):end] {
+		nodes = append(nodes, s.node(i))
+	}
+	info := map[string]any{"hasNextPage": end < len(match), "endCursor": ""}
+	if end < len(match) {
+		info["endCursor"] = strconv.Itoa(end)
+	}
+	return map[string]any{"pageInfo": info, "nodes": nodes}, nil
+}
+
+func stateTypesOut(filter map[string]any) ([]string, error) {
+	state, _ := filter["state"].(map[string]any)
+	typ, _ := state["type"].(map[string]any)
+	nin, ok := typ["nin"].([]any)
+	if !ok {
+		return nil, fmt.Errorf("fakelinear: listing wants filter.state.type.nin, got %v", filter)
+	}
+	var out []string
+	for _, v := range nin {
+		s, _ := v.(string)
+		out = append(out, s)
+	}
+	return out, nil
+}
+
+func (s *Server) node(i *Issue) map[string]any {
+	var labels []any
+	for _, l := range i.Labels {
+		labels = append(labels, map[string]any{"name": l})
+	}
+	var children []any
+	for _, c := range s.issues {
+		if c.Parent == i.Identifier {
+			children = append(children, map[string]any{"id": c.ID})
+			break
+		}
+	}
+	return map[string]any{
+		"id": i.ID, "identifier": i.Identifier, "title": i.Title,
+		"state":    map[string]any{"name": i.State, "type": stateTypes[i.State]},
+		"labels":   map[string]any{"nodes": nonNil(labels)},
+		"children": map[string]any{"nodes": nonNil(children)},
+	}
+}
+
+// issue finds an issue by ID or identifier, as Linear's issue(id:) does.
+func (s *Server) issue(id string) *Issue {
+	for _, i := range s.issues {
+		if i.ID == id || strings.EqualFold(i.Identifier, id) {
+			return i
+		}
+	}
+	return nil
+}
+
+func (s *Server) project(id string) *Project {
+	for i, p := range s.projects {
+		if p.ID == id || p.SlugID == id {
+			return &s.projects[i]
+		}
+	}
+	return nil
+}
+
+func idsIn(vars map[string]any) ([]string, error) {
+	filter, _ := vars["filter"].(map[string]any)
+	id, _ := filter["id"].(map[string]any)
+	in, ok := id["in"].([]any)
+	if !ok {
+		return nil, fmt.Errorf("fakelinear: IssueBlockers wants filter.id.in, got %v", vars["filter"])
+	}
+	ids := make([]string, 0, len(in))
+	for _, v := range in {
+		s, _ := v.(string)
+		ids = append(ids, s)
+	}
+	return ids, nil
+}
+
+func nonNil(v []any) []any {
+	if v == nil {
+		return []any{}
+	}
+	return v
+}

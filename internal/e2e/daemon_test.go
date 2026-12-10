@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -88,6 +89,9 @@ type setup struct {
 	rules []fakeagent.Rule
 	// config is the daemon's config file; empty is the defaults.
 	config string
+	// args are flags added to the daemon's, and env its environment's.
+	args []string
+	env  []string
 }
 
 func startDaemon(t *testing.T, rules ...fakeagent.Rule) *daemon {
@@ -123,6 +127,7 @@ func startDaemonWith(t *testing.T, s setup) *daemon {
 		}
 	}
 	d.env = append(scrubbedEnv(), "HOPPER_HOME="+home, "CLAUDE_CONFIG_DIR="+claudeConfig, "HOME="+d.userHome, "CODEX_HOME="+d.codexHome)
+	d.env = append(d.env, s.env...)
 	configPath := filepath.Join(home, "config.yaml")
 	if s.config != "" {
 		if err := os.WriteFile(configPath, []byte(s.config), 0o600); err != nil {
@@ -143,7 +148,7 @@ func startDaemonWith(t *testing.T, s setup) *daemon {
 	if err != nil {
 		t.Fatal(err)
 	}
-	args := append([]string{"daemon", "--dev", "--listen", d.addr, "--tmux-server", d.tmuxServer, "--config", configPath}, harnessFlags...)
+	args := append([]string{"daemon", "--dev", "--listen", d.addr, "--tmux-server", d.tmuxServer, "--config", configPath}, append(harnessFlags, s.args...)...)
 	cmd := exec.Command(hopperBin, args...)
 	cmd.Env = d.env
 	cmd.Stdout = logFile
@@ -204,15 +209,15 @@ func (d *daemon) stop(cmd *exec.Cmd) {
 }
 
 // scrubbedEnv is this process's environment without anything that would tie
-// the scratch daemon to a real hopper, Claude or Codex session, or to the
-// user's home.
+// the scratch daemon to a real hopper, Claude or Codex session, to the
+// user's home, or to real Linear.
 func scrubbedEnv() []string {
 	var env []string
 	for _, kv := range os.Environ() {
 		name, _, _ := strings.Cut(kv, "=")
 		switch {
 		case name == "HOPPER_HOME", name == "HOPPER_SESSION", name == "CLAUDE_CONFIG_DIR", name == "CODEX_HOME", name == "HOME",
-			name == "TMUX", name == "TMUX_PANE":
+			name == "TMUX", name == "TMUX_PANE", name == "LINEAR_API_KEY":
 		default:
 			env = append(env, kv)
 		}
@@ -231,10 +236,16 @@ func freeAddr(t *testing.T) string {
 }
 
 func (d *daemon) run(args ...string) (string, error) {
+	return d.runAs(nil, args...)
+}
+
+// runAs runs the CLI with env added, such as HOPPER_SESSION to speak as an
+// agent.
+func (d *daemon) runAs(env []string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), waitTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, hopperBin, args...)
-	cmd.Env = d.env
+	cmd.Env = append(slices.Clone(d.env), env...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

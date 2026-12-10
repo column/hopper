@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -245,6 +246,27 @@ func TestRelayPassesTheDaemonReplyThrough(t *testing.T) {
 		if got[i] != want[i] {
 			t.Errorf("call %d = %+v, want %+v", i, got[i], want[i])
 		}
+	}
+}
+
+func TestParentsAreRelayed(t *testing.T) {
+	h := newHarness(t)
+	h.reply = client.Reply{Status: http.StatusOK, Body: []byte(`[]`)}
+	write := map[string]string{"Origin": h.origin()}
+	h.do(call{method: "GET", path: "/api/parents", cookie: h.cookie})
+	h.do(call{method: "POST", path: "/api/parents", body: `{"ref":"ENG-1"}`, cookie: h.cookie, header: write})
+	h.do(call{method: "DELETE", path: "/api/parents/p%2F1", cookie: h.cookie, header: write})
+	resp, _ := h.do(call{method: "DELETE", path: "/api/parents/p-1", cookie: h.cookie})
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("an untrack without the page's Origin: %d", resp.StatusCode)
+	}
+	want := []relayCall{
+		{"GET", "/v1/parents", ""},
+		{"POST", "/v1/parents", `{"ref":"ENG-1"}`},
+		{"DELETE", "/v1/parents/p%2F1", ""},
+	}
+	if got := h.relayed(); !slices.Equal(got, want) {
+		t.Errorf("relayed %+v, want %+v", got, want)
 	}
 }
 

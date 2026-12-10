@@ -71,6 +71,28 @@ func eventDetail(e store.Event) string {
 			return ""
 		}
 		return fmt.Sprintf("wait=%s:%s %s", w.Kind, w.Key, w.Reason)
+	case strings.HasPrefix(string(e.Type), "task."):
+		var t store.Task
+		if err := json.Unmarshal(e.Payload, &t); err != nil {
+			return ""
+		}
+		detail := fmt.Sprintf("stage=%s", t.Stage)
+		for _, kv := range [][2]string{{"ticket", t.Ticket}, {"parent", t.ParentID}, {"repo", t.Repo}} {
+			if kv[1] != "" {
+				detail += " " + kv[0] + "=" + kv[1]
+			}
+		}
+		return detail + " " + t.Title
+	case strings.HasPrefix(string(e.Type), "parent."):
+		var p store.Parent
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			return ""
+		}
+		detail := fmt.Sprintf("parent=%s kind=%s", p.ID, p.Kind)
+		if p.Ticket != "" {
+			detail += " ticket=" + p.Ticket
+		}
+		return detail + " " + p.Title
 	case strings.HasPrefix(string(e.Type), "message."):
 		var m store.Message
 		if err := json.Unmarshal(e.Payload, &m); err != nil {

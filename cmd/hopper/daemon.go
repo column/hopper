@@ -19,6 +19,8 @@ import (
 	"github.com/column/hopper/internal/config"
 	"github.com/column/hopper/internal/harness"
 	"github.com/column/hopper/internal/httpapi"
+	"github.com/column/hopper/internal/ingest"
+	"github.com/column/hopper/internal/linear"
 	"github.com/column/hopper/internal/session"
 	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/tailscale"
@@ -54,7 +56,12 @@ and no repos; an unknown key stops the daemon.
 (its binary and any fixed flags, split at spaces), over the config's
 harness.<name>.command; hopper still adds its own flags. --tmux-server runs
 sessions on a tmux server of that name (tmux -L), so a scratch daemon keeps
-its sessions apart from the real one's.`,
+its sessions apart from the real one's.
+
+LINEAR_API_KEY in the daemon's environment turns on Linear: tracked parents'
+Todo tickets become tasks every linear.poll, a started task's ticket moves to
+In Progress, and agents read tickets with 'hopper ticket'. Without it, none of
+that happens. --linear-url sends Linear calls elsewhere, such as to a fake.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		listen, _ := cmd.Flags().GetString("listen")
@@ -84,7 +91,9 @@ its sessions apart from the real one's.`,
 			return errors.New("--tmux-server cannot be empty")
 		}
 		sessions := sessionConfig{tmuxServer: tmuxServer, commands: commands}
-		return runDaemon(ctx, cfg, addr, httpapi.Config{Dev: dev, Owner: owner}, sessions)
+		linearURL, _ := cmd.Flags().GetString("linear-url")
+		lin := linearClient(os.Getenv("LINEAR_API_KEY"), linearURL)
+		return runDaemon(ctx, cfg, addr, httpapi.Config{Dev: dev, Owner: owner}, sessions, lin)
 	},
 }
 
@@ -109,6 +118,16 @@ func harnessCommands(values []string, cfg config.Config) (map[string][]string, e
 		}
 	}
 	return commands, nil
+}
+
+// linearClient is nil without a key.
+func linearClient(key, url string) *linear.Client {
+	if strings.TrimSpace(key) == "" {
+		return nil
+	}
+	c := linear.New(strings.TrimSpace(key))
+	c.URL = url
+	return c
 }
 
 // parseHarnessCommands reads --harness <name>=<command> values.
@@ -176,6 +195,7 @@ func runDaemon(
 	httpAddr string,
 	httpCfg httpapi.Config,
 	sessionCfg sessionConfig,
+	lin *linear.Client,
 ) error {
 	home, err := homeDir()
 	if err != nil {
@@ -214,6 +234,7 @@ func runDaemon(
 		AdoptSession: func(ctx context.Context, sessionID string) (bool, error) {
 			return sessions.Adopt(ctx, sessionID)
 		},
+		Linear: lin,
 		Config: cfg,
 	})
 	sessions = session.NewService(st, runner, flow)
@@ -225,6 +246,11 @@ func runDaemon(
 		"outbox":           flow.RunOutbox,
 	}
 	loops["task starts"] = flow.RunStarts
+	if lin != nil {
+		loops["linear ingest"] = ingest.New(ingest.Deps{Store: st, Flow: flow, Linear: lin, Interval: cfg.Linear.Poll}).Run
+	} else {
+		slog.Warn("LINEAR_API_KEY is not set: tracked parents are not read and tickets are not moved")
+	}
 	if httpAddr != "" {
 		serveHTTP, err := listenHTTP(st, flow, tm, httpAddr, httpCfg)
 		if err != nil {
@@ -250,7 +276,7 @@ func runDaemon(
 
 	sock := filepath.Join(home, "hopper.sock")
 	slog.Info("daemon started", "version", version, "pid", os.Getpid(), "db", dbPath, "socket", sock, "tmux_socket", sessionCfg.tmuxServer,
-		"repos", cfg.RepoNames(), "concurrency", cfg.Concurrency, "worktrees", cfg.WorktreesDir)
+		"repos", cfg.RepoNames(), "concurrency", cfg.Concurrency, "worktrees", cfg.WorktreesDir, "linear", lin != nil)
 	status := api.DaemonStatus{Version: version, PID: os.Getpid(), DB: dbPath, Listen: httpAddr}
 	if err := api.New(st, sessions, flow).WithStatus(status).Serve(ctx, sock); err != nil {
 		return fmt.Errorf("serve api: %w", err)
@@ -286,5 +312,6 @@ func init() {
 	daemonCmd.Flags().String("config", config.DefaultPath, "Config file: repos, the concurrency cap and the rest (missing means the defaults)")
 	daemonCmd.Flags().StringArray("harness", nil, "Replace a harness's command: <name>=<command> (repeatable)")
 	daemonCmd.Flags().String("tmux-server", tmuxSocket, "Name of the tmux server sessions run on (tmux -L)")
+	daemonCmd.Flags().String("linear-url", linear.DefaultURL, "Linear's GraphQL endpoint")
 	rootCmd.AddCommand(daemonCmd)
 }

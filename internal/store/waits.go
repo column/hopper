@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 )
 
@@ -14,6 +16,10 @@ type WaitKind string
 // WaitRun is held while a run executes or its result waits to reach the
 // agent; its key is the run request's ID.
 const WaitRun WaitKind = "run"
+
+// WaitTicket holds a queued task whose ticket is not ready to start in
+// Linear; its key names why.
+const WaitTicket WaitKind = "ticket"
 
 // The key of WaitBlockedBy is the blocking ticket; of the others, the PR number.
 const (
@@ -71,6 +77,88 @@ ORDER BY created_at, rowid`, filter.TaskID, filter.TaskID, filter.Kind, filter.K
 		return nil, fmt.Errorf("read waits: %w", err)
 	}
 	return waits, nil
+}
+
+// UpdateWaits makes the task's waits of each kind in want the ones listed for
+// it, matched by key: it ends the ones not listed and creates the ones
+// missing, each with its event. Kinds not in want are left alone. All kinds
+// change in one transaction, so the task is never seen between them. It
+// reports whether anything changed.
+func (s *Store) UpdateWaits(
+	ctx context.Context,
+	taskID string,
+	want map[WaitKind][]Wait,
+) (bool, error) {
+	kinds := slices.Sorted(maps.Keys(want))
+	changed := false
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		changed = false
+		if _, err := getTask(ctx, tx, taskID); err != nil {
+			return fmt.Errorf("update waits: %w", err)
+		}
+		now := s.now()
+		for _, kind := range kinds {
+			c, err := updateWaits(ctx, tx, now, taskID, kind, want[kind])
+			if err != nil {
+				return err
+			}
+			changed = changed || c
+		}
+		return nil
+	})
+	return changed, err
+}
+
+func updateWaits(ctx context.Context, tx *sql.Tx, now time.Time, taskID string, kind WaitKind, want []Wait) (bool, error) {
+	wanted := map[string]bool{}
+	for _, w := range want {
+		wanted[w.Key] = true
+	}
+	rows, err := tx.QueryContext(ctx, `
+SELECT `+waitColumns+`
+FROM wait
+WHERE
+    task_id = ?
+    AND kind = ?
+ORDER BY created_at, rowid`, taskID, kind)
+	if err != nil {
+		return false, fmt.Errorf("query %s waits of %s: %w", kind, taskID, err)
+	}
+	var current []Wait
+	for rows.Next() {
+		w, err := scanWait(rows)
+		if err != nil {
+			rows.Close()
+			return false, err
+		}
+		current = append(current, *w)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return false, fmt.Errorf("read %s waits of %s: %w", kind, taskID, err)
+	}
+	changed := false
+	have := map[string]bool{}
+	for _, w := range current {
+		have[w.Key] = true
+		if !wanted[w.Key] {
+			if err := deleteWait(ctx, tx, now, &w); err != nil {
+				return false, err
+			}
+			changed = true
+		}
+	}
+	for _, w := range want {
+		if have[w.Key] {
+			continue
+		}
+		have[w.Key] = true
+		w.TaskID, w.Kind = taskID, kind
+		if err := insertWait(ctx, tx, now, &w); err != nil {
+			return false, err
+		}
+		changed = true
+	}
+	return changed, nil
 }
 
 func getWait(

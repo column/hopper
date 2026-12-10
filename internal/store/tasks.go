@@ -58,7 +58,26 @@ pr_url, snooze_until, snooze_reason, created_at, closed_at, start_error, start_a
 
 var idEncoding = base32.NewEncoding("0123456789abcdefghjkmnpqrstvwxyz").WithPadding(base32.NoPadding)
 
-func (s *Store) CreateTask(ctx context.Context, t Task) (*Task, error) {
+// CreateTask creates the task and the waits it starts with, which may leave
+// TaskID empty.
+// ErrTicketTaken is CreateTask's answer, as a *TicketTakenError, for a ticket
+// that already has a task.
+var ErrTicketTaken = errors.New("the ticket already has a task")
+
+type TicketTakenError struct {
+	Ticket string
+	TaskID string
+}
+
+func (e *TicketTakenError) Error() string {
+	return e.Ticket + " already has task " + e.TaskID
+}
+
+func (e *TicketTakenError) Is(target error) bool {
+	return target == ErrTicketTaken
+}
+
+func (s *Store) CreateTask(ctx context.Context, t Task, waits ...Wait) (*Task, error) {
 	if t.Kind == "" {
 		t.Kind = TaskKindTask
 	}
@@ -80,8 +99,30 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, taskValues(&t)...)
 		if err != nil {
 			return fmt.Errorf("insert task: %w", err)
 		}
-		return appendTaskEvent(ctx, tx, now, EventTaskCreated, &t)
+		if err := appendTaskEvent(ctx, tx, now, EventTaskCreated, &t); err != nil {
+			return err
+		}
+		for _, w := range waits {
+			w.TaskID = t.ID
+			if err := insertWait(ctx, tx, now, &w); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
+	if err != nil && t.Ticket != "" {
+		// A ticket has one task (index task_ticket). The failed insert is read
+		// again after the rollback, so a task another writer made first is
+		// seen whatever the driver called the failure.
+		var id string
+		lookErr := s.db.QueryRowContext(ctx, `SELECT id FROM task WHERE ticket = ?`, t.Ticket).Scan(&id)
+		if lookErr == nil {
+			return nil, &TicketTakenError{Ticket: t.Ticket, TaskID: id}
+		}
+		if !errors.Is(lookErr, sql.ErrNoRows) {
+			return nil, errors.Join(err, fmt.Errorf("look for the task of %s: %w", t.Ticket, lookErr))
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -125,6 +166,40 @@ func (s *Store) UpdateTask(
 	var updated *Task
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		var err error
+		updated, err = s.updateTask(ctx, tx, id, update)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return updated, nil
+}
+
+// ErrHeld is ClaimTask's answer for a task that has a wait or an open
+// request.
+var ErrHeld = errors.New("the task is held")
+
+// ClaimTask updates the task as UpdateTask does, but only while it has no
+// wait and no open request, checked in the same transaction: a hold that
+// lands after the caller looked still stops the update.
+func (s *Store) ClaimTask(
+	ctx context.Context,
+	id string,
+	update func(*Task) error,
+) (*Task, error) {
+	var updated *Task
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		var held bool
+		err := tx.QueryRowContext(ctx, `
+SELECT
+    EXISTS (SELECT 1 FROM wait WHERE task_id = ?)
+    OR EXISTS (SELECT 1 FROM request WHERE task_id = ? AND state = ?)`, id, id, RequestOpen).Scan(&held)
+		if err != nil {
+			return fmt.Errorf("look for holds on task %s: %w", id, err)
+		}
+		if held {
+			return fmt.Errorf("claim task %s: %w", id, ErrHeld)
+		}
 		updated, err = s.updateTask(ctx, tx, id, update)
 		return err
 	})

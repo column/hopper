@@ -1,0 +1,398 @@
+package workflow
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/column/hopper/internal/linear"
+	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/validate"
+)
+
+const linearCallTimeout = 30 * time.Second
+
+var errNoLinear = validate.Errorf("this daemon has no Linear key: set LINEAR_API_KEY in its environment")
+
+// Seen is what one look at a tracked parent found in Linear.
+type Seen struct {
+	Parent store.Parent
+	Linear linear.Parent
+	Issues []linear.Issue
+}
+
+// IngestWake fires when a parent is tracked, so ingest reads it at once.
+func (s *Service) IngestWake() <-chan struct{} {
+	return s.ingestWake
+}
+
+// TrackParent tracks a parent issue, given as its ticket, or a project, given
+// as its URL, slug ID or UUID. Ingest reads it at once.
+func (s *Service) TrackParent(ctx context.Context, ref string) (*store.Parent, error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return nil, validate.Errorf("a ticket such as ENG-123 or a project URL is required")
+	}
+	if s.linear == nil {
+		return nil, errNoLinear
+	}
+	ctx, cancel := context.WithTimeout(ctx, linearCallTimeout)
+	defer cancel()
+	var p store.Parent
+	if ticket := strings.ToUpper(ref); ticketPattern.MatchString(ticket) {
+		parent, err := s.linear.Issue(ctx, ticket)
+		if err != nil {
+			return nil, linearErr(err)
+		}
+		p = store.Parent{LinearID: parent.ID, Ticket: parent.Identifier, Title: parent.Name, Kind: store.ParentIssue}
+	} else {
+		project, err := s.linear.Project(ctx, ref)
+		if err != nil {
+			return nil, linearErr(err)
+		}
+		p = store.Parent{LinearID: project.ID, Title: project.Name, Kind: store.ParentProject}
+	}
+	tracked, err := s.store.TrackParent(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	select {
+	case s.ingestWake <- struct{}{}:
+	default:
+	}
+	return tracked, nil
+}
+
+// linearErr makes a missing issue or project a mistake in the request.
+func linearErr(err error) error {
+	if errors.Is(err, linear.ErrNotFound) {
+		return validate.Errorf("%s", err)
+	}
+	return err
+}
+
+// UntrackParent stops ingest for a tracked parent, named by its ID, ticket or
+// title. Its tasks stay as they are.
+func (s *Service) UntrackParent(ctx context.Context, ref string) (*store.Parent, error) {
+	ref = strings.TrimSpace(ref)
+	parents, err := s.store.ListParents(ctx, store.ParentFilter{})
+	if err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(parents, func(p store.Parent) bool {
+		return p.ID == ref || (p.Ticket != "" && strings.EqualFold(p.Ticket, ref)) || strings.EqualFold(p.Title, ref)
+	})
+	if ref == "" || i < 0 {
+		return nil, fmt.Errorf("tracked parent %q: %w", ref, store.ErrNotFound)
+	}
+	s.ingestMu.Lock()
+	defer s.ingestMu.Unlock()
+	now := s.now()
+	return s.store.UpdateParent(ctx, parents[i].ID, store.EventParentUntracked, func(p *store.Parent) error {
+		p.UntrackedAt = now
+		return nil
+	})
+}
+
+// ParentView is a tracked parent and how many of its tasks are open.
+type ParentView struct {
+	store.Parent
+	OpenTasks int `json:"open_tasks"`
+}
+
+func (s *Service) ParentViews(ctx context.Context) ([]ParentView, error) {
+	parents, err := s.store.ListParents(ctx, store.ParentFilter{})
+	if err != nil {
+		return nil, err
+	}
+	tasks, err := s.store.ListTasks(ctx, store.TaskFilter{})
+	if err != nil {
+		return nil, err
+	}
+	views := make([]ParentView, 0, len(parents))
+	for _, p := range parents {
+		n := 0
+		for _, t := range tasks {
+			if t.ParentID == p.ID {
+				n++
+			}
+		}
+		views = append(views, ParentView{Parent: p, OpenTasks: n})
+	}
+	return views, nil
+}
+
+// ApplyIssues makes queued tasks of a parent's new Todo tickets and keeps the
+// queued tasks it made in step with their tickets: each takes its repo from
+// the ticket's label and is held on its unresolved blockers, and on its
+// ticket while that is not ready or has gone from the parent's open tickets.
+// A blocker still blocks while hopper has an open task for it, and a new
+// task whose blockers could not be read is held until they are. A task's
+// holds change in one transaction. Every task with a ticket here takes its
+// title. A ticket that already has a task, under any parent, is not made
+// again. A look at a parent untracked since is dropped.
+func (s *Service) ApplyIssues(ctx context.Context, seen Seen) error {
+	s.ingestMu.Lock()
+	defer s.ingestMu.Unlock()
+	parent, err := s.store.GetParent(ctx, seen.Parent.ID)
+	if err != nil {
+		return err
+	}
+	if !parent.Tracked() {
+		slog.Info("dropped a look at a parent untracked since", "parent", parent.ID)
+		return nil
+	}
+	var errs []error
+	if name := seen.Linear.Name; name != "" && name != parent.Title {
+		_, err := s.store.UpdateParent(ctx, parent.ID, store.EventParentUpdated, func(p *store.Parent) error {
+			p.Title = name
+			return nil
+		})
+		if err != nil {
+			errs = append(errs, fmt.Errorf("rename parent %s: %w", parent.ID, err))
+		}
+	}
+	tasks, err := s.store.ListTasks(ctx, store.TaskFilter{IncludeClosed: true})
+	if err != nil {
+		return errors.Join(append(errs, err)...)
+	}
+	byTicket := map[string]store.Task{}
+	for _, t := range tasks {
+		if t.Ticket != "" {
+			byTicket[t.Ticket] = t
+		}
+	}
+	open := func(ticket string) bool {
+		t, ok := byTicket[ticket]
+		return ok && t.Stage != store.StageClosed
+	}
+	waits, err := s.store.ListWaits(ctx, store.WaitFilter{})
+	if err != nil {
+		return errors.Join(append(errs, err)...)
+	}
+	holds := map[string]map[store.WaitKind][]string{}
+	for _, w := range waits {
+		if w.Kind != store.WaitBlockedBy && w.Kind != store.WaitTicket {
+			continue
+		}
+		if holds[w.TaskID] == nil {
+			holds[w.TaskID] = map[store.WaitKind][]string{}
+		}
+		holds[w.TaskID][w.Kind] = append(holds[w.TaskID][w.Kind], w.Key)
+	}
+	wake := false
+	hold := func(t store.Task, want map[store.WaitKind][]store.Wait) {
+		changed, err := s.store.UpdateWaits(ctx, t.ID, want)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("update the waits of %s: %w", t.ID, err))
+		}
+		wake = wake || changed
+	}
+	// A task can start while a pass holds it; it then drops the hold.
+	for _, t := range tasks {
+		if t.Stage != store.StageQueued && len(holds[t.ID]) > 0 {
+			hold(t, map[store.WaitKind][]store.Wait{store.WaitBlockedBy: nil, store.WaitTicket: nil})
+		}
+	}
+	listed := map[string]bool{}
+	for _, issue := range seen.Issues {
+		listed[issue.Identifier] = true
+		if t, ok := byTicket[issue.Identifier]; ok {
+			if err := s.syncTask(ctx, parent.ID, t, issue, slices.Contains(holds[t.ID][store.WaitTicket], ticketGone)); err != nil {
+				errs = append(errs, fmt.Errorf("bring %s up to date: %w", issue.Identifier, err))
+				continue
+			}
+			if t.Stage != store.StageQueued || t.ParentID == "" {
+				continue
+			}
+			want := map[store.WaitKind][]store.Wait{store.WaitTicket: notReady(issue)}
+			if issue.BlockersKnown {
+				want[store.WaitBlockedBy] = blockedBy(issue.Unresolved(open))
+			}
+			hold(t, want)
+			continue
+		}
+		if !issue.Candidate() || !ticketPattern.MatchString(issue.Identifier) {
+			continue
+		}
+		waits := blockedBy(issue.Unresolved(open))
+		if !issue.BlockersKnown {
+			waits = []store.Wait{{Kind: store.WaitBlockedBy, Key: blockersUnknown, Reason: "Blockers not read from Linear yet"}}
+		}
+		t, err := s.ingestTicket(ctx, parent.ID, issue, waits)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("make a task of %s: %w", issue.Identifier, err))
+			continue
+		}
+		if t == nil {
+			continue
+		}
+		byTicket[t.Ticket] = *t
+		wake = true
+	}
+	for _, t := range tasks {
+		if t.Stage != store.StageQueued || t.ParentID != parent.ID || t.Ticket == "" || listed[t.Ticket] {
+			continue
+		}
+		hold(t, map[store.WaitKind][]store.Wait{store.WaitTicket: {{
+			Kind:   store.WaitTicket,
+			Key:    ticketGone,
+			Reason: "Not in Todo (done, cancelled or moved from " + parentName(*parent) + ")",
+		}}})
+	}
+	if wake {
+		s.WakeStarts()
+	}
+	return errors.Join(errs...)
+}
+
+// ingestTicket makes a queued task of a ticket. It makes none, and no error,
+// when the ticket has a task already: one made, say, by hand since the pass
+// listed the tasks.
+func (s *Service) ingestTicket(ctx context.Context, parentID string, issue linear.Issue, waits []store.Wait) (*store.Task, error) {
+	t, err := s.store.CreateTask(ctx, store.Task{
+		Kind:     store.TaskKindTask,
+		Stage:    store.StageQueued,
+		Ticket:   issue.Identifier,
+		Title:    issue.Title,
+		Repo:     linear.RepoFromLabels(issue.Labels),
+		ParentID: parentID,
+	}, waits...)
+	if taken := new(store.TicketTakenError); errors.As(err, &taken) {
+		slog.Info("a ticket got a task while ingest was making one", "ticket", taken.Ticket, "task", taken.TaskID)
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	slog.Info("ingested a ticket", "task", t.ID, "ticket", t.Ticket, "parent", parentID, "repo", t.Repo)
+	return t, nil
+}
+
+// blockersUnknown keys the hold on a new task whose blockers could not all be
+// read; the first pass that reads them replaces it.
+const blockersUnknown = "unknown"
+
+// ticketGone keys the hold on a queued task whose ticket is no longer among
+// its parent's open tickets.
+const ticketGone = "gone"
+
+func parentName(p store.Parent) string {
+	if p.Ticket != "" {
+		return p.Ticket
+	}
+	return p.Title
+}
+
+func notReady(issue linear.Issue) []store.Wait {
+	key, reason := issue.NotReady()
+	if key == "" {
+		return nil
+	}
+	return []store.Wait{{Kind: store.WaitTicket, Key: key, Reason: reason}}
+}
+
+// syncTask brings an existing task's title from Linear. A queued task that
+// ingest made also takes its repo from the ticket's label, or the default
+// repo when there is none, and moves here when its ticket left its parent.
+func (s *Service) syncTask(ctx context.Context, parentID string, t store.Task, issue linear.Issue, gone bool) error {
+	if t.Stage == store.StageClosed {
+		return nil
+	}
+	ingested := t.Stage == store.StageQueued && t.ParentID != ""
+	repo := linear.RepoFromLabels(issue.Labels)
+	retitle := issue.Title != "" && issue.Title != t.Title
+	relabel := ingested && repo != t.Repo
+	refile := ingested && gone && t.ParentID != parentID
+	if !retitle && !relabel && !refile {
+		return nil
+	}
+	_, err := s.store.UpdateTask(ctx, t.ID, func(task *store.Task) error {
+		if retitle {
+			task.Title = issue.Title
+		}
+		if task.Stage != store.StageQueued {
+			return nil
+		}
+		if relabel {
+			task.Repo = repo
+		}
+		if refile {
+			task.ParentID = parentID
+		}
+		return nil
+	})
+	return err
+}
+
+func blockedBy(blockers []linear.Blocker) []store.Wait {
+	waits := make([]store.Wait, 0, len(blockers))
+	for _, b := range blockers {
+		waits = append(waits, store.Wait{Kind: store.WaitBlockedBy, Key: b.Identifier, Reason: "Blocked by " + b.Identifier})
+	}
+	return waits
+}
+
+// ticketStarted moves a started task's ticket to In Progress. The task has
+// started either way, so a failure is only logged.
+func (s *Service) ticketStarted(ctx context.Context, t store.Task) {
+	if t.Ticket == "" || s.linear == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, linearCallTimeout)
+	defer cancel()
+	moved, err := s.linear.MoveTo(ctx, t.Ticket, linear.InProgress)
+	if err != nil {
+		slog.Warn("move a started task's ticket to In Progress", "task", t.ID, "ticket", t.Ticket, "err", err)
+		return
+	}
+	if moved {
+		slog.Info("moved a started task's ticket to In Progress", "task", t.ID, "ticket", t.Ticket)
+	}
+}
+
+// TicketRef names a ticket, or a session whose task's ticket is wanted.
+type TicketRef struct {
+	Ticket    string
+	SessionID string
+}
+
+// Ticket reads a ticket from Linear for an agent, which has no Linear tool of
+// its own.
+func (s *Service) Ticket(ctx context.Context, ref TicketRef) (linear.Ticket, error) {
+	ticket := strings.ToUpper(strings.TrimSpace(ref.Ticket))
+	if ticket == "" {
+		if ref.SessionID == "" {
+			return linear.Ticket{}, validate.Errorf("a ticket, or a session whose task has one, is required")
+		}
+		sess, err := s.store.GetSession(ctx, ref.SessionID)
+		if err != nil {
+			return linear.Ticket{}, err
+		}
+		t, err := s.store.GetTask(ctx, sess.TaskID)
+		if err != nil {
+			return linear.Ticket{}, err
+		}
+		if t.Ticket == "" {
+			return linear.Ticket{}, validate.Errorf("task %s has no ticket", t.ID)
+		}
+		ticket = t.Ticket
+	}
+	if !ticketPattern.MatchString(ticket) {
+		return linear.Ticket{}, validate.Errorf("ticket %q is not a ticket ID like ENG-123", ref.Ticket)
+	}
+	if s.linear == nil {
+		return linear.Ticket{}, errNoLinear
+	}
+	ctx, cancel := context.WithTimeout(ctx, linearCallTimeout)
+	defer cancel()
+	got, err := s.linear.Ticket(ctx, ticket)
+	if err != nil {
+		return linear.Ticket{}, linearErr(err)
+	}
+	return got, nil
+}

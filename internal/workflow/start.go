@@ -35,6 +35,16 @@ var ticketPattern = regexp.MustCompile(`^[A-Z][A-Z0-9]*-[0-9]+$`)
 // errNotQueued means the task left the queue while it was being started.
 var errNotQueued = errors.New("the task is no longer queued")
 
+// errMoved means the task's repo or branch changed after its worktree was
+// prepared; the next look at the queue prepares the right one.
+var errMoved = errors.New("the task's repo or branch changed while it was being started")
+
+// stuck is a start error that trying again does not fix, such as a repo the
+// config does not have. It raises the question on the first failure.
+type stuck struct{ error }
+
+func (e stuck) Unwrap() error { return e.error }
+
 // NewTask is a task for the daemon to start in a worktree of a configured
 // repo. Repo defaults to the config's default_repo; Branch to one made from
 // the ticket and title, or without a ticket the title and task ID.
@@ -64,15 +74,6 @@ func (s *Service) CreateTask(ctx context.Context, n NewTask) (*store.Task, error
 			return nil, validate.Errorf("branch %q is not a valid branch name", n.Branch)
 		}
 	}
-	if n.Ticket != "" {
-		tasks, err := s.store.ListTasks(ctx, store.TaskFilter{IncludeClosed: true})
-		if err != nil {
-			return nil, err
-		}
-		if i := slices.IndexFunc(tasks, func(t store.Task) bool { return t.Ticket == n.Ticket }); i >= 0 {
-			return nil, validate.Errorf("%s already has task %s", n.Ticket, tasks[i].ID)
-		}
-	}
 	t, err := s.store.CreateTask(ctx, store.Task{
 		Kind:   store.TaskKindTask,
 		Stage:  store.StageQueued,
@@ -81,6 +82,9 @@ func (s *Service) CreateTask(ctx context.Context, n NewTask) (*store.Task, error
 		Repo:   n.Repo,
 		Branch: n.Branch,
 	})
+	if taken := new(store.TicketTakenError); errors.As(err, &taken) {
+		return nil, validate.Errorf("%s", taken)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -286,7 +290,7 @@ func (s *Service) maybeStart(ctx context.Context, t store.Task) (bool, error) {
 		return false, nil
 	}
 	err := s.start(ctx, t)
-	if errors.Is(err, errNotQueued) {
+	if errors.Is(err, errNotQueued) || errors.Is(err, store.ErrHeld) || errors.Is(err, errMoved) {
 		return false, nil
 	}
 	if err != nil {
@@ -314,12 +318,15 @@ func (s *Service) start(ctx context.Context, t store.Task) error {
 	if _, err := s.store.SetAgentsIfAbsent(ctx, agentsFor(t.ID, s.cfg.Agents)); err != nil {
 		return fmt.Errorf("record the task's coder and reviewer: %w", err)
 	}
-	_, err = s.store.UpdateTask(ctx, t.ID, func(t *store.Task) error {
-		if t.Stage != store.StageQueued {
+	_, err = s.store.ClaimTask(ctx, t.ID, func(cur *store.Task) error {
+		if cur.Stage != store.StageQueued {
 			return errNotQueued
 		}
-		t.Repo, t.Worktree, t.Branch = repo.Name, w.Dir, w.Branch
-		t.Stage = store.StageCoding
+		if cur.Repo != t.Repo || cur.Branch != t.Branch {
+			return errMoved
+		}
+		cur.Repo, cur.Worktree, cur.Branch = repo.Name, w.Dir, w.Branch
+		cur.Stage = store.StageCoding
 		return nil
 	})
 	if err != nil {
@@ -348,6 +355,7 @@ func (s *Service) start(ctx context.Context, t store.Task) error {
 	if err != nil {
 		slog.Warn("clear the start errors of a started task", "task", t.ID, "err", err)
 	}
+	s.ticketStarted(ctx, t)
 	return nil
 }
 
@@ -373,11 +381,11 @@ func (s *Service) worktreeFor(t store.Task) (config.Repo, worktree.Worktree, err
 		name = s.cfg.DefaultRepo
 	}
 	if name == "" {
-		return config.Repo{}, worktree.Worktree{}, errors.New("the task has no repo and the config has no default_repo")
+		return config.Repo{}, worktree.Worktree{}, stuck{errors.New("the task has no repo and the config has no default_repo")}
 	}
 	repo, ok := s.cfg.Repo(name)
 	if !ok {
-		return config.Repo{}, worktree.Worktree{}, fmt.Errorf("repo %q is not in the daemon's config", name)
+		return config.Repo{}, worktree.Worktree{}, stuck{fmt.Errorf("repo %q is not in the daemon's config (repos: %v)", name, s.cfg.RepoNames())}
 	}
 	dirName := t.Ticket
 	if dirName == "" {
@@ -407,6 +415,9 @@ func (s *Service) startFailed(ctx context.Context, t store.Task, cause error) er
 		}
 		t.StartError = cause.Error()
 		t.StartAttempts++
+		if errors.As(cause, new(stuck)) {
+			t.StartAttempts = max(t.StartAttempts, maxStartAttempts)
+		}
 		if t.StartAttempts < maxStartAttempts {
 			return nil, nil
 		}
@@ -425,7 +436,7 @@ func startFailedRequest(t store.Task, cause error) (*store.Request, error) {
 	q := request.Question{
 		Text:    startFailedText(t, cause),
 		Options: []string{"Retry", "Leave it"},
-		Context: fmt.Sprintf("hopper tried %d times. Retry tries again now; Leave it stops trying.", maxStartAttempts),
+		Context: startFailedContext(cause),
 		Action:  request.ActionStartFailed,
 	}
 	if err := q.Validate(); err != nil {
@@ -436,6 +447,13 @@ func startFailedRequest(t store.Task, cause error) (*store.Request, error) {
 		return nil, fmt.Errorf("encode question: %w", err)
 	}
 	return &store.Request{Type: store.RequestQuestion, Payload: payload, RaisedBy: store.RaisedByDaemon}, nil
+}
+
+func startFailedContext(cause error) string {
+	if errors.As(cause, new(stuck)) {
+		return "Trying again will not help until this is fixed. Retry tries again now; Leave it stops trying."
+	}
+	return fmt.Sprintf("hopper tried %d times. Retry tries again now; Leave it stops trying.", maxStartAttempts)
 }
 
 func startFailedText(t store.Task, cause error) string {

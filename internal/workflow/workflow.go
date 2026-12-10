@@ -11,6 +11,7 @@ import (
 
 	"github.com/column/hopper/internal/brief"
 	"github.com/column/hopper/internal/config"
+	"github.com/column/hopper/internal/linear"
 	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/run"
 	"github.com/column/hopper/internal/store"
@@ -33,6 +34,9 @@ type Deps struct {
 	// AdoptSession takes over a session a daemon stopped mid-start launched
 	// but never recorded, and reports whether there was one running.
 	AdoptSession func(ctx context.Context, sessionID string) (bool, error)
+	// Linear is nil on a daemon without a Linear key: nothing is ingested and
+	// tickets are not moved.
+	Linear *linear.Client
 	// Config is the daemon's config; the zero value means config.Default.
 	Config config.Config
 	// Now is the clock; nil means time.Now.
@@ -44,12 +48,18 @@ type Service struct {
 	send         SendFunc
 	startSession StartFunc
 	adoptSession func(ctx context.Context, sessionID string) (bool, error)
+	linear       *linear.Client
 	cfg          config.Config
 	now          func() time.Time
 
 	deliveryWake chan struct{}
 	startWake    chan struct{}
 	outboxWake   chan struct{}
+	ingestWake   chan struct{}
+
+	// ingestMu keeps an untrack from landing while a look at the parent is
+	// being applied.
+	ingestMu sync.Mutex
 
 	mu        sync.Mutex
 	answering map[string]bool
@@ -70,11 +80,13 @@ func New(d Deps) *Service {
 		send:         d.Send,
 		startSession: d.StartSession,
 		adoptSession: d.AdoptSession,
+		linear:       d.Linear,
 		cfg:          d.Config,
 		now:          d.Now,
 		deliveryWake: make(chan struct{}, 1),
 		startWake:    make(chan struct{}, 1),
 		outboxWake:   make(chan struct{}, 1),
+		ingestWake:   make(chan struct{}, 1),
 		answering:    map[string]bool{},
 		sending:      map[string]sending{},
 		waiters:      map[string]chan string{},

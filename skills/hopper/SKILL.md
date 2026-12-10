@@ -7,6 +7,10 @@ description: How to work inside a hopper session (HOPPER_SESSION is set). Use it
 
 hopper runs this session for Ben. He is not watching the terminal. He sees each task's state, its brief and the requests you raise, and he answers them in hopper. The `hopper` CLI is the only way to reach him.
 
+## Read your ticket
+
+This session has no Linear tool. `hopper ticket` prints your task's Linear ticket: its title, state, description and people's comments, oldest first. `hopper ticket ENG-123` prints another one, such as a blocker. Read your ticket before you start, and again when you are told it has new comments.
+
 ## Ask, then end your turn
 
 When you need a decision from Ben, ask a bounded question and end your turn straight away:

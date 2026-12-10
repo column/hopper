@@ -89,6 +89,11 @@ func (s *Server) Handler() http.Handler {
 		return "/v1/tasks/" + url.PathEscape(r.PathValue("id"))
 	}))
 	apiMux.HandleFunc("POST /api/requests/{id}/answer", s.answer)
+	apiMux.HandleFunc("GET /api/parents", s.relayGet(func(*http.Request) string { return "/v1/parents" }))
+	apiMux.HandleFunc("POST /api/parents", s.relayWrite(func(*http.Request) string { return "/v1/parents" }))
+	apiMux.HandleFunc("DELETE /api/parents/{id}", s.relayWrite(func(r *http.Request) string {
+		return "/v1/parents/" + url.PathEscape(r.PathValue("id"))
+	}))
 	apiMux.HandleFunc("GET /api/events", s.events)
 	apiMux.HandleFunc("GET /api/runs", s.listRuns)
 	apiMux.HandleFunc("GET /api/runs/{id}", s.getRun)
@@ -158,6 +163,24 @@ func (s *Server) relayGet(path func(*http.Request) string) http.HandlerFunc {
 		ctx, cancel := context.WithTimeout(r.Context(), readTimeout)
 		defer cancel()
 		s.forward(ctx, w, http.MethodGet, path(r), nil)
+	}
+}
+
+// relayWrite forwards a write with its body, if it has one, under the same
+// method.
+func (s *Server) relayWrite(path func(*http.Request) string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, api.CodeInvalidParams, "read body: "+err.Error())
+			return
+		}
+		if len(body) == 0 {
+			body = nil
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), readTimeout)
+		defer cancel()
+		s.forward(ctx, w, r.Method, path(r), body)
 	}
 }
 
