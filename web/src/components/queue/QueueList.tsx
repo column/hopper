@@ -1,3 +1,4 @@
+import { MessageCircle } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
 import type { Row, State } from "~/api/client";
@@ -10,38 +11,36 @@ const groupTitles: Record<State, string> = { "needs you": "Needs you", working: 
 
 interface Props {
   tasks: Row[];
-  chats: Row[];
   selectedId: string | null;
   sent: ReadonlySet<string>;
   now: number;
   onSelect: (id: string) => void;
 }
 
-// QueueList is the first column: every task once, under its state, then the
-// chats.
-export function QueueList({ tasks, chats, selectedId, sent, now, onSelect }: Props) {
+// QueueList is the first column: every task and chat once, under its state;
+// a chat is marked with its icon.
+export function QueueList({ tasks, selectedId, sent, now, onSelect }: Props) {
   const selectedRef = useRef<HTMLLIElement>(null);
-  const all = [...tasks, ...chats];
-  const index = all.findIndex((t) => t.id === selectedId);
+  const index = tasks.findIndex((t) => t.id === selectedId);
 
   useEffect(() => {
     selectedRef.current?.scrollIntoView({ block: "nearest" });
   }, [selectedId]);
 
   useKeys((e) => {
-    if (all.length === 0) return false;
+    if (tasks.length === 0) return false;
     if (isDown(e)) {
-      onSelect(all[Math.min(index + 1, all.length - 1)].id);
+      onSelect(tasks[Math.min(index + 1, tasks.length - 1)].id);
       return true;
     }
     if (isUp(e)) {
-      onSelect(all[Math.max(index - 1, 0)].id);
+      onSelect(tasks[Math.max(index - 1, 0)].id);
       return true;
     }
     return false;
   });
 
-  if (all.length === 0) return <p className="p-4 text-[13px] text-muted-foreground">No tasks</p>;
+  if (tasks.length === 0) return <p className="p-4 text-[13px] text-muted-foreground">No tasks</p>;
   const item = (task: Row) => {
     const muted = task.state === "waiting";
     const card = openCards(task, sent)[0];
@@ -59,15 +58,11 @@ export function QueueList({ tasks, chats, selectedId, sent, now, onSelect }: Pro
         )}
       >
         <div className="flex items-center gap-3">
-          <span className="min-w-0 flex-1 truncate">{task.title}</span>
-          <span
-            className={cn(
-              "shrink-0 text-[12px] text-muted-foreground tabular-nums",
-              task.kind === "chat" && task.state === "needs you" && "text-orange-600 dark:text-orange-400",
-            )}
-          >
-            {age(card?.created_at ?? task.since, now)}
+          <span className="flex min-w-0 flex-1 items-center gap-1.5">
+            {task.kind === "chat" && <MessageCircle aria-label="Chat" className="size-3.5 shrink-0 text-muted-foreground" />}
+            <span className="truncate">{task.title}</span>
           </span>
+          <span className="shrink-0 text-[12px] text-muted-foreground tabular-nums">{age(card?.created_at ?? task.since, now)}</span>
         </div>
         <StageChip row={task} now={now} className="justify-self-start" />
       </li>
@@ -85,12 +80,6 @@ export function QueueList({ tasks, chats, selectedId, sent, now, onSelect }: Pro
           </section>
         );
       })}
-      {chats.length > 0 && (
-        <section>
-          <GroupTitle tone="plain" title="Chats" count={chats.length} />
-          <ul>{chats.map(item)}</ul>
-        </section>
-      )}
     </div>
   );
 }

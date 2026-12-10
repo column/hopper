@@ -17,8 +17,9 @@ function errorText(e: unknown): string {
 // ticket. Its t leaves a question card's t alone.
 export function ChatActions({ row }: { row: Row }) {
   const [promoting, setPromoting] = useState(false);
+  const carded = row.requests.length > 0;
   useKeys((e) => {
-    if (e.key !== "t" || promoting || row.requests.length > 0) return false;
+    if (e.key !== "t" || promoting || carded) return false;
     setPromoting(true);
     return true;
   });
@@ -29,7 +30,7 @@ export function ChatActions({ row }: { row: Row }) {
         <PromoteForm row={row} onCancel={() => setPromoting(false)} />
       ) : (
         <div className="flex items-center gap-3">
-          <Action keyLabel="t" label="Make it a ticket" onClick={() => setPromoting(true)} />
+          <Action keyLabel={carded ? undefined : "t"} label="Make it a ticket" onClick={() => setPromoting(true)} />
           <p className="text-[13px] text-muted-foreground">File it in Linear and carry on here as a task</p>
         </div>
       )}

@@ -1,7 +1,7 @@
 // Run with `npm test`, which compiles order.ts first.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { nextWaiting, openCards, orderQueue, orderTasks } from "../../../.test-out/components/queue/order.js";
+import { nextWaiting, openCards, orderTasks } from "../../../.test-out/components/queue/order.js";
 
 const req = (id, at) => ({ id, created_at: `2026-12-09T10:0${at}:00Z` });
 const rows = [
@@ -41,15 +41,13 @@ test("an answered task moves the selection to the next one still waiting", () =>
   assert.equal(nextWaiting(tasks, "t3", new Set(["r2", "r3"])), null);
 });
 
-test("chats are kept apart, one that needs Ben first, then the newest", () => {
-  const at = (m) => `2026-12-09T10:0${m}:00Z`;
-  const queue = orderQueue([
-    { id: "t1", kind: "task", state: "waiting", requests: [], created_at: at(1) },
-    { id: "c1", kind: "chat", state: "waiting", requests: [], created_at: at(1) },
-    { id: "c2", kind: "chat", state: "waiting", requests: [], created_at: at(3) },
-    { id: "c3", kind: "chat", state: "needs you", requests: [], created_at: at(2) },
-    { id: "t2", kind: "task", state: "needs you", requests: [], created_at: at(2) },
-  ]);
-  assert.deepEqual(queue.tasks.map((r) => r.id), ["t2", "t1"]);
-  assert.deepEqual(queue.chats.map((r) => r.id), ["c3", "c2", "c1"]);
+test("a chat sorts exactly like a task, in its state's group", () => {
+  const chat = (id, state, requests) => ({ id, kind: "chat", state, requests });
+  const mixed = [
+    { id: "t1", kind: "task", state: "waiting", requests: [] },
+    chat("c1", "needs you", [req("r2", 2)]),
+    { id: "t2", kind: "task", state: "needs you", requests: [req("r1", 1)] },
+    chat("c2", "waiting", []),
+  ];
+  assert.deepEqual(orderTasks(mixed).map((r) => r.id), ["t2", "c1", "t1", "c2"]);
 });

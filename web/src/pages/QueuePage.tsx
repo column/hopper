@@ -8,7 +8,7 @@ import { useAnswer, useTask, useView } from "~/api/queries";
 import { Header } from "~/components/layout/Header";
 import { QueueActions } from "~/chat/QueueActions";
 import { QuickTaskForm } from "~/chat/QuickTaskForm";
-import { nextWaiting, openCards, orderQueue } from "~/components/queue/order";
+import { nextWaiting, openCards, orderTasks } from "~/components/queue/order";
 import { QueueList } from "~/components/queue/QueueList";
 import { ErrorText } from "~/components/requests/common";
 import { offHome, TailnetNotice } from "~/components/status/Tailnet";
@@ -44,8 +44,7 @@ export function QueuePage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [composing, setComposing] = useState(false);
 
-  const queue = useMemo(() => orderQueue(view.data?.rows ?? []), [view.data]);
-  const tasks = useMemo(() => [...queue.tasks, ...queue.chats], [queue]);
+  const tasks = useMemo(() => orderTasks(view.data?.rows ?? []), [view.data]);
   const row = tasks.find((t) => t.id === taskId) ?? null;
   const cards = row ? openCards(row, sent) : [];
   const select = (id: string) => {
@@ -118,7 +117,7 @@ export function QueuePage() {
         <ResizablePanel id="queue" defaultSize="22%" minSize="220px" className={PANE}>
           {view.error && <ErrorText className="m-3">{describe(view.error, tailnet)}</ErrorText>}
           <QueueActions onChat={(r: Row) => pick(r.id)} onNewTask={() => setComposing(true)} />
-          {view.data && <QueueList tasks={queue.tasks} chats={queue.chats} selectedId={row?.id ?? null} sent={sent} now={now} onSelect={pick} />}
+          {view.data && <QueueList tasks={tasks} selectedId={row?.id ?? null} sent={sent} now={now} onSelect={pick} />}
         </ResizablePanel>
         <ResizableHandle className={HANDLE} />
         <ResizablePanel id="task" defaultSize="78%" minSize="480px" className={PANE}>
