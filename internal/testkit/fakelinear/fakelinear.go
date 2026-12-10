@@ -36,12 +36,19 @@ type Issue struct {
 	Comments    []Comment
 }
 
+// Comment is a comment on an issue. Mine marks one written by the key's own
+// user, Viewer; Author names anyone else.
 type Comment struct {
+	ID        string
 	Author    string
 	Body      string
 	Bot       bool
+	Mine      bool
 	CreatedAt time.Time
 }
+
+// Viewer is the user the fake's API key belongs to.
+var Viewer = struct{ ID, Name string }{ID: "user-me", Name: "Ben Doyle"}
 
 type Project struct {
 	ID     string
@@ -77,6 +84,8 @@ type Server struct {
 	ops         []string
 	moves       []Move
 	rateLimited int
+	comments    int
+	lastComment time.Time
 }
 
 // New starts a fake that stops when the test ends.
@@ -102,7 +111,12 @@ func (s *Server) AddIssue(i Issue) {
 	if _, ok := stateTypes[i.State]; !ok {
 		s.t.Fatalf("fakelinear: unknown state %q", i.State)
 	}
+	comments := i.Comments
+	i.Comments = nil
 	s.issues = append(s.issues, &i)
+	for _, c := range comments {
+		s.addComment(&i, c)
+	}
 }
 
 func (s *Server) AddProject(p Project) {
@@ -137,6 +151,50 @@ func (s *Server) SetRelated(identifier string, related ...string) {
 // SetParent files an issue under another parent issue.
 func (s *Server) SetParent(identifier, parent string) {
 	s.update(identifier, func(i *Issue) { i.Parent = parent })
+}
+
+// AddComment adds a comment to an issue as someone in Linear would, giving it
+// an ID and a creation time after every other comment's when they are empty,
+// and returns its ID.
+func (s *Server) AddComment(identifier string, c Comment) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := s.issue(identifier)
+	if i == nil {
+		s.t.Fatalf("fakelinear: no issue %s", identifier)
+	}
+	return s.addComment(i, c).ID
+}
+
+func (s *Server) addComment(i *Issue, c Comment) Comment {
+	s.comments++
+	if c.ID == "" {
+		c.ID = fmt.Sprintf("comment-%d", s.comments)
+	}
+	if c.CreatedAt.IsZero() {
+		c.CreatedAt = time.Now().UTC().Truncate(time.Millisecond)
+		if !c.CreatedAt.After(s.lastComment) {
+			c.CreatedAt = s.lastComment.Add(time.Millisecond)
+		}
+	}
+	if c.CreatedAt.After(s.lastComment) {
+		s.lastComment = c.CreatedAt
+	}
+	if c.Mine {
+		c.Author = Viewer.Name
+	}
+	i.Comments = append(i.Comments, c)
+	return c
+}
+
+// Comments is every comment on an issue, in the order they were made.
+func (s *Server) Comments(identifier string) []Comment {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if i := s.issue(identifier); i != nil {
+		return slices.Clone(i.Comments)
+	}
+	return nil
 }
 
 func (s *Server) update(identifier string, f func(*Issue)) {
@@ -311,9 +369,12 @@ func (s *Server) answer(op string, vars map[string]any) (any, error) {
 		var comments []any
 		for _, c := range i.Comments {
 			node := map[string]any{"body": c.Body, "createdAt": c.CreatedAt.Format(time.RFC3339), "user": nil, "botActor": nil}
-			if c.Bot {
+			switch {
+			case c.Bot:
 				node["botActor"] = map[string]any{"name": c.Author}
-			} else {
+			case c.Mine:
+				node["user"] = map[string]any{"name": Viewer.Name}
+			default:
 				node["user"] = map[string]any{"name": c.Author}
 			}
 			comments = append(comments, node)
@@ -324,6 +385,19 @@ func (s *Server) answer(op string, vars map[string]any) (any, error) {
 			"state":    map[string]any{"name": i.State},
 			"comments": map[string]any{"nodes": nonNil(comments)},
 		}}, nil
+	case "Viewer":
+		return map[string]any{"viewer": map[string]any{"id": Viewer.ID, "name": Viewer.Name}}, nil
+	case "Comments":
+		return s.commentsPage(vars)
+	case "CreateComment":
+		i := s.issue(str("issueId"))
+		if i == nil || str("body") == "" {
+			return nil, fmt.Errorf("fakelinear: cannot comment %q on %q", str("body"), str("issueId"))
+		}
+		c := s.addComment(i, Comment{Body: str("body"), Mine: true})
+		return map[string]any{"commentCreate": map[string]any{"success": true, "comment": map[string]any{
+			"id": c.ID, "url": commentURL(i, c), "createdAt": c.CreatedAt.Format(time.RFC3339Nano),
+		}}}, nil
 	case "IssueStates":
 		i := s.issue(str("id"))
 		if i == nil {
@@ -349,6 +423,91 @@ func (s *Server) answer(op string, vars map[string]any) (any, error) {
 		return map[string]any{"issueUpdate": map[string]any{"success": true}}, nil
 	}
 	return nil, fmt.Errorf("fakelinear: unknown operation %s", op)
+}
+
+// commentsPage answers one page of the comments on the children of the issue
+// or the issues of the project in $filter, made after its createdAt.gt. It
+// insists on both filters, so a client that drops one fails.
+func (s *Server) commentsPage(vars map[string]any) (map[string]any, error) {
+	first, _ := vars["first"].(float64)
+	if first <= 0 {
+		return nil, fmt.Errorf("fakelinear: comments wants $first, got %v", vars["first"])
+	}
+	offset := 0
+	if after, _ := vars["after"].(string); after != "" {
+		n, err := strconv.Atoi(after)
+		if err != nil {
+			return nil, fmt.Errorf("fakelinear: bad cursor %q", after)
+		}
+		offset = n
+	}
+	filter, _ := vars["filter"].(map[string]any)
+	gt, _ := dig(filter, "createdAt", "gt").(string)
+	since, err := time.Parse(time.RFC3339Nano, gt)
+	if err != nil {
+		return nil, fmt.Errorf("fakelinear: comments wants filter.createdAt.gt, got %v", filter)
+	}
+	parentID, _ := dig(filter, "issue", "parent", "id", "eq").(string)
+	projectID, _ := dig(filter, "issue", "project", "id", "eq").(string)
+	var in func(*Issue) bool
+	switch {
+	case parentID != "":
+		p := s.issue(parentID)
+		if p == nil {
+			return nil, fmt.Errorf("fakelinear: no parent issue %s", parentID)
+		}
+		in = func(i *Issue) bool { return i.Parent == p.Identifier }
+	case projectID != "":
+		in = func(i *Issue) bool { return i.Project == projectID }
+	default:
+		return nil, fmt.Errorf("fakelinear: comments wants filter.issue.parent.id.eq or filter.issue.project.id.eq, got %v", filter)
+	}
+	var all []any
+	for _, i := range s.issues {
+		if !in(i) {
+			continue
+		}
+		for _, c := range i.Comments {
+			if !c.CreatedAt.After(since) {
+				continue
+			}
+			node := map[string]any{
+				"id": c.ID, "body": c.Body, "url": commentURL(i, c), "createdAt": c.CreatedAt.Format(time.RFC3339Nano),
+				"issue": map[string]any{"identifier": i.Identifier}, "user": nil, "botActor": nil,
+			}
+			switch {
+			case c.Bot:
+				node["botActor"] = map[string]any{"name": c.Author}
+			case c.Mine:
+				node["user"] = map[string]any{"id": Viewer.ID, "name": Viewer.Name}
+			default:
+				node["user"] = map[string]any{"id": "user-" + strings.ToLower(strings.ReplaceAll(c.Author, " ", "-")), "name": c.Author}
+			}
+			all = append(all, node)
+		}
+	}
+	end := min(offset+int(first), len(all))
+	info := map[string]any{"hasNextPage": end < len(all), "endCursor": ""}
+	if end < len(all) {
+		info["endCursor"] = strconv.Itoa(end)
+	}
+	return map[string]any{"comments": map[string]any{"pageInfo": info, "nodes": nonNil(all[min(offset, end):end])}}, nil
+}
+
+func commentURL(i *Issue, c Comment) string {
+	return "https://linear.app/fake/issue/" + i.Identifier + "#" + c.ID
+}
+
+func dig(m map[string]any, path ...string) any {
+	var v any = m
+	for _, key := range path {
+		next, ok := v.(map[string]any)
+		if !ok {
+			return nil
+		}
+		v = next[key]
+	}
+	return v
 }
 
 // relations answers one page of the issues that block i, $relations at a

@@ -71,6 +71,9 @@ type Service struct {
 	// ingestMu keeps an untrack from landing while a look at the parent is
 	// being applied.
 	ingestMu sync.Mutex
+	// commentMu keeps a look at comments from landing while a posted comment
+	// is not yet recorded as hopper's.
+	commentMu sync.Mutex
 
 	mu        sync.Mutex
 	answering map[string]bool

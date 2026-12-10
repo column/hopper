@@ -48,6 +48,9 @@ type MessageFilter struct {
 	TaskID string
 	Role   SessionRole
 	State  MessageState
+	Kind   MessageKind
+	// Since keeps messages queued at or after it; zero keeps all.
+	Since time.Time
 }
 
 const messageColumns = `id, task_id, role, kind, body, state, attempts, last_error, created_at, delivered_at`
@@ -115,8 +118,11 @@ WHERE
     (? = '' OR task_id = ?)
     AND (? = '' OR role = ?)
     AND (? = '' OR state = ?)
+    AND (? = '' OR kind = ?)
+    AND (? = '' OR created_at >= ?)
 ORDER BY created_at, rowid`,
-		filter.TaskID, filter.TaskID, filter.Role, filter.Role, filter.State, filter.State)
+		filter.TaskID, filter.TaskID, filter.Role, filter.Role, filter.State, filter.State,
+		filter.Kind, filter.Kind, formatTime(filter.Since), formatTime(filter.Since))
 	if err != nil {
 		return nil, fmt.Errorf("query messages: %w", err)
 	}

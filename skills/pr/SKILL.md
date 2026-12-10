@@ -19,7 +19,8 @@ Complete each step in order.
 ### 1. Understand the changes
 
 - Read the diff (`git status --short`, `git diff`) to see what changed.
-- `hopper ticket` prints the ticket for context.
+- `hopper ticket` prints the ticket for context. Use Linear only through hopper (`hopper ticket` to read, `hopper comment` to post), never a raw Linear CLI or API call.
+- hopper moves your ticket to In Progress when work starts. Use `hopper ticket state <state>` (or `hopper ticket state ENG-123 <state>`) only when Ben asks you to; it takes only the states hopper's config allows, by default In Progress and Validation, never Done.
 - Rerun the tests and linters for the exact current diff before staging. Do not rely on earlier runs: the worktree may have changed since.
 
 ### 2. Commit

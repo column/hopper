@@ -68,6 +68,7 @@ export interface TaskDetail {
   brief: Brief | null;
   sessions: Session[];
   links?: TaskLink[];
+  notes?: Note[];
 }
 
 // TaskLink is a link on a task: its PR, or one an agent added. text is the label,
@@ -76,6 +77,19 @@ export interface TaskLink {
   url: string;
   text: string;
   source: "agent" | "pr";
+}
+
+// Note is something from outside hopper on a task, such as a Linear comment.
+// It reaches the agent only if Ben sends it; a nudged one the agent was told
+// to read in its ticket.
+export interface Note {
+  id: string;
+  source: string;
+  author?: string;
+  body: string;
+  url?: string;
+  state: "new" | "sent" | "dismissed" | "nudged";
+  created_at: string;
 }
 
 export interface Question {

@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/column/hopper/internal/linear"
+	"github.com/column/hopper/internal/store"
 )
 
 var ticketCmd = &cobra.Command{
@@ -64,6 +65,42 @@ func printTicket(t linear.Ticket) {
 	}
 }
 
+var ticketStateCmd = &cobra.Command{
+	Use:   "state [<ticket>] <state>",
+	Short: "Move this task's Linear ticket, or the one named, to a state",
+	Long: `Move this task's Linear ticket, or the ticket named, to a state of its team.
+Only the states the daemon's config lets agents set are accepted (by default
+In Progress and Validation; never Done unless the config lists it). hopper
+records the move on this task. Use it only when Ben asks: hopper moves the
+ticket itself as the task goes.`,
+	Args: cobra.RangeArgs(1, 2),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		sessionID, err := agentSession("ticket state")
+		if err != nil {
+			return err
+		}
+		params := map[string]string{"session_id": sessionID, "state": args[len(args)-1]}
+		if len(args) == 2 {
+			params["ticket"] = args[0]
+		}
+		c, err := daemonClient()
+		if err != nil {
+			return err
+		}
+		var moved store.TicketMove
+		if err := c.Call(cmd.Context(), "ticket.state", params, &moved); err != nil {
+			return err
+		}
+		if moved.From == moved.To {
+			fmt.Printf("%s is already %s.\n", moved.Ticket, moved.To)
+			return nil
+		}
+		fmt.Printf("Moved %s from %s to %s.\n", moved.Ticket, moved.From, moved.To)
+		return nil
+	},
+}
+
 func init() {
+	ticketCmd.AddCommand(ticketStateCmd)
 	rootCmd.AddCommand(ticketCmd)
 }

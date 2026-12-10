@@ -129,6 +129,18 @@ func eventDetail(e store.Event) string {
 			return ""
 		}
 		return fmt.Sprintf("round=%d type=%s session=%s chars=%d", le.Round, le.Type, le.SessionID, len([]rune(le.Body)))
+	case strings.HasPrefix(string(e.Type), "note."):
+		var n store.Note
+		if err := json.Unmarshal(e.Payload, &n); err != nil {
+			return ""
+		}
+		return fmt.Sprintf("note=%s source=%s external_id=%s state=%s", n.ID, n.Source, n.ExternalID, n.State)
+	case e.Type == store.EventCommentPosted:
+		var p store.Posted
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			return ""
+		}
+		return fmt.Sprintf("comment=%s ticket=%s", p.LinearCommentID, p.Ticket)
 	case strings.HasPrefix(string(e.Type), "agent."):
 		var a store.Agent
 		if err := json.Unmarshal(e.Payload, &a); err != nil {

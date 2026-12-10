@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/store"
@@ -20,7 +21,7 @@ func (s *Service) raiseReview(ctx context.Context, sess *store.Session) (bool, e
 	if err != nil {
 		return false, err
 	}
-	if len(open) > 0 {
+	if slices.ContainsFunc(open, holdsTask) {
 		return false, nil
 	}
 	waits, err := s.store.ListWaits(ctx, store.WaitFilter{TaskID: sess.TaskID})

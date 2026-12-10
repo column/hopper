@@ -580,6 +580,43 @@ func (c *Client) Ticket(ctx context.Context, identifier string) (Ticket, error) 
 // past it: one that has started, finished or been cancelled stays where it is.
 // It reports whether the issue moved.
 func (c *Client) MoveTo(ctx context.Context, identifier, state string) (bool, error) {
+	is, err := c.issueStates(ctx, identifier)
+	if err != nil {
+		return false, err
+	}
+	switch is.stateType {
+	case "triage", "backlog", "unstarted":
+	default:
+		return false, nil
+	}
+	if _, err := c.moveIssue(ctx, identifier, is, state); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// SetState moves an issue to the named state of its team from wherever it
+// is, and returns the state it was in and the one it is in now, as the team
+// names them. An issue already there is left alone.
+func (c *Client) SetState(ctx context.Context, identifier, state string) (from, to string, err error) {
+	is, err := c.issueStates(ctx, identifier)
+	if err != nil {
+		return "", "", err
+	}
+	if strings.EqualFold(is.state, state) {
+		return is.state, is.state, nil
+	}
+	to, err = c.moveIssue(ctx, identifier, is, state)
+	return is.state, to, err
+}
+
+type issueStates struct {
+	id, state, stateType string
+	// team maps the team's state names to their IDs.
+	team map[string]string
+}
+
+func (c *Client) issueStates(ctx context.Context, identifier string) (*issueStates, error) {
 	q := `query IssueStates($id: String!) {
 	issue(id: $id) {
 		id
@@ -605,24 +642,29 @@ func (c *Client) MoveTo(ctx context.Context, identifier, state string) (bool, er
 		} `json:"issue"`
 	}
 	if err := c.query(ctx, "IssueStates", q, map[string]any{"id": identifier}, &out); err != nil {
-		return false, err
+		return nil, err
 	}
 	if out.Issue == nil || out.Issue.ID == "" {
-		return false, fmt.Errorf("linear issue %s: %w", identifier, ErrNotFound)
+		return nil, fmt.Errorf("linear issue %s: %w", identifier, ErrNotFound)
 	}
-	switch out.Issue.State.Type {
-	case "triage", "backlog", "unstarted":
-	default:
-		return false, nil
-	}
-	var stateID string
+	is := &issueStates{id: out.Issue.ID, state: out.Issue.State.Name, stateType: out.Issue.State.Type, team: map[string]string{}}
 	for _, s := range out.Issue.Team.States.Nodes {
-		if strings.EqualFold(s.Name, state) {
-			stateID = s.ID
+		is.team[s.Name] = s.ID
+	}
+	return is, nil
+}
+
+// moveIssue moves the issue to the team's state named state, and returns the
+// team's name for it.
+func (c *Client) moveIssue(ctx context.Context, identifier string, is *issueStates, state string) (string, error) {
+	var stateID, name string
+	for n, id := range is.team {
+		if strings.EqualFold(n, state) {
+			stateID, name = id, n
 		}
 	}
 	if stateID == "" {
-		return false, fmt.Errorf("the team of %s has no %q state", identifier, state)
+		return "", fmt.Errorf("the team of %s has no %q state", identifier, state)
 	}
 	m := `mutation MoveIssue($id: String!, $stateId: String!) {
 	issueUpdate(id: $id, input: {stateId: $stateId}) { success }
@@ -632,11 +674,11 @@ func (c *Client) MoveTo(ctx context.Context, identifier, state string) (bool, er
 			Success bool `json:"success"`
 		} `json:"issueUpdate"`
 	}
-	if err := c.query(ctx, "MoveIssue", m, map[string]any{"id": out.Issue.ID, "stateId": stateID}, &moved); err != nil {
-		return false, err
+	if err := c.query(ctx, "MoveIssue", m, map[string]any{"id": is.id, "stateId": stateID}, &moved); err != nil {
+		return "", err
 	}
 	if !moved.IssueUpdate.Success {
-		return false, fmt.Errorf("linear did not move %s to %s", identifier, state)
+		return "", fmt.Errorf("linear did not move %s to %s", identifier, state)
 	}
-	return true, nil
+	return name, nil
 }

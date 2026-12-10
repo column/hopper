@@ -7,6 +7,7 @@ import (
 	"encoding/base32"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -180,24 +181,26 @@ func (s *Store) UpdateTask(
 var ErrHeld = errors.New("the task is held")
 
 // ClaimTask updates the task as UpdateTask does, but only while it has no
-// wait and no open request, checked in the same transaction: a hold that
-// lands after the caller looked still stops the update.
+// wait and no open request that holds it, checked in the same transaction: a
+// hold that lands after the caller looked still stops the update.
 func (s *Store) ClaimTask(
 	ctx context.Context,
 	id string,
+	holds func(Request) bool,
 	update func(*Task) error,
 ) (*Task, error) {
 	var updated *Task
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		var held bool
-		err := tx.QueryRowContext(ctx, `
-SELECT
-    EXISTS (SELECT 1 FROM wait WHERE task_id = ?)
-    OR EXISTS (SELECT 1 FROM request WHERE task_id = ? AND state = ?)`, id, id, RequestOpen).Scan(&held)
+		var waiting bool
+		err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM wait WHERE task_id = ?)`, id).Scan(&waiting)
 		if err != nil {
-			return fmt.Errorf("look for holds on task %s: %w", id, err)
+			return fmt.Errorf("look for waits on task %s: %w", id, err)
 		}
-		if held {
+		open, err := listRequests(ctx, tx, RequestFilter{TaskID: id})
+		if err != nil {
+			return err
+		}
+		if waiting || slices.ContainsFunc(open, holds) {
 			return fmt.Errorf("claim task %s: %w", id, ErrHeld)
 		}
 		updated, err = s.updateTask(ctx, tx, id, update)

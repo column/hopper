@@ -27,7 +27,7 @@ agents:
   reviewer: {harness: codex}                 # unset = the harness the coder is not using
 review:      {auto: true, max_rounds: 5}
 checkpoints: {before_pr: ask, before_reviewers: ask, before_merge: ask}   # only ask is accepted
-linear:      {poll: 60s, close_state: Validation}
+linear:      {poll: 60s, close_state: Validation, agent_states: [In Progress, Validation]}   # what hopper ticket state accepts
 github:      {poll: 30s}
 spare:       {repo: column, harness: claude, max_age: 30m}
 supervisor:  {max_failures: 3, start_stagger: 5s}
@@ -62,6 +62,9 @@ func TestParseTheDesignExample(t *testing.T) {
 	if cfg.Linear.Poll != time.Minute || cfg.GitHub.Poll != 30*time.Second || cfg.Spare.MaxAge != 30*time.Minute {
 		t.Errorf("durations: %+v %+v %+v", cfg.Linear, cfg.GitHub, cfg.Spare)
 	}
+	if !slices.Equal(cfg.Linear.AgentStates, []string{"In Progress", "Validation"}) {
+		t.Errorf("linear agent states: %v", cfg.Linear.AgentStates)
+	}
 	if cfg.Supervisor != (Supervisor{MaxFailures: 3, StartStagger: 5 * time.Second}) {
 		t.Errorf("supervisor: %+v", cfg.Supervisor)
 	}
@@ -82,6 +85,9 @@ func TestAMissingFileIsTheDefaults(t *testing.T) {
 	userHome, _ := os.UserHomeDir()
 	if cfg.Concurrency != 20 || cfg.WorktreesDir != filepath.Join(userHome, "worktrees") || cfg.Checkpoints.BeforePR != CheckpointAsk {
 		t.Errorf("defaults: %+v", cfg)
+	}
+	if !slices.Equal(cfg.Linear.AgentStates, []string{"In Progress", "Validation"}) {
+		t.Errorf("an agent may move a ticket to %v by default, want In Progress and Validation", cfg.Linear.AgentStates)
 	}
 }
 

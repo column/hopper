@@ -13,6 +13,7 @@ import { age } from "~/lib/time";
 import { Brief } from "./Brief";
 import { Links } from "./Links";
 import { loopLine } from "./loop";
+import { Notes } from "./Notes";
 import { SkipReview } from "./SkipReview";
 
 interface Props {
@@ -101,7 +102,7 @@ export function TaskPane(props: Props) {
   );
 }
 
-function BriefColumn({ row, error, loaded }: Props & { loaded: TaskDetail | null }) {
+function BriefColumn({ row, error, now, loaded }: Props & { loaded: TaskDetail | null }) {
   return (
     <div className="no-scrollbar h-full overflow-y-auto px-6 pt-5 pb-8">
       <h2 className="text-[20px] leading-[1.2] font-medium tracking-[-0.022em] text-blue-800 [overflow-wrap:anywhere] dark:text-white">{row.title}</h2>
@@ -110,6 +111,7 @@ function BriefColumn({ row, error, loaded }: Props & { loaded: TaskDetail | null
       {loaded && (
         <div className="mt-4">
           <Brief brief={loaded.brief} shown={shownInCards(row.requests)} />
+          <Notes notes={loaded.notes ?? []} now={now} />
         </div>
       )}
       {loaded && <Links links={loaded.links ?? []} />}

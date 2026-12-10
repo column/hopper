@@ -90,6 +90,8 @@ type Checkpoints struct {
 type Linear struct {
 	Poll       time.Duration
 	CloseState string
+	// AgentStates are the states an agent may move a ticket to.
+	AgentStates []string
 }
 
 type GitHub struct {
@@ -235,8 +237,9 @@ type checkpointsFile struct {
 }
 
 type linearFile struct {
-	Poll       time.Duration `yaml:"poll"`
-	CloseState string        `yaml:"close_state"`
+	Poll        time.Duration `yaml:"poll"`
+	CloseState  string        `yaml:"close_state"`
+	AgentStates []string      `yaml:"agent_states"`
 }
 
 type githubFile struct {
@@ -265,7 +268,7 @@ func defaultFile() file {
 		Agents:       agentsFile{Coder: agentFile{Harness: HarnessClaude}},
 		Review:       reviewFile{Auto: true, MaxRounds: 5},
 		Checkpoints:  checkpointsFile{BeforePR: "ask", BeforeReviewers: "ask", BeforeMerge: "ask"},
-		Linear:       linearFile{Poll: 60 * time.Second, CloseState: "Validation"},
+		Linear:       linearFile{Poll: 60 * time.Second, CloseState: "Validation", AgentStates: []string{"In Progress", "Validation"}},
 		GitHub:       githubFile{Poll: 30 * time.Second},
 		Spare:        spareFile{Harness: HarnessClaude, MaxAge: 30 * time.Minute},
 		Supervisor:   supervisorFile{MaxFailures: 3, StartStagger: 5 * time.Second},
@@ -358,6 +361,7 @@ func fromFile(f file, home string) (Config, error) {
 	}
 	check(cfg.Linear.Poll > 0, "linear.poll", "must be positive")
 	check(cfg.Linear.CloseState != "", "linear.close_state", "must be set")
+	check(!slices.Contains(cfg.Linear.AgentStates, ""), "linear.agent_states", "must not hold an empty state")
 	check(cfg.GitHub.Poll > 0, "github.poll", "must be positive")
 	check(cfg.Spare.MaxAge > 0, "spare.max_age", "must be positive")
 	check(cfg.Supervisor.MaxFailures >= 1, "supervisor.max_failures", "must be at least 1, got %d", cfg.Supervisor.MaxFailures)

@@ -41,6 +41,8 @@ type Poller struct {
 
 	mu          sync.Mutex
 	pausedUntil time.Time
+	// viewer is the ID of the key's own Linear user, read once.
+	viewer string
 }
 
 func New(d Deps) *Poller {
@@ -97,8 +99,33 @@ func (p *Poller) Poll(ctx context.Context) error {
 		if err := p.flow.ApplyIssues(ctx, seen); err != nil {
 			errs = append(errs, fmt.Errorf("apply %s: %w", name(parent), err))
 		}
+		err = p.comments(ctx, parent)
+		if errors.Is(err, linear.ErrRateLimited) {
+			p.pause()
+			return errors.Join(append(errs, err)...)
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("comments on %s: %w", name(parent), err))
+		}
 	}
 	return errors.Join(errs...)
+}
+
+// comments reads the comments on a parent's tickets since its cursor and
+// hands them to the workflow, which moves the cursor past them.
+func (p *Poller) comments(ctx context.Context, parent store.Parent) error {
+	if p.viewer == "" {
+		viewer, err := p.linear.Viewer(ctx)
+		if err != nil {
+			return fmt.Errorf("read the key's own user: %w", err)
+		}
+		p.viewer = viewer.ID
+	}
+	comments, err := p.linear.CommentsSince(ctx, parent.LinearID, parent.Kind == store.ParentProject, workflow.CommentsSince(parent))
+	if err != nil {
+		return err
+	}
+	return p.flow.ApplyComments(ctx, workflow.CommentsSeen{Parent: parent, Viewer: p.viewer, Comments: comments})
 }
 
 // queuedTickets reports whether ingest made a task of the ticket that is

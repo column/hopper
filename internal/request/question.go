@@ -24,6 +24,9 @@ const (
 	// ActionReviewerSilent asks, after a reviewer twice ended a turn with no
 	// verdict, to ask it again or to send the work to Ben.
 	ActionReviewerSilent Action = "reviewer_silent"
+	// ActionLinearComment asks whether to send the agent comments from Linear
+	// that hopper held back, which are the question's notes.
+	ActionLinearComment Action = "linear_comment"
 )
 
 type Question struct {
@@ -31,6 +34,8 @@ type Question struct {
 	Options []string `json:"options"`
 	Context string   `json:"context,omitempty"`
 	Action  Action   `json:"action,omitempty"`
+	// Notes are the IDs of the notes an action's answer acts on.
+	Notes []string `json:"notes,omitempty"`
 }
 
 func (q *Question) Validate() error {
@@ -43,8 +48,11 @@ func (q *Question) Validate() error {
 	if err := validate.OptionalText("context", q.Context, questionContextLimit); err != nil {
 		return err
 	}
+	if q.Action == "" && len(q.Notes) > 0 {
+		return validate.Errorf("notes are set only on questions the daemon raises")
+	}
 	switch q.Action {
-	case "", ActionStartFailed, ActionLoopCap, ActionReviewerSilent:
+	case "", ActionStartFailed, ActionLoopCap, ActionReviewerSilent, ActionLinearComment:
 		return nil
 	default:
 		return validate.Errorf("unknown question action %q", q.Action)

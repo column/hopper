@@ -21,6 +21,8 @@ Complete each step in order.
 - Read the ticket in hopper's first message. `hopper ticket` prints it with its comments; `hopper ticket ENG-123` prints another one, such as a parent or a blocker.
 - Read the description, every comment, and the related tickets it names.
 - Do not move the ticket in Linear: hopper does that.
+- Use Linear only through hopper: `hopper ticket` to read, and `hopper comment ENG-124 "<text>"` (at most 2000 characters) to tell the agent on another ticket something that changes its work; never a raw Linear CLI or API call, since hopper knows a comment is yours only when it posted it.
+- hopper moves your ticket to In Progress when work starts. Use `hopper ticket state <state>` (or `hopper ticket state ENG-123 <state>`) only when Ben asks you to; it takes only the states hopper's config allows, by default In Progress and Validation, never Done.
 - If you cannot find enough to work from, ask Ben (see "Ask Ben" below) and end your turn.
 
 ### 2. Make a plan

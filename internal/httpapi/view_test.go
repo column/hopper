@@ -113,11 +113,29 @@ func TestTaskDetail(t *testing.T) {
 		t.Errorf("sessions = %+v, want %s", detail.Sessions, sess.ID)
 	}
 
+	if detail.Notes == nil || len(detail.Notes) != 0 {
+		t.Errorf("notes = %#v, want an empty list", detail.Notes)
+	}
+	err := h.store.InTx(ctx, func(tx store.Tx) error {
+		_, _, err := tx.CreateNote(ctx, store.Note{TaskID: tk.ID, Source: store.NoteLinear, ExternalID: "c-1", Author: "Alice", Body: "use v2", URL: "https://linear.app/c-1"})
+		return err
+	})
+	if err != nil {
+		t.Fatalf("create note: %v", err)
+	}
+	h.getJSON("/v1/tasks/"+tk.ID, &detail)
+	if len(detail.Notes) != 1 || detail.Notes[0].Body != "use v2" || detail.Notes[0].URL != "https://linear.app/c-1" {
+		t.Errorf("notes = %+v, want Alice's note", detail.Notes)
+	}
+
 	bare, _ := h.task("no brief")
 	var noBrief TaskDetail
 	h.getJSON("/v1/tasks/"+bare.ID, &noBrief)
 	if noBrief.Brief != nil {
 		t.Errorf("brief = %+v for a task that has none, want null", noBrief.Brief)
+	}
+	if len(noBrief.Notes) != 0 {
+		t.Errorf("notes = %+v for another task, want none", noBrief.Notes)
 	}
 
 	var apiErr api.Error

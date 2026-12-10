@@ -396,3 +396,57 @@ func (s *Service) Ticket(ctx context.Context, ref TicketRef) (linear.Ticket, err
 	}
 	return got, nil
 }
+
+// TicketStateMove is an agent asking to move a ticket, its task's when
+// Ticket is empty, to State.
+type TicketStateMove struct {
+	SessionID string
+	Ticket    string
+	State     string
+}
+
+// SetTicketState moves a ticket for an agent to one of the states the config
+// lets agents set, and records the move on the agent's task.
+func (s *Service) SetTicketState(ctx context.Context, m TicketStateMove) (*store.TicketMove, error) {
+	allowed := s.cfg.Linear.AgentStates
+	if !slices.ContainsFunc(allowed, func(a string) bool { return strings.EqualFold(a, strings.TrimSpace(m.State)) }) {
+		return nil, validate.Errorf("an agent can move a ticket only to %s, not %q (config linear.agent_states)",
+			strings.Join(allowed, " or "), m.State)
+	}
+	sess, err := s.liveSession(ctx, m.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	ticket := strings.ToUpper(strings.TrimSpace(m.Ticket))
+	if ticket == "" {
+		t, err := s.store.GetTask(ctx, sess.TaskID)
+		if err != nil {
+			return nil, err
+		}
+		if t.Ticket == "" {
+			return nil, validate.Errorf("task %s has no ticket; name one: hopper ticket state ENG-123 %q", t.ID, m.State)
+		}
+		ticket = t.Ticket
+	}
+	if !ticketPattern.MatchString(ticket) {
+		return nil, validate.Errorf("ticket %q is not a ticket ID like ENG-123", m.Ticket)
+	}
+	if s.linear == nil {
+		return nil, errNoLinear
+	}
+	lctx, cancel := context.WithTimeout(ctx, linearCallTimeout)
+	defer cancel()
+	from, to, err := s.linear.SetState(lctx, ticket, strings.TrimSpace(m.State))
+	if err != nil {
+		return nil, linearErr(err)
+	}
+	move := store.TicketMove{Ticket: ticket, From: from, To: to, SessionID: sess.ID}
+	if from == to {
+		return &move, nil
+	}
+	if err := s.store.RecordTicketMove(ctx, sess.TaskID, move); err != nil {
+		return nil, fmt.Errorf("record moving %s to %s, which is done: %w", ticket, to, err)
+	}
+	slog.Info("an agent moved a ticket", "task", sess.TaskID, "ticket", ticket, "from", from, "to", to)
+	return &move, nil
+}

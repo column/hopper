@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 
 	"github.com/column/hopper/internal/git"
 	"github.com/column/hopper/internal/store"
@@ -82,11 +83,12 @@ func (s *Service) startReview(ctx context.Context, sess *store.Session) (bool, e
 	return true, nil
 }
 
-// held reports whether the task has an open request or a wait.
+// held reports whether the task has a wait or an open request that holds it
+// (a Linear comment card does not).
 func (s *Service) held(ctx context.Context, taskID string) (bool, error) {
 	open, err := s.store.ListRequests(ctx, store.RequestFilter{TaskID: taskID})
-	if err != nil || len(open) > 0 {
-		return len(open) > 0, err
+	if err != nil || slices.ContainsFunc(open, holdsTask) {
+		return err == nil, err
 	}
 	waits, err := s.store.ListWaits(ctx, store.WaitFilter{TaskID: taskID})
 	return len(waits) > 0, err

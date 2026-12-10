@@ -375,3 +375,21 @@ func TestMoveToLeavesStartedTicketsAlone(t *testing.T) {
 		t.Errorf("an unknown state: %v", err)
 	}
 }
+
+func TestSetStateMovesFromAnyStateAndLeavesOneAlreadyThere(t *testing.T) {
+	fake := fakelinear.New(t)
+	fake.AddIssue(fakelinear.Issue{Identifier: "ENG-2", State: "In Review"})
+	c := client(fake)
+	ctx := context.Background()
+	from, to, err := c.SetState(ctx, "ENG-2", "validation")
+	if err != nil || from != "In Review" || to != "Validation" || fake.State("ENG-2") != "Validation" {
+		t.Errorf("SetState = %q, %q, %v; ENG-2 is %s", from, to, err, fake.State("ENG-2"))
+	}
+	from, to, err = c.SetState(ctx, "ENG-2", "Validation")
+	if err != nil || from != to || len(fake.Moves()) != 1 {
+		t.Errorf("again = %q, %q, %v; moves %+v", from, to, err, fake.Moves())
+	}
+	if _, _, err := c.SetState(ctx, "ENG-2", "Nowhere"); err == nil || !strings.Contains(err.Error(), `no "Nowhere" state`) {
+		t.Errorf("an unknown state: %v", err)
+	}
+}

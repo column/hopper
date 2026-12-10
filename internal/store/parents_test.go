@@ -273,7 +273,7 @@ func TestClaimTaskRefusesAHeldTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	claim := func() error {
-		_, err := s.ClaimTask(ctx, task.ID, func(t *Task) error {
+		_, err := s.ClaimTask(ctx, task.ID, func(Request) bool { return true }, func(t *Task) error {
 			t.Stage = StageCoding
 			return nil
 		})

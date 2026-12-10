@@ -23,12 +23,14 @@ Your message starts "The reviewer's feedback on round".
 
 Do not commit or push: the `pr` skill does that after Ben approves.
 
+If a fix changes the work on another ticket, tell its agent with `hopper comment ENG-124 "<text>"`. Use Linear only through `hopper ticket` and `hopper comment`, never a raw Linear CLI or API call.
+
 ## If you are the reviewer
 
 Your message starts "The coder has answered your round".
 
 1. Re-read the changes: `git status --short`, `git diff`, and new files in full. The coder may have acted on your feedback or explained why not.
-2. Change nothing in the worktree.
+2. Change nothing in the worktree. Read tickets only with `hopper ticket`, and do not post comments.
 3. Give one verdict. There is no third option.
    - **Blocking issues remain:** write them to a file outside the worktree, at most 8000 characters, and send it. Flag only what should block the merge; drop the nits.
      ```

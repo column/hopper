@@ -260,7 +260,9 @@ func (s *Service) startQueue(ctx context.Context) (startQueue, error) {
 		held[w.TaskID] = true
 	}
 	for _, r := range open {
-		held[r.TaskID] = true
+		if holdsTask(r) {
+			held[r.TaskID] = true
+		}
 	}
 	q := startQueue{place: map[string]int{}, cap: s.cfg.Concurrency}
 	for _, t := range tasks {
@@ -327,7 +329,7 @@ func (s *Service) start(ctx context.Context, t store.Task) error {
 	if _, err := s.store.SetAgentsIfAbsent(ctx, agentsFor(t.ID, s.cfg.Agents)); err != nil {
 		return fmt.Errorf("record the task's coder and reviewer: %w", err)
 	}
-	_, err = s.store.ClaimTask(ctx, t.ID, func(cur *store.Task) error {
+	_, err = s.store.ClaimTask(ctx, t.ID, holdsTask, func(cur *store.Task) error {
 		if cur.Stage != store.StageQueued {
 			return errNotQueued
 		}
@@ -507,6 +509,8 @@ func (s *Service) act(ctx context.Context, req store.Request, action request.Act
 		return s.answerLoopCap(ctx, req.TaskID, a.Option)
 	case request.ActionReviewerSilent:
 		return s.answerReviewerSilent(ctx, req.TaskID, a.Option)
+	case request.ActionLinearComment:
+		return s.answerLinearComment(ctx, req, a.Option)
 	default:
 		return fmt.Errorf("no handler for question action %q", action)
 	}

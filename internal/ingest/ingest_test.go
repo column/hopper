@@ -330,9 +330,54 @@ func TestIssuesAreReadBeforeProjects(t *testing.T) {
 	if len(tasks) != 1 || tasks["ENG-2"].ParentID != issue.ID {
 		t.Errorf("tasks = %+v, want ENG-2 under %s", tasks, issue.ID)
 	}
-	if got := r.fake.Ops(); !slices.Equal(got[2:], []string{"IssueChildren", "IssueBlockers", "ProjectIssues", "IssueBlockers"}) {
+	want := []string{"IssueChildren", "IssueBlockers", "Viewer", "Comments", "ProjectIssues", "IssueBlockers", "Comments"}
+	if got := r.fake.Ops(); !slices.Equal(got[2:], want) {
 		t.Errorf("a pass ran %v", got[2:])
 	}
+}
+
+// TestCommentsAreReadEachPassAndActedOnOnce: the key's user is read once; a
+// comment on a ticket under two tracked parents nudges once; the cursor moves
+// past what was read.
+func TestCommentsAreReadEachPassAndActedOnOnce(t *testing.T) {
+	r := newRig(t)
+	r.fake.AddProject(fakelinear.Project{ID: "proj-1", SlugID: "89204bfeef75", Name: "Infra"})
+	r.fake.AddIssue(fakelinear.Issue{Identifier: "ENG-1", Title: "Phase 1", State: "In Progress", Project: "proj-1"})
+	r.fake.AddIssue(fakelinear.Issue{Identifier: "ENG-2", Title: "Under both", Parent: "ENG-1", Project: "proj-1"})
+	issue := r.track("ENG-1")
+	r.track("89204bfeef75")
+	r.poll()
+	task := r.tasks()["ENG-2"]
+	r.fake.AddComment("ENG-2", fakelinear.Comment{Body: "Ben: change of plan", Mine: true})
+	r.poll()
+	r.poll()
+	nudges, err := r.store.ListMessages(r.ctx, store.MessageFilter{TaskID: task.ID, Kind: workflow.MessageNudge})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(nudges) != 1 {
+		t.Errorf("%d nudges, want 1", len(nudges))
+	}
+	if n := count(r.fake.Ops(), "Viewer"); n != 1 {
+		t.Errorf("the key's user was read %d times", n)
+	}
+	p, err := r.store.GetParent(r.ctx, issue.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := r.fake.Comments("ENG-2")[0].CreatedAt.Format(time.RFC3339Nano); p.CommentCursor != want {
+		t.Errorf("cursor %q, want %q", p.CommentCursor, want)
+	}
+}
+
+func count(ops []string, op string) int {
+	n := 0
+	for _, o := range ops {
+		if o == op {
+			n++
+		}
+	}
+	return n
 }
 
 func TestATaskMadeByHandOnlyTakesItsTitle(t *testing.T) {

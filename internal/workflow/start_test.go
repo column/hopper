@@ -825,6 +825,29 @@ func TestAHoldThatLandsAfterTheQueueWasReadStopsTheStart(t *testing.T) {
 	}
 }
 
+func TestACommentCardDoesNotStopAStart(t *testing.T) {
+	r := newStartRig(t, "")
+	queued := r.queue("ENG-1", "Commented on")
+	card, err := linearCommentRequest(*queued, []store.Note{{ID: "n-1", Author: "Alice", Body: "hi"}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.store.CreateRequest(r.ctx, *card); err != nil {
+		t.Fatal(err)
+	}
+	q, err := r.flow.startQueue(r.ctx)
+	if err != nil || len(q.line) != 1 {
+		t.Fatalf("line = %v, %v", q.line, err)
+	}
+	started, err := r.flow.maybeStart(r.ctx, q.line[0])
+	if !started || err != nil {
+		t.Fatalf("maybeStart = %t, %v", started, err)
+	}
+	if got := r.task(queued.ID); got.Stage != store.StageCoding {
+		t.Errorf("stage = %s, want coding", got.Stage)
+	}
+}
+
 func TestAStartWhoseRepoChangedWaitsForTheNextLook(t *testing.T) {
 	r := newStartRig(t, "")
 	other := gitorigin.New(t)

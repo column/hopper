@@ -140,33 +140,55 @@ func (s *Store) UpdateParent(
 ) (*Parent, error) {
 	var updated *Parent
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		p, err := scanParent(tx.QueryRowContext(ctx, `
-SELECT `+parentColumns+`
-FROM parent
-WHERE id = ?`, id))
-		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("parent %s: %w", id, ErrNotFound)
-		}
-		if err != nil {
-			return err
-		}
-		if err := update(p); err != nil {
-			return err
-		}
-		if p.ID != id {
-			return fmt.Errorf("update parent %s: the ID cannot change", id)
-		}
-		p.TrackedAt, p.UntrackedAt = storedTime(p.TrackedAt), storedTime(p.UntrackedAt)
-		if err := writeParent(ctx, tx, p, false); err != nil {
-			return err
-		}
-		updated = p
-		return appendParentEvent(ctx, tx, s.now(), eventType, p)
+		var err error
+		updated, err = updateParent(ctx, tx, s.now(), id, eventType, update)
+		return err
 	})
 	if err != nil {
 		return nil, err
 	}
 	return updated, nil
+}
+
+func updateParent(
+	ctx context.Context,
+	tx *sql.Tx,
+	now time.Time,
+	id string,
+	eventType EventType,
+	update func(*Parent) error,
+) (*Parent, error) {
+	p, err := scanParent(tx.QueryRowContext(ctx, `
+SELECT `+parentColumns+`
+FROM parent
+WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("parent %s: %w", id, ErrNotFound)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := update(p); err != nil {
+		return nil, err
+	}
+	if p.ID != id {
+		return nil, fmt.Errorf("update parent %s: the ID cannot change", id)
+	}
+	p.TrackedAt, p.UntrackedAt = storedTime(p.TrackedAt), storedTime(p.UntrackedAt)
+	if err := writeParent(ctx, tx, p, false); err != nil {
+		return nil, err
+	}
+	return p, appendParentEvent(ctx, tx, now, eventType, p)
+}
+
+// UpdateParent changes a parent in tx.
+func (tx Tx) UpdateParent(
+	ctx context.Context,
+	id string,
+	eventType EventType,
+	update func(*Parent) error,
+) (*Parent, error) {
+	return updateParent(ctx, tx.tx, tx.now, id, eventType, update)
 }
 
 func writeParent(
