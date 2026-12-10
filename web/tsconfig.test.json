@@ -27,6 +27,7 @@
     "src/components/terminal/asking.ts",
     "src/lib/keytiers.ts",
     "src/components/status/updating.ts",
-    "src/components/requests/granting.ts"
+    "src/components/requests/granting.ts",
+    "src/components/terminal/mackeys.ts"
   ]
 }

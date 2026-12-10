@@ -7,6 +7,7 @@ import { useFallbackKeys } from "~/lib/keys";
 import type { OutputTarget } from "~/components/requests/Run";
 import { AskTab } from "~/components/terminal/AskTab";
 import { connectTerm, type TermStatus } from "~/components/terminal/connection";
+import { macKeyBytes } from "~/components/terminal/mackeys";
 import { RunsTab } from "~/components/terminal/RunsTab";
 import { cycle } from "~/components/terminal/tabs";
 
@@ -191,6 +192,14 @@ function TermView({ sessionId, shell, active, focusToken, onFocus, onStatus }: V
         if (e.type === "keydown") {
           e.preventDefault();
           term.blur();
+        }
+        return false;
+      }
+      const mac = macKeyBytes(e);
+      if (mac !== null) {
+        if (e.type === "keydown") {
+          e.preventDefault();
+          conn.send(mac);
         }
         return false;
       }
