@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 
 	"github.com/column/hopper/internal/store"
@@ -56,9 +57,11 @@ func (s *Service) BeforeTurnEnd(ctx context.Context, sessionID string, said func
 			blocks = append(blocks, block)
 		}
 	}
+	// What the turn said is read from outside hopper's store; failing to read
+	// it skips this check alone, so the others' reasons still stand.
 	block, err := s.proseQuestion(ctx, sess, said)
 	if err != nil {
-		return "", err
+		slog.Warn("check the turn's last message for a question to Ben", "session", sess.ID, "err", err)
 	}
 	if block != "" {
 		blocks = append(blocks, block)

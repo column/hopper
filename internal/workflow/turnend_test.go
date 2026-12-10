@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"errors"
 	"reflect"
 	"runtime"
 	"slices"
@@ -195,5 +196,17 @@ func TestATurnEndingOnAProseQuestionIsKeptGoingOnce(t *testing.T) {
 	h.startTurn(rev.ID)
 	if block, err := h.flow.BeforeTurnEnd(h.ctx, rev.ID, asking); err != nil || strings.Contains(block, proseQuestionAsked) {
 		t.Errorf("the reviewer was held for a prose question: %q, %v", block, err)
+	}
+}
+
+// TestAnUnreadableLastMessageKeepsTheOtherReasons: when what the turn said
+// cannot be read, the other checks still keep the turn going.
+func TestAnUnreadableLastMessageKeepsTheOtherReasons(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.startTurn(h.sess.ID)
+	block, err := h.flow.BeforeTurnEnd(h.ctx, h.sess.ID, func() (string, error) { return "", errors.New("transcript gone") })
+	if err != nil || !strings.Contains(block, "rewrite the task brief") {
+		t.Errorf("block = %q, %v; want the brief's reason and no error", block, err)
 	}
 }
