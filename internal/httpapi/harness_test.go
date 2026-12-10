@@ -38,6 +38,7 @@ type harness struct {
 
 	mu         sync.Mutex
 	sends      []string
+	stopped    []string
 	whoisAddrs []string
 	identity   tailscale.Identity
 	whoisErr   error
@@ -63,7 +64,12 @@ func newHarness(t *testing.T, cfg Config) *harness {
 		now:      time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC),
 	}
 	h.docs = filepath.Join(t.TempDir(), "docs")
-	h.flow = workflow.New(workflow.Deps{Store: st, Send: h.send, DocsDir: h.docs})
+	h.flow = workflow.New(workflow.Deps{Store: st, Send: h.send, DocsDir: h.docs, StopSessions: func(_ context.Context, taskID string) error {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.stopped = append(h.stopped, taskID)
+		return nil
+	}})
 	h.tmux = tmux.New(fmt.Sprintf("hopper-test-%d-%d", os.Getpid(), time.Now().UnixNano()))
 	t.Cleanup(func() { _ = h.tmux.KillServer(context.Background()) })
 	h.srv, err = New(st, h.flow, h.tmux, cfg)

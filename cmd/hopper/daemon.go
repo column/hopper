@@ -18,6 +18,8 @@ import (
 
 	"github.com/column/hopper/internal/api"
 	"github.com/column/hopper/internal/config"
+	"github.com/column/hopper/internal/gh"
+	"github.com/column/hopper/internal/ghwatch"
 	"github.com/column/hopper/internal/harness"
 	"github.com/column/hopper/internal/httpapi"
 	"github.com/column/hopper/internal/ingest"
@@ -245,7 +247,11 @@ func runDaemon(
 		StopSession: func(ctx context.Context, sessionID, reason string) error {
 			return sessions.Stop(ctx, sessionID, reason)
 		},
+		StopSessions: func(ctx context.Context, taskID string) error {
+			return sessions.StopTask(ctx, taskID)
+		},
 		Linear:   lin,
+		GH:       gh.CLI{},
 		HTTPPort: portOf(httpAddr),
 		DocsDir:  filepath.Join(home, "docs"),
 		Config:   cfg,
@@ -260,6 +266,7 @@ func runDaemon(
 	}
 	loops["task starts"] = flow.RunStarts
 	loops["spare chat"] = flow.RunSpare
+	loops["github watcher"] = ghwatch.New(ghwatch.Deps{Store: st, Flow: flow, GH: gh.CLI{}, Interval: cfg.GitHub.Poll}).Run
 	if lin != nil {
 		loops["linear ingest"] = ingest.New(ingest.Deps{Store: st, Flow: flow, Linear: lin, Interval: cfg.Linear.Poll}).Run
 	} else {

@@ -518,10 +518,13 @@ func TestDocRawRelaysTextAndErrors(t *testing.T) {
 	}
 
 	h.do(call{method: "POST", path: "/api/tasks/t1/actions/diff", cookie: h.cookie, header: map[string]string{"Origin": h.origin()}})
+	h.do(call{method: "POST", path: "/api/tasks/t1/actions/close", body: `{"keep_worktree":true}`, cookie: h.cookie, header: map[string]string{"Origin": h.origin()}})
+	h.do(call{method: "POST", path: "/api/tasks/t1/actions/close", body: `{}`, cookie: h.cookie, header: map[string]string{"Origin": "https://evil.example"}})
 	want := []relayCall{
 		{"GET", "/v1/docs/d-1/raw", ""},
 		{"GET", "/v1/docs/d-2/raw", ""},
 		{"POST", "/v1/tasks/t1/actions/diff", ""},
+		{"POST", "/v1/tasks/t1/actions/close", `{"keep_worktree":true}`},
 	}
 	if got := h.relayed(); !slices.Equal(got, want) {
 		t.Errorf("relayed %+v, want %+v", got, want)

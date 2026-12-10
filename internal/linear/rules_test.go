@@ -94,10 +94,24 @@ func TestUnresolved(t *testing.T) {
 	if want := []Blocker{{Identifier: "ENG-2", State: "In Progress"}}; !slices.Equal(got, want) {
 		t.Errorf("Unresolved(nil) = %v, want %v", got, want)
 	}
-	open := func(ticket string) bool { return ticket == "ENG-3" }
+	open := func(ticket string) Work {
+		if ticket == "ENG-3" {
+			return WorkOpen
+		}
+		return WorkNone
+	}
 	got = issue.Unresolved(open)
 	if want := []Blocker{{Identifier: "ENG-2", State: "In Progress"}, {Identifier: "ENG-3", State: "Validation"}}; !slices.Equal(got, want) {
 		t.Errorf("Unresolved with ENG-3 open in hopper = %v, want %v", got, want)
+	}
+	merged := func(ticket string) Work {
+		if ticket == "ENG-2" {
+			return WorkMerged
+		}
+		return WorkNone
+	}
+	if got := issue.Unresolved(merged); got != nil {
+		t.Errorf("Unresolved with ENG-2's PR merged = %v, want none", got)
 	}
 	if got := (Issue{}).Unresolved(open); got != nil {
 		t.Errorf("an issue with no blockers: %v", got)

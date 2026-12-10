@@ -347,6 +347,7 @@ func TestScriptRefusesAmbiguousSteps(t *testing.T) {
 		"neither":       {Rules: []Rule{{Steps: []Step{{}}}}},
 		"write and run": {Rules: []Rule{{Steps: []Step{{Hopper: []string{"ask"}, Write: &Write{Path: "f"}}}}}},
 		"write nowhere": {Rules: []Rule{{Steps: []Step{{Write: &Write{Text: "x"}}}}}},
+		"run and hook":  {Rules: []Rule{{Steps: []Step{{Run: []string{"true"}, Hook: "Stop"}}}}},
 		"drop and run":  {Rules: []Rule{{Drop: true, Steps: []Step{{Hook: "Stop"}}}}},
 		"dialect":       {Dialect: "gemini"},
 	} {
@@ -373,5 +374,27 @@ func TestWriteStepPutsTheTextInAFile(t *testing.T) {
 	}
 	if len(writes) != 1 || writes[0].Text != out || writes[0].Err != "" || writes[0].Session == "" {
 		t.Errorf("write entries = %+v, want one for %s with the session", writes, out)
+	}
+}
+
+func TestRunStepRunsACommandWhereTheAgentRuns(t *testing.T) {
+	s := Script{Rules: []Rule{{When: "say ", Steps: []Step{{Run: []string{"sh", "-c", "pwd; echo \"$1\"", "sh", "{{rest}}"}}}}}}
+	r := runAgent(t, s, "say hi there\r")
+
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var runs []Entry
+	for _, e := range r.entries {
+		if e.Event == "run" {
+			runs = append(runs, e)
+		}
+	}
+	if len(runs) != 1 || runs[0].Output != cwd+"\nhi there\n" || runs[0].Argv[4] != "hi there" || runs[0].Err != "" {
+		t.Errorf("run entries = %+v, want one printing %s and the expanded text", runs, cwd)
+	}
+	if !strings.Contains(r.out, "hi there") {
+		t.Errorf("pane = %q, want the command's output", r.out)
 	}
 }

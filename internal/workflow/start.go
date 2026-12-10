@@ -511,6 +511,10 @@ func (s *Service) act(ctx context.Context, req store.Request, action request.Act
 		return s.answerReviewerSilent(ctx, req.TaskID, a.Option)
 	case request.ActionLinearComment:
 		return s.answerLinearComment(ctx, req, a.Option)
+	case request.ActionCIFailed:
+		return s.answerCIFailed(ctx, req, a.Option)
+	case request.ActionNoPR:
+		return s.answerNoPR(ctx, req.TaskID, a.Option)
 	default:
 		return fmt.Errorf("no handler for question action %q", action)
 	}

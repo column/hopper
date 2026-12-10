@@ -27,6 +27,11 @@ const (
 	// ActionLinearComment asks whether to send the agent comments from Linear
 	// that hopper held back, which are the question's notes.
 	ActionLinearComment Action = "linear_comment"
+	// ActionCIFailed asks whether to send a PR's failing checks to the coder.
+	ActionCIFailed Action = "ci_failed"
+	// ActionNoPR asks, when the coder went idle with no PR on its branch,
+	// whether to send it to open one again.
+	ActionNoPR Action = "no_pr"
 )
 
 type Question struct {
@@ -36,6 +41,9 @@ type Question struct {
 	Action  Action   `json:"action,omitempty"`
 	// Notes are the IDs of the notes an action's answer acts on.
 	Notes []string `json:"notes,omitempty"`
+	// Key names the occasion of a daemon question that must not be raised
+	// twice for it.
+	Key string `json:"key,omitempty"`
 }
 
 func (q *Question) Validate() error {
@@ -52,7 +60,7 @@ func (q *Question) Validate() error {
 		return validate.Errorf("notes are set only on questions the daemon raises")
 	}
 	switch q.Action {
-	case "", ActionStartFailed, ActionLoopCap, ActionReviewerSilent, ActionLinearComment:
+	case "", ActionStartFailed, ActionLoopCap, ActionReviewerSilent, ActionLinearComment, ActionCIFailed, ActionNoPR:
 		return nil
 	default:
 		return validate.Errorf("unknown question action %q", q.Action)

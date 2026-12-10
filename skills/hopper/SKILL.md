@@ -24,6 +24,7 @@ hopper comment ENG-124 "The events table now has a tenant_id column (migration 0
 - The comment is at most 2000 characters. It is posted to Linear for the record, and the agent working on that ticket is told to read it the next time it is idle.
 - hopper never tells you about your own comments, so commenting on your own ticket is a note for the record.
 - Always use `hopper comment` and `hopper ticket`, never a raw Linear CLI or API call. hopper knows a comment is yours only when it posted it.
+- hopper moves your ticket to In Progress when work starts, and to its close state (Validation by default) when the task closes. Use `hopper ticket state` only when Ben asks you to.
 
 ## Ask, then end your turn
 

@@ -1,0 +1,510 @@
+package workflow
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/column/hopper/internal/gh"
+	"github.com/column/hopper/internal/pr"
+	"github.com/column/hopper/internal/request"
+	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/testkit/fakelinear"
+	"github.com/column/hopper/internal/validate"
+)
+
+// recordingGH records gh calls and fails the ones fail names.
+type recordingGH struct {
+	calls [][]string
+	fail  string
+	// list is what `gh pr list` prints; empty prints no PRs.
+	list string
+}
+
+func (g *recordingGH) Run(_ context.Context, _ string, args ...string) ([]byte, error) {
+	g.calls = append(g.calls, args)
+	if g.fail != "" && strings.Contains(strings.Join(args, " "), g.fail) {
+		return nil, &gh.Error{Args: args, Stderr: "GraphQL: Head branch was modified", Err: errors.New("exit status 1")}
+	}
+	if len(args) > 1 && args[0] == "pr" && args[1] == "list" {
+		return []byte(cmp.Or(g.list, "[]")), nil
+	}
+	return nil, nil
+}
+
+// prRig is a started task in stage pr, in a repo on GitHub with reviewbot,
+// with gh, Linear and the session stop faked.
+type prRig struct {
+	*startRig
+	task    *store.Task
+	gh      *recordingGH
+	linear  *fakelinear.Server
+	stopped []string
+}
+
+func newPRRig(t *testing.T, repo string) *prRig {
+	t.Helper()
+	r := &prRig{startRig: newStartRig(t, ""), gh: &recordingGH{}}
+	r.reconfigure("repos:\n  hopper: {path: %s, github: column/hopper, %s}\n", r.origin.Clone, repo)
+	r.linear = r.withLinear()
+	r.linear.AddIssue(fakelinear.Issue{Identifier: "ENG-1", Title: "Fix the thing", State: "In Progress"})
+	r.flow.gh = r.gh
+	r.flow.stopSessions = func(ctx context.Context, taskID string) error {
+		r.stopped = append(r.stopped, taskID)
+		sessions, err := r.store.ListSessions(ctx, store.SessionFilter{TaskID: taskID})
+		for _, s := range sessions {
+			if _, err := r.store.UpdateSession(ctx, s.ID, store.EventSessionEnded, func(s *store.Session) error {
+				s.EndedAt = r.now
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
+		return err
+	}
+	q := r.queue("ENG-1", "Fix the thing")
+	r.poll()
+	r.setStage(q.ID, store.StagePR)
+	r.task = r.task0(q.ID)
+	if _, err := r.store.UpdateBrief(r.ctx, q.ID, store.EventBriefUpdated, func(b *store.Brief) error {
+		b.Status, b.Done = "Fixed the thing.", []string{"Fixed it", "Tested it"}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func (r *prRig) task0(id string) *store.Task { return r.startRig.task(id) }
+
+func (r *prRig) apply(now pr.Status) {
+	r.t.Helper()
+	if err := r.flow.ApplyPR(r.ctx, r.task.ID, now); err != nil {
+		r.t.Fatalf("apply: %v", err)
+	}
+}
+
+func (r *prRig) waits() []string {
+	r.t.Helper()
+	waits, err := r.store.ListWaits(r.ctx, store.WaitFilter{TaskID: r.task.ID})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	var out []string
+	for _, w := range waits {
+		out = append(out, string(w.Kind)+":"+w.Key)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func (r *prRig) open() []store.Request { return r.openRequests(r.task.ID) }
+
+func (r *prRig) only(typ store.RequestType) store.Request {
+	r.t.Helper()
+	open := r.open()
+	if len(open) != 1 || open[0].Type != typ {
+		r.t.Fatalf("open = %+v, want one %s card", open, typ)
+	}
+	return open[0]
+}
+
+func (r *prRig) answer(id string, a request.Answer) error {
+	_, _, err := r.flow.Answer(r.ctx, id, a)
+	return err
+}
+
+func openPR(f func(*pr.Status)) pr.Status {
+	s := pr.Status{Number: 7, URL: "https://github.com/column/hopper/pull/7", Title: "ENG-1: Fix the thing", Author: "ben",
+		State: pr.Open, HeadSHA: "abc", MergeState: "BLOCKED", CI: pr.CIPending, Mergeable: pr.MergeableClean}
+	if f != nil {
+		f(&s)
+	}
+	return s
+}
+
+func TestThePRIsFollowedFromCIToMerge(t *testing.T) {
+	r := newPRRig(t, "reviewbot: true")
+
+	r.apply(openPR(nil))
+	if got := r.task0(r.task.ID).PRURL; got != "https://github.com/column/hopper/pull/7" {
+		t.Errorf("pr_url = %q", got)
+	}
+	if got := r.waits(); !slices.Equal(got, []string{"ci:7"}) {
+		t.Errorf("waits = %v, want ci", got)
+	}
+	card := r.only(store.RequestReviewers)
+	rv := payloadOf[request.Reviewers](t, card)
+	if rv.Why != request.WhyFirst || !rv.Reviewbot || !slices.Equal(rv.Suggested, []string{pr.ReviewbotLogin}) || rv.PR.Number != 7 {
+		t.Errorf("reviewers card = %+v", rv)
+	}
+	r.apply(openPR(nil))
+	if n := len(r.open()); n != 1 {
+		t.Errorf("a second look raised again: %d open", n)
+	}
+
+	if err := r.answer(card.ID, request.Answer{Option: 1, Text: "x"}); !errors.Is(err, validate.ErrInvalid) {
+		t.Errorf("text on a reviewers card: %v", err)
+	}
+	if err := r.answer(card.ID, request.Answer{Option: 1, Picks: []string{pr.ReviewbotLogin}}); err != nil {
+		t.Fatal(err)
+	}
+	want := [][]string{{"pr", "edit", "https://github.com/column/hopper/pull/7", "--add-reviewer", "column-reviewbot"}}
+	if !slices.EqualFunc(r.gh.calls, want, slices.Equal) {
+		t.Errorf("gh calls = %q", r.gh.calls)
+	}
+	if got := r.waits(); !slices.Equal(got, []string{"ci:7", "reviewers:7"}) {
+		t.Errorf("waits after the picks = %v", got)
+	}
+
+	at := time.Date(2026, 12, 9, 13, 0, 0, 0, time.UTC)
+	r.apply(openPR(func(s *pr.Status) { s.CI, s.Requested = pr.CIPassing, []string{pr.ReviewbotLogin} }))
+	if got := r.waits(); !slices.Equal(got, []string{"reviewers:7"}) {
+		t.Errorf("waits with CI passed = %v", got)
+	}
+
+	deferred := func(s *pr.Status) {
+		s.CI, s.ReviewDecision = pr.CIPassing, "REVIEW_REQUIRED"
+		s.Reviews = []pr.Review{{Author: pr.ReviewbotLogin, State: "COMMENTED", Body: "Deferring to a person.", At: at}}
+	}
+	r.apply(openPR(deferred))
+	again := r.only(store.RequestReviewers)
+	if rv := payloadOf[request.Reviewers](t, again); rv.Why != request.WhyDeferred {
+		t.Errorf("second reviewers card = %+v, want why deferred", rv)
+	}
+	if got := r.waits(); got != nil {
+		t.Errorf("waits with nobody asked = %v", got)
+	}
+	if err := r.answer(again.ID, request.Answer{Option: 1, Picks: []string{"alice"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	approved := func(s *pr.Status) {
+		deferred(s)
+		s.ReviewDecision, s.MergeState = "APPROVED", "CLEAN"
+		s.Reviews = append(s.Reviews, pr.Review{Author: "alice", State: "APPROVED", At: at.Add(time.Hour)})
+	}
+	r.apply(openPR(approved))
+	merge := r.only(store.RequestMerge)
+	m := payloadOf[request.Merge](t, merge)
+	if m.Head != "abc" || !slices.Equal(m.Approvals, []string{"alice"}) || m.Summary != "Fixed the thing." || m.CI != "passing" {
+		t.Errorf("merge card = %+v", m)
+	}
+
+	r.gh.fail = "pr merge"
+	if err := r.answer(merge.ID, request.Answer{Option: request.OptionMerge}); err == nil || !strings.Contains(err.Error(), "the card is still open") {
+		t.Errorf("a failed merge: %v", err)
+	}
+	if r.only(store.RequestMerge).ID != merge.ID {
+		t.Error("a failed merge closed the card")
+	}
+	r.gh.fail = ""
+	if err := r.answer(merge.ID, request.Answer{Option: request.OptionMerge}); err != nil {
+		t.Fatal(err)
+	}
+	last := r.gh.calls[len(r.gh.calls)-1]
+	if !slices.Equal(last, []string{"pr", "merge", "https://github.com/column/hopper/pull/7", "--squash", "--match-head-commit", "abc"}) {
+		t.Errorf("merged with gh %q", last)
+	}
+	if got := r.waits(); !slices.Equal(got, []string{"merge:7"}) {
+		t.Errorf("waits after merge = %v", got)
+	}
+	r.apply(openPR(approved))
+	if got, open := r.waits(), r.open(); !slices.Equal(got, []string{"merge:7"}) || len(open) != 0 {
+		t.Errorf("GitHub not showing the merge yet: waits %v, open %+v", got, open)
+	}
+
+	r.apply(openPR(func(s *pr.Status) { approved(s); s.State, s.MergedAt = pr.Merged, at.Add(2*time.Hour) }))
+	if got := r.waits(); got != nil {
+		t.Errorf("waits once merged = %v", got)
+	}
+	c := payloadOf[request.Close](t, r.only(store.RequestClose))
+	wantComment := "Merged in https://github.com/column/hopper/pull/7.\n\nFixed the thing.\n\nDone:\n- Fixed it\n- Tested it"
+	if c.Ticket != "ENG-1" || c.Comment != wantComment || c.CloseState != "Validation" || c.MergedAt.IsZero() {
+		t.Errorf("close card = %+v", c)
+	}
+	p, err := r.store.GetPR(r.ctx, r.task.ID)
+	if err != nil || p.State != store.PRMerged || !slices.Equal(p.Reviewers, []string{pr.ReviewbotLogin, "alice"}) {
+		t.Errorf("pr = %+v, %v", p, err)
+	}
+}
+
+func TestNotYetHoldsTheMergeCardUntilANewHead(t *testing.T) {
+	r := newPRRig(t, "reviewers: skip")
+	clean := func(s *pr.Status) { s.CI, s.MergeState = pr.CIPassing, "CLEAN" }
+	r.apply(openPR(clean))
+	card := r.only(store.RequestMerge)
+	if err := r.answer(card.ID, request.Answer{Option: request.OptionNotYet}); err != nil {
+		t.Fatal(err)
+	}
+	r.apply(openPR(clean))
+	if open := r.open(); len(open) != 0 {
+		t.Errorf("not yet at the same head raised %+v", open)
+	}
+	r.apply(openPR(func(s *pr.Status) { clean(s); s.HeadSHA = "def" }))
+	if m := payloadOf[request.Merge](t, r.only(store.RequestMerge)); m.Head != "def" {
+		t.Errorf("merge card at %s, want def", m.Head)
+	}
+	if len(r.gh.calls) != 0 {
+		t.Errorf("gh called: %q", r.gh.calls)
+	}
+}
+
+func TestAMergeCardForAnOldHeadIsCancelled(t *testing.T) {
+	r := newPRRig(t, "reviewers: skip")
+	clean := func(s *pr.Status) { s.CI, s.MergeState = pr.CIPassing, "CLEAN" }
+	r.apply(openPR(clean))
+	old := r.only(store.RequestMerge)
+	r.apply(openPR(func(s *pr.Status) { clean(s); s.HeadSHA = "def" }))
+	card := r.only(store.RequestMerge)
+	if card.ID == old.ID || payloadOf[request.Merge](t, card).Head != "def" {
+		t.Errorf("merge card %+v, want a new one at def", card)
+	}
+	got, err := r.store.GetRequest(r.ctx, old.ID)
+	if err != nil || got.State != store.RequestCancelled {
+		t.Errorf("old card = %+v, %v", got, err)
+	}
+	if err := r.answer(old.ID, request.Answer{Option: request.OptionMerge}); !errors.Is(err, validate.ErrInvalid) {
+		t.Errorf("answering the cancelled card: %v", err)
+	}
+}
+
+func TestReviewersSkipAsksOnlyWhenGitHubRequiresAReview(t *testing.T) {
+	r := newPRRig(t, "reviewers: skip")
+	r.apply(openPR(nil))
+	if open := r.open(); len(open) != 0 {
+		t.Errorf("skip raised %+v", open)
+	}
+	r.apply(openPR(func(s *pr.Status) { s.ReviewDecision = "REVIEW_REQUIRED" }))
+	if rv := payloadOf[request.Reviewers](t, r.only(store.RequestReviewers)); rv.Reviewbot || len(rv.Suggested) != 0 {
+		t.Errorf("reviewers card = %+v, want no reviewbot", rv)
+	}
+}
+
+func TestCIFailedSendsTheChecksToTheCoder(t *testing.T) {
+	r := newPRRig(t, "reviewers: skip")
+	failing := func(s *pr.Status) { s.CI, s.Failing = pr.CIFailing, []pr.Check{{Name: "build"}, {Name: "lint"}} }
+	r.apply(openPR(failing))
+	q := payloadOf[request.Question](t, r.only(store.RequestQuestion))
+	if q.Action != request.ActionCIFailed || q.Context != "Failing: build, lint" || q.Key != "ci_failed:abc" {
+		t.Errorf("question = %+v", q)
+	}
+	if err := r.answer(r.only(store.RequestQuestion).ID, request.Answer{Option: 1}); err != nil {
+		t.Fatal(err)
+	}
+	msgs, err := r.store.ListMessages(r.ctx, store.MessageFilter{TaskID: r.task.ID, State: store.MessagePending})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i := slices.IndexFunc(msgs, func(m store.Message) bool { return m.Kind == MessageCIFailed }); i < 0 ||
+		!strings.Contains(msgs[i].Body, "CI failed on PR #7 (https://github.com/column/hopper/pull/7): build, lint.") {
+		t.Errorf("messages = %+v", msgs)
+	}
+	r.apply(openPR(failing))
+	if open := r.open(); len(open) != 0 {
+		t.Errorf("the same failure asked again: %+v", open)
+	}
+}
+
+func TestNoPRAfterTwoIdlePolls(t *testing.T) {
+	r := newPRRig(t, "")
+	r.deliverAll()
+	r.apply(pr.Status{})
+	if open := r.open(); len(open) != 0 {
+		t.Fatalf("one idle poll raised %+v", open)
+	}
+	r.apply(pr.Status{})
+	card := r.only(store.RequestQuestion)
+	if q := payloadOf[request.Question](t, card); q.Action != request.ActionNoPR || q.Key != "no_pr:0" {
+		t.Errorf("question = %+v", q)
+	}
+	if err := r.answer(card.ID, request.Answer{Option: 1}); err != nil {
+		t.Fatal(err)
+	}
+	msgs, err := r.store.ListMessages(r.ctx, store.MessageFilter{TaskID: r.task.ID, State: store.MessagePending})
+	if err != nil || len(msgs) != 1 || msgs[0].Kind != MessageOpenPR || !strings.Contains(msgs[0].Body, "has no open pull request") {
+		t.Fatalf("messages = %+v, %v", msgs, err)
+	}
+	r.apply(pr.Status{})
+	r.apply(pr.Status{})
+	if open := r.open(); len(open) != 0 {
+		t.Errorf("asked again while the message waits for the coder: %+v", open)
+	}
+	r.deliverAll()
+	r.apply(pr.Status{})
+	r.apply(pr.Status{})
+	card = r.only(store.RequestQuestion)
+	if q := payloadOf[request.Question](t, card); q.Key != "no_pr:1" {
+		t.Errorf("second question = %+v", q)
+	}
+	if err := r.answer(card.ID, request.Answer{Option: 2}); err != nil {
+		t.Fatal(err)
+	}
+	r.apply(pr.Status{})
+	r.apply(pr.Status{})
+	if open := r.open(); len(open) != 0 {
+		t.Errorf("asked again after leave it: %+v", open)
+	}
+}
+
+// deliverAll marks the task's pending messages delivered, as the outbox
+// does once the coder takes them.
+func (r *prRig) deliverAll() {
+	r.t.Helper()
+	msgs, err := r.store.ListMessages(r.ctx, store.MessageFilter{TaskID: r.task.ID, State: store.MessagePending})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	for _, m := range msgs {
+		if _, err := r.store.UpdateMessage(r.ctx, m.ID, store.EventMessageDelivered, func(m *store.Message) error {
+			m.State = store.MessageDelivered
+			m.DeliveredAt = r.now
+			return nil
+		}); err != nil {
+			r.t.Fatal(err)
+		}
+	}
+}
+
+func TestKeepOpenNeedsAReasonAndDoesNothing(t *testing.T) {
+	r := newPRRig(t, "reviewers: skip")
+	r.apply(openPR(func(s *pr.Status) { s.CI = pr.CIFailing }))
+	r.apply(openPR(func(s *pr.Status) { s.State = pr.Merged }))
+	open := r.open()
+	if len(open) != 1 || open[0].Type != store.RequestClose {
+		t.Fatalf("open = %+v, want the ci_failed question cancelled and the close card", open)
+	}
+	card := open[0]
+	if err := r.answer(card.ID, request.Answer{Option: request.OptionKeepOpen}); !errors.Is(err, validate.ErrInvalid) {
+		t.Fatalf("keep open with no reason: %v", err)
+	}
+	if err := r.answer(card.ID, request.Answer{Option: request.OptionKeepOpen, Text: "Waiting on the deploy."}); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.task0(r.task.ID); got.Stage != store.StagePR || len(r.stopped) != 0 || len(r.linear.Posted()) != 0 {
+		t.Errorf("keep open did something: %+v, stopped %v", got, r.stopped)
+	}
+}
+
+func TestCloseStopsRemovesPostsAndMoves(t *testing.T) {
+	r := newPRRig(t, "reviewers: skip")
+	r.apply(openPR(func(s *pr.Status) { s.State = pr.Merged }))
+	card := r.only(store.RequestClose)
+	worktree := r.task.Worktree
+	if _, err := os.Stat(worktree); err != nil {
+		t.Fatalf("the worktree is not there to remove: %v", err)
+	}
+	if err := r.answer(card.ID, request.Answer{Option: request.OptionClose, Text: "Shipped in #7."}); err != nil {
+		t.Fatal(err)
+	}
+	got := r.task0(r.task.ID)
+	if got.Stage != store.StageClosed || got.ClosedAt.IsZero() {
+		t.Errorf("task = %+v, want closed", got)
+	}
+	if !slices.Equal(r.stopped, []string{r.task.ID}) {
+		t.Errorf("stopped %v", r.stopped)
+	}
+	if _, err := os.Stat(worktree); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("worktree still there: %v", err)
+	}
+	if out := r.origin.Git(r.origin.Clone, "branch", "--list", r.task.Branch); out != "" {
+		t.Errorf("local branch still there: %q", out)
+	}
+	if got := r.linear.State("ENG-1"); got != "Validation" {
+		t.Errorf("ENG-1 is %s", got)
+	}
+	posted := r.linear.Posted()
+	if len(posted) != 1 || posted[0].Body != "Shipped in #7." || posted[0].Identifier != "ENG-1" {
+		t.Errorf("posted = %+v", posted)
+	}
+	if live, err := r.store.ListSessions(r.ctx, store.SessionFilter{TaskID: r.task.ID}); err != nil || len(live) != 0 {
+		t.Errorf("live sessions = %+v, %v", live, err)
+	}
+	if tasks, err := r.store.ListTasks(r.ctx, store.TaskFilter{}); err != nil || slices.ContainsFunc(tasks, func(t store.Task) bool { return t.ID == r.task.ID }) {
+		t.Errorf("the closed task is still listed: %v", err)
+	}
+	r.apply(openPR(func(s *pr.Status) { s.State = pr.Merged }))
+	if open := r.open(); len(open) != 0 {
+		t.Errorf("a closed task got %+v", open)
+	}
+}
+
+func TestACloseThatFailsPartWayCanBeTriedAgain(t *testing.T) {
+	r := newPRRig(t, "reviewers: skip")
+	r.apply(openPR(func(s *pr.Status) { s.State = pr.Merged }))
+	card := r.only(store.RequestClose)
+	r.linear.RateLimit(1)
+	if err := r.answer(card.ID, request.Answer{Option: request.OptionClose}); err == nil {
+		t.Fatal("a close with Linear down went through")
+	}
+	if got := r.task0(r.task.ID); got.Stage != store.StagePR {
+		t.Errorf("stage = %s after a failed close", got.Stage)
+	}
+	if err := r.answer(card.ID, request.Answer{Option: request.OptionClose}); err != nil {
+		t.Fatal(err)
+	}
+	posted := r.linear.Posted()
+	if len(posted) != 1 || !strings.HasPrefix(posted[0].Body, "Merged in https://github.com/column/hopper/pull/7.") {
+		t.Errorf("posted = %+v, want the prefilled comment once", posted)
+	}
+	if got := r.task0(r.task.ID); got.Stage != store.StageClosed {
+		t.Errorf("stage = %s", got.Stage)
+	}
+}
+
+func TestANoPRQuestionIsRetiredOnceThereIsAPR(t *testing.T) {
+	r := newPRRig(t, "reviewers: skip")
+	r.deliverAll()
+	r.apply(pr.Status{})
+	r.apply(pr.Status{})
+	stale := r.only(store.RequestQuestion)
+	if err := r.store.InTx(r.ctx, func(tx store.Tx) error {
+		_, err := tx.SavePR(r.ctx, storedPR(r.task.ID, openPR(nil)))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.answer(stale.ID, request.Answer{Option: 1}); !errors.Is(err, validate.ErrInvalid) {
+		t.Errorf("Send with a PR open: %v", err)
+	}
+	if msgs, err := r.store.ListMessages(r.ctx, store.MessageFilter{TaskID: r.task.ID, State: store.MessagePending}); err != nil || len(msgs) != 0 {
+		t.Errorf("messages = %+v, %v; want none", msgs, err)
+	}
+	r.apply(openPR(nil))
+	if got, err := r.store.GetRequest(r.ctx, stale.ID); err != nil || got.State != store.RequestCancelled {
+		t.Errorf("no_pr question after the PR appeared = %+v, %v", got, err)
+	}
+}
+
+func TestACIFailedQuestionIsRetiredWhenItsHeadStopsFailing(t *testing.T) {
+	r := newPRRig(t, "reviewers: skip")
+	failing := func(s *pr.Status) { s.CI, s.Failing = pr.CIFailing, []pr.Check{{Name: "build"}} }
+	r.apply(openPR(failing))
+	first := r.only(store.RequestQuestion)
+	r.apply(openPR(func(s *pr.Status) { s.CI = pr.CIPending }))
+	if err := r.answer(first.ID, request.Answer{Option: 1}); !errors.Is(err, validate.ErrInvalid) {
+		t.Errorf("Send once CI reran: %v", err)
+	}
+	if got, err := r.store.GetRequest(r.ctx, first.ID); err != nil || got.State != store.RequestCancelled {
+		t.Errorf("question once CI reran = %+v, %v", got, err)
+	}
+
+	r.apply(openPR(func(s *pr.Status) { failing(s); s.HeadSHA = "def" }))
+	second := r.only(store.RequestQuestion)
+	r.apply(openPR(func(s *pr.Status) { failing(s); s.HeadSHA = "fed" }))
+	if got, err := r.store.GetRequest(r.ctx, second.ID); err != nil || got.State != store.RequestCancelled {
+		t.Errorf("question for def once the head is fed = %+v, %v", got, err)
+	}
+	if q := payloadOf[request.Question](t, r.only(store.RequestQuestion)); q.Key != "ci_failed:fed" {
+		t.Errorf("question = %+v, want one for fed", q)
+	}
+	msgs, err := r.store.ListMessages(r.ctx, store.MessageFilter{TaskID: r.task.ID, State: store.MessagePending})
+	if err != nil || slices.ContainsFunc(msgs, func(m store.Message) bool { return m.Kind == MessageCIFailed }) {
+		t.Errorf("messages = %+v, %v; want no CI message", msgs, err)
+	}
+}

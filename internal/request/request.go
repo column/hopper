@@ -10,13 +10,18 @@ import (
 
 const answerTextLimit = 1000
 
+// Answer is an option, text, or both where the card allows it. Picks are
+// the logins a reviewers card's answer requests.
 type Answer struct {
-	Option int    `json:"option,omitempty"`
-	Text   string `json:"text,omitempty"`
+	Option int      `json:"option,omitempty"`
+	Text   string   `json:"text,omitempty"`
+	Picks  []string `json:"picks,omitempty"`
 }
 
 func (a Answer) validate(options []string) error {
 	switch {
+	case len(a.Picks) > 0:
+		return validate.Errorf("picks answer a reviewers card only")
 	case a.Option != 0 && a.Text != "":
 		return validate.Errorf("answer with an option number or with text, not both")
 	case a.Text != "":
@@ -50,6 +55,12 @@ func Decode(typ store.RequestType, payload json.RawMessage) (Shape, error) {
 		shape = &Review{}
 	case store.RequestRun:
 		shape = &Run{}
+	case store.RequestReviewers:
+		shape = &Reviewers{}
+	case store.RequestMerge:
+		shape = &Merge{}
+	case store.RequestClose:
+		shape = &Close{}
 	default:
 		return nil, fmt.Errorf("unknown request type %q", typ)
 	}
@@ -59,7 +70,16 @@ func Decode(typ store.RequestType, payload json.RawMessage) (Shape, error) {
 	return shape, nil
 }
 
+// answerValidator is a shape whose answers are not the plain "an option or
+// text".
+type answerValidator interface {
+	validateAnswer(Answer) error
+}
+
 func ValidateAnswer(shape Shape, a Answer) error {
+	if v, ok := shape.(answerValidator); ok {
+		return v.validateAnswer(a)
+	}
 	if _, isRun := shape.(*Run); isRun {
 		return validate.Errorf("a run is approved or denied on the laptop, which composes the exact commands; it cannot be answered here")
 	}

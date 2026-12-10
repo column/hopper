@@ -55,11 +55,11 @@ func TestViewPutsNeedsYouFirstWithRequestsAndActions(t *testing.T) {
 	if len(first.Requests) != 1 || first.Requests[0].ID != question.ID || !slices.Equal(first.Requests[0].Choices, []string{"tabs", "spaces"}) {
 		t.Errorf("first row requests = %+v, want the question with its choices", first.Requests)
 	}
-	if !slices.Equal(first.Actions, []Action{ActionAnswer, ActionSkipReview}) {
-		t.Errorf("first row actions = %v, want answer and skip-review", first.Actions)
+	if !slices.Equal(first.Actions, []Action{ActionAnswer, ActionSkipReview, ActionClose}) {
+		t.Errorf("first row actions = %v, want answer, skip-review and close", first.Actions)
 	}
-	if second.ID != working.ID || second.State != task.Working || !slices.Equal(second.Actions, []Action{ActionSkipReview}) || second.Requests == nil {
-		t.Errorf("second row = %+v, want %s working with no requests and only skip-review", second, working.ID)
+	if second.ID != working.ID || second.State != task.Working || !slices.Equal(second.Actions, []Action{ActionSkipReview, ActionClose}) || second.Requests == nil {
+		t.Errorf("second row = %+v, want %s working with no requests, skip-review and close", second, working.ID)
 	}
 }
 
@@ -264,6 +264,49 @@ func TestSkipReview(t *testing.T) {
 	decodeResponse(t, h.do(http.MethodPost, path, h.token, ""), http.StatusBadRequest, nil)
 	decodeResponse(t, h.do(http.MethodPost, "/v1/tasks/t-missing/actions/skip-review", h.token, ""), http.StatusNotFound, nil)
 	decodeResponse(t, h.do(http.MethodPost, path, "", ""), http.StatusUnauthorized, nil)
+}
+
+func TestCloseTask(t *testing.T) {
+	h := newHarness(t, Config{Dev: true})
+	tk, sess := h.task("closing")
+	question := h.ask(sess.ID, "Tabs or spaces?", "tabs", "spaces")
+	path := "/v1/tasks/" + tk.ID + "/actions/close"
+
+	decodeResponse(t, h.do(http.MethodPost, path, h.token, `{"keep_worktree":true,"force":true}`), http.StatusBadRequest, nil)
+	var closed store.Task
+	decodeResponse(t, h.do(http.MethodPost, path, h.token, `{"keep_worktree":true,"no_linear":true}`), http.StatusOK, &closed)
+	if closed.Stage != store.StageClosed || !slices.Equal(h.stopped, []string{tk.ID}) {
+		t.Errorf("closed = %+v, stopped %v", closed, h.stopped)
+	}
+	if got, err := h.store.GetRequest(context.Background(), question.ID); err != nil || got.State != store.RequestCancelled {
+		t.Errorf("question = %+v, %v; want cancelled", got, err)
+	}
+	var detail TaskDetail
+	h.getJSON("/v1/tasks/"+tk.ID, &detail)
+	if len(detail.Task.Actions) != 0 {
+		t.Errorf("a closed task offers %v", detail.Task.Actions)
+	}
+	decodeResponse(t, h.do(http.MethodPost, path, h.token, `{}`), http.StatusBadRequest, nil)
+	decodeResponse(t, h.do(http.MethodPost, "/v1/tasks/t-missing/actions/close", h.token, `{}`), http.StatusNotFound, nil)
+	decodeResponse(t, h.do(http.MethodPost, path, "", `{}`), http.StatusUnauthorized, nil)
+}
+
+func TestCloseWaitsForAnUnfinishedRun(t *testing.T) {
+	h := newHarness(t, Config{Dev: true})
+	tk, sess := h.task("needs a run")
+	if _, err := h.flow.RaiseRun(context.Background(), sess.ID, run.Request{
+		Site:    run.SiteBastion,
+		Summary: "Restart the staging deployment",
+		Steps: []run.Step{
+			{Title: "Restart the API", Tool: run.ToolKubectl, Target: run.Target{Context: "eks-staging", Namespace: "api"}, Args: run.Args{"rollout", "restart", "deployment/api"}},
+		},
+	}); err != nil {
+		t.Fatalf("raise run: %v", err)
+	}
+	decodeResponse(t, h.do(http.MethodPost, "/v1/tasks/"+tk.ID+"/actions/close", h.token, `{}`), http.StatusBadRequest, nil)
+	if got, err := h.store.GetTask(context.Background(), tk.ID); err != nil || got.Stage == store.StageClosed || len(h.stopped) != 0 {
+		t.Errorf("task = %+v, %v, stopped %v; want it left open", got, err, h.stopped)
+	}
 }
 
 func TestTaskDetailListsLinks(t *testing.T) {

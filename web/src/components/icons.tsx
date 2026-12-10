@@ -1,4 +1,4 @@
-import { CircleAlert, CircleDashed, CircleDot, CircleHelp, Eye, type LucideIcon, SquareTerminal } from "lucide-react";
+import { CircleAlert, CircleCheck, CircleDashed, CircleDot, CircleHelp, Eye, GitMerge, type LucideIcon, SquareTerminal, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { RequestType, State } from "~/api/client";
 
@@ -12,6 +12,9 @@ const TYPE: Record<RequestType, { icon: LucideIcon; tone: string }> = {
   question: { icon: CircleHelp, tone: "text-blue-500 dark:text-blue-400" },
   review: { icon: Eye, tone: "text-purple-500 dark:text-purple-400" },
   run: { icon: SquareTerminal, tone: "text-orange-500 dark:text-orange-400" },
+  reviewers: { icon: Users, tone: "text-purple-500 dark:text-purple-400" },
+  merge: { icon: GitMerge, tone: "text-seafoam-700 dark:text-seafoam-500" },
+  close: { icon: CircleCheck, tone: "text-seafoam-700 dark:text-seafoam-500" },
 };
 
 export function StateIcon({ state, className }: { state: State; className?: string }) {

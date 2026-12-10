@@ -19,6 +19,7 @@ type Action string
 const (
 	ActionAnswer     Action = "answer"
 	ActionSkipReview Action = "skip-review"
+	ActionClose      Action = "close"
 )
 
 type Row struct {
@@ -45,6 +46,12 @@ type TaskDetail struct {
 	Links    []task.Link     `json:"links"`
 	Notes    []store.Note    `json:"notes"`
 	Docs     []store.Doc     `json:"docs"`
+	PR       *store.PR       `json:"pr"`
+	Waits    []store.Wait    `json:"waits"`
+	// CloseState is where closing moves the ticket; empty when it moves
+	// nowhere. CloseRemoves says closing removes the worktree hopper made.
+	CloseState   string `json:"close_state,omitempty"`
+	CloseRemoves bool   `json:"close_removes"`
 }
 
 var stateOrder = map[task.State]int{task.NeedsYou: 0, task.Working: 1, task.Waiting: 2}
@@ -124,7 +131,22 @@ func (srv *Server) taskDetail(ctx context.Context, r *http.Request) (any, error)
 	if err != nil {
 		return nil, err
 	}
-	return TaskDetail{Seq: seq, Task: row, Brief: b, Sessions: sessions, Links: links, Notes: notes, Docs: docs}, nil
+	p, err := srv.store.GetPR(ctx, t.ID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, err
+	}
+	waits, err := srv.store.ListWaits(ctx, store.WaitFilter{TaskID: t.ID})
+	if err != nil {
+		return nil, err
+	}
+	if waits == nil {
+		waits = []store.Wait{}
+	}
+	closeState, closeRemoves := srv.flow.ClosePlan(*t)
+	return TaskDetail{
+		Seq: seq, Task: row, Brief: b, Sessions: sessions, Links: links, Notes: notes, Docs: docs, PR: p, Waits: waits,
+		CloseState: closeState, CloseRemoves: closeRemoves,
+	}, nil
 }
 
 func (srv *Server) row(ctx context.Context, t store.Task) (Row, error) {
@@ -142,6 +164,9 @@ func rowOf(v workflow.TaskView) Row {
 	}
 	if reviewSkippable(v) {
 		actions = append(actions, ActionSkipReview)
+	}
+	if v.Kind == store.TaskKindTask && v.Stage != store.StageClosed && !v.PROpen {
+		actions = append(actions, ActionClose)
 	}
 	return Row{TaskView: v, Actions: actions}
 }
@@ -181,6 +206,19 @@ func (srv *Server) answer(ctx context.Context, r *http.Request) (any, error) {
 // one in progress.
 func (srv *Server) skipReview(ctx context.Context, r *http.Request) (any, error) {
 	return srv.flow.SkipReview(ctx, r.PathValue("id"))
+}
+
+// closeTask closes the task by hand; the body is workflow.CloseOptions.
+func (srv *Server) closeTask(ctx context.Context, r *http.Request) (any, error) {
+	var o workflow.CloseOptions
+	if err := decodeBody(r, &o); err != nil {
+		return nil, err
+	}
+	// Closing stops sessions and calls Linear; it carries on if the caller
+	// hangs up, so a half-done close is not left behind.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), answerTimeout)
+	defer cancel()
+	return srv.flow.CloseTask(ctx, r.PathValue("id"), o)
 }
 
 // snapshotDiff records the task's diff now.

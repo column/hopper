@@ -16,7 +16,7 @@ import (
 type Entry struct {
 	At time.Time `json:"at"`
 	// Event is start, trust_prompt, trust_answered, prompt, dropped, hook,
-	// hopper, blocked, hang or exit.
+	// hopper, run, blocked, hang or exit.
 	Event   string   `json:"event"`
 	Session string   `json:"session,omitempty"`
 	Text    string   `json:"text,omitempty"`

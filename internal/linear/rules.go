@@ -56,13 +56,29 @@ func (i Issue) NotReady() (key, reason string) {
 	return "", ""
 }
 
-// Unresolved is the issue's blockers that still block it: Linear does not
-// count the blocker as resolved, or open says hopper still has work open on
-// it.
-func (i Issue) Unresolved(open func(ticket string) bool) []Blocker {
+// Work is what hopper has done on a blocker's ticket.
+type Work int
+
+const (
+	// WorkNone is no open task for it.
+	WorkNone Work = iota
+	// WorkOpen is an open task whose PR has not merged.
+	WorkOpen
+	// WorkMerged is a task whose PR merged.
+	WorkMerged
+)
+
+// Unresolved is the issue's blockers that still block it: hopper has work
+// open on it, or Linear does not count it resolved and hopper has not merged
+// its PR. A nil work is none for every ticket.
+func (i Issue) Unresolved(work func(ticket string) Work) []Blocker {
 	var out []Blocker
 	for _, b := range i.Blockers {
-		if !ResolvedState(b.State) || (open != nil && open(b.Identifier)) {
+		w := WorkNone
+		if work != nil {
+			w = work(b.Identifier)
+		}
+		if w == WorkOpen || (w == WorkNone && !ResolvedState(b.State)) {
 			out = append(out, b)
 		}
 	}

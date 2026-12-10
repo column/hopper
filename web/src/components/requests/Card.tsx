@@ -1,5 +1,6 @@
 import type { Answer, Request } from "~/api/client";
 import { CardText } from "./common";
+import { Close, Merge, Reviewers } from "./PRCards";
 import { Question } from "./Question";
 import { Review } from "./Review";
 import { type OutputTarget, Run } from "./Run";
@@ -22,6 +23,12 @@ export function RequestCard({ request, active, onAnswer, onExecuting, onOpen, on
       return <Question request={request} active={active} submit={submit} />;
     case "review":
       return <Review request={request} active={active} submit={submit} />;
+    case "reviewers":
+      return <Reviewers request={request} active={active} submit={submit} />;
+    case "merge":
+      return <Merge request={request} active={active} submit={submit} />;
+    case "close":
+      return <Close request={request} active={active} submit={submit} />;
     case "run":
       return <Run request={request} active={active} onExecuting={onExecuting} onOpen={onOpen} onDecided={onDecided} />;
     default:

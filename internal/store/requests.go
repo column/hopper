@@ -37,8 +37,9 @@ const (
 )
 
 const (
-	EventRequestRaised   EventType = "request.raised"
-	EventRequestAnswered EventType = "request.answered"
+	EventRequestRaised    EventType = "request.raised"
+	EventRequestAnswered  EventType = "request.answered"
+	EventRequestCancelled EventType = "request.cancelled"
 )
 
 type Request struct {

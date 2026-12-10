@@ -15,6 +15,7 @@ import { Brief } from "./Brief";
 import { Links } from "./Links";
 import { loopLine } from "./loop";
 import { Notes } from "./Notes";
+import { CloseTask } from "./CloseTask";
 import { SkipReview } from "./SkipReview";
 
 interface Props {
@@ -32,7 +33,14 @@ interface Props {
 }
 
 const HANDLE = "after:w-2 hover:bg-ring focus-visible:ring-0 focus-visible:bg-ring aria-[orientation=horizontal]:after:h-2";
-const cardLabels: Record<Request["type"], string> = { question: "Question", review: "Review", run: "Run" };
+const cardLabels: Record<Request["type"], string> = {
+  question: "Question",
+  review: "Review",
+  run: "Run",
+  reviewers: "Reviewers",
+  merge: "Merge",
+  close: "Close",
+};
 
 // shownInCards is the text an open review already shows, so the brief does
 // not repeat it.
@@ -122,12 +130,13 @@ function BriefColumn({ row, error, now, loaded }: Props & { loaded: TaskDetail |
 
 // ActionColumn is what the task asks of Ben: its open cards, with the active
 // card's actions pinned at the bottom, each saying what it does.
-function ActionColumn({ row, now, cards, activeId, notice, term, onActivate, onAnswer, onDecided }: Props) {
+function ActionColumn({ row, detail, now, cards, activeId, notice, term, onActivate, onAnswer, onDecided }: Props) {
   const [bar, setBar] = useState<HTMLElement | null>(null);
   const active = cards.find((r) => r.id === activeId) ?? cards[0];
   const skippable = cards.length === 0 && row.actions.includes("skip-review");
   const need = useBastionNeed(row.id);
-  const acting = cards.length > 0 || row.state === "needs you" || skippable || need !== null;
+  const closable = cards.length === 0 && !need && row.actions.includes("close");
+  const acting = cards.length > 0 || row.state === "needs you" || skippable || closable || need !== null;
   return (
     <BarTarget.Provider value={bar}>
       <div className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto">
@@ -158,8 +167,13 @@ function ActionColumn({ row, now, cards, activeId, notice, term, onActivate, onA
             {notice && <ErrorText className="mt-0 mb-2">Not sent: {notice}</ErrorText>}
             {cards.length > 1 && <p className="mb-2 text-[12px] text-muted-foreground">Answering {cards.indexOf(active) + 1} of {cards.length}; click a card to switch</p>}
             {need && <TaskBastion need={need} />}
-            {cards.length === 0 && !need && row.state === "needs you" && <p className={cn("text-[13px]", skippable && "mb-2.5")}>Needs you: {row.reason}</p>}
+            {cards.length === 0 && !need && row.state === "needs you" && <p className={cn("text-[13px]", (skippable || closable) && "mb-2.5")}>Needs you: {row.reason}</p>}
             {skippable && <SkipReview key={row.id} row={row} />}
+            {closable && (
+              <div className={cn(skippable && "mt-2")}>
+                <CloseTask key={row.id} row={row} detail={detail?.task.id === row.id ? detail : null} />
+              </div>
+            )}
             <div ref={setBar} />
           </div>
         )}

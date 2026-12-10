@@ -308,6 +308,20 @@ func (s *Service) Stop(ctx context.Context, id, reason string) error {
 	return s.end(ctx, id, reason)
 }
 
+// StopTask stops every live session of the task and records each as ended.
+func (s *Service) StopTask(ctx context.Context, taskID string) error {
+	live, err := s.store.ListSessions(ctx, store.SessionFilter{TaskID: taskID})
+	if err != nil {
+		return err
+	}
+	for _, sess := range live {
+		if err := s.Stop(ctx, sess.ID, "the task was closed"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Run adopts the sessions an earlier daemon left running, then records the
 // sessions the runner sees end.
 func (s *Service) Run(ctx context.Context) error {

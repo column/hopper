@@ -63,6 +63,13 @@ type Move struct {
 	From, To   string
 }
 
+// Posted is one comment a client posted.
+type Posted struct {
+	ID         string
+	Identifier string
+	Body       string
+}
+
 // stateTypes is the team's workflow, by state name.
 var stateTypes = map[string]string{
 	"Triage":      "triage",
@@ -86,6 +93,7 @@ type Server struct {
 	created     []string
 	ops         []string
 	moves       []Move
+	posted      []Posted
 	rateLimited int
 	comments    int
 	lastComment time.Time
@@ -267,6 +275,13 @@ func (s *Server) Ops() []string {
 	return slices.Clone(s.ops)
 }
 
+// Posted is every comment a client posted.
+func (s *Server) Posted() []Posted {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.posted)
+}
+
 // Moves is every state change a client made.
 func (s *Server) Moves() []Move {
 	s.mu.Lock()
@@ -430,6 +445,7 @@ func (s *Server) answer(op string, vars map[string]any) (any, error) {
 			return nil, fmt.Errorf("fakelinear: cannot comment %q on %q", str("body"), str("issueId"))
 		}
 		c := s.addComment(i, Comment{Body: str("body"), Mine: true})
+		s.posted = append(s.posted, Posted{ID: c.ID, Identifier: i.Identifier, Body: c.Body})
 		return map[string]any{"commentCreate": map[string]any{"success": true, "comment": map[string]any{
 			"id": c.ID, "url": commentURL(i, c), "createdAt": c.CreatedAt.Format(time.RFC3339Nano),
 		}}}, nil

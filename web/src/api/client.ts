@@ -1,6 +1,6 @@
 export type State = "needs you" | "working" | "waiting";
 
-export type RequestType = "question" | "review" | "run";
+export type RequestType = "question" | "review" | "run" | "reviewers" | "merge" | "close";
 
 export interface Request {
   id: string;
@@ -70,6 +70,10 @@ export interface TaskDetail {
   links?: TaskLink[];
   notes?: Note[];
   docs: Doc[];
+  // Where closing moves the ticket, if anywhere, and whether it removes the
+  // worktree hopper made.
+  close_state?: string;
+  close_removes?: boolean;
 }
 
 // TaskLink is a link on a task: its PR, or one an agent added. text is the label,
@@ -207,7 +211,42 @@ export function finalState(s: StepState): boolean {
   return s === "succeeded" || s === "failed" || s === "denied" || s === "skipped" || s === "omitted" || s === "unknown";
 }
 
-export type Answer = { option: number } | { text: string };
+// An answer is an option, text, or both; a reviewers card adds its picks.
+export type Answer = { option: number; text?: string; picks?: string[] } | { text: string };
+
+// PRLink is the pull request a PR card is about.
+export interface PRLink {
+  number: number;
+  url: string;
+  title?: string;
+}
+
+export interface ReviewersCard {
+  pr: PRLink;
+  ci: string;
+  suggested: string[];
+  reviewbot: boolean;
+  why: string;
+  key: string;
+}
+
+export interface MergeCard {
+  pr: PRLink;
+  ci: string;
+  approvals: string[];
+  summary: string;
+  head: string;
+  key: string;
+}
+
+export interface CloseCard {
+  pr: PRLink;
+  ticket?: string;
+  merged_at?: string;
+  comment?: string;
+  close_state?: string;
+  key: string;
+}
 
 export interface Link {
   connected: boolean;
@@ -300,6 +339,11 @@ export function answer(requestId: string, a: Answer): Promise<unknown> {
     method: "POST",
     body: JSON.stringify(a),
   });
+}
+
+// closeTask closes a task with no open PR, as its close card would.
+export function closeTask(taskId: string, opts: { keep_worktree?: boolean }): Promise<unknown> {
+  return call<unknown>(`/api/tasks/${encodeURIComponent(taskId)}/actions/close`, { method: "POST", body: JSON.stringify(opts) });
 }
 
 export function skipReview(taskId: string): Promise<Loop> {

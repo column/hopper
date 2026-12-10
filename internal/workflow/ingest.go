@@ -141,7 +141,8 @@ func (s *Service) ParentViews(ctx context.Context) ([]ParentView, error) {
 // the ticket's label and is held on its unresolved blockers, and on its
 // ticket while that is not ready or has gone from the parent's open tickets.
 // A blocker still blocks while hopper has an open task for it, and a new
-// task whose blockers could not be read is held until they are. A task's
+// task whose blockers could not be read is held until they are. A blocker
+// whose task's PR merged no longer blocks, whatever Linear says. A task's
 // holds change in one transaction. Every task with a ticket here takes its
 // title. A ticket that already has a task, under any parent, is not made
 // again. A look at a parent untracked since is dropped.
@@ -176,9 +177,25 @@ func (s *Service) ApplyIssues(ctx context.Context, seen Seen) error {
 			byTicket[t.Ticket] = t
 		}
 	}
-	open := func(ticket string) bool {
+	prs, err := s.store.ListPRs(ctx)
+	if err != nil {
+		return errors.Join(append(errs, err)...)
+	}
+	merged := map[string]bool{}
+	for _, p := range prs {
+		merged[p.TaskID] = p.State == store.PRMerged
+	}
+	open := func(ticket string) linear.Work {
 		t, ok := byTicket[ticket]
-		return ok && t.Stage != store.StageClosed
+		switch {
+		case !ok:
+			return linear.WorkNone
+		case merged[t.ID]:
+			return linear.WorkMerged
+		case t.Stage != store.StageClosed:
+			return linear.WorkOpen
+		}
+		return linear.WorkNone
 	}
 	waits, err := s.store.ListWaits(ctx, store.WaitFilter{})
 	if err != nil {

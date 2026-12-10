@@ -21,10 +21,13 @@ const (
 	// A read the page makes is shown or replaced within seconds, so one held
 	// up by an unreachable daemon (the laptop on another tailnet) gives up
 	// rather than leaving the page waiting.
-	readTimeout       = 5 * time.Second
-	lateRelay         = 2 * time.Second
-	writeTimeout      = 30 * time.Second
-	answerTimeout     = 30 * time.Minute
+	readTimeout   = 5 * time.Second
+	lateRelay     = 2 * time.Second
+	writeTimeout  = 30 * time.Second
+	answerTimeout = 30 * time.Minute
+	// closeTimeout covers stopping the sessions, removing the worktree and
+	// moving the ticket.
+	closeTimeout      = 2 * time.Minute
 	readHeaderTimeout = 10 * time.Second
 	shutdownGrace     = 3 * time.Second
 	heartbeatInterval = 15 * time.Second
@@ -110,6 +113,9 @@ func (s *Server) Handler() http.Handler {
 	}))
 	apiMux.HandleFunc("POST /api/tasks/{id}/actions/skip-review", s.relayWrite(writeTimeout, func(r *http.Request) string {
 		return "/v1/tasks/" + url.PathEscape(r.PathValue("id")) + "/actions/skip-review"
+	}))
+	apiMux.HandleFunc("POST /api/tasks/{id}/actions/close", s.relayWrite(closeTimeout, func(r *http.Request) string {
+		return "/v1/tasks/" + url.PathEscape(r.PathValue("id")) + "/actions/close"
 	}))
 	apiMux.HandleFunc("POST /api/tasks/{id}/actions/diff", s.relayWrite(writeTimeout, func(r *http.Request) string {
 		return "/v1/tasks/" + url.PathEscape(r.PathValue("id")) + "/actions/diff"

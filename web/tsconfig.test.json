@@ -10,9 +10,11 @@
     "src/lib/text.ts",
     "src/components/requests/answering.ts",
     "src/components/requests/reviewing.ts",
+    "src/components/requests/pulls.ts",
     "src/lib/shell.ts",
     "src/components/queue/order.ts",
     "src/components/task/loop.ts",
+    "src/components/task/closing.ts",
     "src/components/requests/selection.ts"
   ]
 }

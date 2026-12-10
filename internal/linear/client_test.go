@@ -393,3 +393,24 @@ func TestSetStateMovesFromAnyStateAndLeavesOneAlreadyThere(t *testing.T) {
 		t.Errorf("an unknown state: %v", err)
 	}
 }
+
+func TestFinishMovesStartedTicketsOnly(t *testing.T) {
+	fake := fakelinear.New(t)
+	for ticket, state := range map[string]string{"ENG-1": "In Progress", "ENG-2": "Validation", "ENG-3": "Done", "ENG-4": "Canceled", "ENG-5": "Todo"} {
+		fake.AddIssue(fakelinear.Issue{Identifier: ticket, State: state})
+	}
+	c := client(fake)
+	ctx := context.Background()
+	for ticket, want := range map[string]bool{"ENG-1": true, "ENG-2": false, "ENG-3": false, "ENG-4": false, "ENG-5": true} {
+		moved, err := c.Finish(ctx, ticket, "Validation")
+		if err != nil || moved != want {
+			t.Errorf("Finish(%s) = %v, %v; want %v", ticket, moved, err, want)
+		}
+	}
+	if got := fake.State("ENG-1"); got != "Validation" {
+		t.Errorf("ENG-1 is %s", got)
+	}
+	if _, err := c.Finish(ctx, "ENG-9", "Validation"); !errors.Is(err, linear.ErrNotFound) {
+		t.Errorf("Finish of a missing issue = %v", err)
+	}
+}

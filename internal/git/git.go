@@ -134,6 +134,30 @@ func DiffFromBase(ctx context.Context, dir string) ([]byte, error) {
 	return run(ctx, dir, env, "diff", "--cached", "--no-color", "--no-ext-diff", "--no-textconv", base)
 }
 
+// ChangedFiles are the files the commits on HEAD change since it left
+// origin's default branch.
+func ChangedFiles(ctx context.Context, dir string) ([]string, error) {
+	head, err := OriginHead(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	base, err := Output(ctx, dir, "merge-base", head, "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	out, err := Run(ctx, dir, "diff", "--name-only", "-z", "--no-renames", base, "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for _, f := range strings.Split(string(out), "\x00") {
+		if f != "" {
+			files = append(files, f)
+		}
+	}
+	return files, nil
+}
+
 // copyIndex copies the checkout's index to scratch, or starts scratch from
 // HEAD when the checkout has none yet.
 func copyIndex(ctx context.Context, dir, scratch string) error {

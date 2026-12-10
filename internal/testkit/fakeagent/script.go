@@ -50,12 +50,15 @@ type Rule struct {
 	Exit bool `json:"exit,omitempty"`
 }
 
-// Step is one thing the agent does during a turn: run hopper, fire a hook,
-// or write a file.
+// Step is one thing the agent does during a turn: run hopper, run another
+// command, fire a hook, or write a file.
 type Step struct {
 	// Hopper is the arguments to the hopper binary. In each, {{text}} is
 	// replaced with the text that arrived and {{rest}} with what follows When.
 	Hopper []string `json:"hopper,omitempty"`
+	// Run is a command and its arguments, run where the agent runs and
+	// expanded as Hopper's are, as an agent's shell tool would.
+	Run []string `json:"run,omitempty"`
 	// Hook is a hook event to fire, with Payload's fields added to those the
 	// dialect sends.
 	Hook    string         `json:"hook,omitempty"`
@@ -111,13 +114,13 @@ func (s Script) validate() error {
 	for i, r := range s.Rules {
 		for j, step := range r.Steps {
 			kinds := 0
-			for _, set := range []bool{len(step.Hopper) > 0, step.Hook != "", step.Write != nil} {
+			for _, set := range []bool{len(step.Hopper) > 0, len(step.Run) > 0, step.Hook != "", step.Write != nil} {
 				if set {
 					kinds++
 				}
 			}
 			if kinds != 1 {
-				return fmt.Errorf("rule %d step %d: give exactly one of hopper, hook or write", i+1, j+1)
+				return fmt.Errorf("rule %d step %d: give exactly one of hopper, run, hook or write", i+1, j+1)
 			}
 			if step.Write != nil && step.Write.Path == "" {
 				return fmt.Errorf("rule %d step %d: write needs a path", i+1, j+1)
@@ -132,4 +135,12 @@ func (s Script) validate() error {
 
 func expand(arg, text, rest string) string {
 	return strings.NewReplacer("{{text}}", text, "{{rest}}", rest).Replace(arg)
+}
+
+func expandAll(args []string, text, rest string) []string {
+	out := make([]string, len(args))
+	for i, arg := range args {
+		out[i] = expand(arg, text, rest)
+	}
+	return out
 }

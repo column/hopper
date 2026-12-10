@@ -101,3 +101,18 @@ func (srv *Server) taskList(ctx context.Context, params json.RawMessage) (any, e
 	}
 	return srv.flow.TaskViews(ctx, tasks)
 }
+
+// taskClose closes a task by hand, as its close card would.
+func (srv *Server) taskClose(ctx context.Context, params json.RawMessage) (any, error) {
+	var p struct {
+		ID string `json:"id"`
+		workflow.CloseOptions
+	}
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	if err := required("id", p.ID); err != nil {
+		return nil, err
+	}
+	return srv.flow.CloseTask(ctx, p.ID, p.CloseOptions)
+}

@@ -131,6 +131,17 @@ func openPRMessage(tk Ticket) string {
 	return fmt.Sprintf("Ben reviewed the diff for %s and approved it. Use the `pr` skill to commit, push and open the pull request.", tk.name())
 }
 
+func openPRAgainMessage(tk Ticket) string {
+	return fmt.Sprintf("Your branch for %s has no open pull request. Use the `pr` skill to commit, push and open it.", tk.name())
+}
+
+func ciFailedMessage(p store.PR) string {
+	return fmt.Sprintf(`CI failed on PR #%d (%s): %s.
+
+Read the failures with `+"`gh pr checks %d`"+` and the run logs, fix them, push, and end your turn.`,
+		p.Number, p.URL, strings.Join(p.Failing, ", "), p.Number)
+}
+
 func benRedirect(text string) string {
 	return fmt.Sprintf(`Ben reviewed the diff and wants changes before the PR:
 

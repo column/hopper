@@ -610,6 +610,27 @@ func (c *Client) SetState(ctx context.Context, identifier, state string) (from, 
 	return is.state, to, err
 }
 
+// Finish moves an issue to the named state of its team when its work is
+// done, unless it is in that state already, finished or cancelled. It
+// reports whether the issue moved.
+func (c *Client) Finish(ctx context.Context, identifier, state string) (bool, error) {
+	is, err := c.issueStates(ctx, identifier)
+	if err != nil {
+		return false, err
+	}
+	if strings.EqualFold(is.state, state) {
+		return false, nil
+	}
+	switch is.stateType {
+	case "completed", "canceled":
+		return false, nil
+	}
+	if _, err := c.moveIssue(ctx, identifier, is, state); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 type issueStates struct {
 	id, state, stateType string
 	// team maps the team's state names to their IDs.

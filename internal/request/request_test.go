@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/validate"
 )
 
@@ -128,5 +129,78 @@ func TestNextIsForBen(t *testing.T) {
 		if got := NextIsForBen(next); got != want {
 			t.Errorf("NextIsForBen(%q) = %v, want %v", next, got, want)
 		}
+	}
+}
+
+func TestPRCards(t *testing.T) {
+	pr := PR{Number: 7, URL: "https://github.com/column/hopper/pull/7", Title: "Do it"}
+	shapes := []struct {
+		name  string
+		shape Shape
+		want  string
+	}{
+		{"reviewers", &Reviewers{PR: pr, CI: "passing", Suggested: []string{"column-reviewbot", "column/core-eng"}, Reviewbot: true, Why: WhyFirst, Key: "k"}, ""},
+		{"reviewers with a bad login", &Reviewers{PR: pr, Suggested: []string{"no spaces"}, Why: WhyFirst, Key: "k"}, `"no spaces" is not a GitHub login`},
+		{"reviewers with no reason", &Reviewers{PR: pr, Key: "k"}, "unknown reason"},
+		{"reviewers with no PR", &Reviewers{Why: WhyFirst, Key: "k"}, "PR number 0"},
+		{"merge", &Merge{PR: pr, CI: "passing", Approvals: []string{"a"}, Summary: "s", Head: "abc", Key: "k"}, ""},
+		{"merge with a long summary", &Merge{PR: pr, Summary: strings.Repeat("x", 301), Key: "k"}, "summary is 301 characters; the limit is 300"},
+		{"close", &Close{PR: pr, Ticket: "ENG-1", Comment: "Merged.", Key: "k"}, ""},
+		{"close with a long comment", &Close{PR: pr, Comment: strings.Repeat("x", 801), Key: "k"}, "comment is 801 characters; the limit is 800"},
+	}
+	for _, tt := range shapes {
+		err := tt.shape.Validate()
+		if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
+			t.Errorf("%s: Validate() = %v, want %q", tt.name, err, tt.want)
+		}
+	}
+
+	reviewers := &Reviewers{PR: pr, Why: WhyFirst, Key: "k"}
+	merge := &Merge{PR: pr, Key: "k"}
+	closeCard := &Close{PR: pr, Comment: "Merged in #7.", Key: "k"}
+	question := &Question{Text: "q?", Options: []string{"a", "b"}}
+	answers := []struct {
+		name  string
+		shape Shape
+		a     Answer
+		want  string
+	}{
+		{"picks", reviewers, Answer{Option: 1, Picks: []string{"column-reviewbot", "column/core-eng"}}, ""},
+		{"no picks to request", reviewers, Answer{Option: 1}, "pick 1 to 10 reviewers, not 0"},
+		{"eleven picks", reviewers, Answer{Option: 1, Picks: strings.Fields("a b c d e f g h i j k")}, "pick 1 to 10 reviewers, not 11"},
+		{"a picked twice", reviewers, Answer{Option: 1, Picks: []string{"a", "a"}}, "a is picked twice"},
+		{"a bad pick", reviewers, Answer{Option: 1, Picks: []string{"-x"}}, `"-x" is not a GitHub login`},
+		{"nobody", reviewers, Answer{Option: 2}, ""},
+		{"nobody with picks", reviewers, Answer{Option: 2, Picks: []string{"a"}}, "takes no picks"},
+		{"reviewers in words", reviewers, Answer{Text: "alice"}, "answered with picks, not text"},
+		{"merge", merge, Answer{Option: 1}, ""},
+		{"not yet", merge, Answer{Option: 2}, ""},
+		{"merge with text", merge, Answer{Option: 1, Text: "go"}, "merge or not yet"},
+		{"close", closeCard, Answer{Option: 1}, ""},
+		{"close with an edited comment", closeCard, Answer{Option: 1, Text: "Shipped."}, ""},
+		{"close with a long comment", closeCard, Answer{Option: 1, Text: strings.Repeat("x", 801)}, "comment is 801 characters"},
+		{"keep open with a reason", closeCard, Answer{Option: 2, Text: "Waiting on the deploy."}, ""},
+		{"keep open without a reason", closeCard, Answer{Option: 2}, "reason to keep it open is required"},
+		{"picks on a question", question, Answer{Option: 1, Picks: []string{"a"}}, "picks answer a reviewers card only"},
+	}
+	for _, tt := range answers {
+		err := ValidateAnswer(tt.shape, tt.a)
+		if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
+			t.Errorf("%s: ValidateAnswer = %v, want %q", tt.name, err, tt.want)
+		}
+	}
+	if got := closeCard.CommentFor(Answer{Option: 1}); got != "Merged in #7." {
+		t.Errorf("prefilled comment = %q", got)
+	}
+	if got := closeCard.CommentFor(Answer{Option: 1, Text: "Shipped."}); got != "Shipped." {
+		t.Errorf("edited comment = %q", got)
+	}
+	for _, typ := range []store.RequestType{store.RequestReviewers, store.RequestMerge, store.RequestClose} {
+		if _, err := Decode(typ, []byte(`{}`)); err != nil {
+			t.Errorf("Decode(%s) = %v", typ, err)
+		}
+	}
+	if got := (&Reviewers{PR: pr, Why: WhyDeferred}).Title(); got != "Pick reviewers for PR #7: reviewbot deferred to a person" {
+		t.Errorf("title = %q", got)
 	}
 }

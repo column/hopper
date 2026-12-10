@@ -12,6 +12,7 @@ import (
 
 	"github.com/column/hopper/internal/brief"
 	"github.com/column/hopper/internal/config"
+	"github.com/column/hopper/internal/gh"
 	"github.com/column/hopper/internal/linear"
 	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/run"
@@ -50,6 +51,12 @@ type Deps struct {
 	// DocsDir holds the docs the daemon keeps, one directory per task. Empty
 	// means none are kept: review cards go out without a diff.
 	DocsDir string
+	// GH runs gh for the answers to PR cards: requesting reviewers and
+	// merging. Nil refuses them.
+	GH gh.Runner
+	// StopSessions stops a task's sessions when Ben closes it. Nil refuses
+	// the close.
+	StopSessions StopFunc
 	// Config is the daemon's config; the zero value means config.Default.
 	Config config.Config
 	// Now is the clock; nil means time.Now.
@@ -66,6 +73,8 @@ type Service struct {
 	httpPort      int
 	lookupIP      func(ctx context.Context, host string) ([]net.IPAddr, error)
 	localAddrs    func() ([]net.Addr, error)
+	gh            gh.Runner
+	stopSessions  StopFunc
 	cfg           config.Config
 	now           func() time.Time
 	docsDir       string
@@ -104,6 +113,9 @@ type Service struct {
 	// started is when this daemon started; RecoverChats looks only at chats
 	// made before it.
 	started time.Time
+	// idlePolls counts, per task, the PR polls in a row that found no PR
+	// while the coder was idle.
+	idlePolls map[string]int
 }
 
 func New(d Deps) *Service {
@@ -119,6 +131,9 @@ func New(d Deps) *Service {
 		httpPort:       d.HTTPPort,
 		lookupIP:       net.DefaultResolver.LookupIPAddr,
 		localAddrs:     net.InterfaceAddrs,
+		gh:             d.GH,
+		stopSessions:   d.StopSessions,
+		idlePolls:      map[string]int{},
 		cfg:            d.Config,
 		docsDir:        d.DocsDir,
 		now:            d.Now,
@@ -148,8 +163,8 @@ func (s *Service) Ask(
 	sessionID string,
 	q request.Question,
 ) (*store.Request, error) {
-	if q.Action != "" {
-		return nil, validate.Errorf("action is set only on questions the daemon raises")
+	if q.Action != "" || q.Key != "" {
+		return nil, validate.Errorf("action and key are set only on questions the daemon raises")
 	}
 	return s.raise(ctx, sessionID, store.RequestQuestion, &q)
 }
@@ -249,6 +264,14 @@ func (s *Service) Answer(
 	}
 	if err := request.ValidateAnswer(shape, a); err != nil {
 		return nil, 0, err
+	}
+	switch shape.(type) {
+	case *request.Reviewers, *request.Merge, *request.Close:
+		answered, err := s.answerPRCard(ctx, *req, shape, a)
+		if err != nil {
+			return nil, 0, err
+		}
+		return answered, 0, nil
 	}
 	if rv, ok := shape.(*request.Review); ok && rv.Checkpoint != "" {
 		answered, err := s.answerCheckpoint(ctx, id, *rv, a)
@@ -357,6 +380,8 @@ type TaskView struct {
 	BriefStale bool          `json:"brief_stale,omitempty"`
 	Requests   []RequestView `json:"requests"`
 	Loop       *store.Loop   `json:"loop,omitempty"`
+	// PROpen is set while the task's PR is open on GitHub.
+	PROpen bool `json:"pr_open,omitempty"`
 }
 
 // TaskView is one task's view. For a list, TaskViews reads the line once.
@@ -441,8 +466,17 @@ func (s *Service) taskView(ctx context.Context, t store.Task, q *startQueue) (Ta
 		views = append(views, view)
 		in.OpenRequests = append(in.OpenRequests, task.Request{Title: view.Title, CreatedAt: r.CreatedAt})
 	}
+	prOpen := false
+	if t.PRURL != "" {
+		p, err := s.store.GetPR(ctx, t.ID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return TaskView{}, err
+		}
+		prOpen = p != nil && p.State == store.PROpen
+	}
 	verdict := task.Reduce(in)
 	return TaskView{
+		PROpen:     prOpen,
 		Task:       t,
 		State:      verdict.State,
 		Reason:     verdict.Reason,

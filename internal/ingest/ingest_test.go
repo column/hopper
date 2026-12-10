@@ -689,3 +689,42 @@ func TestRunPollsWhenAParentIsTracked(t *testing.T) {
 		t.Errorf("run: %v", err)
 	}
 }
+
+// TestABlockerWhosePRMergedNoLongerHolds: ENG-9 is hopper's own work, open in
+// stage pr, so ENG-3 waits on it. Once its PR merges, ENG-3 is free while
+// Linear still has ENG-9 In Review.
+func TestABlockerWhosePRMergedNoLongerHolds(t *testing.T) {
+	r := newRig(t)
+	parentWithEveryKindOfChild(r.fake)
+	r.fake.SetState("ENG-9", "Done")
+	blocker, err := r.store.CreateTask(r.ctx, store.Task{Title: "Elsewhere", Ticket: "ENG-9", Repo: "hopper", Stage: store.StagePR})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.track("ENG-1")
+	r.poll()
+	blocked := r.tasks()["ENG-3"]
+	if got := r.waits(blocked.ID); !slices.Equal(got, []string{"ENG-9"}) {
+		t.Fatalf("with ENG-9 open in hopper, ENG-3 waits on %v", got)
+	}
+	r.fake.SetState("ENG-9", "In Review")
+	save := func(state store.PRState) {
+		t.Helper()
+		if err := r.store.InTx(r.ctx, func(tx store.Tx) error {
+			_, err := tx.SavePR(r.ctx, store.PR{TaskID: blocker.ID, Number: 3, URL: "https://github.com/column/hopper/pull/3", State: state})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save(store.PROpen)
+	r.poll()
+	if got := r.waits(blocked.ID); !slices.Equal(got, []string{"ENG-9"}) {
+		t.Fatalf("with ENG-9's PR open, ENG-3 waits on %v", got)
+	}
+	save(store.PRMerged)
+	r.poll()
+	if got := r.waits(blocked.ID); got != nil {
+		t.Errorf("with ENG-9's PR merged and the ticket In Review, ENG-3 waits on %v", got)
+	}
+}

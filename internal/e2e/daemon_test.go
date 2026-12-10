@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/column/hopper/internal/testkit/fakeagent"
+	"github.com/column/hopper/internal/testkit/fakegh"
 )
 
 const (
@@ -32,7 +33,10 @@ const (
 
 var (
 	hopperBin, fakeAgentBin string
-	tmuxServers             atomic.Int64
+	// binDir holds the binaries, the fake gh among them; it goes first on
+	// every scratch daemon's PATH, so no test reaches real GitHub.
+	binDir      string
+	tmuxServers atomic.Int64
 )
 
 func TestMain(m *testing.M) {
@@ -41,12 +45,17 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	binDir = dir
 	hopperBin = filepath.Join(dir, "hopper")
 	if out, err := exec.Command("go", "build", "-o", hopperBin, "github.com/column/hopper/cmd/hopper").CombinedOutput(); err != nil {
 		fmt.Fprintf(os.Stderr, "build hopper: %s: %v\n", out, err)
 		os.Exit(1)
 	}
 	if fakeAgentBin, err = fakeagent.Build(dir); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	if err := fakegh.Build(dir); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -69,6 +78,7 @@ type daemon struct {
 	daemonLog  string
 	env        []string
 	token      string
+	gh         *fakegh.Fake
 	exited     chan struct{}
 }
 
@@ -92,6 +102,8 @@ type setup struct {
 	// args are flags added to the daemon's, and env its environment's.
 	args []string
 	env  []string
+	// gh is the fake GitHub the daemon's gh answers from; nil is an empty one.
+	gh *fakegh.Fake
 }
 
 func startDaemon(t *testing.T, rules ...fakeagent.Rule) *daemon {
@@ -115,6 +127,10 @@ func startDaemonWith(t *testing.T, s setup) *daemon {
 		agentLog:   filepath.Join(home, "fakeagent.log"),
 		daemonLog:  filepath.Join(home, "daemon.log"),
 		exited:     make(chan struct{}),
+		gh:         s.gh,
+	}
+	if d.gh == nil {
+		d.gh = fakegh.New(t, "column/hopper")
 	}
 	// Claude trust entries, Codex hooks and Codex skills go to scratch
 	// directories, not the user's ~/.claude.json, ~/.codex or ~/.agents.
@@ -126,7 +142,7 @@ func startDaemonWith(t *testing.T, s setup) *daemon {
 			t.Fatal(err)
 		}
 	}
-	d.env = append(scrubbedEnv(), "HOPPER_HOME="+home, "CLAUDE_CONFIG_DIR="+claudeConfig, "HOME="+d.userHome, "CODEX_HOME="+d.codexHome)
+	d.env = append(scrubbedEnv(), d.gh.Env(), "HOPPER_HOME="+home, "CLAUDE_CONFIG_DIR="+claudeConfig, "HOME="+d.userHome, "CODEX_HOME="+d.codexHome)
 	d.env = append(d.env, s.env...)
 	configPath := filepath.Join(home, "config.yaml")
 	if s.config != "" {
@@ -210,14 +226,17 @@ func (d *daemon) stop(cmd *exec.Cmd) {
 
 // scrubbedEnv is this process's environment without anything that would tie
 // the scratch daemon to a real hopper, Claude or Codex session, to the
-// user's home, or to real Linear.
+// user's home, or to real Linear or GitHub; gh on its PATH is the fake.
 func scrubbedEnv() []string {
 	var env []string
 	for _, kv := range os.Environ() {
 		name, _, _ := strings.Cut(kv, "=")
 		switch {
 		case name == "HOPPER_HOME", name == "HOPPER_SESSION", name == "CLAUDE_CONFIG_DIR", name == "CODEX_HOME", name == "HOME",
-			name == "TMUX", name == "TMUX_PANE", name == "LINEAR_API_KEY":
+			name == "TMUX", name == "TMUX_PANE", name == "LINEAR_API_KEY", name == "GH_TOKEN", name == "GITHUB_TOKEN",
+			name == fakegh.StateEnv:
+		case name == "PATH":
+			env = append(env, "PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 		default:
 			env = append(env, kv)
 		}

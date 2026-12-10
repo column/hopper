@@ -1,0 +1,234 @@
+package workflow
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"path/filepath"
+	"strings"
+
+	"github.com/column/hopper/internal/pr"
+	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/validate"
+	"github.com/column/hopper/internal/worktree"
+)
+
+// StopFunc stops every live session of a task and records each as ended.
+type StopFunc func(ctx context.Context, taskID string) error
+
+// CloseOptions are Ben's choices when he closes a task by hand.
+type CloseOptions struct {
+	// KeepWorktree leaves the task's worktree and local branch on disk.
+	KeepWorktree bool `json:"keep_worktree,omitempty"`
+	// NoLinear leaves the ticket where it is.
+	NoLinear bool `json:"no_linear,omitempty"`
+}
+
+type closeOptions struct {
+	CloseOptions
+	// card is the close card being answered, which is recorded as answered
+	// rather than cancelled.
+	card string
+	// comment is posted on the ticket; empty posts nothing.
+	comment string
+}
+
+// CloseTask closes a task by hand: what the close card does, for a task with
+// no open PR. The PR's own close card is how a task with one ends.
+func (s *Service) CloseTask(ctx context.Context, taskID string, o CloseOptions) (*store.Task, error) {
+	t, err := s.store.GetTask(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if t.Kind != store.TaskKindTask {
+		return nil, validate.Errorf("%s is a %s; only tasks are closed this way", taskID, t.Kind)
+	}
+	if t.Stage == store.StageClosed {
+		return nil, validate.Errorf("%s is already closed", taskID)
+	}
+	if p, err := s.store.GetPR(ctx, taskID); err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, err
+	} else if p != nil && p.State == store.PROpen {
+		return nil, validate.Errorf("%s has PR #%d open; merge it from its card, or close the PR on GitHub first", taskID, p.Number)
+	}
+	if err := s.checkNoOpenPR(ctx, *t); err != nil {
+		return nil, err
+	}
+	step, err := s.closeTask(ctx, taskID, closeOptions{CloseOptions: o})
+	if err != nil {
+		return nil, fmt.Errorf("close %s: %w", taskID, err)
+	}
+	if err := s.store.InTx(ctx, func(tx store.Tx) error { return step(ctx, tx) }); err != nil {
+		return nil, err
+	}
+	return s.store.GetTask(ctx, taskID)
+}
+
+// ClosePlan is what closing the task would do beyond stopping it: the state
+// its ticket moves to, if any, and whether hopper removes a worktree it made.
+func (s *Service) ClosePlan(t store.Task) (ticketState string, removesWorktree bool) {
+	if t.Ticket != "" && s.linear != nil {
+		ticketState = s.cfg.Linear.CloseState
+	}
+	_, _, own := s.ownWorktree(t)
+	return ticketState, own
+}
+
+// checkNoOpenPR asks GitHub whether the task's branch has an open PR, since
+// the watcher may not have seen one yet. A task with no branch on GitHub has
+// none to ask about.
+func (s *Service) checkNoOpenPR(ctx context.Context, t store.Task) error {
+	where, ok := s.PRRepoOf(t)
+	if !ok || s.gh == nil {
+		return nil
+	}
+	var found pr.Found
+	err := s.callGH(ctx, func(ctx context.Context) error {
+		var err error
+		found, err = pr.Find(ctx, s.gh, where.GitHub, where.Branch)
+		return err
+	})
+	switch {
+	case errors.Is(err, pr.ErrNoPR):
+		return nil
+	case err != nil:
+		return fmt.Errorf("check GitHub for an open PR on %s before closing: %w", where.Branch, err)
+	case found.State == pr.Open:
+		return validate.Errorf("%s has PR #%d open; merge it from its card, or close the PR on GitHub first", t.ID, found.Number)
+	}
+	return nil
+}
+
+// closeTask does what closing a task asks of the box and of Linear: it stops
+// the task's sessions, removes its worktree and local branch, moves the ticket
+// to linear.close_state and posts the comment, in that order, so a close that
+// failed part way and is tried again redoes nothing but the comment's post.
+// It returns the writes that record it: the task closed, the comment's ID kept
+// as hopper's own, and the task's other open requests cancelled.
+func (s *Service) closeTask(ctx context.Context, taskID string, o closeOptions) (checkpointStep, error) {
+	t, err := s.store.GetTask(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if s.stopSessions == nil {
+		return nil, errors.New("this daemon cannot stop sessions")
+	}
+	running, err := s.store.ListRequests(ctx, store.RequestFilter{TaskID: taskID, Type: store.RequestRun, IncludeClosed: true, Unfinished: true})
+	if err != nil {
+		return nil, err
+	}
+	if len(running) > 0 {
+		return nil, validate.Errorf("%s has run %s with steps not finished; deny or finish them first", taskID, running[0].ID)
+	}
+	if err := s.stopSessions(ctx, taskID); err != nil {
+		return nil, fmt.Errorf("stop the sessions: %w", err)
+	}
+	if !o.KeepWorktree {
+		if err := s.removeWorktree(ctx, *t); err != nil {
+			return nil, err
+		}
+	}
+	var commentID string
+	switch {
+	case t.Ticket == "" || o.NoLinear:
+	case s.linear == nil:
+		slog.Warn("closed a task without a Linear key: the ticket is not moved or commented on", "task", t.ID, "ticket", t.Ticket)
+	default:
+		ctx, cancel := context.WithTimeout(ctx, linearCallTimeout)
+		defer cancel()
+		if _, err := s.linear.Finish(ctx, t.Ticket, s.cfg.Linear.CloseState); err != nil {
+			return nil, fmt.Errorf("move %s to %s: %w", t.Ticket, s.cfg.Linear.CloseState, err)
+		}
+		if o.comment != "" {
+			posted, err := s.linear.CreateComment(ctx, t.Ticket, o.comment)
+			if err != nil {
+				return nil, fmt.Errorf("comment on %s: %w", t.Ticket, err)
+			}
+			commentID = posted.ID
+		}
+	}
+	return func(ctx context.Context, tx store.Tx) error {
+		now := s.now()
+		cur, err := tx.GetTask(ctx, taskID)
+		if err != nil {
+			return err
+		}
+		if cur.Stage != t.Stage || cur.Worktree != t.Worktree {
+			return validate.Errorf("%s moved to %s while it was closing; close it again", taskID, cur.Stage)
+		}
+		if _, err := tx.UpdateTask(ctx, taskID, func(t *store.Task) error {
+			t.Stage = store.StageClosed
+			t.ClosedAt = now
+			return nil
+		}); err != nil {
+			return err
+		}
+		if commentID != "" {
+			if err := tx.RecordPosted(ctx, commentID, taskID, t.Ticket); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.UpdateWaits(ctx, taskID, map[store.WaitKind][]store.Wait{
+			store.WaitCI: nil, store.WaitReviewers: nil, store.WaitMerge: nil,
+		}); err != nil {
+			return err
+		}
+		open, err := tx.ListRequests(ctx, store.RequestFilter{TaskID: taskID})
+		if err != nil {
+			return err
+		}
+		for _, r := range open {
+			if r.ID == o.card {
+				continue
+			}
+			if _, err := tx.UpdateRequest(ctx, r.ID, store.EventRequestCancelled, func(r *store.Request) error {
+				r.State = store.RequestCancelled
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
+		slog.Info("closed a task", "task", taskID, "ticket", t.Ticket, "comment", commentID, "kept_worktree", o.KeepWorktree, "linear", !o.NoLinear)
+		return nil
+	}, nil
+}
+
+// ownWorktree is the worktree hopper made for the task: the one at the path
+// it would make, under worktrees_dir. A task that works in a directory of
+// Ben's (`hopper task new --dir`) has none, even one inside worktrees_dir.
+func (s *Service) ownWorktree(t store.Task) (string, worktree.Worktree, bool) {
+	if t.Worktree == "" || !within(s.cfg.WorktreesDir, t.Worktree) {
+		return "", worktree.Worktree{}, false
+	}
+	repo, wt, err := s.worktreeFor(t)
+	if err != nil || filepath.Clean(t.Worktree) != wt.Dir {
+		return "", worktree.Worktree{}, false
+	}
+	return repo.Name, wt, true
+}
+
+// removeWorktree removes the worktree and local branch hopper made for the
+// task, and leaves any other directory alone.
+func (s *Service) removeWorktree(ctx context.Context, t store.Task) error {
+	repo, wt, ok := s.ownWorktree(t)
+	if !ok {
+		if t.Worktree != "" {
+			slog.Info("closing leaves a directory hopper did not make", "task", t.ID, "dir", t.Worktree)
+		}
+		return nil
+	}
+	if err := worktree.Remove(ctx, wt); err != nil {
+		return fmt.Errorf("remove the worktree of %s: %w", repo, err)
+	}
+	return nil
+}
+
+// within reports whether path is strictly inside dir.
+func within(dir, path string) bool {
+	if dir == "" {
+		return false
+	}
+	rel, err := filepath.Rel(filepath.Clean(dir), filepath.Clean(path))
+	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}

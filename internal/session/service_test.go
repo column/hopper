@@ -348,3 +348,25 @@ func TestStopKillsTheSessionAndEndsIt(t *testing.T) {
 		t.Errorf("stopping an ended session: %v, stopped %+v", err, runner.stopped)
 	}
 }
+
+func TestStopTaskStopsAndEndsItsLiveSessions(t *testing.T) {
+	ctx := context.Background()
+	svc, runner, sess := newTestService(t)
+	reviewer, err := svc.StartReviewer(ctx, sess.TaskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.StopTask(ctx, sess.TaskID); err != nil {
+		t.Fatal(err)
+	}
+	if len(runner.stopped) != 2 || runner.stopped[0].ID != sess.ID || runner.stopped[1].ID != reviewer.ID {
+		t.Errorf("stopped %+v", runner.stopped)
+	}
+	live, err := svc.store.ListSessions(ctx, store.SessionFilter{TaskID: sess.TaskID})
+	if err != nil || len(live) != 0 {
+		t.Errorf("live sessions after the stop = %+v, %v", live, err)
+	}
+	if err := svc.StopTask(ctx, sess.TaskID); err != nil || len(runner.stopped) != 2 {
+		t.Errorf("a second stop = %v, stopped %d", err, len(runner.stopped))
+	}
+}

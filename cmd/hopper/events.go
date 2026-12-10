@@ -153,6 +153,12 @@ func eventDetail(e store.Event) string {
 			return ""
 		}
 		return fmt.Sprintf("repo=%s spare=%t", c.Repo, c.Spare)
+	case e.Type == store.EventPRUpdated:
+		var p store.PR
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			return ""
+		}
+		return fmt.Sprintf("pr=%d state=%s ci=%s mergeable=%s review=%s head=%.12s %s", p.Number, p.State, p.CI, p.Mergeable, p.Review, p.HeadSHA, p.URL)
 	case strings.HasPrefix(string(e.Type), "agent."):
 		var a store.Agent
 		if err := json.Unmarshal(e.Payload, &a); err != nil {

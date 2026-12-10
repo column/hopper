@@ -283,10 +283,14 @@ func (a *agent) steps(
 			a.write(*step.Write, text, rest)
 			continue
 		}
-		args := make([]string, len(step.Hopper))
-		for i, arg := range step.Hopper {
-			args[i] = expand(arg, text, rest)
+		if len(step.Run) > 0 {
+			argv := expandAll(step.Run, text, rest)
+			out, err := a.command(nil, argv[0], argv[1:]...)
+			fmt.Fprint(a.out, string(out))
+			a.record(Entry{Event: "run", Argv: argv, Output: string(out), Err: errString(err)})
+			continue
 		}
+		args := expandAll(step.Hopper, text, rest)
 		out, err := a.command(nil, a.hopper, args...)
 		fmt.Fprint(a.out, string(out))
 		a.record(Entry{Event: "hopper", Argv: args, Output: string(out), Err: errString(err)})

@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/column/hopper/internal/api"
+	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/workflow"
 )
 
@@ -103,6 +104,34 @@ var taskLsCmd = &cobra.Command{
 	},
 }
 
+var taskCloseCmd = &cobra.Command{
+	Use:   "close <task-id>",
+	Short: "Close a task that has no open PR",
+	Long: `Close a task by hand, as its close card does once its PR is merged.
+
+It stops the task's sessions, cancels its open requests, removes the worktree
+and local branch hopper made for it (not a --dir task's directory), and moves
+its ticket to linear.close_state (default Validation) unless the ticket is
+done, cancelled or already there. A task whose PR is open is refused: merge it
+from its card, or close the PR on GitHub first.`,
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		keep, _ := cmd.Flags().GetBool("keep-worktree")
+		noLinear, _ := cmd.Flags().GetBool("no-linear")
+		c, err := daemonClient()
+		if err != nil {
+			return err
+		}
+		params := map[string]any{"id": args[0], "keep_worktree": keep, "no_linear": noLinear}
+		var t store.Task
+		if err := c.Call(cmd.Context(), "task.close", params, &t); err != nil {
+			return err
+		}
+		fmt.Printf("Closed %s: %s\n", t.ID, t.Title)
+		return nil
+	},
+}
+
 func briefMark(t workflow.TaskView) string {
 	if t.BriefStale {
 		return "stale"
@@ -132,6 +161,8 @@ func init() {
 	taskNewCmd.Flags().String("branch", "", "Branch to work on (default: made from the ticket and title, or the title and task ID)")
 	_ = taskNewCmd.MarkFlagRequired("title")
 	taskLsCmd.Flags().Bool("all", false, "Include closed tasks")
-	taskCmd.AddCommand(taskNewCmd, taskLsCmd)
+	taskCloseCmd.Flags().Bool("keep-worktree", false, "Leave the worktree and local branch on disk")
+	taskCloseCmd.Flags().Bool("no-linear", false, "Leave the ticket where it is in Linear")
+	taskCmd.AddCommand(taskNewCmd, taskLsCmd, taskCloseCmd)
 	rootCmd.AddCommand(taskCmd)
 }

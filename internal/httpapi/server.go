@@ -75,6 +75,7 @@ func (srv *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/requests/{id}/answer", serveJSON(srv.answer))
 	mux.HandleFunc("POST /v1/tasks/{id}/actions/skip-review", serveJSON(srv.skipReview))
 	mux.HandleFunc("POST /v1/tasks/{id}/actions/diff", serveJSON(srv.snapshotDiff))
+	mux.HandleFunc("POST /v1/tasks/{id}/actions/close", serveJSON(srv.closeTask))
 	mux.HandleFunc("GET /v1/docs/{id}/raw", srv.docRaw)
 	mux.HandleFunc("GET /v1/runs/unfinished", serveJSON(srv.unfinishedRuns))
 	mux.HandleFunc("POST /v1/runs/{id}/approval", serveJSON(srv.runApproval))
