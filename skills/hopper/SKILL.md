@@ -9,7 +9,7 @@ hopper is how you reach Ben. He is not watching this terminal: he sees your task
 
 ## Commands
 
-- `hopper brief set --goal '<- bullets>' --status '<- bullets>' --todo "<step>" --done "<item>"`: rewrite the brief before every turn ends. It is what Ben reads in his queue and all a fresh session gets, so write the goal (what changes and why) and status (where it stands, what is next) for him coming to it cold. Each call replaces the whole brief; `hopper brief show` prints it.
+- `hopper brief set --goal '<- bullets>' --status '<- bullets>' --todo "<step>" --done "<item>"`: rewrite the brief before every turn ends. It is what Ben reads in his queue and all a fresh session gets, so write the goal (what changes and why) and status (where it stands, what is next) for him coming to it cold. `--todo` is your own next steps, never a chore for Ben: what only he can do (a decision, an approval, a command this session can't run) goes to him with `ask`, `run` or `review`, and what you or hopper can do, you do or leave to hopper. Each call replaces the whole brief; `hopper brief show` prints it.
 - `hopper ask "<question>" -o "<option>" -o "<option>" --context "<why>"`: ask Ben a decision, then end your turn; the answer is your next message.
 - `hopper answer <q-id> --body-file <file>`: answer a question Ben asked you, in markdown, leading with the answer.
 - `hopper review "<summary>" --next "<step>"`: hand him something to look at outside a ticket's normal review. On a ticket, finished code needs only the brief and the end of your turn: hopper sends it to a reviewer agent, then to Ben.

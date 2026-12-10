@@ -67,7 +67,7 @@ The Testing Guide is a `### Testing Guide` header and one code block with the fe
 
 #### Screenshots
 
-If `hopper images` lists any, end the body with a `### Screenshots (in hopper)` section: one bullet per image with its title. Ben attaches any he wants to the PR himself. Never commit, push or upload the images anywhere: they can show live data.
+If `hopper images` lists any, end the body with a `### Screenshots (in hopper)` section: one bullet per image with its title. The images stay in hopper, where Ben sees them, so attaching them is nobody's todo. Never commit, push or upload the images anywhere: they can show live data.
 
 #### Before you publish
 
@@ -97,7 +97,7 @@ For each comment Ben sends you from the PR: change the code and push, or answer 
 
 ### 8. Done
 
-Rewrite the brief with the PR's URL, then end your turn.
+Rewrite the brief, then end your turn. The page shows the PR, its CI and its reviews by itself, so the status says only what it doesn't: what is left, and anything Ben should know before he merges.
 
 ## Response style
 

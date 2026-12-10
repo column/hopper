@@ -76,3 +76,17 @@ func TestThePRSkillListsTheTasksImagesWithoutPushingThem(t *testing.T) {
 		t.Error("hopper skill does not say how to attach an image")
 	}
 }
+
+// TestTheSkillsKeepChoresOffBen: Ben's todo is for what only he can do, and
+// nothing tells an agent to hand him screenshots or restate the PR's state.
+func TestTheSkillsKeepChoresOffBen(t *testing.T) {
+	if hopper := read(t, "hopper"); !strings.Contains(hopper, "never a chore for Ben") {
+		t.Error("hopper does not say the todo is never a chore for Ben")
+	}
+	pr := read(t, "pr")
+	for _, chore := range []string{"Ben attaches", "brief with the PR's URL"} {
+		if strings.Contains(pr, chore) {
+			t.Errorf("pr still says %q", chore)
+		}
+	}
+}
