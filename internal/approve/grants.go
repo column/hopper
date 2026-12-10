@@ -318,7 +318,7 @@ func (s *Service) reportGrants(ctx context.Context) {
 	defer ticker.Stop()
 	for {
 		passes.Go(func() {
-			if err := s.ReportGrants(ctx); err != nil && ctx.Err() == nil {
+			if err := s.reportDecisions(ctx, false); err != nil && ctx.Err() == nil {
 				slog.Warn("report grant decisions to the daemon; will retry", "err", err)
 			}
 		})
@@ -335,6 +335,13 @@ func (s *Service) reportGrants(ctx context.Context) {
 // busy agent holds up no other. A decision already being sent is not sent
 // again; this waits for that delivery and takes its result.
 func (s *Service) ReportGrants(ctx context.Context) error {
+	return s.reportDecisions(ctx, true)
+}
+
+// reportDecisions is ReportGrants; without waitInFlight a decision already
+// being sent is skipped, so the background loop never queues behind a busy
+// agent.
+func (s *Service) reportDecisions(ctx context.Context, waitInFlight bool) error {
 	list, err := s.unreportedGrants(ctx)
 	if err != nil {
 		return err
@@ -344,8 +351,11 @@ func (s *Service) ReportGrants(ctx context.Context) error {
 	for i, g := range list {
 		wg.Go(func() {
 			r, mine := s.startReport(g.RequestID)
+			if !mine && !waitInFlight {
+				return
+			}
 			if mine {
-				r.err = s.reportGrant(ctx, g)
+				r.err = s.reportUnlessReported(ctx, g)
 				s.endReport(g.RequestID, r)
 			}
 			select {
@@ -364,6 +374,19 @@ func (s *Service) ReportGrants(ctx context.Context) error {
 type grantReport struct {
 	done chan struct{}
 	err  error
+}
+
+// reportUnlessReported sends g's decision unless a delivery that ended after
+// the list was read has reported it since.
+func (s *Service) reportUnlessReported(ctx context.Context, g Grant) error {
+	cur, err := s.getGrant(ctx, g.ID)
+	if err != nil {
+		return err
+	}
+	if cur.Reported {
+		return nil
+	}
+	return s.reportGrant(ctx, *cur)
 }
 
 // reportGrant sends one decision. One the daemon refuses as invalid or

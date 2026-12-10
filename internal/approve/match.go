@@ -50,27 +50,27 @@ func matchAWS(s run.Scope, st GrantStep) (bool, string) {
 	if st.Resolved.AccountID != s.Account {
 		return false, fmt.Sprintf("the step lands in account %q, not %s", st.Resolved.AccountID, s.Account)
 	}
-	args, ok := awsArgs(st.Command)
+	args, region, ok := awsArgs(st.Command)
 	if !ok {
 		return false, "hopper cannot read the step's arguments apart from its target"
 	}
 	if !slices.ContainsFunc(s.Verbs, func(v string) bool { return run.AWSVerbMatches(v, args[0], args[1]) }) {
 		return false, fmt.Sprintf("%s:%s is not one of the granted verbs", args[0], args[1])
 	}
-	if err := run.CheckAWSCall(args, s.Account); err != nil {
+	if err := run.CheckAWSCall(args, s.Account, region); err != nil {
 		return false, "hopper cannot prove the step stays in scope: " + err.Error()
 	}
 	return true, ""
 }
 
 // awsArgs is the agent's arguments, after the profile and region hopper puts
-// first.
-func awsArgs(c run.Command) (run.Args, bool) {
+// first, and that region.
+func awsArgs(c run.Command) (run.Args, string, bool) {
 	argv := c.Argv
 	if len(argv) < 7 || argv[0] != "aws" || argv[1] != "--profile" || argv[3] != "--region" {
-		return nil, false
+		return nil, "", false
 	}
-	return argv[5:], true
+	return argv[5:], argv[4], true
 }
 
 // matchKubectl grants only what it can prove is in scope: the context and
@@ -102,6 +102,9 @@ func matchKubectl(s run.Scope, st GrantStep) (bool, string) {
 		if r.Name == "" && !s.Selectors {
 			return false, fmt.Sprintf("the step picks %s objects by label selector or --all, and the grant covers only objects by name", r.Kind)
 		}
+	}
+	if call.Selects && !s.Selectors {
+		return false, "the step also picks objects by a selector or --all, and the grant covers only objects by name"
 	}
 	return true, ""
 }

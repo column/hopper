@@ -407,6 +407,56 @@ func TestABusyAgentHoldsUpNoOtherGrantDecision(t *testing.T) {
 	}
 }
 
+func TestTheBackgroundPassSkipsADecisionBeingSent(t *testing.T) {
+	h, _ := newGrantHarness(t)
+	busy := h.raiseGrant(laptopGrant("30m", 0))
+	release := make(chan struct{})
+	defer close(release)
+	h.daemon.mu.Lock()
+	h.daemon.decideBlocks = map[string]chan struct{}{busy: release}
+	h.daemon.mu.Unlock()
+	h.approveGrant(busy, "", 0)
+	h.waitFor("the busy agent's decision to be in flight", func() bool {
+		h.daemon.mu.Lock()
+		defer h.daemon.mu.Unlock()
+		return h.daemon.decideCalls[busy] == 1
+	})
+	done := make(chan error, 1)
+	go func() { done <- h.svc.reportDecisions(h.ctx, false) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the background pass waited on a decision already being sent")
+	}
+	h.daemon.mu.Lock()
+	calls := h.daemon.decideCalls[busy]
+	h.daemon.mu.Unlock()
+	if calls != 1 {
+		t.Errorf("the decision was sent %d times; want once", calls)
+	}
+}
+
+func TestADecisionReportedSinceItWasListedIsNotSentAgain(t *testing.T) {
+	h, _ := newGrantHarness(t)
+	req := h.raiseGrant(laptopGrant("30m", 0))
+	g := h.approveGrant(req, "", 0)
+	h.waitFor("the decision to be reported", func() bool { return h.grantFor(g.ID).Reported })
+	listed := h.grantFor(g.ID)
+	listed.Reported = false
+	if err := h.svc.reportUnlessReported(h.ctx, listed); err != nil {
+		t.Fatal(err)
+	}
+	h.daemon.mu.Lock()
+	calls := h.daemon.decideCalls[req]
+	h.daemon.mu.Unlock()
+	if calls != 1 {
+		t.Errorf("the decision was sent %d times; want once", calls)
+	}
+}
+
 func TestAGrantSurvivesARestart(t *testing.T) {
 	h, clock := newGrantHarness(t)
 	g := h.approveGrant(h.raiseGrant(laptopGrant("30m", 0)), "", 0)

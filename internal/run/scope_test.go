@@ -109,6 +109,10 @@ func TestCheckAWSCall(t *testing.T) {
 			"--task-definition", "arn:aws:ecs:us-west-2:123456789012:task-definition/api:42"}, ""},
 		{"another account's task definition", Args{"ecs", "update-service", "--cluster", "api", "--service", "api",
 			"--task-definition", "arn:aws:ecs:us-west-2:210987654321:task-definition/api:42"}, "names account 210987654321"},
+		{"another region's task definition", Args{"ecs", "update-service", "--cluster", "api", "--service", "api",
+			"--task-definition", "arn:aws:ecs:us-east-1:123456789012:task-definition/api:42"}, `is in region "us-east-1", not us-west-2`},
+		{"another region's cluster", Args{"ecs", "update-service", "--cluster", "arn:aws:ecs:eu-west-1:123456789012:cluster/staging",
+			"--service", "api"}, `is in region "eu-west-1"`},
 		{"a task definition with a path", Args{"ecs", "update-service", "--cluster", "api", "--service", "api", "--task-definition", "api:../x"}, "is not a plain value"},
 
 		{"an operation not on the list", Args{"lambda", "invoke", "--function-name", "f", "/Users/ben/.ssh/config"}, "aws lambda invoke is not an operation a grant covers"},
@@ -135,7 +139,7 @@ func TestCheckAWSCall(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := CheckAWSCall(tt.args, account)
+			err := CheckAWSCall(tt.args, account, "us-west-2")
 			if tt.err == "" && err != nil || tt.err != "" && (err == nil || !strings.Contains(err.Error(), tt.err)) {
 				t.Fatalf("got %v, want %q", err, tt.err)
 			}

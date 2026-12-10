@@ -14,6 +14,9 @@ import (
 type KubectlCall struct {
 	Verb      string
 	Resources []Resource
+	// Selects is whether the step picks objects by label or field selector
+	// or --all, whatever names it also gives.
+	Selects bool
 }
 
 // Resource is one resource a step names: its kind, as kubectl's canonical
@@ -192,7 +195,7 @@ func ParseKubectlCall(args Args) (KubectlCall, error) {
 	if !ok {
 		return KubectlCall{}, fmt.Errorf("kubectl %q is not a verb a grant covers", verb)
 	}
-	pos, err := spec.split(rest)
+	pos, selects, err := spec.split(rest)
 	if err != nil {
 		return KubectlCall{}, err
 	}
@@ -200,45 +203,52 @@ func ParseKubectlCall(args Args) (KubectlCall, error) {
 	if err != nil {
 		return KubectlCall{}, err
 	}
-	return KubectlCall{Verb: verb, Resources: resources}, nil
+	return KubectlCall{Verb: verb, Resources: resources, Selects: selects}, nil
 }
 
 // split separates flags from positional arguments as kubectl's flag parser
-// does, refusing any flag the verb does not list.
-func (s kubectlSpec) split(args Args) ([]string, error) {
-	var pos []string
+// does, refusing any flag the verb does not list, and reports whether a
+// flag picks objects by selector or --all.
+func (s kubectlSpec) split(args Args) ([]string, bool, error) {
+	var (
+		pos     []string
+		selects bool
+	)
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--" {
-			return append(pos, args[i+1:]...), nil
+			return append(pos, args[i+1:]...), selects, nil
 		}
 		name, value, hasValue, isFlag, err := s.flag(arg)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if !isFlag {
 			pos = append(pos, arg)
 			continue
 		}
+		if _, ok := selectorFlags[name]; ok && !(s.flags[name] == flagBool && hasValue && value == "false") {
+			selects = true
+		}
 		switch s.flags[name] {
 		case flagBool:
 			if hasValue && value != "true" && value != "false" {
-				return nil, fmt.Errorf("--%s takes true or false, not %q", name, value)
+				return nil, false, fmt.Errorf("--%s takes true or false, not %q", name, value)
 			}
 		case flagValue:
 			if !hasValue {
 				if i+1 == len(args) {
-					return nil, fmt.Errorf("--%s needs a value", name)
+					return nil, false, fmt.Errorf("--%s needs a value", name)
 				}
 				i++
 				value = args[i]
 			}
 			if name == "output" && !kubectlOutputs[value] {
-				return nil, fmt.Errorf("-o %q: a grant covers only -o name, json, yaml or wide, since a template can read a file", value)
+				return nil, false, fmt.Errorf("-o %q: a grant covers only -o name, json, yaml or wide, since a template can read a file", value)
 			}
 		}
 	}
-	return pos, nil
+	return pos, selects, nil
 }
 
 var kubectlOutputs = map[string]bool{"name": true, "json": true, "yaml": true, "wide": true}

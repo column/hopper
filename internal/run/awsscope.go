@@ -99,10 +99,12 @@ func AWSVerbMatches(verb, service, operation string) bool {
 
 var digitRuns = regexp.MustCompile(`[0-9]+`)
 
-// CheckAWSCall refuses an aws step a grant cannot prove stays in account:
-// an operation not on the list, an option it does not take, a value of the
-// wrong shape, or a value naming another account.
-func CheckAWSCall(args Args, account string) error {
+// CheckAWSCall refuses an aws step a grant cannot prove stays in account
+// and region: an operation not on the list, an option it does not take, a
+// value of the wrong shape, a value naming another account, or an ARN in a
+// region other than the one the step runs in. An ARN of a global service,
+// with no region, is left to the account check.
+func CheckAWSCall(args Args, account, region string) error {
 	if len(args) < 2 {
 		return errors.New("the step has no service and operation")
 	}
@@ -142,6 +144,9 @@ func CheckAWSCall(args Args, account string) error {
 		}
 		if _, output := awsOutputFlags[name]; output {
 			continue
+		}
+		if arn := strings.Split(value, ":"); arn[0] == "arn" && len(arn) > 3 && arn[3] != "" && arn[3] != region {
+			return fmt.Errorf("--%s %q is in region %q, not %s where the step runs", name, value, arn[3], region)
 		}
 		for _, n := range digitRuns.FindAllString(value, -1) {
 			if len(n) == 12 && n != account {

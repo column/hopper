@@ -349,6 +349,24 @@ func TestMatch(t *testing.T) {
 		{"--all", deletes, func(t *testing.T) GrantStep {
 			return kube(t, bastion, "eks-staging", "api", "delete", "pods", "--all")
 		}, false, "the step picks pod objects by label selector or --all"},
+		{"names and a selector", deletes, func(t *testing.T) GrantStep {
+			return kube(t, bastion, "eks-staging", "api", "delete", "pods", "api-0", "-l", "app=api")
+		}, false, "the step also picks objects by a selector or --all"},
+		{"names and --selector=", deletes, func(t *testing.T) GrantStep {
+			return kube(t, bastion, "eks-staging", "api", "delete", "pod/api-0", "--selector=app=api")
+		}, false, "the step also picks objects by a selector or --all"},
+		{"names and --all", deletes, func(t *testing.T) GrantStep {
+			return kube(t, bastion, "eks-staging", "api", "delete", "pods", "api-0", "--all")
+		}, false, "the step also picks objects by a selector or --all"},
+		{"names and a field selector", deletes, func(t *testing.T) GrantStep {
+			return kube(t, bastion, "eks-staging", "api", "delete", "pods", "api-0", "--field-selector", "status.phase=Failed")
+		}, false, "the step also picks objects by a selector or --all"},
+		{"names and --all=false", deletes, func(t *testing.T) GrantStep {
+			return kube(t, bastion, "eks-staging", "api", "delete", "pods", "api-0", "--all=false")
+		}, true, ""},
+		{"names and a selector the grant opts into", deletesBySelector, func(t *testing.T) GrantStep {
+			return kube(t, bastion, "eks-staging", "api", "delete", "pods", "api-0", "-l", "app=api")
+		}, true, ""},
 		{"a selector the grant opts into", bySelector, func(t *testing.T) GrantStep {
 			return kube(t, bastion, "eks-staging", "api", "rollout", "restart", "deploy", "-l", "app=api")
 		}, true, ""},
