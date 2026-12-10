@@ -77,8 +77,9 @@ type Repo struct {
 	Reviewers Reviewers
 	Reviewbot bool
 	Land      Land
-	// LandCommand and DeployCommand are run by the coder of a land: main
-	// repo; {title} in LandCommand is the ticket's ID and title.
+	// LandCommand and DeployCommand are how the coder lands on main and
+	// deploys: by default in a land: main repo, and in a pr repo when Ben
+	// asks for it. {title} in LandCommand is the ticket's ID and title.
 	LandCommand   string
 	DeployCommand string
 }
@@ -361,12 +362,8 @@ func fromFile(f file, home string) (Config, error) {
 		}
 		check(land == LandPR || land == LandMain, key+".land", "must be pr or main, got %q", r.Land)
 		landCommand, deployCommand := strings.TrimSpace(r.LandCommand), strings.TrimSpace(r.DeployCommand)
-		if land == LandMain {
-			check(landCommand != "", key+".land_command", "must be set with land: main")
-		} else {
-			check(landCommand == "", key+".land_command", "is only used with land: main")
-			check(deployCommand == "", key+".deploy_command", "is only used with land: main")
-		}
+		check(land != LandMain || landCommand != "", key+".land_command", "must be set with land: main")
+		check(deployCommand == "" || landCommand != "", key+".deploy_command", "needs a land_command to deploy what it lands")
 		cfg.repos[name] = Repo{
 			Name:          name,
 			Path:          expandHome(r.Path, home),

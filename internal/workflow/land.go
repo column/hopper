@@ -87,9 +87,9 @@ func (s *Service) Landed(ctx context.Context, sessionID, rev string) (*store.Tas
 	switch {
 	case t.Stage == store.StageLanded && strings.HasPrefix(t.LandedSHA, rev):
 		return t, nil
-	case !relandable(*t, repo):
-		return nil, validate.Errorf("%s is in stage %s; hopper landed is for a task in stage landing, "+
-			"or landed and not yet deployed", t.ID, t.Stage)
+	case t.Stage == store.StageClosed || t.Stage == store.StageLanded && !relandable(*t, repo):
+		return nil, validate.Errorf("%s is in stage %s; hopper landed is for open work, "+
+			"or work landed and not yet deployed", t.ID, t.Stage)
 	case t.Worktree == "":
 		return nil, validate.Errorf("%s has no worktree to check the commit in", t.ID)
 	}
@@ -99,6 +99,11 @@ func (s *Service) Landed(ctx context.Context, sessionID, rev string) (*store.Tas
 	}
 	if err != nil {
 		return nil, fmt.Errorf("check %s is on origin: %w", rev, err)
+	}
+	if !relandable(*t, repo) {
+		if err := s.checkGrant(ctx, *t, request.DoLand, sha); err != nil {
+			return nil, err
+		}
 	}
 	closeCard, err := s.landedCloseCard(ctx, *t, repo, sha, repo.DeployCommand == "")
 	if err != nil {
@@ -110,7 +115,7 @@ func (s *Service) Landed(ctx context.Context, sessionID, rev string) (*store.Tas
 		if err != nil {
 			return err
 		}
-		if !relandable(*cur, repo) {
+		if cur.Stage != t.Stage || cur.GrantPatch != t.GrantPatch {
 			return validate.Errorf("%s moved on meanwhile", t.ID)
 		}
 		if landed, err = tx.UpdateTask(ctx, t.ID, func(t *store.Task) error {
@@ -132,10 +137,32 @@ func (s *Service) Landed(ctx context.Context, sessionID, rev string) (*store.Tas
 	return landed, nil
 }
 
-// relandable is a task that may record a landed commit: one landing, or one
-// that landed and is to be deployed but is not yet, whose coder landed a fix.
+// relandable is a task that landed and is to be deployed but is not yet,
+// whose coder landed a fix: its work is on main already, so the fix needs
+// no grant of its own.
 func relandable(t store.Task, repo config.Repo) bool {
-	return t.Stage == store.StageLanding || t.Stage == store.StageLanded && repo.DeployCommand != "" && t.DeployedAt.IsZero()
+	return t.Stage == store.StageLanded && repo.DeployCommand != "" && t.DeployedAt.IsZero()
+}
+
+// checkGrant refuses commit unless Ben's answer on the diff granted want, by
+// option or in his own words, for the change commit carries. A task sent to
+// land before grants were recorded has none, and its stage says Ben chose.
+func (s *Service) checkGrant(ctx context.Context, t store.Task, want request.OptionAction, commit string) error {
+	if t.GrantAction == "" && t.Stage == store.StageLanding {
+		return nil
+	}
+	if t.GrantAction != string(want) && t.GrantAction != string(request.DoAny) {
+		return validate.Errorf("Ben has not approved %s for %s; put it in front of him with `hopper ready ben`", want, t.ID)
+	}
+	id, err := git.CommitPatchID(ctx, t.Worktree, commit)
+	if err != nil {
+		return fmt.Errorf("read the change %s carries: %w", commit, err)
+	}
+	if id != t.GrantPatch {
+		return validate.Errorf("%s is not the change Ben approved: the diff changed after he saw it. "+
+			"Put it in front of him again with `hopper ready ben`", commit)
+	}
+	return nil
 }
 
 // Deployed records that the coder ran the repo's deploy command after
@@ -182,7 +209,7 @@ func (s *Service) Deployed(ctx context.Context, sessionID string) (*store.Task, 
 	return deployed, nil
 }
 
-// landingTask is the task of the coder session id, whose repo lands on main.
+// landingTask is the task of the coder session id, whose repo can land on main.
 func (s *Service) landingTask(ctx context.Context, sessionID, verb string) (*store.Task, config.Repo, error) {
 	sess, err := s.liveSession(ctx, sessionID)
 	if err != nil {
@@ -195,9 +222,9 @@ func (s *Service) landingTask(ctx context.Context, sessionID, verb string) (*sto
 	if err != nil {
 		return nil, config.Repo{}, err
 	}
-	repo, ok := s.landRepo(*t)
-	if !ok {
-		return nil, config.Repo{}, validate.Errorf("%s's repo opens PRs; it does not land on main", t.ID)
+	repo, ok := s.cfg.Repo(cmp.Or(t.Repo, s.cfg.DefaultRepo))
+	if !ok || repo.LandCommand == "" {
+		return nil, config.Repo{}, validate.Errorf("%s's repo has no land_command; it lands through a PR", t.ID)
 	}
 	return t, repo, nil
 }

@@ -162,8 +162,7 @@ func TestErrorsNameTheKey(t *testing.T) {
 		{"an unknown reviewers value", "repos:\n  x: {path: /x, reviewers: always}\n", "repos.x.reviewers: must be ask or skip"},
 		{"an unknown land value", "repos:\n  x: {path: /x, land: push}\n", `repos.x.land: must be pr or main, got "push"`},
 		{"land main without a command", "repos:\n  x: {path: /x, land: main}\n", "repos.x.land_command: must be set with land: main"},
-		{"a land command on a pr repo", "repos:\n  x: {path: /x, land_command: make land}\n", "repos.x.land_command: is only used with land: main"},
-		{"a deploy command on a pr repo", "repos:\n  x: {path: /x, deploy_command: make deploy}\n", "repos.x.deploy_command: is only used with land: main"},
+		{"a deploy command without a land command", "repos:\n  x: {path: /x, deploy_command: make deploy}\n", "repos.x.deploy_command: needs a land_command to deploy what it lands"},
 		{"an unknown harness", "agents: {coder: {harness: gemini}}\n", `agents.coder.harness: "gemini" is not a harness`},
 		{"a harness with no command", "harness:\n  codex: {command: []}\n", "harness.codex.command: must name a program"},
 		{"a bad duration", "linear: {poll: soon}\n", "soon"},
@@ -215,6 +214,7 @@ func TestARepoLandsOnMainWithItsCommands(t *testing.T) {
   hopper: {path: ~/hopper, land: main, land_command: 'WAIT=1 make land TITLE="{title}"', deploy_command: make deploy-local}
   tape: {path: ~/tape, land: main, land_command: make land}
   column: {path: ~/column}
+  site: {path: ~/site, land_command: make land}
 `), home)
 	if err != nil {
 		t.Fatalf("parse: %v", err)
@@ -228,6 +228,9 @@ func TestARepoLandsOnMainWithItsCommands(t *testing.T) {
 	}
 	if column, _ := cfg.Repo("column"); column.Land != LandPR || column.LandCommand != "" {
 		t.Errorf("column takes the default, pr: %+v", column)
+	}
+	if site, _ := cfg.Repo("site"); site.Land != LandPR || site.LandCommand != "make land" {
+		t.Errorf("site opens PRs by default and lands when Ben asks: %+v", site)
 	}
 }
 

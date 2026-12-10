@@ -1,12 +1,14 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 
+	"github.com/column/hopper/internal/git"
 	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/validate"
@@ -171,6 +173,10 @@ func (s *Service) answerCheckpoint(
 		return nil, fmt.Errorf("encode answer: %w", err)
 	}
 	approved := rv.Approved(a)
+	grant, err := s.grantOf(ctx, id, rv, a)
+	if err != nil {
+		return nil, err
+	}
 	var answered *store.Request
 	err = s.store.InTx(ctx, func(tx store.Tx) error {
 		req, err := tx.GetRequest(ctx, id)
@@ -192,6 +198,14 @@ func (s *Service) answerCheckpoint(
 		if err := step(ctx, tx); err != nil {
 			return err
 		}
+		if grant.action != "" {
+			if _, err := tx.UpdateTask(ctx, req.TaskID, func(t *store.Task) error {
+				t.GrantAction, t.GrantPatch = string(grant.action), grant.patch
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
 		now := s.now()
 		answered, err = tx.UpdateRequest(ctx, id, store.EventRequestAnswered, func(r *store.Request) error {
 			r.State = store.RequestAnswered
@@ -206,6 +220,42 @@ func (s *Service) answerCheckpoint(
 	}
 	slog.Info("Ben answered a checkpoint", "task", answered.TaskID, "checkpoint", rv.Checkpoint, "approved", approved)
 	return answered, nil
+}
+
+type grant struct {
+	action request.OptionAction
+	patch  string
+}
+
+// grantOf is what Ben's answer on a card about the diff lets the coder do
+// with that diff: the land or the PR he chose, or, when he answered in his
+// own words, whichever of them they ask for. The patch ID pins it to the diff
+// as it is now, which is the diff he saw unless the coder has changed it.
+func (s *Service) grantOf(ctx context.Context, id string, rv request.Review, a request.Answer) (grant, error) {
+	var g grant
+	switch o, picked := rv.Chosen(a); {
+	case picked && (o.Action == request.DoLand || o.Action == request.DoPR):
+		g.action = o.Action
+	case a.Text != "" && (rv.Stage == request.StageBen || rv.Checkpoint == request.CheckpointBeforePR):
+		g.action = request.DoAny
+	default:
+		return g, nil
+	}
+	req, err := s.store.GetRequest(ctx, id)
+	if err != nil {
+		return g, err
+	}
+	t, err := s.store.GetTask(ctx, req.TaskID)
+	if err != nil {
+		return g, err
+	}
+	if t.Worktree == "" {
+		return grant{}, nil
+	}
+	if g.patch, err = git.PatchID(ctx, t.Worktree); err != nil {
+		return grant{}, fmt.Errorf("read the diff Ben answered: %w", err)
+	}
+	return g, nil
 }
 
 // openPR is before_pr's act: the coder is sent to open the PR and the task
@@ -233,8 +283,13 @@ func (s *Service) redirect(taskID, text string) checkpointStep {
 			if err := tx.ResetLoop(ctx, taskID); err != nil {
 				return err
 			}
+			t, err := tx.GetTask(ctx, taskID)
+			if err != nil {
+				return err
+			}
+			repo, _ := s.cfg.Repo(cmp.Or(t.Repo, s.cfg.DefaultRepo))
 			return s.Queue(ctx, tx, store.Message{
-				TaskID: taskID, Role: store.SessionRoleMain, Kind: MessageBenRedirect, Body: benRedirect(text),
+				TaskID: taskID, Role: store.SessionRoleMain, Kind: MessageBenRedirect, Body: benRedirect(s.ticketFor(ctx, *t), text, repo),
 			})
 		})
 	}

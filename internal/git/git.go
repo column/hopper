@@ -189,6 +189,24 @@ func PatchID(ctx context.Context, dir string) (string, error) {
 	return id, nil
 }
 
+// CommitPatchID is `git patch-id --stable` of commit's own change, which is
+// PatchID's of the work it was squashed from.
+func CommitPatchID(ctx context.Context, dir, commit string) (string, error) {
+	if strings.HasPrefix(commit, "-") {
+		return "", fmt.Errorf("%q is not a commit", commit)
+	}
+	diff, err := run(ctx, dir, nil, "show", "--format=", "--no-color", "--no-ext-diff", "--no-textconv", "--end-of-options", commit)
+	if err != nil || len(diff) == 0 {
+		return "", err
+	}
+	out, err := runInput(ctx, dir, nil, diff, "patch-id", "--stable")
+	if err != nil {
+		return "", err
+	}
+	id, _, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
+	return id, nil
+}
+
 // ChangedFiles are the files the commits on HEAD change since it left
 // origin's default branch.
 func ChangedFiles(ctx context.Context, dir string) ([]string, error) {

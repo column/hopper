@@ -8,6 +8,7 @@ import (
 
 	"github.com/column/hopper/internal/brief"
 	"github.com/column/hopper/internal/config"
+	"github.com/column/hopper/internal/git"
 	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/testkit/gitorigin"
@@ -115,7 +116,7 @@ func TestAPRRepoStillOpensThePR(t *testing.T) {
 		t.Errorf("pending = %+v, want the pr message", pending)
 	}
 	_, err := h.flow.Landed(h.ctx, h.sess.ID, "abc1234")
-	wantInvalid(t, err, "opens PRs; it does not land on main")
+	wantInvalid(t, err, "has no land_command; it lands through a PR")
 }
 
 func TestLandedThenDeployedRaisesTheCloseCard(t *testing.T) {
@@ -123,8 +124,9 @@ func TestLandedThenDeployedRaisesTheCloseCard(t *testing.T) {
 	h := newHarness(t)
 	o := h.landsOnMain(landsAndDeploys)
 
-	_, err := h.flow.Landed(h.ctx, h.sess.ID, "abc1234")
-	wantInvalid(t, err, "is in stage coding")
+	early := o.Commit("main", "ENG-1: early", map[string]string{"early.txt": "e\n"})
+	_, err := h.flow.Landed(h.ctx, h.sess.ID, early)
+	wantInvalid(t, err, "Ben has not approved land")
 	_, err = h.flow.Deployed(h.ctx, h.sess.ID)
 	wantInvalid(t, err, "run hopper landed first")
 
@@ -183,7 +185,7 @@ func TestLandedThenDeployedRaisesTheCloseCard(t *testing.T) {
 	}
 	later := o.Commit("main", "ENG-1: after the deploy", nil)
 	_, err = h.flow.Landed(h.ctx, h.sess.ID, later)
-	wantInvalid(t, err, "or landed and not yet deployed")
+	wantInvalid(t, err, "or work landed and not yet deployed")
 }
 
 func TestLandedWithoutADeployCommandRaisesTheCloseCard(t *testing.T) {
@@ -225,4 +227,64 @@ func TestOnlyTheCoderLands(t *testing.T) {
 	sha := o.Commit("main", "ENG-1: t", nil)
 	_, err := h.flow.Landed(h.ctx, rev.ID, sha)
 	wantInvalid(t, err, "only the coder runs hopper landed")
+}
+
+// grant records Ben's answer on the task's current diff, as answering his
+// card does.
+func (h *harness) grant(action request.OptionAction) {
+	h.t.Helper()
+	task, err := h.store.GetTask(h.ctx, h.task.ID)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	patch, err := git.PatchID(h.ctx, task.Worktree)
+	if err != nil || patch == "" {
+		h.t.Fatalf("patch ID = %q, %v", patch, err)
+	}
+	if _, err := h.store.UpdateTask(h.ctx, h.task.ID, func(t *store.Task) error {
+		t.GrantAction, t.GrantPatch = string(action), patch
+		return nil
+	}); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func TestBensWordsLetTheCoderOfAPRRepoLandTheDiffHeSaw(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	o := h.landsOnMain(", land_command: make land")
+
+	h.grant(request.DoPR)
+	other := o.Commit("main", "ENG-1: something else", map[string]string{"other.txt": "o\n"})
+	_, err := h.flow.Landed(h.ctx, h.sess.ID, other)
+	wantInvalid(t, err, "Ben has not approved land")
+
+	h.grant(request.DoAny)
+	_, err = h.flow.Landed(h.ctx, h.sess.ID, other)
+	wantInvalid(t, err, "is not the change Ben approved")
+	if got := h.stage(); got != store.StageCoding {
+		t.Errorf("stage after a refused land = %s, want coding", got)
+	}
+
+	sha := o.Commit("main", "ENG-1: t", map[string]string{"feature.txt": "x\n"})
+	landed, err := h.flow.Landed(h.ctx, h.sess.ID, sha)
+	if err != nil {
+		t.Fatalf("landed the diff Ben saw: %v", err)
+	}
+	if landed.Stage != store.StageLanded || landed.LandedSHA != sha {
+		t.Errorf("task = %s %q, want landed as %s", landed.Stage, landed.LandedSHA, sha)
+	}
+	if open := h.open(); len(open) != 1 || open[0].Type != store.RequestClose {
+		t.Errorf("open = %+v, want the close card", open)
+	}
+}
+
+func TestALandGrantLapsesWhenTheDiffChanges(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	o := h.landsOnMain(landsOnly)
+	h.grant(request.DoLand)
+	sha := o.Commit("main", "ENG-1: t", map[string]string{"feature.txt": "x\nand more\n"})
+	_, err := h.flow.Landed(h.ctx, h.sess.ID, sha)
+	wantInvalid(t, err, "hopper ready ben")
 }

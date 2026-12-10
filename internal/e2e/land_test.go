@@ -33,7 +33,11 @@ echo "landed $sq"
 // land command, tell hopper the commit, deploy from origin/main, write the
 // brief and say it is deployed.
 func landOnMain(land, deploy string) fakeagent.Rule {
-	return fakeagent.Rule{When: "Land ", Steps: []fakeagent.Step{
+	return landsWhen("Land ", land, deploy)
+}
+
+func landsWhen(when, land, deploy string) fakeagent.Rule {
+	return fakeagent.Rule{When: when, Steps: []fakeagent.Step{
 		{Run: []string{"sh", "-c", fmt.Sprintf(`set -e
 git add -A
 git -c user.name=coder -c user.email=coder@example.com commit -qm "Rename x to y"
@@ -138,6 +142,76 @@ github: {poll: 250ms}
 	for _, call := range github.State().Calls {
 		if len(call) > 0 && call[0] == "pr" {
 			t.Errorf("a repo that lands on main ran gh %q", call)
+		}
+	}
+	if len(github.State().PRs) != 0 {
+		t.Errorf("PRs = %+v, want none", github.State().PRs)
+	}
+}
+
+// TestBenSaysPushToMain is Ben answering the diff card of a repo that opens
+// PRs with his own words, "push it to main": that grants the diff he saw, so
+// the coder lands it with the repo's land command and deploys it, and no PR
+// is opened. A land of anything else is refused.
+func TestBenSaysPushToMain(t *testing.T) {
+	parallel(t)
+	linear := fakelinear.New(t)
+	linear.AddIssue(fakelinear.Issue{Identifier: "ENG-1", Title: "Phase 1", State: "In Progress"})
+	linear.AddIssue(fakelinear.Issue{Identifier: "ENG-2", Title: "Rename x", Parent: "ENG-1", Description: "Rename x to y."})
+	origin := gitorigin.New(t)
+	scripts := t.TempDir()
+	landed, deployed := filepath.Join(scripts, "landed.log"), filepath.Join(scripts, "deployed.log")
+	land, deploy := filepath.Join(scripts, "land.sh"), filepath.Join(scripts, "deploy.sh")
+	if err := os.WriteFile(land, []byte(fmt.Sprintf(fakeLand, landed)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(deploy, []byte(fmt.Sprintf("#!/bin/sh\ngit rev-parse HEAD >>%q\n", deployed)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	github := fakegh.New(t, "column/hopper")
+	d := startDaemonWith(t, setup{
+		rules: append([]fakeagent.Rule{landsWhen("Ben reviewed the diff and sent comments", land, deploy)}, beforePRRules()...),
+		config: fmt.Sprintf(`worktrees_dir: %q
+default_repo: hopper
+repos:
+  hopper: {path: %q, github: column/hopper, land_command: 'sh %s "{title}"', deploy_command: 'sh %s'}
+linear: {poll: 250ms}
+github: {poll: 250ms}
+`, filepath.Join(t.TempDir(), "worktrees"), origin.Clone, land, deploy),
+		args: []string{"--linear-url", linear.URL()},
+		env:  []string{"LINEAR_API_KEY=lin_api_fake"},
+		gh:   github,
+	})
+
+	d.hopper("parent", "track", "ENG-1")
+	task := d.waitForEvent("ENG-2 becomes a task", func(e event) bool {
+		return e.Type == "task.created" && e.field("ticket") == "ENG-2"
+	}).Task
+	card, _ := d.card(task, 1)
+	d.http("POST", "/v1/requests/"+card.ID+"/answer", map[string]any{"text": "Looks good, just push it to main."}, nil)
+
+	closeCard := d.prCardOf(task, "close", "")
+	sha := origin.Head(origin.Bare, "refs/heads/main")
+	var detail landDetail
+	d.http("GET", "/v1/tasks/"+task, nil, &detail)
+	if detail.Task.Stage != "landed" || detail.Task.LandedSHA != sha || detail.Task.DeployedAt == "" {
+		t.Errorf("task = %+v, want landed as %s and deployed", detail.Task, sha)
+	}
+	if got := d.readFile(deployed); got != sha+"\n" {
+		t.Errorf("deploy ran at %q, want origin's main %s", got, sha)
+	}
+	prompts := d.coderPrompts(task)
+	if !slices.ContainsFunc(prompts, func(p string) bool {
+		return strings.Contains(p, "just push it to main") && strings.Contains(p, `can also land on main: `+"`"+`sh `+land+` "ENG-2: Rename x"`+"`")
+	}) {
+		t.Errorf("Ben's words did not reach the coder with the land command; prompts: %q", prompts)
+	}
+	if closeCard.Payload.CloseState != "Validation" {
+		t.Errorf("close card = %+v", closeCard.Payload)
+	}
+	for _, call := range github.State().Calls {
+		if len(call) > 0 && call[0] == "pr" && len(call) > 1 && call[1] == "create" {
+			t.Errorf("Ben's push to main opened a PR: gh %q", call)
 		}
 	}
 	if len(github.State().PRs) != 0 {

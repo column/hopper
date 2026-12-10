@@ -1,11 +1,11 @@
 ---
 name: land
-description: Land a hopper task's approved work straight on main, with no pull request, and deploy it. Use when hopper says to land a ticket on main, or when Ben tells you to use the land skill.
+description: Land a hopper task's approved work straight on main, with no pull request, and deploy it. Use when hopper says to land a ticket on main, or when Ben asks you to land, push or merge it to main.
 ---
 
 # Land the work on main
 
-Ben has approved the work, and this repo lands on main rather than through a pull request. hopper's message gives the land command and the deploy command, if any. Do not open a pull request or push your branch: the land command is the only way onto main.
+Ben has approved the work for main, on his card or in his own words. hopper's message gives the land command and the deploy command, if any. hopper accepts the land only for the diff Ben saw: if you change the code after his answer, put it in front of him again first. Do not open a pull request or push your branch: the land command is the only way onto main.
 
 ## Steps
 

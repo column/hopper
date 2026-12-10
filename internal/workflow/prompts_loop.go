@@ -155,8 +155,16 @@ func rebaseMessage(number int) string {
 	return fmt.Sprintf("PR #%d now has merge conflicts with its base branch.", number)
 }
 
-func benRedirect(text string) string {
-	return fmt.Sprintf(`Ben reviewed the diff and sent comments:
+func benRedirect(tk Ticket, text string, repo config.Repo) string {
+	msg := fmt.Sprintf(`Ben reviewed the diff and sent comments:
 
 %s`, text)
+	if repo.LandCommand == "" {
+		return msg
+	}
+	msg += fmt.Sprintf("\n\n%s can also land on main: `%s`", repo.Name, strings.ReplaceAll(repo.LandCommand, "{title}", tk.name()))
+	if repo.DeployCommand != "" {
+		msg += fmt.Sprintf(", then `%s`", repo.DeployCommand)
+	}
+	return msg + "."
 }

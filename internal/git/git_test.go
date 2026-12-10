@@ -245,6 +245,11 @@ func TestPatchID(t *testing.T) {
 	if got := id(); got != uncommitted {
 		t.Errorf("after a clean rebase: %s, want %s", got, uncommitted)
 	}
+	squash := o.Commit("main", "ENG-1: squash", map[string]string{"x.txt": "x\n"})
+	o.Git(o.Clone, "fetch", "-q", "origin")
+	if got, err := CommitPatchID(ctx, o.Clone, squash); err != nil || got != uncommitted {
+		t.Errorf("the squash on main: %q, %v; want %s", got, err, uncommitted)
+	}
 	if err := os.WriteFile(filepath.Join(o.Clone, "x.txt"), []byte("y\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
