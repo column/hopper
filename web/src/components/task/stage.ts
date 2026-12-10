@@ -50,7 +50,7 @@ function reviewParty(row: Row): string {
 // opening is the chip between Ben's approval and the PR showing up: neutral
 // while the coder is opening it, a warning once that has taken a while.
 function opening(row: Row, now: number): Chip {
-  const since = Date.parse(row.since);
+  const since = Date.parse(row.opening_since ?? "");
   if (Number.isNaN(since) || now - since < openingGrace) return { label: "Opening the PR", tone: "plain" };
   return { label: "PR not open yet", tone: "warn" };
 }
@@ -83,9 +83,10 @@ function prSub(pr: PRView, mergeCard: boolean): [string, ChipTone] {
   return ["open", "plain"];
 }
 
-// statusBesideChip is the brief's status without what an open PR's chip
-// already says: that the PR is open, its link, and that it waits on CI or
-// review. What is left is the status; nothing left hides it.
+// statusBesideChip is the brief's status without the sentences that only say
+// what an open PR's chip says: that the PR is open, at its link, waiting on
+// CI or review. A sentence that says anything more is kept whole; nothing
+// left hides the status.
 export function statusBesideChip(status: string, pr: PRView | undefined): string {
   if (!status || !pr || pr.number === 0 || pr.state !== "open") return status;
   return status
@@ -102,7 +103,19 @@ export function statusBesideChip(status: string, pr: PRView | undefined): string
     .join("\n");
 }
 
+const waitsOn = "(ci|checks|reviews?|reviewers)(( and |, )(ci|checks|reviews?|reviewers))*";
+const restated = [
+  new RegExp(`^(the )?pr( #\\d+)?( is)? (open|opened|up)( (and |, )?(waiting (on|for) ${waitsOn}|ci (is )?running))?$`),
+  new RegExp(`^(now )?waiting (on|for) ${waitsOn}$`),
+  /^ci (is )?running$/,
+];
+
 function restatesPR(sentence: string, url: string): boolean {
-  const s = sentence.trim();
-  return s.includes(url) || /^(the\s+)?PR\b[^.;]*\bopen(ed)?\b/i.test(s) || /^wait(ing)?\s+(on|for)\s+(CI|checks|reviews?|reviewers)\b/i.test(s);
+  const s = sentence
+    .split(url)
+    .join(" ")
+    .toLowerCase()
+    .replace(/[^a-z0-9#]+/g, " ")
+    .trim();
+  return restated.some((re) => re.test(s));
 }

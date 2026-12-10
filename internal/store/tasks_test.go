@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestUpdateTaskRaisingWritesBothOrNeither(t *testing.T) {
@@ -66,5 +67,46 @@ func TestUpdateTaskRaisingWritesBothOrNeither(t *testing.T) {
 	want := []EventType{EventTaskCreated, EventTaskUpdated, EventRequestRaised, EventTaskUpdated}
 	if !slices.Equal(types, want) {
 		t.Errorf("events = %v, want %v", types, want)
+	}
+}
+
+func TestStageSince(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t, filepath.Join(t.TempDir(), "hopper.db"))
+	defer closeTestStore(t, s)
+	task, err := s.CreateTask(ctx, Task{Title: "t", Stage: StageCoding})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if at, err := s.StageSince(ctx, task.ID, StagePR); err != nil || !at.IsZero() {
+		t.Errorf("StageSince before the stage = %v, %v; want zero", at, err)
+	}
+	setStage := func(stage Stage) {
+		t.Helper()
+		if _, err := s.UpdateTask(ctx, task.ID, func(t *Task) error { t.Stage = stage; return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lastAt := func() time.Time {
+		t.Helper()
+		events, err := s.EventsAfter(ctx, 0, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return events[len(events)-1].At
+	}
+	setStage(StagePR)
+	first := lastAt()
+	if _, err := s.UpdateTask(ctx, task.ID, func(t *Task) error { t.Title = "renamed"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if at, err := s.StageSince(ctx, task.ID, StagePR); err != nil || !at.Equal(first) {
+		t.Errorf("StageSince = %v, %v; want the move to pr at %v, not the later rename", at, err, first)
+	}
+	setStage(StageLanding)
+	setStage(StagePR)
+	again := lastAt()
+	if at, err := s.StageSince(ctx, task.ID, StagePR); err != nil || !at.Equal(again) {
+		t.Errorf("StageSince after leaving and coming back = %v, %v; want %v", at, err, again)
 	}
 }

@@ -527,8 +527,8 @@ func TestACIFailedQuestionIsRetiredWhenItsHeadStopsFailing(t *testing.T) {
 func TestTheTaskViewCarriesItsPRAndWaits(t *testing.T) {
 	t.Parallel()
 	r := newPRRig(t, "reviewbot: true")
-	if v, err := r.flow.TaskView(r.ctx, *r.task0(r.task.ID)); err != nil || v.PR != nil {
-		t.Fatalf("before a PR: pr = %+v, %v", v.PR, err)
+	if v, err := r.flow.TaskView(r.ctx, *r.task0(r.task.ID)); err != nil || v.PR != nil || v.OpeningSince.IsZero() {
+		t.Fatalf("before a PR: pr = %+v, opening since %v, %v; want no PR and when the task moved to pr", v.PR, v.OpeningSince, err)
 	}
 
 	r.apply(openPR(func(s *pr.Status) { s.Requested = []string{"ana"} }))
@@ -538,6 +538,9 @@ func TestTheTaskViewCarriesItsPRAndWaits(t *testing.T) {
 	}
 	if v.PR == nil || v.PR.Number != 7 || v.PR.CI != string(pr.CIPending) || v.PR.State != store.PROpen {
 		t.Fatalf("pr = %+v", v.PR)
+	}
+	if !v.OpeningSince.IsZero() {
+		t.Errorf("opening since = %v once the PR is open, want zero", v.OpeningSince)
 	}
 	if !slices.Equal(v.PR.Waits, []store.WaitKind{store.WaitCI, store.WaitReviewers}) {
 		t.Errorf("waits = %v, want ci and reviewers", v.PR.Waits)

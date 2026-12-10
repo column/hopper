@@ -363,3 +363,31 @@ func newID(prefix string) string {
 	_, _ = rand.Read(b)
 	return prefix + idEncoding.EncodeToString(b)
 }
+
+// StageSince is when the task last moved into stage: its first create or
+// update in the stage after the last one in another. It is zero when the task
+// was never in the stage.
+func (s *Store) StageSince(ctx context.Context, taskID string, stage Stage) (time.Time, error) {
+	var at string
+	err := s.db.QueryRowContext(ctx, `
+SELECT at
+FROM event
+WHERE
+    task_id = ?1
+    AND type IN (?2, ?3)
+    AND json_extract(payload, '$.stage') = ?4
+    AND seq > COALESCE((
+        SELECT MAX(seq)
+        FROM event
+        WHERE task_id = ?1 AND type IN (?2, ?3) AND json_extract(payload, '$.stage') != ?4
+    ), 0)
+ORDER BY seq
+LIMIT 1`, taskID, EventTaskCreated, EventTaskUpdated, stage).Scan(&at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, fmt.Errorf("read when %s moved to %s: %w", taskID, stage, err)
+	}
+	return parseTime(at)
+}

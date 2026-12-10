@@ -444,6 +444,9 @@ type TaskView struct {
 	// PROpen is set while the task's PR is open on GitHub.
 	PROpen bool    `json:"pr_open,omitempty"`
 	PR     *PRView `json:"pr,omitempty"`
+	// OpeningSince is when the task moved to the pr stage, while its PR is
+	// not open yet: the page warns once opening it takes a while.
+	OpeningSince time.Time `json:"opening_since,omitzero"`
 }
 
 // PRView is the task's PR as the watcher last read it, the PR waits the task
@@ -568,17 +571,24 @@ func (s *Service) taskView(ctx context.Context, t store.Task, q *startQueue) (Ta
 	if err != nil {
 		return TaskView{}, err
 	}
+	var opening time.Time
+	if t.Stage == store.StagePR && (p == nil || p.Number == 0) {
+		if opening, err = s.store.StageSince(ctx, t.ID, store.StagePR); err != nil {
+			return TaskView{}, err
+		}
+	}
 	verdict := task.Reduce(in)
 	return TaskView{
-		PROpen:     t.PRURL != "" && p != nil && p.State == store.PROpen,
-		PR:         p,
-		Task:       t,
-		State:      verdict.State,
-		Reason:     verdict.Reason,
-		Since:      verdict.Since,
-		BriefStale: current.Stale,
-		Requests:   views,
-		Loop:       loop,
+		OpeningSince: opening,
+		PROpen:       t.PRURL != "" && p != nil && p.State == store.PROpen,
+		PR:           p,
+		Task:         t,
+		State:        verdict.State,
+		Reason:       verdict.Reason,
+		Since:        verdict.Since,
+		BriefStale:   current.Stale,
+		Requests:     views,
+		Loop:         loop,
 	}, nil
 }
 

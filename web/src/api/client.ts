@@ -35,6 +35,9 @@ export interface Row {
   loop?: Loop;
   closed_at?: string;
   pr?: PRView;
+  // opening_since is when the task moved to the pr stage, while its PR is not
+  // open yet.
+  opening_since?: string;
 }
 
 // PRView is the task's PR as the GitHub watcher last read it, and what the
