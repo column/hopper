@@ -58,6 +58,26 @@ Claude logs in with your claude.ai account, not `claude setup-token`, so session
 
 GitHub token: fine-grained at github.com/settings/personal-access-tokens/new, resource owner `column`, all repositories, Contents and Pull requests read/write, Actions read, nothing else.
 
+### GitHub App for hopper's reads (ENG-39276)
+
+A fine-grained token cannot read check runs at all, so with the token alone hopper reads CI from Actions jobs and cannot see checks other apps post (Depot, reviewbot). The daemon instead reads PRs through a read-only GitHub App, "b3 devbox" (App ID 6145536), installed on the `column` org for all repositories:
+
+- Repository permissions, all read-only: Actions, Checks, Commit statuses, Contents, Deployments, Metadata, Pull requests.
+- Organization permission: Members (read), so teams asked to review are visible.
+- No webhook.
+
+Put its private key on the box and point the config at it:
+
+```
+install -m 600 /dev/stdin ~/.config/hopper/github-app.pem < <downloaded .pem>   # from the App's settings page
+# ~/.config/hopper/config.yaml
+github: {poll: 30s, app_id: 6145536, app_key: ~/.config/hopper/github-app.pem}
+```
+
+`app_org` defaults to the one org of `repos:`. The daemon refuses to start if the key is missing or readable by anyone but its owner. It mints an installation token itself (an RS256 JWT from the key, then `GET /orgs/column/installation` and `POST /app/installations/<id>/access_tokens`), caches it until 5 minutes before it expires, mints again once on a 401, and keeps it in memory: it never goes into a session's environment, a log or the database. The App answers the daemon's own reads only: PR state, checks, reviews and review requests. Pushes, `gh pr create`, requesting reviewers and the merge card's `gh pr merge` stay on the gh login, so a merge is Ben's. With no `app_id`, every read uses the gh login as before.
+
+`hopper doctor`'s `github app` line checks that the key is 0600, a token mints and the installation reaches every repo in `repos:`. The key is readable by the box's user, so an agent that went looking could use it; the App's permissions are read-only for that reason.
+
 ## Column dev environment (ENG-39216)
 
 After hopper is installed, on the box from `~/hopper`:

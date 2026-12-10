@@ -56,6 +56,9 @@ type Deps struct {
 	// GH runs gh for the answers to PR cards: requesting reviewers and
 	// merging. Nil refuses them.
 	GH gh.Runner
+	// GHRead answers hopper's own reads of GitHub, such as finding a
+	// branch's PR before a close; nil is GH.
+	GHRead gh.Runner
 	// StopSessions stops a task's sessions when Ben closes it. Nil refuses
 	// the close.
 	StopSessions StopFunc
@@ -81,6 +84,7 @@ type Service struct {
 	lookupIP      func(ctx context.Context, host string) ([]net.IPAddr, error)
 	localAddrs    func() ([]net.Addr, error)
 	gh            gh.Runner
+	ghRead        gh.Runner
 	stopSessions  StopFunc
 	cfg           config.Config
 	now           func() time.Time
@@ -147,6 +151,7 @@ func New(d Deps) *Service {
 		lookupIP:       net.DefaultResolver.LookupIPAddr,
 		localAddrs:     net.InterfaceAddrs,
 		gh:             d.GH,
+		ghRead:         d.GHRead,
 		stopSessions:   d.StopSessions,
 		idlePolls:      map[string]int{},
 		github:         map[string]githubProblem{},

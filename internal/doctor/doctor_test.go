@@ -21,6 +21,7 @@ type box struct {
 	self      tailscale.Self
 	free      uint64
 	setupErr  error
+	appErr    error
 	env       string
 }
 
@@ -68,6 +69,7 @@ func (b *box) doctor(t *testing.T) *Doctor {
 	d.tailnetSelf = func(context.Context) (tailscale.Self, error) { return b.self, nil }
 	d.diskSpace = func(string) (uint64, uint64, error) { return b.free, 196 << 30, nil }
 	d.claudeSetup = func() error { return b.setupErr }
+	d.githubApp = func(context.Context) (string, error) { return "app 7, installation 9 on column", b.appErr }
 	return d
 }
 
@@ -116,6 +118,34 @@ func TestAMissingCritOnlyWarns(t *testing.T) {
 	}
 }
 
+func TestGitHubAppCheck(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(path, []byte("github: {poll: 30s}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	detail, err := checkGitHubApp(context.Background(), path)
+	if err != nil || !strings.HasPrefix(detail, "not configured") {
+		t.Errorf("without an App: %q, %v", detail, err)
+	}
+	key := filepath.Join(dir, "app.pem")
+	if err := os.WriteFile(key, []byte("not a key"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("github: {app_id: 7, app_key: "+key+", app_org: column}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checkGitHubApp(context.Background(), path); err == nil || !strings.Contains(err.Error(), "must be 0600") {
+		t.Errorf("a key others can read: %v", err)
+	}
+	if err := os.Remove(key); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checkGitHubApp(context.Background(), path); err == nil || !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a missing key: %v", err)
+	}
+}
+
 func TestEachProblemFailsItsCheck(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -126,6 +156,13 @@ func TestEachProblemFailsItsCheck(t *testing.T) {
 			name:     "gh logged out",
 			breakBox: func(b *box) { b.failing["gh auth status"] = true },
 			want:     []string{"gh auth"},
+		},
+		{
+			name: "github app cannot mint",
+			breakBox: func(b *box) {
+				b.appErr = errors.New("github POST /app/installations/9/access_tokens: Bad credentials (HTTP 401)")
+			},
+			want: []string{"github app"},
 		},
 		{
 			name:     "claude logged out",

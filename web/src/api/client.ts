@@ -41,7 +41,8 @@ export interface Row {
 }
 
 // PRView is the task's PR as the GitHub watcher last read it, and what the
-// task waits on in it. ci is none, pending, passing or failing; review is
+// task waits on in it. ci is none, pending, passing, failing or unknown
+// (hopper can't read the checks); review is
 // GitHub's reviewDecision.
 export interface PRView {
   number: number;

@@ -96,6 +96,17 @@ type Linear struct {
 
 type GitHub struct {
 	Poll time.Duration
+	// App is the GitHub App the daemon reads PRs through; the zero value
+	// reads them with the gh login.
+	App GitHubApp
+}
+
+// GitHubApp is a read-only GitHub App installed on Org. ID 0 is none.
+type GitHubApp struct {
+	ID int64
+	// Key is the path of its private key.
+	Key string
+	Org string
 }
 
 type Spare struct {
@@ -243,7 +254,10 @@ type linearFile struct {
 }
 
 type githubFile struct {
-	Poll time.Duration `yaml:"poll"`
+	Poll   time.Duration `yaml:"poll"`
+	AppID  int64         `yaml:"app_id"`
+	AppKey string        `yaml:"app_key"`
+	AppOrg string        `yaml:"app_org"`
 }
 
 type spareFile struct {
@@ -296,7 +310,7 @@ func fromFile(f file, home string) (Config, error) {
 			BeforeMerge:     Checkpoint(f.Checkpoints.BeforeMerge),
 		},
 		Linear:     Linear(f.Linear),
-		GitHub:     GitHub(f.GitHub),
+		GitHub:     GitHub{Poll: f.GitHub.Poll},
 		Spare:      Spare(f.Spare),
 		Supervisor: Supervisor(f.Supervisor),
 		repos:      map[string]Repo{},
@@ -363,6 +377,7 @@ func fromFile(f file, home string) (Config, error) {
 	check(cfg.Linear.CloseState != "", "linear.close_state", "must be set")
 	check(!slices.Contains(cfg.Linear.AgentStates, ""), "linear.agent_states", "must not hold an empty state")
 	check(cfg.GitHub.Poll > 0, "github.poll", "must be positive")
+	cfg.GitHub.App = githubApp(f.GitHub, cfg.repos, home, check)
 	check(cfg.Spare.MaxAge > 0, "spare.max_age", "must be positive")
 	check(cfg.Supervisor.MaxFailures >= 1, "supervisor.max_failures", "must be at least 1, got %d", cfg.Supervisor.MaxFailures)
 	check(cfg.Supervisor.StartStagger >= 0, "supervisor.start_stagger", "must not be negative")
@@ -371,6 +386,32 @@ func fromFile(f file, home string) (Config, error) {
 		return Config{}, errors.Join(errs...)
 	}
 	return cfg, nil
+}
+
+// githubApp is the github.app_* keys checked, with app_org defaulting to the
+// one owner of the repos.
+func githubApp(f githubFile, repos map[string]Repo, home string, check func(bool, string, string, ...any)) GitHubApp {
+	if f.AppID == 0 && f.AppKey == "" && f.AppOrg == "" {
+		return GitHubApp{}
+	}
+	check(f.AppID > 0, "github.app_id", "must be the App's ID when app_key or app_org is set")
+	key := expandHome(f.AppKey, home)
+	check(f.AppKey != "" && filepath.IsAbs(key), "github.app_key", "must be an absolute path or start with ~/, got %q", f.AppKey)
+	org := f.AppOrg
+	if org == "" {
+		owners := map[string]bool{}
+		for _, r := range repos {
+			if owner, _, ok := strings.Cut(r.GitHub, "/"); ok {
+				owners[owner] = true
+			}
+		}
+		if len(owners) == 1 {
+			org = slices.Collect(maps.Keys(owners))[0]
+		}
+		check(org != "", "github.app_org", "must be set when the repos are not all in one org (they are in %v)", slices.Sorted(maps.Keys(owners)))
+	}
+	check(org == "" || validName(org), "github.app_org", "%q is not an org name", org)
+	return GitHubApp{ID: f.AppID, Key: key, Org: org}
 }
 
 var unknownField = regexp.MustCompile(`field (\S+) not found in type \S+`)

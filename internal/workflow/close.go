@@ -164,13 +164,17 @@ func (s *Service) unpushed(ctx context.Context, t store.Task) (string, error) {
 // none to ask about.
 func (s *Service) checkNoOpenPR(ctx context.Context, t store.Task) error {
 	where, ok := s.PRRepoOf(t)
-	if !ok || s.gh == nil {
+	reads := s.ghRead
+	if reads == nil {
+		reads = s.gh
+	}
+	if !ok || reads == nil {
 		return nil
 	}
 	var found pr.Found
 	err := s.callGH(ctx, func(ctx context.Context) error {
 		var err error
-		found, err = pr.Find(ctx, s.gh, where.GitHub, where.Branch)
+		found, err = pr.Find(ctx, reads, where.GitHub, where.Branch)
 		return err
 	})
 	switch {

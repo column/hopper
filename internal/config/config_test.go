@@ -164,6 +164,11 @@ func TestErrorsNameTheKey(t *testing.T) {
 		{"a harness with no command", "harness:\n  codex: {command: []}\n", "harness.codex.command: must name a program"},
 		{"a bad duration", "linear: {poll: soon}\n", "soon"},
 		{"two documents", "concurrency: 2\n---\nconcurrency: 3\n", "more than one YAML document"},
+		{"an App key without an ID", "github: {app_key: /k.pem}\n", "github.app_id: must be the App's ID"},
+		{"an App without a key", "repos:\n  x: {path: /x, github: a/x}\ngithub: {app_id: 7}\n", "github.app_key: must be an absolute path"},
+		{"an App over repos in two orgs", "repos:\n  x: {path: /x, github: a/x}\n  y: {path: /y, github: b/y}\ngithub: {app_id: 7, app_key: /k.pem}\n",
+			"github.app_org: must be set when the repos are not all in one org (they are in [a b])"},
+		{"an App org that is a path", "github: {app_id: 7, app_key: /k.pem, app_org: ../x}\n", `github.app_org: "../x" is not an org name`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -175,6 +180,29 @@ func TestErrorsNameTheKey(t *testing.T) {
 				t.Errorf("error %q does not contain %q", err, tt.want)
 			}
 		})
+	}
+}
+
+func TestGitHubApp(t *testing.T) {
+	cfg, err := parse([]byte(designExample), home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.GitHub.App != (GitHubApp{}) {
+		t.Errorf("without app_id, App = %+v, want none", cfg.GitHub.App)
+	}
+	cfg, err = parse([]byte(strings.Replace(designExample, "github:      {poll: 30s}",
+		"github:      {poll: 30s, app_id: 6145536, app_key: ~/.config/hopper/github-app.pem}", 1)), home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := GitHubApp{ID: 6145536, Key: "/home/ben/.config/hopper/github-app.pem", Org: "column"}
+	if cfg.GitHub.App != want {
+		t.Errorf("App = %+v, want %+v", cfg.GitHub.App, want)
+	}
+	cfg, err = parse([]byte("github: {app_id: 7, app_key: /k.pem, app_org: other}\n"), home)
+	if err != nil || cfg.GitHub.App.Org != "other" {
+		t.Errorf("app_org: %+v, %v", cfg.GitHub.App, err)
 	}
 }
 

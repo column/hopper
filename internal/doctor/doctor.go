@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/column/hopper/internal/api"
+	"github.com/column/hopper/internal/config"
+	"github.com/column/hopper/internal/gh"
 	"github.com/column/hopper/internal/harness"
 	"github.com/column/hopper/internal/tailscale"
 )
@@ -35,6 +37,8 @@ type Config struct {
 	Version string
 	// EnvFile is the file the unit loads into the daemon's environment.
 	EnvFile string
+	// DaemonConfig is the daemon's config file, for its github.app_* keys.
+	DaemonConfig string
 }
 
 type Result struct {
@@ -58,6 +62,7 @@ type Doctor struct {
 	tailnetSelf   func(context.Context) (tailscale.Self, error)
 	diskSpace     func(path string) (free, total uint64, err error)
 	claudeSetup   func() error
+	githubApp     func(context.Context) (string, error)
 }
 
 func New(cfg Config, daemonStatus func(context.Context) (api.DaemonStatus, error)) *Doctor {
@@ -69,6 +74,7 @@ func New(cfg Config, daemonStatus func(context.Context) (api.DaemonStatus, error
 		tailnetSelf:   tailscale.New().Self,
 		diskSpace:     diskSpace,
 		claudeSetup:   checkClaudeSetup,
+		githubApp:     func(ctx context.Context) (string, error) { return checkGitHubApp(ctx, cfg.DaemonConfig) },
 	}
 }
 
@@ -87,6 +93,7 @@ func (d *Doctor) Run(ctx context.Context) []Result {
 		{"tmux", d.checkTmux},
 		{"git", d.checkGit},
 		{"gh auth", d.checkGH},
+		{"github app", d.githubApp},
 		{"claude login", d.checkClaudeLogin},
 		{"claude setup", d.checkClaudeSetup},
 		{"codex login", d.checkCodexLogin},
@@ -157,6 +164,30 @@ func (d *Doctor) checkGH(ctx context.Context) (string, error) {
 		}
 	}
 	return firstLine(out), nil
+}
+
+// checkGitHubApp mints a token as the daemon would and checks that the App's
+// installation reaches every configured repo. The token is never shown.
+func checkGitHubApp(ctx context.Context, path string) (string, error) {
+	cfg, err := config.Load(path)
+	if err != nil {
+		return "", err
+	}
+	app := cfg.GitHub.App
+	if app.ID == 0 {
+		return "not configured: PRs are read with the gh login, which cannot see check runs", nil
+	}
+	a, err := gh.LoadApp(app.ID, app.Org, app.Key)
+	if err != nil {
+		return "", err
+	}
+	var repos []string
+	for _, name := range cfg.RepoNames() {
+		if r, _ := cfg.Repo(name); r.GitHub != "" {
+			repos = append(repos, r.GitHub)
+		}
+	}
+	return a.Covers(ctx, repos)
 }
 
 func (d *Doctor) checkClaudeLogin(ctx context.Context) (string, error) {

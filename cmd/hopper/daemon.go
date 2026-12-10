@@ -68,6 +68,12 @@ In Progress, agents read tickets with 'hopper ticket', and quick tasks and
 promoted chats file their issues. Without it, none of that happens.
 --linear-url sends Linear calls elsewhere, such as to a fake.
 
+With github.app_id and github.app_key in the config, the daemon reads PRs
+(state, checks, reviews, review requests) through that GitHub App: it mints an
+installation token from the key and keeps it in this process, out of every
+session's environment and every log. Writes, and every gh an agent runs, use
+the gh login. Without them, reads use the gh login too.
+
 With spare.repo set in the config, one chat in that repo is kept started and
 idle, so 'hopper chat new' (or the page) opens it at once.`,
 	Args: cobra.NoArgs,
@@ -103,6 +109,20 @@ idle, so 'hopper chat new' (or the page) opens it at once.`,
 		lin := linearClient(os.Getenv("LINEAR_API_KEY"), linearURL)
 		return runDaemon(ctx, cfg, addr, httpapi.Config{Dev: dev, Owner: owner}, sessions, lin)
 	},
+}
+
+// githubReader is what answers the daemon's reads of GitHub: the App when
+// one is configured, else the gh login. Writes always use the gh login.
+func githubReader(app config.GitHubApp) (gh.Runner, error) {
+	if app.ID == 0 {
+		return gh.CLI{}, nil
+	}
+	a, err := gh.LoadApp(app.ID, app.Org, app.Key)
+	if err != nil {
+		return nil, fmt.Errorf("github.app_key: %w", err)
+	}
+	slog.Info("reading GitHub through the App", "app_id", app.ID, "org", app.Org)
+	return gh.AppReader{App: a}, nil
 }
 
 type sessionConfig struct {
@@ -231,6 +251,10 @@ func runDaemon(
 	if err := tmux.EnsureTmpDir(); err != nil {
 		return err
 	}
+	ghRead, err := githubReader(cfg.GitHub.App)
+	if err != nil {
+		return err
+	}
 	tm := tmux.New(sessionCfg.tmuxServer)
 	var repos []string
 	for _, name := range cfg.RepoNames() {
@@ -268,6 +292,7 @@ func runDaemon(
 		},
 		Linear:   lin,
 		GH:       gh.CLI{},
+		GHRead:   ghRead,
 		HTTPPort: portOf(httpAddr),
 		DocsDir:  filepath.Join(home, "docs"),
 		Config:   cfg,
@@ -287,7 +312,7 @@ func runDaemon(
 	}
 	loops["task starts"] = flow.RunStarts
 	loops["spare chat"] = flow.RunSpare
-	loops["github watcher"] = ghwatch.New(ghwatch.Deps{Store: st, Flow: flow, GH: gh.CLI{}, Interval: cfg.GitHub.Poll}).Run
+	loops["github watcher"] = ghwatch.New(ghwatch.Deps{Store: st, Flow: flow, GH: ghRead, Interval: cfg.GitHub.Poll}).Run
 	if lin != nil {
 		loops["linear ingest"] = ingest.New(ingest.Deps{Store: st, Flow: flow, Linear: lin, Interval: cfg.Linear.Poll}).Run
 	} else {

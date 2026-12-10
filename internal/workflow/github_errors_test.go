@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/column/hopper/internal/config"
 	"github.com/column/hopper/internal/pr"
 	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/store"
@@ -115,7 +116,8 @@ func TestUnknownCIIsNeverTakenAsPassing(t *testing.T) {
 			t.Errorf("merge card CI = %q, want unknown", payloadOf[request.Merge](t, q).CI)
 		}
 	}
-	if cards := r.errorCards(); len(cards) != 1 || !strings.Contains(cards[0].Problem, "check runs of PR #7") {
+	if cards := r.errorCards(); len(cards) != 1 || !strings.Contains(cards[0].Problem, "checks of PR #7") ||
+		!strings.Contains(cards[0].Fix, "github.app_id") {
 		t.Errorf("error cards = %+v", cards)
 	}
 }
@@ -157,5 +159,26 @@ func TestADismissedCardsRecoveryOutlivesARestart(t *testing.T) {
 	r.failLook(forbidden)
 	if cards := r.errorCards(); len(cards) != 1 {
 		t.Errorf("a failure after the recovery and a restart: %+v, want a new card", cards)
+	}
+}
+
+func TestGitHubCardsNameTheAppWhenOneReads(t *testing.T) {
+	app := config.GitHubApp{ID: 6145536, Key: "/home/ben/.config/hopper/github-app.pem", Org: "column"}
+	for _, tt := range []struct {
+		name string
+		card request.Problem
+		want string
+	}{
+		{"refused credentials", failedCard(7, "Bad credentials (HTTP 401)", app), "/home/ben/.config/hopper/github-app.pem is GitHub App 6145536's"},
+		{"a missing permission", failedCard(7, "Resource not accessible by integration (HTTP 403)", app), "Give the GitHub App 6145536 read access"},
+		{"teams", unreadableCard(7, pr.Unreadable{Part: pr.PartTeams}, app), "Grant GitHub App 6145536 Organization permissions: Members"},
+		{"checks", unreadableCard(7, pr.Unreadable{Part: pr.PartChecks}, app), "Grant GitHub App 6145536 Repository permissions: Checks"},
+	} {
+		if !strings.Contains(tt.card.Fix, tt.want) || strings.Contains(tt.card.Fix, "gh auth login") || strings.Contains(tt.card.Fix, "token gh uses") {
+			t.Errorf("%s: fix = %q, want %q", tt.name, tt.card.Fix, tt.want)
+		}
+	}
+	if c := failedCard(7, "Bad credentials (HTTP 401)", config.GitHubApp{}); !strings.Contains(c.Fix, "gh auth login") {
+		t.Errorf("without an App, refused credentials: %q", c.Fix)
 	}
 }

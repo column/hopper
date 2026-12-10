@@ -12,13 +12,16 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/column/hopper/internal/api"
+	"github.com/column/hopper/internal/config"
 	"github.com/column/hopper/internal/doctor"
 )
 
 var doctorCmd = &cobra.Command{
 	Use:   "doctor",
 	Short: "Check that the devbox can run hopper",
-	Long: `Check that the devbox can run hopper: tmux, git, gh auth, both harnesses
+	Long: `Check that the devbox can run hopper: tmux, git, gh auth, the GitHub App
+the daemon reads PRs through (its key file is 0600, a token mints and its
+installation reaches every configured repo), both harnesses
 logged in, Claude past its one-time dialogs, tailscale up with the box's tag,
 the tailnet firewall loaded, the daemon reachable on its socket and running
 this binary under the systemd user unit with lingering on, no Claude OAuth
@@ -61,6 +64,8 @@ must-fail call that is not denied fails the doctor loudly.`,
 			Tag:     tag,
 			Version: version,
 			EnvFile: filepath.Join(u.HomeDir, ".config", "hopper", "env"),
+			// The unit runs the daemon with the default config.
+			DaemonConfig: config.DefaultPath,
 		}
 		return printResults(doctor.New(cfg, status).Run(cmd.Context()))
 	},

@@ -39,6 +39,8 @@ test("an open PR says what it waits on, the most pressing first", () => {
   assert.deepEqual(chip, { label: "PR #40242 · CI running", tone: "plain", href: "https://github.com/column/column/pull/40242" });
   assert.equal(label(row({ pr: pr({ ci: "failing", waits: [], mergeable: "conflict" }) })), "PR #40242 · CI failed");
   assert.equal(label(row({ pr: pr({ ci: "passing", waits: [], mergeable: "conflict" }) })), "PR #40242 · merge conflict");
+  assert.equal(label(row({ pr: pr({ ci: "unknown", waits: [] }) })), "PR #40242 · CI unknown: hopper can't read the checks");
+  assert.equal(label(row({ pr: pr({ ci: "unknown", waits: ["ci"] }) })), "PR #40242 · CI unknown: hopper can't read the checks");
   assert.equal(label(row({ pr: pr({ ci: "passing", waits: ["reviewers"] }) })), "PR #40242 · waiting on reviewers");
   assert.equal(label(row({ pr: pr({ ci: "passing", waits: [], review: "APPROVED" }) })), "PR #40242 · approved");
   assert.equal(label(row({ pr: pr({ ci: "passing", waits: [], review: "CHANGES_REQUESTED" }) })), "PR #40242 · changes requested");

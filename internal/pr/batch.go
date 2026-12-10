@@ -607,7 +607,23 @@ func checksFromActions(ctx context.Context, g gh.Runner, ref Ref, n *prNode, st 
 		items = append(items, j)
 	}
 	st.CI, st.Failing = summarize(items, required, commit.OID)
-	return nil
+	// A required check another app posts, such as Depot's, has no Actions
+	// job: hopper can't tell it running from done, so CI is unknown unless
+	// a check it can see has already failed.
+	var unseen []string
+	for _, c := range required {
+		if !slices.ContainsFunc(items, func(it rollupItem) bool { return it.Name == c || it.Context == c }) {
+			unseen = append(unseen, c)
+		}
+	}
+	switch {
+	case len(unseen) == 0:
+		return nil
+	case len(st.Failing) > 0:
+		st.CI = CIFailing
+		return nil
+	}
+	return fmt.Errorf("%d required checks are neither Actions jobs nor statuses: %s", len(unseen), strings.Join(unseen, ", "))
 }
 
 // actionsJobs are the latest attempt of each Actions job run at head, one

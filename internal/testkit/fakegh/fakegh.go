@@ -321,6 +321,9 @@ func actions(s *State, path string) ([]byte, error) {
 			}
 			jobs := []any{}
 			for i, c := range p.Checks {
+				if c.App != "" && c.App != "github-actions" {
+					continue
+				}
 				jobID := c.ID
 				if jobID == 0 {
 					jobID = id*100 + int64(i)

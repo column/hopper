@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/column/hopper/internal/config"
 	"github.com/column/hopper/internal/pr"
 	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/store"
@@ -60,7 +61,7 @@ func (s *Service) GitHubFailed(ctx context.Context, taskID string, failure error
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return err
 	}
-	card := failedCard(number, message)
+	card := failedCard(number, message, s.cfg.GitHub.App)
 	return s.store.InTx(ctx, func(tx store.Tx) error {
 		return s.raiseGitHubCard(ctx, tx, taskID, card)
 	})
@@ -75,7 +76,7 @@ func (s *Service) githubLooked(ctx context.Context, tx store.Tx, taskID string, 
 	s.mu.Unlock()
 	wanted := map[string]request.Problem{}
 	for _, u := range now.Unreadable {
-		card := unreadableCard(now.Number, u)
+		card := unreadableCard(now.Number, u, s.cfg.GitHub.App)
 		wanted[card.Key] = card
 	}
 	cards, err := tx.ListRequests(ctx, store.RequestFilter{TaskID: taskID, Type: store.RequestProblem, IncludeClosed: true})
@@ -157,8 +158,9 @@ func prName(number int) string {
 	return fmt.Sprintf("PR #%d", number)
 }
 
-// failedCard says why a look at the PR failed and what would fix it.
-func failedCard(number int, message string) request.Problem {
+// failedCard says why a look at the PR failed and what would fix it, for
+// the gh login or, when one is configured, the GitHub App hopper reads with.
+func failedCard(number int, message string, app config.GitHubApp) request.Problem {
 	lower := strings.ToLower(message)
 	card := request.Problem{Key: keyGitHubFailed, Detail: message}
 	switch {
@@ -166,9 +168,19 @@ func failedCard(number int, message string) request.Problem {
 		card.Problem = fmt.Sprintf("hopper can't read %s on GitHub: the token lacks a permission", prName(number))
 		card.Fix = "Give the token gh uses on the daemon's machine read access to this repo's Pull requests, Contents, Commit statuses " +
 			"and Actions (a fine-grained token), or the repo scope (a classic one). This card closes once a look at GitHub works."
+		if app.ID != 0 {
+			card.Fix = fmt.Sprintf("Give the GitHub App %d read access to Pull requests, Contents, Commit statuses, Checks and Actions, "+
+				"and check that its installation on %s includes this repo (hopper doctor's github app line). "+
+				"This card closes once a look at GitHub works.", app.ID, app.Org)
+		}
 	case strings.Contains(lower, "bad credentials") || strings.Contains(lower, "http 401") || strings.Contains(lower, "gh auth login"):
 		card.Problem = "hopper can't reach GitHub: gh is not logged in"
 		card.Fix = "Run gh auth login on the daemon's machine. This card closes once a look at GitHub works."
+		if app.ID != 0 {
+			card.Problem = "hopper can't reach GitHub: GitHub refused the App's credentials"
+			card.Fix = fmt.Sprintf("Check that %s is GitHub App %d's current private key and that the App is still installed on %s "+
+				"(hopper doctor's github app line). This card closes once a look at GitHub works.", app.Key, app.ID, app.Org)
+		}
 	default:
 		card.Problem = fmt.Sprintf("hopper can't read %s on GitHub", prName(number))
 		card.Fix = "hopper tries again at every poll; this card closes once a look at GitHub works."
@@ -178,15 +190,29 @@ func failedCard(number int, message string) request.Problem {
 
 // unreadableCard asks for the permission that would show a part of the PR
 // GitHub refuses.
-func unreadableCard(number int, u pr.Unreadable) request.Problem {
+func unreadableCard(number int, u pr.Unreadable, app config.GitHubApp) request.Problem {
 	problem := fmt.Sprintf("hopper can't read the %s of %s on GitHub", u.Part, prName(number))
-	if u.Part == pr.PartTeams {
+	fix := "Grant the token gh uses on the daemon's machine " + u.Grant + ". Until then hopper treats it as unknown, never as passing."
+	switch u.Part {
+	case pr.PartTeams:
 		problem = fmt.Sprintf("hopper can't see which team is asked to review %s", prName(number))
+		if app.ID != 0 {
+			fix = fmt.Sprintf("Grant GitHub App %d Organization permissions: Members (read). Until then hopper treats it as unknown.", app.ID)
+		}
+	case pr.PartChecks:
+		problem = fmt.Sprintf("hopper can't read the checks of %s on GitHub, so its CI is unknown", prName(number))
+		fix = "Have the daemon read GitHub through a GitHub App with Checks (read): github.app_id and github.app_key in its config " +
+			"(deploy/devbox/README.md). A fine-grained token cannot read check runs, and from Actions alone hopper sees only Actions jobs. " +
+			"Until then CI is unknown, never running or passing."
+		if app.ID != 0 {
+			fix = fmt.Sprintf("Grant GitHub App %d Repository permissions: Checks (read) and Actions (read). "+
+				"Until then CI is unknown, never running or passing.", app.ID)
+		}
 	}
 	return request.Problem{
 		Problem: problem,
 		Detail:  request.ProblemDetailWithin(u.Err),
-		Fix:     "Grant the token gh uses on the daemon's machine " + u.Grant + ". Until then hopper treats it as unknown, never as passing.",
+		Fix:     fix,
 		Key:     keyGitHubUnreadable + u.Part,
 	}
 }

@@ -73,6 +73,7 @@ function prSub(pr: PRView, mergeCard: boolean): [string, ChipTone] {
   if (pr.ci === "failing") return ["CI failed", "bad"];
   if (pr.mergeable === "conflict") return ["merge conflict", "bad"];
   if (waits.has("merge")) return ["merging", "plain"];
+  if (pr.ci === "unknown") return ["CI unknown: hopper can't read the checks", "warn"];
   if (pr.ci === "pending" || waits.has("ci")) return ["CI running", "plain"];
   if (pr.review === "CHANGES_REQUESTED") return ["changes requested", "bad"];
   if (mergeCard) return ["ready to merge", "good"];

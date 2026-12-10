@@ -28,7 +28,7 @@ agents:
 review:      {auto: true, max_rounds: 5}
 checkpoints: {before_pr: ask, before_reviewers: ask, before_merge: ask}   # only ask is accepted
 linear:      {poll: 60s, close_state: Validation, agent_states: [In Progress, Validation]}   # what hopper ticket state accepts
-github:      {poll: 30s}
+github:      {poll: 30s}   # add app_id: <id>, app_key: ~/.config/hopper/github-app.pem to read PRs through the App (deploy/devbox/README.md)
 spare:       {repo: column, harness: claude, max_age: 30m}
 supervisor:  {max_failures: 3, start_stagger: 5s}
 harness:

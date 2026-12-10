@@ -168,7 +168,20 @@ func TestRefusedPartsAgainstTheFake(t *testing.T) {
 	if st, _ = fetch(); st.CI != pr.CIFailing || len(st.Failing) != 1 || st.Failing[0].Name != "last" {
 		t.Errorf("a failed job on the second page: %+v", st)
 	}
-	fake.UpdatePR(1, func(p *fakegh.PR) { p.Checks = p.Checks[:2] })
+	fake.UpdatePR(1, func(p *fakegh.PR) {
+		p.Checks = append(p.Checks[:2], fakegh.Check{Name: "depot-build", Status: "COMPLETED", Conclusion: "SUCCESS", App: "depot"})
+	})
+	st, err = fetch()
+	if err != nil || st.CI != pr.CIUnknown || !slices.ContainsFunc(st.Unreadable, func(u pr.Unreadable) bool {
+		return u.Part == pr.PartChecks && strings.Contains(u.Err, "neither Actions jobs nor statuses: depot-build")
+	}) {
+		t.Errorf("a required check another app posts: %+v, %v; want CI unknown, naming it", st, err)
+	}
+	fake.UpdatePR(1, func(p *fakegh.PR) { p.Checks[1].Conclusion = "FAILURE" })
+	if st, _ = fetch(); st.CI != pr.CIFailing || len(st.Failing) != 1 || st.Failing[0].Name != "test" {
+		t.Errorf("a failed job beside a check hopper can't see: %+v; want failing", st)
+	}
+	fake.UpdatePR(1, func(p *fakegh.PR) { p.Checks = p.Checks[:2]; p.Checks[1].Conclusion = "SUCCESS" })
 
 	fake.Update(func(s *fakegh.State) { s.Forbid.Actions = true })
 	st, err = fetch()
