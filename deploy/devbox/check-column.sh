@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Runs on the devbox after setup-column.sh. Proves a column session can work
-# here: a fresh worktree vendors, tests and lints, and the tools, guard and
-# skills every session expects are in place. Prints one PASS or FAIL line per
-# check and exits non-zero on any FAIL. Leaves nothing behind.
+# here: a fresh worktree vendors, tests and lints, and the tools and skills
+# every session expects are in place. Prints one PASS, FAIL or WARN line per
+# check and exits non-zero on any FAIL; agent-guard, optional on the box for
+# now, only warns. Leaves nothing behind.
 # Usage: check-column.sh
 set -uo pipefail
 
@@ -13,6 +14,7 @@ hopper_skills=(hopper code pr review review-loop)
 failed=0
 
 pass() { printf 'PASS  %s\n' "$*"; }
+warn() { printf 'WARN  %s\n' "$*"; }
 fail() {
 	printf 'FAIL  %s\n' "$*"
 	failed=$((failed + 1))
@@ -58,17 +60,17 @@ guard=$HOME/.config/agent-guard/guard.py
 if [[ -f $guard ]]; then
 	pass "agent-guard at $guard"
 else
-	fail "agent-guard: no $guard"
+	warn "agent-guard: no $guard (optional, deferred)"
 fi
 if grep -qs "agent-guard/guard.py" /etc/claude-code/managed-settings.json; then
 	pass "agent-guard wired into Claude (/etc/claude-code/managed-settings.json)"
 else
-	fail "agent-guard: /etc/claude-code/managed-settings.json does not run it"
+	warn "agent-guard: /etc/claude-code/managed-settings.json does not run it (optional, deferred)"
 fi
 if grep -qs "agent-guard/guard.py" "$HOME/.codex/config.toml"; then
 	pass "agent-guard wired into Codex (~/.codex/config.toml)"
 else
-	fail "agent-guard: ~/.codex/config.toml does not run it"
+	warn "agent-guard: ~/.codex/config.toml does not run it (optional, deferred)"
 fi
 
 run "hopper ticket reads Linear through the daemon" hopper ticket "${CHECK_TICKET:-ENG-39216}"

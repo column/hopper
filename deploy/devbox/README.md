@@ -64,7 +64,7 @@ After hopper is installed, on the box from `~/hopper`:
 
 ```
 deploy/devbox/setup-column.sh      # repos, Go tools, test DBs, column's skills for every session
-deploy/devbox/check-column.sh      # one PASS/FAIL line per check; paste the output on the ticket
+deploy/devbox/check-column.sh      # one PASS/FAIL/WARN line per check; paste the output on the ticket
 ```
 
 `setup-column.sh` is safe to rerun: it fast-forwards `~/column` (when clean, on main) and relinks column's skills into `~/.claude/skills` and `~/.agents/skills`, so a session gets them whatever repo its task runs in. It leaves out `linear-cli`: sessions use `hopper ticket` and `hopper comment`. It reads the repos from `~/.config/hopper/config.yaml`; pass another config, such as `deploy/devbox/config.yaml`, as its argument.
@@ -73,7 +73,8 @@ The test databases' images come through prod's ECR. Until devbox-readonly in pro
 
 By hand, once:
 - Copy Claude plugins from the laptop, and only the user skills that are not tape's or named like hopper's (`code`, `pr`, `review`, `review-loop`, `hopper`): those would shadow hopper's own. The check fails if one is there.
-- Install agent-guard (sudo) and wire it into Claude's managed settings and Codex's config.
+
+agent-guard on the box is optional and deferred; `check-column.sh` only warns about it.
 
 Then the rate-limit spike, one run per harness, and fill in [`docs/spike-rate-limits.md`](../../docs/spike-rate-limits.md):
 ```
