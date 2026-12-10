@@ -61,7 +61,13 @@ type App struct {
 
 // NewApp is the App id installed on org, signing with key.
 func NewApp(id int64, org string, key *rsa.PrivateKey) *App {
-	return &App{id: id, org: org, key: key, BaseURL: apiURL, HTTP: &http.Client{Timeout: Timeout}, Now: time.Now}
+	client := &http.Client{
+		Timeout: Timeout,
+		// A redirect is answered as the error it is, never followed with
+		// the token or JWT.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	return &App{id: id, org: org, key: key, BaseURL: apiURL, HTTP: client, Now: time.Now}
 }
 
 // LoadApp reads the App's private key from keyPath, which must be readable by
@@ -77,14 +83,24 @@ func LoadApp(id int64, org, keyPath string) (*App, error) {
 // ReadAppKey reads a GitHub App private key (PKCS#1, as GitHub hands it out,
 // or PKCS#8) from path, refusing a file group or others can read.
 func ReadAppKey(path string) (*rsa.PrivateKey, error) {
-	info, err := os.Stat(path)
+	// The mode is read from the handle the key is read from, so the file
+	// can't be swapped between the check and the read.
+	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("read the GitHub App key: %w", err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("read the GitHub App key: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("the GitHub App key %s is not a regular file", path)
 	}
 	if mode := info.Mode().Perm(); mode&0o077 != 0 {
 		return nil, fmt.Errorf("the GitHub App key %s is mode %04o; it must be 0600 (chmod 600 %s)", path, mode, path)
 	}
-	data, err := os.ReadFile(path)
+	data, err := io.ReadAll(io.LimitReader(f, 64<<10))
 	if err != nil {
 		return nil, fmt.Errorf("read the GitHub App key: %w", err)
 	}

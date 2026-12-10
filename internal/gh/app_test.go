@@ -416,3 +416,58 @@ func TestReadAppKey(t *testing.T) {
 		t.Errorf("missing: %v", err)
 	}
 }
+
+func TestQueryOnly(t *testing.T) {
+	for _, doc := range []string{
+		"query { viewer { login } }",
+		"{ viewer { login } }",
+		"\ufeff  # hopper's\n,,query($id: ID!) { node(id: $id) { id } }",
+		"query {\n  p0: repository(owner: \"column\", name: \"hopper\") { pullRequest(number: 1) { ...prFields } }\n}\nfragment prFields on PullRequest { number }",
+	} {
+		if err := queryOnly(doc); err != nil {
+			t.Errorf("%q: %v", doc, err)
+		}
+	}
+	for _, doc := range []string{
+		"",
+		"# only a comment",
+		"mutation { addComment(input: {}) { clientMutationId } }",
+		"\ufeffmutation { x }",
+		"# query\nmutation { x }",
+		",,, mutation { x }",
+		"subscription { x }",
+		"query { viewer { login } } mutation { x }",
+		"query { a } mutation{x}",
+		"fragment f on PullRequest { number }",
+		"Mutation { x }",
+	} {
+		if err := queryOnly(doc); err == nil {
+			t.Errorf("%q is taken for a read", doc)
+		}
+	}
+}
+
+func TestARedirectIsNotFollowed(t *testing.T) {
+	followed := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/elsewhere" {
+			followed = true
+			return
+		}
+		http.Redirect(w, r, "/elsewhere", http.StatusFound)
+	}))
+	t.Cleanup(srv.Close)
+	app := NewApp(7, "column", appKey(t))
+	app.BaseURL = srv.URL
+	_, err := app.Installation(context.Background())
+	var httpErr *HTTPError
+	if !errors.As(err, &httpErr) || httpErr.Status != http.StatusFound || followed {
+		t.Errorf("redirect: %v, followed %v; want a 302 error, not followed", err, followed)
+	}
+}
+
+func TestReadAppKeyRefusesWhatIsNotAFile(t *testing.T) {
+	if _, err := ReadAppKey(t.TempDir()); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Errorf("a directory: %v", err)
+	}
+}

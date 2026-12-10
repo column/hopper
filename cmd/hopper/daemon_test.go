@@ -3,10 +3,14 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/column/hopper/internal/config"
+	"github.com/column/hopper/internal/gh"
 )
 
 func TestHTTPListenAddr(t *testing.T) {
@@ -106,5 +110,19 @@ func TestParseHarnessCommands(t *testing.T) {
 		if _, err := parseHarnessCommands(bad); err == nil {
 			t.Errorf("%q: got nil error", bad)
 		}
+	}
+}
+
+func TestAKeyOthersCanReadStopsTheDaemonWithTheFix(t *testing.T) {
+	key := filepath.Join(t.TempDir(), "github-app.pem")
+	if err := os.WriteFile(key, []byte("-----BEGIN RSA PRIVATE KEY-----\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := githubReader(config.GitHubApp{ID: 7, Key: key, Org: "column"})
+	if err == nil || !strings.Contains(err.Error(), "github.app_key: ") || !strings.Contains(err.Error(), "(chmod 600 "+key+")") {
+		t.Errorf("start with a 0644 key: %v", err)
+	}
+	if r, err := githubReader(config.GitHubApp{}); err != nil || r != (gh.CLI{}) {
+		t.Errorf("without an App: %#v, %v; want the gh login", r, err)
 	}
 }

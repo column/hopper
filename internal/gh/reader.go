@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -55,8 +56,8 @@ func (r AppReader) graphql(ctx context.Context, args []string) ([]byte, error) {
 		}
 		vars[k] = v
 	}
-	if q := strings.TrimSpace(query); q == "" || strings.HasPrefix(q, "mutation") {
-		return nil, &Error{Args: args, Err: errors.New("only a query is a read")}
+	if err := queryOnly(query); err != nil {
+		return nil, &Error{Args: args, Err: err}
 	}
 	body, err := json.Marshal(map[string]any{"query": query, "variables": vars})
 	if err != nil {
@@ -64,6 +65,31 @@ func (r AppReader) graphql(ctx context.Context, args []string) ([]byte, error) {
 	}
 	out, err := r.App.Do(ctx, http.MethodPost, "/graphql", body)
 	return out, cliError(args, err)
+}
+
+var (
+	graphqlComment = regexp.MustCompile(`#[^\n\r]*`)
+	graphqlToken   = regexp.MustCompile(`[_A-Za-z][_0-9A-Za-z]*|\.\.\.|[^\s_A-Za-z0-9]`)
+)
+
+// queryOnly refuses a GraphQL document that is not one or more queries: its
+// first token, past the BOM, comments, commas and white space GraphQL
+// ignores, must open a query, and no name in it may be mutation or
+// subscription.
+func queryOnly(doc string) error {
+	doc = strings.ReplaceAll(doc, "\ufeff", "")
+	doc = graphqlComment.ReplaceAllString(doc, " ")
+	doc = strings.ReplaceAll(doc, ",", " ")
+	tokens := graphqlToken.FindAllString(doc, -1)
+	if len(tokens) == 0 || (tokens[0] != "query" && tokens[0] != "{") {
+		return errors.New("only a query is a read")
+	}
+	for _, t := range tokens {
+		if strings.EqualFold(t, "mutation") || strings.EqualFold(t, "subscription") {
+			return fmt.Errorf("a GraphQL document naming %s is not a read", t)
+		}
+	}
+	return nil
 }
 
 func (r AppReader) rest(ctx context.Context, args []string) ([]byte, error) {

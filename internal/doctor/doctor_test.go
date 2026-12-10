@@ -135,7 +135,7 @@ func TestGitHubAppCheck(t *testing.T) {
 	if err := os.WriteFile(path, []byte("github: {app_id: 7, app_key: "+key+", app_org: column}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := checkGitHubApp(context.Background(), path); err == nil || !strings.Contains(err.Error(), "must be 0600") {
+	if _, err := checkGitHubApp(context.Background(), path); err == nil || !strings.Contains(err.Error(), "must be 0600 (chmod 600 "+key+")") {
 		t.Errorf("a key others can read: %v", err)
 	}
 	if err := os.Remove(key); err != nil {
