@@ -99,7 +99,7 @@ func (s *Service) RunStarts(ctx context.Context) error {
 	if err := s.RecoverStarts(ctx); err != nil && ctx.Err() == nil {
 		slog.Warn("recover interrupted starts", "err", err)
 	}
-	ticker := time.NewTicker(startPoll)
+	ticker := time.NewTicker(s.startEvery)
 	defer ticker.Stop()
 	for {
 		if err := s.PollStarts(ctx); err != nil && ctx.Err() == nil {

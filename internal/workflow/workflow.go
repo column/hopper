@@ -93,9 +93,11 @@ type Service struct {
 
 	deliveryWake chan struct{}
 	startWake    chan struct{}
-	outboxWake   chan struct{}
-	ingestWake   chan struct{}
-	spareWake    chan struct{}
+	// startEvery is how often RunStarts looks at the queue unwoken.
+	startEvery time.Duration
+	outboxWake chan struct{}
+	ingestWake chan struct{}
+	spareWake  chan struct{}
 
 	// ingestMu keeps an untrack from landing while a look at the parent is
 	// being applied.
@@ -160,6 +162,7 @@ func New(d Deps) *Service {
 		now:            d.Now,
 		deliveryWake:   make(chan struct{}, 1),
 		startWake:      make(chan struct{}, 1),
+		startEvery:     startPoll,
 		outboxWake:     make(chan struct{}, 1),
 		ingestWake:     make(chan struct{}, 1),
 		answering:      map[string]bool{},

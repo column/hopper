@@ -618,6 +618,9 @@ func TestRunStartsIsWokenByANewTask(t *testing.T) {
 		started <- taskID
 		return &store.Session{TaskID: taskID}, nil
 	}
+	// With no timer to fall back on, only the wake can start the task, however
+	// slowly its worktree is made.
+	r.flow.startEvery = time.Hour
 	go func() { done <- r.flow.RunStarts(ctx) }()
 	q := r.queue("ENG-1", "x")
 	select {
@@ -625,7 +628,7 @@ func TestRunStartsIsWokenByANewTask(t *testing.T) {
 		if id != q.ID {
 			t.Errorf("started %s", id)
 		}
-	case <-time.After(startPoll / 2):
+	case <-time.After(time.Minute):
 		t.Error("a new task waited for the timer")
 	}
 	cancel()
