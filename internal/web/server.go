@@ -16,6 +16,7 @@ import (
 	"github.com/column/hopper/internal/api"
 	"github.com/column/hopper/internal/client"
 	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/workflow"
 )
 
 const (
@@ -25,6 +26,7 @@ const (
 	readTimeout   = 5 * time.Second
 	lateRelay     = 2 * time.Second
 	writeTimeout  = 30 * time.Second
+	uploadTimeout = 60 * time.Second
 	answerTimeout = 30 * time.Minute
 	// closeTimeout covers stopping the sessions, removing the worktree and
 	// moving the ticket.
@@ -151,6 +153,7 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("POST /api/tasks/{id}/links/remove", s.relayWrite(writeTimeout, func(r *http.Request) string {
 		return "/v1/tasks/" + url.PathEscape(r.PathValue("id")) + "/links/remove"
 	}))
+	apiMux.HandleFunc("POST /api/sessions/{id}/uploads", s.upload)
 	apiMux.HandleFunc("POST /api/comments", s.relayWrite(writeTimeout, func(*http.Request) string { return "/v1/comments" }))
 	apiMux.HandleFunc("PATCH /api/comments/{id}", s.relayWrite(writeTimeout, func(r *http.Request) string {
 		return "/v1/comments/" + url.PathEscape(r.PathValue("id"))
@@ -281,6 +284,19 @@ func (s *Server) relayWrite(timeout time.Duration, path func(*http.Request) stri
 		defer cancel()
 		s.forward(ctx, w, r.Method, path(r), body, 0)
 	}
+}
+
+// upload relays an image dropped or pasted into a terminal, as its bytes,
+// past the cap on other writes.
+func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, workflow.MaxUploadBytes))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, api.CodeInvalidParams, "read the upload (at most 20 MB): "+err.Error())
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), uploadTimeout)
+	defer cancel()
+	s.forward(ctx, w, http.MethodPost, "/v1/sessions/"+url.PathEscape(r.PathValue("id"))+"/uploads", body, 0)
 }
 
 // docRaw relays a doc's file: an image as itself, anything else as text. A

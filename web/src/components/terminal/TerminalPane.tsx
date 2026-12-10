@@ -7,7 +7,9 @@ import { useFallbackKeys } from "~/lib/keys";
 import { modalOpen } from "~/lib/keytiers";
 import type { OutputTarget } from "~/components/requests/Run";
 import { AskTab } from "~/components/terminal/AskTab";
+import { uploadImage } from "~/api/client";
 import { connectTerm, type TermStatus } from "~/components/terminal/connection";
+import { imagesIn, typedPaths } from "~/components/terminal/images";
 import { isToggleKey, macKeyBytes } from "~/components/terminal/mackeys";
 import { RunsTab } from "~/components/terminal/RunsTab";
 import { cycle } from "~/components/terminal/tabs";
@@ -171,6 +173,8 @@ function TermView({ sessionId, shell, active, focusToken, onFocus, onStatus }: V
   activeRef.current = active;
   const callbacks = useRef({ onFocus, onStatus });
   callbacks.current = { onFocus, onStatus };
+  // upload says what became of the images Ben last dropped or pasted.
+  const [upload, setUpload] = useState<{ state: "sending" | "failed"; text: string } | null>(null);
 
   useEffect(() => {
     const term = new Terminal({
@@ -213,6 +217,15 @@ function TermView({ sessionId, shell, active, focusToken, onFocus, onStatus }: V
         }
         return false;
       }
+      // Claude Code pastes an image with Ctrl+V from the clipboard of the
+      // box, which has none: send the laptop's instead, if it holds one.
+      if (!shell && e.key === "v" && e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+        if (e.type === "keydown") {
+          e.preventDefault();
+          void clipboardImages().then((images) => (images.length > 0 ? sendImages(images) : conn.send("\x16")));
+        }
+        return false;
+      }
       // Claude Code reads Escape then Enter as a new line; xterm sends Shift+Enter as a plain Enter.
       if (!shell && e.key === "Enter" && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
         if (e.type === "keydown") conn.send("\x1b\r");
@@ -231,6 +244,48 @@ function TermView({ sessionId, shell, active, focusToken, onFocus, onStatus }: V
       term.onBinary((data) => conn.send(Uint8Array.from(data, (c) => c.charCodeAt(0)))),
       term.onResize(({ cols, rows }) => conn.resize(cols, rows)),
     ];
+    // Images dropped or pasted go to the box, and their paths are typed into
+    // the prompt, as a local terminal types a dropped file's path: the path
+    // on Ben's laptop means nothing to an agent on the box.
+    const sendImages = async (images: File[]) => {
+      setUpload({ state: "sending", text: images.length === 1 ? "uploading the image…" : `uploading ${images.length} images…` });
+      try {
+        const paths: string[] = [];
+        for (const image of images) paths.push((await uploadImage(sessionId, image)).path);
+        term.paste(typedPaths(paths));
+        term.focus();
+        setUpload(null);
+      } catch (e) {
+        setUpload({ state: "failed", text: `upload failed: ${e instanceof Error ? e.message : String(e)}` });
+      }
+    };
+    const el = host.current!;
+    const hasFiles = (e: DragEvent) => e.dataTransfer?.types.includes("Files") ?? false;
+    const dragOver = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      e.dataTransfer!.dropEffect = "copy";
+    };
+    const drop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      const images = imagesIn([...e.dataTransfer!.items]);
+      if (images.length === 0) {
+        setUpload({ state: "failed", text: "only PNG, JPEG, GIF and WebP images can be dropped here" });
+        return;
+      }
+      void sendImages(images);
+    };
+    const paste = (e: ClipboardEvent) => {
+      const images = imagesIn([...(e.clipboardData?.items ?? [])]);
+      if (images.length === 0) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      void sendImages(images);
+    };
+    el.addEventListener("dragover", dragOver);
+    el.addEventListener("drop", drop);
+    el.addEventListener("paste", paste, { capture: true });
     const textarea = term.textarea;
     const focus = () => callbacks.current.onFocus(true);
     const blur = () => callbacks.current.onFocus(false);
@@ -241,6 +296,9 @@ function TermView({ sessionId, shell, active, focusToken, onFocus, onStatus }: V
 
     return () => {
       observer.disconnect();
+      el.removeEventListener("dragover", dragOver);
+      el.removeEventListener("drop", drop);
+      el.removeEventListener("paste", paste, { capture: true });
       textarea?.removeEventListener("focus", focus);
       textarea?.removeEventListener("blur", blur);
       subscriptions.forEach((s) => s.dispose());
@@ -261,7 +319,37 @@ function TermView({ sessionId, shell, active, focusToken, onFocus, onStatus }: V
     if (active && focusToken > 0) termRef.current?.focus();
   }, [active, focusToken]);
 
-  return <div ref={host} className="min-h-0 flex-1" hidden={!active} />;
+  return (
+    <div className="relative flex min-h-0 flex-1 flex-col" hidden={!active}>
+      <div ref={host} className="min-h-0 flex-1" />
+      {upload && (
+        <p className={cn("absolute right-2 bottom-1 rounded-md bg-background px-2 py-0.5 text-[12px] shadow-sm", upload.state === "failed" ? "text-red-600 dark:text-red-400" : "text-muted-foreground")}>
+          {upload.text}
+          {upload.state === "failed" && (
+            <button type="button" className="ml-2 underline" onClick={() => setUpload(null)}>
+              dismiss
+            </button>
+          )}
+        </p>
+      )}
+    </div>
+  );
+}
+
+// clipboardImages reads the images on the laptop's clipboard: none when it
+// holds none, or the page may not read it.
+async function clipboardImages(): Promise<File[]> {
+  try {
+    const items = await navigator.clipboard.read();
+    const images: File[] = [];
+    for (const item of items) {
+      const type = item.types.find((t) => t.startsWith("image/"));
+      if (type) images.push(new File([await item.getType(type)], "clipboard", { type }));
+    }
+    return images;
+  } catch {
+    return [];
+  }
 }
 
 function fitIfShown(term: Terminal, fit: FitAddon, el: HTMLElement) {

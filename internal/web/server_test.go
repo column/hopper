@@ -362,6 +362,21 @@ func TestParentsAreRelayed(t *testing.T) {
 	}
 }
 
+func TestAnUploadIsRelayedAsItsBytes(t *testing.T) {
+	h := newHarness(t)
+	h.reply = client.Reply{Status: http.StatusOK, Body: []byte(`{"path":"/x.png"}`)}
+	big := strings.Repeat("\x00", 200<<10)
+	h.do(call{method: "POST", path: "/api/sessions/s%2F1/uploads", body: big, cookie: h.cookie, header: map[string]string{"Origin": h.origin()}})
+	resp, _ := h.do(call{method: "POST", path: "/api/sessions/s-1/uploads", body: "x", cookie: h.cookie})
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("an upload without the page's Origin: %d", resp.StatusCode)
+	}
+	want := []relayCall{{"POST", "/v1/sessions/s%2F1/uploads", big}}
+	if got := h.relayed(); !slices.Equal(got, want) {
+		t.Errorf("relayed %d calls, want the one upload of %d bytes", len(got), len(big))
+	}
+}
+
 func TestTaskWritesAreRelayed(t *testing.T) {
 	h := newHarness(t)
 	h.reply = client.Reply{Status: http.StatusOK, Body: []byte(`{}`)}

@@ -114,6 +114,7 @@ func (srv *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/grants/{id}/decision", serveJSON(srv.grantDecision))
 	mux.HandleFunc("GET /v1/events", srv.events)
 	mux.HandleFunc("GET /v1/term/{session}", srv.term)
+	mux.HandleFunc("POST /v1/sessions/{id}/uploads", serveJSON(srv.saveUpload))
 	mux.HandleFunc("GET /v1/tasks/{id}/ports/{port}", srv.boxPort)
 	mux.HandleFunc("POST /v1/tasks/{id}/crit", serveJSON(srv.openCrit))
 	return srv.auth.wrap(mux)

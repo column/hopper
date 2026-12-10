@@ -618,6 +618,16 @@ export function createParent(p: NewParent): Promise<Parent> {
   return call<Parent>("/api/parents/create", { method: "POST", body: JSON.stringify(p) });
 }
 
+// uploadImage saves an image Ben dropped or pasted into a session's terminal
+// on the box, and returns where.
+export function uploadImage(sessionId: string, image: Blob): Promise<{ path: string }> {
+  return call<{ path: string }>(`/api/sessions/${encodeURIComponent(sessionId)}/uploads`, {
+    method: "POST",
+    body: image,
+    headers: { "Content-Type": image.type || "application/octet-stream" },
+  });
+}
+
 export function setSetting(taskId: string, setting: SettingName, on: boolean): Promise<TaskSettings> {
   return call<TaskSettings>(`/api/tasks/${encodeURIComponent(taskId)}/settings`, { method: "POST", body: JSON.stringify({ setting, on }) });
 }
