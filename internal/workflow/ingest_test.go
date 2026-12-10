@@ -51,6 +51,49 @@ func TestTrackParentNeedsAKeyAndAParentLinearHas(t *testing.T) {
 	}
 }
 
+func TestCreateParentFilesItInBacklogInTheProjectAndTracksIt(t *testing.T) {
+	t.Parallel()
+	r := newStartRig(t, "")
+	if _, err := r.flow.CreateParent(r.ctx, NewParent{Title: "x", Project: "Infra"}); !errors.Is(err, validate.ErrInvalid) || !strings.Contains(err.Error(), "LINEAR_API_KEY") {
+		t.Errorf("without a key: %v", err)
+	}
+	fake := r.withLinear()
+	fake.AddProject(fakelinear.Project{ID: "proj-1", SlugID: "89204bfeef75", Name: "Infra"})
+	fake.AddProject(fakelinear.Project{ID: "proj-2", SlugID: "aaaabbbbcccc", Name: "Payments"})
+	if _, err := r.flow.TrackParent(r.ctx, "89204bfeef75"); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []NewParent{{Project: "infra"}, {Title: "x"}, {Title: "x", Project: "https://linear.app/x/project/nothing-000000000000"}} {
+		if _, err := r.flow.CreateParent(r.ctx, n); !errors.Is(err, validate.ErrInvalid) {
+			t.Errorf("create %+v: %v", n, err)
+		}
+	}
+
+	p, err := r.flow.CreateParent(r.ctx, NewParent{Title: " Speed up ingest ", Description: "Why.", Project: "infra"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Kind != store.ParentIssue || p.Ticket == "" || p.Title != "Speed up ingest" {
+		t.Errorf("tracked %+v", p)
+	}
+	issue, ok := fake.Issue(p.Ticket)
+	if !ok || issue.State != linear.Backlog || issue.Project != "proj-1" || issue.Description != "Why." || issue.NotMine {
+		t.Errorf("filed %+v", issue)
+	}
+
+	other, err := r.flow.CreateParent(r.ctx, NewParent{Title: "Untracked project", Project: "https://linear.app/x/project/payments-aaaabbbbcccc"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if issue, _ := fake.Issue(other.Ticket); issue.Project != "proj-2" {
+		t.Errorf("filed in an untracked project: %+v", issue)
+	}
+	views, err := r.flow.ParentViews(r.ctx)
+	if err != nil || len(views) != 3 {
+		t.Errorf("parents = %+v, %v", views, err)
+	}
+}
+
 func TestAStartedTaskMovesItsTicketToInProgress(t *testing.T) {
 	t.Parallel()
 	r := newStartRig(t, "")

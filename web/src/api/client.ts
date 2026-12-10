@@ -596,6 +596,25 @@ export function listParents(signal?: AbortSignal): Promise<Parent[]> {
   return call<Parent[]>("/api/parents", { signal });
 }
 
+// trackParent tracks a parent issue by its ticket (ENG-123), or a project by
+// its URL or slug ID.
+export function trackParent(ref: string): Promise<Parent> {
+  return call<Parent>("/api/parents", { method: "POST", body: JSON.stringify({ ref }) });
+}
+
+// NewParent is a parent issue Ben files in a project: a tracked one's ID or
+// title, or any one's URL or slug ID.
+export interface NewParent {
+  title: string;
+  description: string;
+  project: string;
+}
+
+// createParent files the parent issue in Backlog and tracks it.
+export function createParent(p: NewParent): Promise<Parent> {
+  return call<Parent>("/api/parents/create", { method: "POST", body: JSON.stringify(p) });
+}
+
 export function setSetting(taskId: string, setting: SettingName, on: boolean): Promise<TaskSettings> {
   return call<TaskSettings>(`/api/tasks/${encodeURIComponent(taskId)}/settings`, { method: "POST", body: JSON.stringify({ setting, on }) });
 }

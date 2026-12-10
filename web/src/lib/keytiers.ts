@@ -1,5 +1,5 @@
 // A key handler returns true when it used the key. Keys typed into a text box or
-// a select, held with a modifier, or used by another handler are left alone,
+// a select (native, or the kit's combobox and its open listbox), held with a modifier, or used by another handler are left alone,
 // and so is Enter on keyboardFocus, a button or link Ben tabbed to, which
 // Enter presses instead. One focused by a click still lets Enter through.
 export type Handler = (e: KeyboardEvent) => boolean;
@@ -35,8 +35,9 @@ export function register(tier: Tier, handler: { current: Handler }): () => void 
 // dispatch offers a key to the handlers of tiers, in order, until one uses it.
 export function dispatch(e: KeyboardEvent, tiers: Tier[], keyboardFocus: unknown = null) {
   if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
-  const target = e.target as { tagName?: string } | null;
+  const target = e.target as { tagName?: string; closest?: (sel: string) => unknown } | null;
   if (target?.tagName && ["TEXTAREA", "INPUT", "SELECT"].includes(target.tagName)) return;
+  if (target?.closest?.('[role="combobox"], [role="listbox"]')) return;
   if (e.key === "Enter" && target === keyboardFocus && ["BUTTON", "A"].includes(target?.tagName ?? "")) return;
   const modal = entries.findLast((x) => x.tier === "modal");
   for (const tier of tiers) {

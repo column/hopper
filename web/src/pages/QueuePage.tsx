@@ -6,6 +6,7 @@ import { type Answer, type ApiError, type Request, type Row, type TailnetView } 
 import { useLive } from "~/api/live";
 import { useAnswer, useTask, useView } from "~/api/queries";
 import { Header } from "~/components/layout/Header";
+import { ParentForm } from "~/chat/ParentForm";
 import { QueueActions } from "~/chat/QueueActions";
 import { QuickTaskForm } from "~/chat/QuickTaskForm";
 import { nextWaiting, openCards, orderTasks } from "~/components/queue/order";
@@ -47,7 +48,8 @@ export function QueuePage({ review = false }: { review?: boolean }) {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [watched, setWatched] = useState<Request | null>(null);
-  const [composing, setComposing] = useState(false);
+  // composing is the form open in place of the task: a new task or parent.
+  const [composing, setComposing] = useState<"task" | "parent" | null>(null);
 
   const tasks = useMemo(() => orderTasks(view.data?.rows ?? []), [view.data]);
   const lastIndex = useRef(0);
@@ -60,10 +62,10 @@ export function QueuePage({ review = false }: { review?: boolean }) {
     setNotice(null);
     navigate(`/tasks/${id}`, { replace: true });
   };
-  // pick is Ben choosing a task, which closes the quick-task form; the
-  // selection moving on by itself leaves a draft alone.
+  // pick is Ben choosing a task, which closes a form; the selection moving on
+  // by itself leaves a draft alone.
   const pick = (id: string) => {
-    setComposing(false);
+    setComposing(null);
     closedNext.current = null;
     select(id);
   };
@@ -142,18 +144,19 @@ export function QueuePage({ review = false }: { review?: boolean }) {
         defaultLayout={layout.defaultLayout}
         onLayoutChanged={layout.onLayoutChanged}
       >
-        {/* 264px keeps New chat and New task side by side, with their keys. */}
         <ResizablePanel id="queue" defaultSize="22%" minSize="264px" className={PANE}>
           {view.error && <ErrorText className="m-3">{describe(view.error, tailnet)}</ErrorText>}
           <QueueActions
             onChat={(r: Row) => pick(r.id)}
-            onNewTask={() => setComposing(true)}
+            onNewTask={() => setComposing("task")}
+            onNewParent={() => setComposing("parent")}
           />
           {view.data && <QueueList tasks={tasks} selectedId={row?.id ?? null} sent={sent} now={now} onSelect={pick} />}
         </ResizablePanel>
         <ResizableHandle className={HANDLE} />
         <ResizablePanel id="task" defaultSize="78%" minSize="480px" className={PANE}>
-          {composing && <QuickTaskForm selected={row} onFiled={(r) => pick(r.id)} onCancel={() => setComposing(false)} />}
+          {composing === "task" && <QuickTaskForm selected={row} onFiled={(r) => pick(r.id)} onCancel={() => setComposing(null)} />}
+          {composing === "parent" && <ParentForm onCancel={() => setComposing(null)} />}
           {row && !composing && review && <CritView key={row.id} row={row} detail={detail.data ?? null} />}
           {row && !composing && !review && (
             <TaskPane

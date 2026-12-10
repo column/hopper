@@ -20,6 +20,24 @@ func (srv *Server) parentTrack(ctx context.Context, params json.RawMessage) (any
 	return srv.flow.TrackParent(ctx, p.Ref)
 }
 
+func (srv *Server) parentCreate(ctx context.Context, params json.RawMessage) (any, error) {
+	var p struct {
+		Title       string `json:"title"`
+		Description string `json:"description"`
+		Project     string `json:"project"`
+	}
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	if err := required("title", p.Title); err != nil {
+		return nil, err
+	}
+	if err := required("project", p.Project); err != nil {
+		return nil, err
+	}
+	return srv.flow.CreateParent(ctx, workflow.NewParent{Title: p.Title, Description: p.Description, Project: p.Project})
+}
+
 func (srv *Server) parentUntrack(ctx context.Context, params json.RawMessage) (any, error) {
 	var p struct {
 		Ref string `json:"ref"`

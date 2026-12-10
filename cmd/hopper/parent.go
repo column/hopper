@@ -41,6 +41,30 @@ var parentTrackCmd = &cobra.Command{
 	},
 }
 
+var parentCreateCmd = &cobra.Command{
+	Use:   "create <title> --project <project>",
+	Short: "File a parent issue in Backlog in a project, and track it",
+	Long: `File a parent issue in Backlog in a project, assigned to the key's user,
+and track it. The project is a tracked one's title or ID, or any project's
+URL or slug ID. Backlog keeps ingest from making the parent a task itself.`,
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		project, _ := cmd.Flags().GetString("project")
+		description, _ := cmd.Flags().GetString("description")
+		c, err := daemonClient()
+		if err != nil {
+			return err
+		}
+		var p store.Parent
+		params := map[string]string{"title": args[0], "project": project, "description": description}
+		if err := c.Call(cmd.Context(), "parent.create", params, &p); err != nil {
+			return err
+		}
+		fmt.Printf("Filed and tracking %s (%s): %s\n", parentName(p), p.ID, p.Title)
+		return nil
+	},
+}
+
 var parentUntrackCmd = &cobra.Command{
 	Use:   "untrack <id|ticket|title>",
 	Short: "Stop making tasks from a parent; its tasks stay as they are",
@@ -94,6 +118,8 @@ func parentName(p store.Parent) string {
 }
 
 func init() {
-	parentCmd.AddCommand(parentTrackCmd, parentUntrackCmd, parentListCmd)
+	parentCreateCmd.Flags().String("project", "", "The project to file it in: a tracked one's title, or a URL or slug ID")
+	parentCreateCmd.Flags().String("description", "", "The issue's description, in markdown")
+	parentCmd.AddCommand(parentTrackCmd, parentCreateCmd, parentUntrackCmd, parentListCmd)
 	rootCmd.AddCommand(parentCmd)
 }

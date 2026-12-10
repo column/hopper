@@ -55,6 +55,23 @@ func TestTrackListAndUntrackOverHTTP(t *testing.T) {
 	decodeResponse(t, h.do(http.MethodDelete, "/v1/parents/"+tracked.ID, h.token, ""), http.StatusNotFound, nil)
 }
 
+func TestCreateParentOverHTTP(t *testing.T) {
+	h := newHarness(t, Config{Dev: true})
+	fake := h.withLinear()
+	fake.AddProject(fakelinear.Project{ID: "proj-1", SlugID: "89204bfeef75", Name: "Infra"})
+
+	var created store.Parent
+	decodeResponse(t, h.do(http.MethodPost, "/v1/parents/create", h.token, `{"title":"Phase 2","project":"89204bfeef75"}`), http.StatusOK, &created)
+	if created.Ticket == "" || created.Title != "Phase 2" || !created.Tracked() {
+		t.Fatalf("created %+v", created)
+	}
+	if issue, ok := fake.Issue(created.Ticket); !ok || issue.State != "Backlog" || issue.Project != "proj-1" {
+		t.Errorf("filed %+v", issue)
+	}
+	decodeResponse(t, h.do(http.MethodPost, "/v1/parents/create", h.token, `{"title":"Phase 3"}`), http.StatusBadRequest, nil)
+	decodeResponse(t, h.do(http.MethodPost, "/v1/parents/create", "", `{"title":"Phase 3","project":"89204bfeef75"}`), http.StatusUnauthorized, nil)
+}
+
 func TestViewGroupsRowsByParent(t *testing.T) {
 	ctx := context.Background()
 	h := newHarness(t, Config{Dev: true})

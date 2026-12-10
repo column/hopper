@@ -106,6 +106,7 @@ func (srv *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/parents", serveJSON(srv.listParents))
 	mux.HandleFunc("GET /v1/repos", serveJSON(func(context.Context, *http.Request) (any, error) { return srv.flow.ChatRepos(), nil }))
 	mux.HandleFunc("POST /v1/parents", serveJSON(srv.trackParent))
+	mux.HandleFunc("POST /v1/parents/create", serveJSON(srv.createParent))
 	mux.HandleFunc("DELETE /v1/parents/{id}", serveJSON(srv.untrackParent))
 	mux.HandleFunc("GET /v1/grants/open", serveJSON(srv.openGrants))
 	mux.HandleFunc("POST /v1/grants/{id}/decision", serveJSON(srv.grantDecision))

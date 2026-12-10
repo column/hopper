@@ -60,11 +60,76 @@ func (s *Service) TrackParent(ctx context.Context, ref string) (*store.Parent, e
 	if err != nil {
 		return nil, err
 	}
+	s.wakeIngest()
+	return tracked, nil
+}
+
+func (s *Service) wakeIngest() {
 	select {
 	case s.ingestWake <- struct{}{}:
 	default:
 	}
+}
+
+// NewParent is a parent issue Ben files from the page, in a project: a
+// tracked one, named by its ID or title, or any one by its URL or slug ID.
+type NewParent struct {
+	Title       string
+	Description string
+	Project     string
+}
+
+// CreateParent files a parent issue in the project and tracks it. It goes in
+// Backlog: in Todo, ingest of the tracked project would make it a task
+// before it has sub-issues.
+func (s *Service) CreateParent(ctx context.Context, n NewParent) (*store.Parent, error) {
+	n.Title = strings.TrimSpace(n.Title)
+	if err := validate.Text("title", n.Title, maxTitleLength); err != nil {
+		return nil, err
+	}
+	if err := validate.OptionalText("description", n.Description, maxSayLength); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(n.Project) == "" {
+		return nil, validate.Errorf("project is required: a tracked project's title, or a project URL or slug ID")
+	}
+	if s.linear == nil {
+		return nil, errNoLinear
+	}
+	projectID, err := s.projectID(ctx, n.Project)
+	if err != nil {
+		return nil, err
+	}
+	issue, err := s.createIssue(ctx, linear.NewIssue{Title: n.Title, Description: strings.TrimSpace(n.Description), Project: projectID, State: linear.Backlog})
+	if err != nil {
+		return nil, err
+	}
+	tracked, err := s.store.TrackParent(ctx, store.Parent{LinearID: issue.ID, Ticket: issue.Identifier, Title: issue.Title, Kind: store.ParentIssue})
+	if err != nil {
+		return nil, fmt.Errorf("%s was filed in Linear but is not tracked; track it with hopper parent track %s: %w", issue.Identifier, issue.Identifier, err)
+	}
+	slog.Info("filed a parent", "parent", tracked.ID, "ticket", issue.Identifier, "project", projectID)
+	s.wakeIngest()
 	return tracked, nil
+}
+
+// projectID is the Linear ID of a tracked project, named by its ID or title,
+// else of the project a URL, slug ID or UUID names.
+func (s *Service) projectID(ctx context.Context, ref string) (string, error) {
+	parents, err := s.store.ListParents(ctx, store.ParentFilter{})
+	if err != nil {
+		return "", err
+	}
+	if p, ok := findParent(parents, ref); ok && p.Kind == store.ParentProject {
+		return p.LinearID, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, linearCallTimeout)
+	defer cancel()
+	project, err := s.linear.Project(ctx, ref)
+	if err != nil {
+		return "", linearErr(err)
+	}
+	return project.ID, nil
 }
 
 // linearErr makes a missing issue or project a mistake in the request.

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { cn } from "@/lib/utils";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { Parent } from "~/api/client";
 import { parentLabel } from "./parents";
 
@@ -20,23 +20,21 @@ interface ParentSelectProps {
 
 export function ParentSelect({ parents, value, onChange }: ParentSelectProps) {
   if (parents.length === 0) {
-    return <p className="text-[13px] text-muted-foreground">No parents are tracked. Track one: hopper parent track ENG-123</p>;
+    return <p className="text-[13px] text-muted-foreground">No parents are tracked. Track one with New parent (p).</p>;
   }
   return (
-    <select
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      className={cn(
-        "h-8 w-full min-w-0 rounded-lg bg-[rgb(87_90_100/0.04)] px-2.5 text-sm text-gray-600 outline-none",
-        "inset-shadow-input focus-visible:bg-white focus-visible:ring-3 focus-visible:ring-blue-500/15 dark:bg-input/30 dark:text-gray-100",
-      )}
-    >
-      {parents.map((p) => (
-        <option key={p.id} value={p.id}>
-          {parentLabel(p)}
-        </option>
-      ))}
-    </select>
+    <Select value={value} onValueChange={onChange}>
+      <SelectTrigger size="sm" variant="outline" className="w-full min-w-0 font-normal">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent position="popper" align="start">
+        {parents.map((p) => (
+          <SelectItem key={p.id} value={p.id}>
+            {parentLabel(p)}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   );
 }
 

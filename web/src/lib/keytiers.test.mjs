@@ -68,6 +68,17 @@ test("keys typed into a text box or held with a modifier are left alone", () => 
   assert.deepEqual(log, []);
 });
 
+test("keys typed in an open kit select stay with it", () => {
+  const log = [];
+  const off = on("fallback", "page", ["n"], log);
+  const inside = (role) => ({ tagName: "DIV", closest: (sel) => (sel.includes(`"${role}"`) ? {} : null) });
+  press("n", inside("listbox"));
+  press("n", inside("combobox"));
+  press("n", { tagName: "DIV", closest: () => null });
+  off();
+  assert.deepEqual(log, ["page:n"]);
+});
+
 test("enter on a button or link reached by keyboard presses it, not a shortcut", () => {
   const log = [];
   const off = on("normal", "card", ["Enter"], log);

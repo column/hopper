@@ -10,6 +10,10 @@ import (
 // Todo is the state a quick task's issue is filed in.
 const Todo = "Todo"
 
+// Backlog is the state a new parent issue is filed in, which ingest never
+// makes a task of.
+const Backlog = "Backlog"
+
 // NewIssue is an issue for the daemon to file, under a parent issue (its
 // identifier) or a project (its ID, as Project finds it), assigned to the
 // key's own user.

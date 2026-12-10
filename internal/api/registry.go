@@ -67,6 +67,7 @@ func (srv *Server) registerMethods() map[string]Handler {
 		"run.list":        srv.runList,
 		"run.show":        srv.runShow,
 		"parent.track":    srv.parentTrack,
+		"parent.create":   srv.parentCreate,
 		"parent.untrack":  srv.parentUntrack,
 		"parent.list":     srv.parentList,
 		"ticket.show":     srv.ticketShow,

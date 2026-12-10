@@ -5,6 +5,9 @@ and behaves like Column's internal apps.
 
 - Source: `frontend/packages/ui/src` in the column repo, at commit
   `aeac5d9896b8ae3f0a5b51a9d0e697313de25e9b` (2026-12-08).
+- `components/ui/select.tsx` and what it imports (`animated-check-icon.tsx`,
+  `lib/item-highlight.ts`, `hooks/use-vertical-fade.tsx`) were copied later,
+  from the same commit.
 - `components/ui/resizable.tsx` comes from
   `pkg/internalapps/templates/web/user/components/ui/resizable.tsx` at the same
   commit; the kit itself has none.

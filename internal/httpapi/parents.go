@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/workflow"
 )
 
 func (srv *Server) listParents(ctx context.Context, _ *http.Request) (any, error) {
@@ -21,6 +22,18 @@ func (srv *Server) trackParent(ctx context.Context, r *http.Request) (any, error
 		return nil, err
 	}
 	return srv.flow.TrackParent(ctx, body.Ref)
+}
+
+func (srv *Server) createParent(ctx context.Context, r *http.Request) (any, error) {
+	var body struct {
+		Title       string `json:"title"`
+		Description string `json:"description"`
+		Project     string `json:"project"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		return nil, err
+	}
+	return srv.flow.CreateParent(ctx, workflow.NewParent{Title: body.Title, Description: body.Description, Project: body.Project})
 }
 
 func (srv *Server) untrackParent(ctx context.Context, r *http.Request) (any, error) {
