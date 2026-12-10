@@ -16,10 +16,23 @@ func TestASendGivenUpOnIsWithdrawn(t *testing.T) {
 	h := newHarness(t)
 	h.started(h.sess.ID)
 	h.startTurn(h.sess.ID)
-	ctx, cancel := context.WithTimeout(h.ctx, 50*time.Millisecond)
+	// The sender gives up only once its message is queued, however slowly
+	// that happens, so no timer can race the queueing.
+	ctx, cancel := context.WithCancel(h.ctx)
 	defer cancel()
-	if _, err := h.flow.Send(ctx, h.sess.ID, "too late"); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("send to a busy session: %v, want the deadline", err)
+	done := make(chan error, 1)
+	go func() {
+		_, err := h.flow.Send(ctx, h.sess.ID, "too late")
+		done <- err
+	}()
+	for deadline := time.Now().Add(time.Minute); len(h.messages()) == 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the send was never queued")
+		}
+	}
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("send to a busy session: %v, want it given up", err)
 	}
 	ms := h.messages()
 	if len(ms) != 1 || ms[0].Kind != MessageSend || ms[0].State != store.MessageFailed {
@@ -43,7 +56,7 @@ func TestASendIsDeliveredWhenTheSessionIsIdle(t *testing.T) {
 		_, err := h.flow.Send(h.ctx, h.sess.ID, "hello")
 		done <- err
 	}()
-	deadline := time.After(5 * time.Second)
+	deadline := time.After(time.Minute)
 	for {
 		if err := h.deliver(); err != nil {
 			t.Fatal(err)

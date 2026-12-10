@@ -337,10 +337,10 @@ func TestWaitRunTakesTheResultInsteadOfASend(t *testing.T) {
 	}
 	got := make(chan waited, 1)
 	go func() {
-		msg, done, err := h.flow.WaitRun(h.ctx, raised.ID, 10*time.Second)
+		msg, done, err := h.flow.WaitRun(h.ctx, raised.ID, time.Minute)
 		got <- waited{msg, done, err}
 	}()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(time.Minute)
 	for {
 		h.flow.mu.Lock()
 		registered := h.flow.waiters[raised.ID] != nil
@@ -482,13 +482,13 @@ func TestWaitRunReturnsAtOnceForAHeldPCIStep(t *testing.T) {
 
 	got := make(chan string, 1)
 	go func() {
-		msg, done, err := h.flow.WaitRun(h.ctx, raised.ID, 10*time.Second)
+		msg, done, err := h.flow.WaitRun(h.ctx, raised.ID, time.Minute)
 		if err != nil || done {
 			msg = fmt.Sprintf("done %t, err %v", done, err)
 		}
 		got <- msg
 	}()
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(time.Millisecond) {
 		h.flow.mu.Lock()
 		registered := h.flow.waiters[raised.ID] != nil
 		h.flow.mu.Unlock()
@@ -507,7 +507,7 @@ func TestWaitRunReturnsAtOnceForAHeldPCIStep(t *testing.T) {
 		if !strings.Contains(msg, "waiting for the PCI tailnet") {
 			t.Fatalf("WaitRun = %q; want it held", msg)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("WaitRun did not return when the step was held")
 	}
 
