@@ -1,0 +1,846 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@property --input-border-color {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: rgba(0, 0, 0, 0.1);
+}
+
+@property --input-ring-color {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
+}
+
+@property --input-ring-size {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
+/* How much of a copy field's soft inner shadow shows; transitioned so the shadow fades in with the border. */
+@property --copy-inner-shadow {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+@property --sa-top-fade {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+@property --sa-bottom-fade {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+@property --sa-left-fade {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+@property --sa-right-fade {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+@property --input-copy-fade-start {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+@property --input-copy-fade-end {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+@property --data-table-row-hover {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+/* Edge fade for ScrollArea `fadeEdges` and useVerticalFade; `--fade-edge-size` sets its reach. */
+[data-slot="scroll-area"][data-fade-edges="true"]
+  [data-slot="scroll-area-viewport"],
+[data-fade-edges-y="true"] {
+  transition:
+    --sa-top-fade 200ms ease-out,
+    --sa-bottom-fade 200ms ease-out;
+  mask-image: linear-gradient(
+    to bottom,
+    rgb(0 0 0 / calc(1 - var(--sa-top-fade))) 0px,
+    rgb(0 0 0) calc(var(--sa-top-fade) * var(--fade-edge-size, 48px)),
+    rgb(0 0 0) calc(100% - var(--sa-bottom-fade) * var(--fade-edge-size, 48px)),
+    rgb(0 0 0 / calc(1 - var(--sa-bottom-fade))) 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    rgb(0 0 0 / calc(1 - var(--sa-top-fade))) 0px,
+    rgb(0 0 0) calc(var(--sa-top-fade) * var(--fade-edge-size, 48px)),
+    rgb(0 0 0) calc(100% - var(--sa-bottom-fade) * var(--fade-edge-size, 48px)),
+    rgb(0 0 0 / calc(1 - var(--sa-bottom-fade))) 100%
+  );
+}
+
+[data-fade-edges-x="true"] {
+  transition:
+    --sa-left-fade 200ms ease-out,
+    --sa-right-fade 200ms ease-out;
+  mask-image: linear-gradient(
+    to right,
+    rgb(0 0 0 / calc(1 - var(--sa-left-fade))) 0px,
+    rgb(0 0 0) calc(var(--sa-left-fade) * 48px),
+    rgb(0 0 0) calc(100% - var(--sa-right-fade) * 48px),
+    rgb(0 0 0 / calc(1 - var(--sa-right-fade))) 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to right,
+    rgb(0 0 0 / calc(1 - var(--sa-left-fade))) 0px,
+    rgb(0 0 0) calc(var(--sa-left-fade) * 48px),
+    rgb(0 0 0) calc(100% - var(--sa-right-fade) * 48px),
+    rgb(0 0 0 / calc(1 - var(--sa-right-fade))) 100%
+  );
+}
+
+
+/* Fades a copy input's cut-off edges with a mask so text fades into what's behind; the border and focus ring stay. */
+[data-slot="input-copy-wrapper"] {
+  transition:
+    --input-copy-fade-start 150ms ease-out,
+    --input-copy-fade-end 150ms ease-out;
+}
+
+[data-slot="input-copy-wrapper"] > input {
+  mask-image:
+    linear-gradient(
+      to right,
+      rgb(0 0 0 / calc(1 - var(--input-copy-fade-start))) 0px,
+      rgb(0 0 0) 16px,
+      rgb(0 0 0) calc(100% - 24px),
+      rgb(0 0 0 / calc(1 - var(--input-copy-fade-end))) 100%
+    ),
+    linear-gradient(rgb(0 0 0), rgb(0 0 0)),
+    linear-gradient(rgb(0 0 0), rgb(0 0 0));
+  mask-origin: content-box, content-box, border-box;
+  mask-clip: content-box, content-box, no-clip;
+  mask-position: 0 1px, 0 1px, 0 0;
+  mask-size: 100% calc(100% - 2px), 100% calc(100% - 2px), 100% 100%;
+  mask-repeat: no-repeat, no-repeat, repeat;
+  mask-composite: add, exclude, add;
+}
+
+/* Refills the field background that the input's mask fades away. */
+[data-slot="input-copy-backdrop"] {
+  mask-image: linear-gradient(
+    to right,
+    rgb(0 0 0 / var(--input-copy-fade-start)) 0px,
+    transparent 16px,
+    transparent calc(100% - 24px),
+    rgb(0 0 0 / var(--input-copy-fade-end)) 100%
+  );
+}
+
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("./fonts/InterVariable.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: italic;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("./fonts/InterVariable-Italic.woff2") format("woff2");
+}
+
+/* Separate family for weight animation: alongside static Inter faces, animating "Inter" jumps between fonts. */
+@font-face {
+  font-family: "Inter Variable";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("./fonts/InterVariable.woff2") format("woff2");
+}
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * Column Design System Color Palette
+ * Source: https://design.column.com/resources/
+ *
+ * Semantic mapping:
+ *   Gray    → background, foreground, card, popover, muted, border, input, ring, secondary, accent, sidebar
+ *   Blue    → primary
+ *   Red     → destructive
+ *   Charts  → Blue 500, Seafoam 600, Cyan 700, Yellow 600, Purple 500
+ *
+ * Full palette scales available as --color-{family}-{shade} custom properties.
+ */
+
+@theme static {
+  /* --------------------------------------------------------
+   * COLUMN PALETTE: Full 10-shade scales
+   * `static` forces Tailwind v4 to emit every --color-* var
+   * regardless of usage (otherwise unused shades get tree-shaken).
+   * -------------------------------------------------------- */
+
+  /* Source of truth: /Users/rmiyoshi/GH/design/brand.json (shades 50–900).
+   * Shades 25 and 950 are Column-ui extensions, interpolated against white/black.
+   *
+   * Gray (blue-tinted) */
+  --color-gray-25: #FAFAFB;   /* generated — not in brand.json */
+  --color-gray-50: #F6F6F8;
+  --color-gray-100: #EEEEF2;
+  --color-gray-200: #E3E4E8;
+  --color-gray-300: #CFD0D8;
+  --color-gray-400: #A9ACB6;
+  --color-gray-500: #7C7F88;
+  --color-gray-600: #575A64;
+  --color-gray-700: #3B3E47;
+  --color-gray-800: #232730;
+  --color-gray-900: #12161E;
+  --color-gray-950: #0C0E14;  /* generated — not in brand.json */
+
+  /* Blue */
+  --color-blue-25: #F5F8FD;   /* generated — not in brand.json */
+  --color-blue-50: #EEF4FB;
+  --color-blue-100: #D4E3F7;
+  --color-blue-200: #C4D6F2;
+  --color-blue-300: #A2C1ED;
+  --color-blue-400: #7EA7E9;
+  --color-blue-500: #4575CD;
+  --color-blue-600: #1E4199;
+  --color-blue-700: #1B2D70;
+  --color-blue-800: #111A4A;
+  --color-blue-900: #080B32;
+  --color-blue-950: #050720;  /* generated — not in brand.json */
+
+  /* Cyan */
+  --color-cyan-25: #F5FAFB;   /* generated — not in brand.json */
+  --color-cyan-50: #EEF7F9;
+  --color-cyan-100: #DBEFF3;
+  --color-cyan-200: #C1E8EF;
+  --color-cyan-300: #ABE6EE;
+  --color-cyan-400: #88DEEB;
+  --color-cyan-500: #71D2F0;
+  --color-cyan-600: #2F8FC5;
+  --color-cyan-700: #0C6997;
+  --color-cyan-800: #023247;
+  --color-cyan-900: #011821;
+  --color-cyan-950: #011015;  /* generated — not in brand.json */
+
+  /* Seafoam */
+  --color-seafoam-25: #F6FCF5;   /* generated — not in brand.json */
+  --color-seafoam-50: #F0FAEE;
+  --color-seafoam-100: #DBF5E3;
+  --color-seafoam-200: #C5F2D4;
+  --color-seafoam-300: #B2F5C7;
+  --color-seafoam-400: #94EFB7;
+  --color-seafoam-500: #7CE5A8;
+  --color-seafoam-600: #44B48B;
+  --color-seafoam-700: #167E6C;
+  --color-seafoam-800: #093F2F;
+  --color-seafoam-900: #021F15;
+  --color-seafoam-950: #01140E;  /* generated — not in brand.json */
+
+  /* Green */
+  --color-green-25: #FAFDF2;   /* generated — not in brand.json */
+  --color-green-50: #F7FCEA;
+  --color-green-100: #E9F7C6;
+  --color-green-200: #DCF0B1;
+  --color-green-300: #CDED93;
+  --color-green-400: #B9E27A;
+  --color-green-500: #9CD95D;
+  --color-green-600: #72AC3F;
+  --color-green-700: #4D7B30;
+  --color-green-800: #294F1C;
+  --color-green-900: #072003;
+  --color-green-950: #051502;  /* generated — not in brand.json */
+
+  /* Yellow */
+  --color-yellow-25: #FDFBF1;   /* generated — not in brand.json */
+  --color-yellow-50: #FCF8E8;
+  --color-yellow-100: #FCF5D2;
+  --color-yellow-200: #F7EDB5;
+  --color-yellow-300: #F7EB81;
+  --color-yellow-400: #F6E575;  /* fixed — brand.json's #FCFAE8 is a known data-entry error (see brand.json _note) */
+  --color-yellow-500: #F4DF69;
+  --color-yellow-600: #F3BE34;
+  --color-yellow-700: #B67607;
+  --color-yellow-800: #522D00;
+  --color-yellow-900: #2E1500;
+  --color-yellow-950: #1E0E00;  /* generated — not in brand.json */
+
+  /* Orange */
+  --color-orange-25: #FEFAF1;   /* generated — not in brand.json */
+  --color-orange-50: #FDF7E7;
+  --color-orange-100: #FAE9CF;
+  --color-orange-200: #F3D6AE;
+  --color-orange-300: #F5C68C;
+  --color-orange-400: #EFAA65;
+  --color-orange-500: #EC8439;
+  --color-orange-600: #D65620;
+  --color-orange-700: #943107;
+  --color-orange-800: #481400;
+  --color-orange-900: #330D00;
+  --color-orange-950: #210800;  /* generated — not in brand.json */
+
+  /* Red */
+  --color-red-25: #FFF7F8;   /* generated — not in brand.json */
+  --color-red-50: #FFF1F3;
+  --color-red-100: #F7D8DA;
+  --color-red-200: #F3BFC6;
+  --color-red-300: #F5A2AE;
+  --color-red-400: #EE6E86;
+  --color-red-500: #D64260;
+  --color-red-600: #A41742;
+  --color-red-700: #710A29;
+  --color-red-800: #3E0318;
+  --color-red-900: #280113;
+  --color-red-950: #1A010C;  /* generated — not in brand.json */
+
+  /* Pink */
+  --color-pink-25: #FEF6FE;   /* generated — not in brand.json */
+  --color-pink-50: #FDF0FE;
+  --color-pink-100: #EEDCF3;
+  --color-pink-200: #E5C9EB;
+  --color-pink-300: #E1ADE8;
+  --color-pink-400: #C977D1;
+  --color-pink-500: #AB4BB1;
+  --color-pink-600: #771C86;
+  --color-pink-700: #541065;
+  --color-pink-800: #2A0238;
+  --color-pink-900: #190022;
+  --color-pink-950: #100016;  /* generated — not in brand.json */
+
+  /* Purple */
+  --color-purple-25: #FAF7FE;   /* generated — not in brand.json */
+  --color-purple-50: #F7F1FE;
+  --color-purple-100: #EAE1F8;
+  --color-purple-200: #D5C8F1;
+  --color-purple-300: #C1AAF1;
+  --color-purple-400: #9F7AEE;
+  --color-purple-500: #845EDB;
+  --color-purple-600: #521FA7;
+  --color-purple-700: #3C1977;
+  --color-purple-800: #22074E;
+  --color-purple-900: #160630;
+  --color-purple-950: #0E041F;  /* generated — not in brand.json */
+
+  /* --------------------------------------------------------
+   * In-between shades (X50): interpolated 50% between the
+   * adjacent X00 values. Use when a design calls for finer
+   * granularity than the main ten-step scale.
+   * -------------------------------------------------------- */
+
+  /* Gray in-between */
+  --color-gray-150: #E8E9ED;
+  --color-gray-250: #D9DAE0;
+  --color-gray-350: #BCBEC7;
+  --color-gray-450: #92969F;
+  --color-gray-550: #6A6C76;
+  --color-gray-650: #494C56;
+  --color-gray-750: #2F323C;
+  --color-gray-850: #1A1E27;
+
+  /* Blue in-between */
+  --color-blue-150: #CCDCF4;
+  --color-blue-250: #B3CCF0;
+  --color-blue-350: #90B4EB;
+  --color-blue-450: #628EDB;
+  --color-blue-475: #5482D4;
+  --color-blue-525: #3C68C0;
+  --color-blue-550: #325BB3;
+  --color-blue-650: #1C3784;
+  --color-blue-750: #16245D;
+  --color-blue-850: #0C123E;
+
+  /* Cyan in-between */
+  --color-cyan-150: #CEECF1;
+  --color-cyan-250: #B6E7EE;
+  --color-cyan-350: #9AE2EC;
+  --color-cyan-450: #7CD8EE;
+  --color-cyan-550: #50B0DA;
+  --color-cyan-650: #1E7CAE;
+  --color-cyan-750: #074E6F;
+  --color-cyan-850: #022534;
+
+  /* Seafoam in-between */
+  --color-seafoam-150: #D0F4DC;
+  --color-seafoam-250: #BCF4CE;
+  --color-seafoam-350: #A3F2BF;
+  --color-seafoam-450: #88EAB0;
+  --color-seafoam-550: #60CC9A;
+  --color-seafoam-650: #2D997C;
+  --color-seafoam-750: #105E4E;
+  --color-seafoam-850: #062F22;
+
+  /* Green in-between */
+  --color-green-150: #E2F4BC;
+  --color-green-250: #D4EEA2;
+  --color-green-350: #C3E886;
+  --color-green-450: #AADE6C;
+  --color-green-550: #87C24E;
+  --color-green-650: #609438;
+  --color-green-750: #3B6526;
+  --color-green-850: #183810;
+
+  /* Yellow in-between */
+  --color-yellow-150: #FAF1C4;
+  --color-yellow-250: #F7EC9B;
+  --color-yellow-350: #F6E87B;
+  --color-yellow-450: #F5E26F;
+  --color-yellow-550: #F4CE4E;
+  --color-yellow-650: #D49A1E;
+  --color-yellow-750: #845204;
+  --color-yellow-850: #402100;
+
+  /* Orange in-between */
+  --color-orange-150: #F6E0BE;
+  --color-orange-250: #F4CE9D;
+  --color-orange-350: #F2B878;
+  --color-orange-450: #EE974F;
+  --color-orange-550: #E16D2C;
+  --color-orange-650: #B54414;
+  --color-orange-750: #6E2204;
+  --color-orange-850: #3E1000;
+
+  /* Red in-between */
+  --color-red-150: #F5CCD0;
+  --color-red-250: #F4B0BA;
+  --color-red-350: #F2889A;
+  --color-red-450: #E25873;
+  --color-red-550: #BD2C51;
+  --color-red-650: #8A1036;
+  --color-red-750: #580620;
+  --color-red-850: #330216;
+
+  /* Pink in-between */
+  --color-pink-150: #EAD2EF;
+  --color-pink-250: #E3BBEA;
+  --color-pink-350: #D592DC;
+  --color-pink-450: #BA61C1;
+  --color-pink-550: #91349C;
+  --color-pink-650: #661676;
+  --color-pink-750: #3F094E;
+  --color-pink-850: #22012D;
+
+  /* Purple in-between */
+  --color-purple-150: #E0D4F4;
+  --color-purple-250: #CBB9F1;
+  --color-purple-350: #B092F0;
+  --color-purple-450: #926CE4;
+  --color-purple-550: #6B3EC1;
+  --color-purple-650: #471C8F;
+  --color-purple-750: #2F1062;
+  --color-purple-850: #1C063F;
+
+  /* Typography */
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif,
+    "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol",
+    "Noto Color Emoji";
+
+  /* Semantic text styles — ported from dashboard Typography.tsx.
+   * Tailwind v4 auto-generates `text-<name>` utilities from these tokens,
+   * bundling size + line-height + font-weight + letter-spacing together. */
+  --text-display: 32px;
+  --text-display--line-height: 40px;
+  --text-display--font-weight: 500;
+  --text-display--letter-spacing: -0.02em;
+
+  --text-title: 24px;
+  --text-title--line-height: 32px;
+  --text-title--font-weight: 600;
+  --text-title--letter-spacing: -0.01em;
+
+  --text-headline: 20px;
+  --text-headline--line-height: 24px;
+  --text-headline--font-weight: 500;
+
+  --text-headline-sm: 16px;
+  --text-headline-sm--line-height: 20px;
+  --text-headline-sm--font-weight: 500;
+
+  --text-subheadline: 20px;
+  --text-subheadline--line-height: 1.6;
+  --text-subheadline--font-weight: 500;
+  --text-subheadline--letter-spacing: -0.125px;
+
+  --text-small-headline: 16px;
+  --text-small-headline--line-height: 24px;
+  --text-small-headline--font-weight: 500;
+  --text-small-headline--letter-spacing: -0.125px;
+
+  --text-tiny-headline: 14px;
+  --text-tiny-headline--line-height: 1.6;
+  --text-tiny-headline--font-weight: 500;
+  --text-tiny-headline--letter-spacing: -0.125px;
+
+  --text-paragraph: 14px;
+  --text-paragraph--line-height: 20px;
+  --text-paragraph--font-weight: 400;
+
+  --text-paragraph-sm: 12px;
+  --text-paragraph-sm--line-height: 20px;
+  --text-paragraph-sm--font-weight: 400;
+
+  --text-hint: 12px;
+  --text-hint--line-height: 1.5;
+  --text-hint--font-weight: 500;
+
+  --text-caption: 10px;
+  --text-caption--line-height: 1.5;
+  --text-caption--font-weight: 500;
+
+  /* Radius */
+  --radius-sm: 0.25rem;
+  --radius-md: 0.375rem;
+  --radius-lg: 0.5rem;
+  --radius-xl: 0.75rem;
+  --radius-2xl: 1rem;
+
+  /* Button shadow — ported 1:1 from legacy ui-kit buttonPrimaryShadow.
+   * Outer: drop shadow. Inset: 1px border + bottom-edge darkening lip. */
+  --shadow-btn: 0 1px 1px rgb(0 0 0 / 0.25), 0 2px 4px rgb(0 0 0 / 0.1);
+  --inset-shadow-btn: inset 0 0 0 1px rgb(0 0 0 / 0.1), inset 0 -1px 0 rgb(0 0 0 / 0.25);
+
+  /* Secondary button — ported 1:1 from legacy (computed via chroma-js):
+   *   border = secondary.blendToBackground(1100, 75) = rgba(43,49,67,0.075)
+   *   hover  = secondary.blendToBackground(1100, 125) = rgba(43,49,67,0.125)
+   *   shadow = raisedShadow / raisedShadowHovered
+   * Non-inset 0 0 0 1px halo border (sits at the element edge, not inside). */
+  --shadow-btn-secondary: 0 0 0 1px rgb(43 49 67 / 0.075), 0 1px 1px rgb(0 0 0 / 0.1), 0 2px 4px rgb(0 0 0 / 0.075);
+  --shadow-btn-secondary-hover: 0 0 0 1px rgb(43 49 67 / 0.125), 0 1.5px 3px rgb(0 0 0 / 0.1), 0 3px 5px rgb(0 0 0 / 0.075);
+  /* The legacy ui-kit OptionGroup container border: the secondary halo + a 1px
+   * drop, but WITHOUT the larger 0 2px 4px soft layer that --shadow-btn-secondary
+   * adds for buttons. Used by the outline FieldGroup so it sits as flat as the
+   * OptionGroup it replaces. */
+  --shadow-btn-secondary-flat: 0 0 0 1px rgb(43 49 67 / 0.075), 0 1px 1px rgb(0 0 0 / 0.1);
+
+  /* Muted button — ported 1:1 from legacy muted.
+   * Subtle border halo (same alpha as secondary default), no drop shadow,
+   * transparent bg with a barely-there hover tint. */
+  --shadow-btn-muted: 0 0 0 1px rgb(43 49 67 / 0.075);
+  --shadow-btn-muted-hover: 0 0 0 1px rgb(43 49 67 / 0.125);
+
+  /* Surface elevation — ported 1:1 from legacy ui-kit Box.tsx.
+   *   raised = halo border + 1px drop  (cards, boxes — feels raised)
+   *   inset  = halo border only        (nested panes inside a raised box)
+   *
+   * Floating shadows for popovers, dropdowns, modals, sheets.
+   * Ported from legacy themeBase floatingShadow{S,M,L,XL}. */
+  --shadow-surface-raised: 0 0 0 1px rgb(43 49 67 / 0.05), 0 1px 2px rgb(0 0 0 / 0.1);
+  --shadow-surface-inset: 0 0 0 1px rgb(0 0 0 / 0.05);
+  --color-surface-inset: rgb(252 252 252);
+  --color-surface-subtle: rgb(249 249 250);
+
+  --shadow-floating-xs: 0 1px 2px rgb(0 0 0 / 0.1), 0 2px 4px rgb(0 0 0 / 0.05);
+  --shadow-floating-sm: 0 2px 4px rgb(0 0 0 / 0.1), 0 4px 8px rgb(0 0 0 / 0.05);
+  --shadow-floating-md: 0 4px 8px rgb(0 0 0 / 0.1), 0 8px 16px rgb(0 0 0 / 0.05);
+  --shadow-floating-lg: 0 8px 16px rgb(0 0 0 / 0.1), 0 16px 32px rgb(0 0 0 / 0.05);
+  --shadow-floating-xl: 0 16px 32px rgb(0 0 0 / 0.1), 0 32px 64px rgb(0 0 0 / 0.05);
+
+  /* Tertiary button — ported 1:1 from dashboard PopoverFilterWrapper.
+   * In-between style: raised like secondary, but flatter — one subtle
+   * drop shadow + inner top highlight. On hover the drop vanishes and
+   * an inset bottom glow appears, giving a "pressed in" feel. */
+  --shadow-btn-tertiary: inset 0 -1px 1px rgb(255 255 255 / 0.75), 0 0 0 1px rgb(43 49 67 / 0.075), 0 1px 1px rgb(0 0 0 / 0.075);
+  --shadow-btn-tertiary-hover: inset 0 -1px 1px rgb(255 255 255 / 0.75), 0 0 0 1px rgb(43 49 67 / 0.15), inset 0 1px 4px 0 rgb(241 241 242);
+
+  /* Input — ported 1:1 from legacy formElement tokens.
+   *   border default (1100, 75)  = rgba(43,49,67,0.075)
+   *   border hover   (1100, 125) = rgba(43,49,67,0.125)
+   *   border focus   = primary (blue-500)
+   *   bg default     (1000, 40)  = rgba(87,90,100,0.04)
+   *   bg hover       (1000, 60)  = rgba(87,90,100,0.06)
+   *   bg focus       = white
+   *   ring focus     (1000, 150) = rgba(69,117,205,0.15), 3px wide */
+  --input-border-color: rgb(43 49 67 / 0.075);
+  --input-ring-color: transparent;
+  --input-ring-size: 0px;
+  /* Matches the ui-kit input's depressed shadow so @column/ui inputs read with the same depth. */
+  --inset-shadow-input: inset 0 0 0 1px var(--input-border-color), inset 0 1px 1px rgb(0 0 0 / 0.075),
+    inset 0 2px 4px rgb(0 0 0 / 0.025);
+  --inset-shadow-input-hover: inset 0 0 0 1px rgb(43 49 67 / 0.125), inset 0 1px 1px rgb(0 0 0 / 0.075),
+    inset 0 2px 4px rgb(0 0 0 / 0.025);
+
+  /* Input copy variant: same tokens (border halo, no fill). */
+  --inset-shadow-input-copy: inset 0 0 0 1px var(--input-border-color);
+  --inset-shadow-input-copy-hover: inset 0 0 0 1px rgb(43 49 67 / 0.125);
+
+  --shadow-checkbox: 0 1px 1px 0 rgb(0 0 0 / 0.05);
+  --inset-shadow-checkbox: inset 0 0 0 1px rgb(43 49 67 / 0.3);
+
+  --inset-shadow-checkbox-hover: inset 0 0 0 1px rgb(43 49 67 / 0.5);
+
+  --shadow-checkbox-checked: 0 1px 1px 0 rgb(0 0 0 / 0.05);
+  --inset-shadow-checkbox-checked: inset 0 0 0 1px rgb(43 49 67 / 0.3);
+
+  /* Checkbox check-draw animation (used by AnimatedCheckIcon) */
+  --animate-check-draw: check-draw 200ms cubic-bezier(0.33, 1, 0.68, 1) forwards;
+  --animate-check-draw-reverse: check-draw-reverse 150ms cubic-bezier(0.33, 1, 0.68, 1) forwards;
+
+  /* Status pulse: a soft ring that grows out of a status dot, for in-flight states (used by Status) */
+  --animate-status-pulse: status-pulse 1.8s cubic-bezier(0.25, 0.6, 0.4, 1) infinite;
+
+  /* Mirrors dashboard index.css. */
+  --container-tablet: 464px;
+  --container-desktop: 720px;
+  --container-wide: 956px;
+  --animate-text-shimmer: text-shimmer 2s linear infinite;
+}
+
+@keyframes text-shimmer {
+  to {
+    background-position: -200% center;
+  }
+}
+
+@keyframes detail-reveal {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-detail-reveal] > * {
+    animation: detail-reveal 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  }
+  [data-detail-reveal="rows"] > [data-slot="detail-card-header"] {
+    animation: none;
+  }
+  [data-detail-reveal] > :nth-child(2) { animation-delay: 50ms; }
+  [data-detail-reveal] > :nth-child(3) { animation-delay: 100ms; }
+  [data-detail-reveal] > :nth-child(4) { animation-delay: 150ms; }
+  [data-detail-reveal] > :nth-child(5) { animation-delay: 200ms; }
+  [data-detail-reveal] > :nth-child(6) { animation-delay: 250ms; }
+  [data-detail-reveal] > :nth-child(7) { animation-delay: 300ms; }
+  [data-detail-reveal] > :nth-child(8) { animation-delay: 350ms; }
+  [data-detail-reveal] > :nth-child(9) { animation-delay: 400ms; }
+  [data-detail-reveal] > :nth-child(n + 10) { animation-delay: 450ms; }
+}
+
+@keyframes status-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in oklab, var(--status-color) 55%, transparent);
+  }
+  70%,
+  100% {
+    box-shadow: 0 0 0 5px color-mix(in oklab, var(--status-color) 0%, transparent);
+  }
+}
+
+@keyframes check-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes check-draw-reverse {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: 1;
+  }
+}
+
+/* --------------------------------------------------------
+ * SEMANTIC TOKENS: Light Mode (as CSS vars for dark mode override)
+ *
+ * All semantic tokens are aliased to core palette variables
+ * (gray-*, blue-*, red-*, etc.) for easy reference.
+ * -------------------------------------------------------- */
+@theme {
+  /* Backgrounds & surfaces */
+  --color-background: #FFFFFF;          /* white */
+  --color-foreground: var(--color-gray-900);
+
+  /* Card */
+  --color-card: #FFFFFF;                /* white */
+  --color-card-foreground: var(--color-gray-700);
+
+  /* Popover */
+  --color-popover: #FFFFFF;             /* white */
+  --color-popover-foreground: var(--color-gray-900);
+
+  /* Primary: Blue 500 (matches legacy ui-kit theme.primary.background #4575CD) */
+  --color-primary: var(--color-blue-500);
+  --color-primary-foreground: #FFFFFF;  /* white */
+
+  /* Secondary: Gray 50 */
+  --color-secondary: var(--color-gray-50);
+  --color-secondary-foreground: var(--color-gray-800);
+
+  /* Muted: Gray 100 / Gray 500 */
+  --color-muted: var(--color-gray-100);
+  --color-muted-foreground: var(--color-gray-500);
+
+  /* Accent: Gray 50 */
+  --color-accent: var(--color-gray-50);
+  --color-accent-foreground: var(--color-gray-800);
+
+  /* Primary interaction states: Blue 525 / Blue 600 */
+  --color-primary-hover: var(--color-blue-525);
+  --color-primary-active: var(--color-blue-600);
+
+  /* Destructive: Red 500 */
+  --color-destructive: var(--color-red-500);
+  --color-destructive-foreground: var(--color-red-500);
+
+  /* Destructive interaction states: Red 600 / ~Red 650 */
+  --color-destructive-hover: var(--color-red-600);
+  --color-destructive-active: #8A1035; /* between red-600 and red-700 */
+
+  --color-success: var(--color-seafoam-700);
+
+  /* Secondary interaction states: Gray 50 / ~Gray 75 */
+  --color-secondary-hover: var(--color-gray-50);
+  --color-secondary-active: #F2F2F4; /* between gray-50 and gray-100 */
+
+  /* Borders & inputs: Gray 200 */
+  --color-border: var(--color-gray-200);
+  --color-input: var(--color-gray-200);
+
+  /* Ring: Blue 400 */
+  --color-ring: var(--color-blue-400);
+
+  /* Chart colors: Blue 500, Seafoam 600, Cyan 700, Yellow 600, Purple 500 */
+  --color-chart-1: var(--color-blue-500);
+  --color-chart-2: var(--color-seafoam-600);
+  --color-chart-3: var(--color-cyan-700);
+  --color-chart-4: var(--color-yellow-600);
+  --color-chart-5: var(--color-purple-500);
+
+  /* Sidebar: Gray 25 */
+  --color-sidebar: var(--color-gray-25);
+  --color-sidebar-foreground: var(--color-gray-900);
+  --color-sidebar-primary: var(--color-blue-600);
+  --color-sidebar-primary-foreground: #FFFFFF; /* white */
+  --color-sidebar-accent: var(--color-gray-100);
+  --color-sidebar-accent-foreground: var(--color-gray-800);
+  --color-sidebar-border: var(--color-gray-200);
+  --color-sidebar-ring: var(--color-blue-400);
+  --color-sidebar-icon: var(--color-gray-400);
+}
+
+/* --------------------------------------------------------
+ * SEMANTIC TOKENS: Dark Mode
+ * -------------------------------------------------------- */
+.dark {
+  /* Backgrounds & surfaces: Gray 900 */
+  --color-background: var(--color-gray-900);
+  --color-foreground: var(--color-gray-50);
+
+  /* Card: Gray 900 */
+  --color-card: var(--color-gray-900);
+  --color-card-foreground: var(--color-gray-50);
+
+  /* Popover: Gray 800 */
+  --color-popover: var(--color-gray-800);
+  --color-popover-foreground: var(--color-gray-50);
+
+  /* Primary: Blue 500 */
+  --color-primary: var(--color-blue-500);
+  --color-primary-foreground: var(--color-blue-900);
+
+  /* Secondary: Gray 800 */
+  --color-secondary: var(--color-gray-800);
+  --color-secondary-foreground: var(--color-gray-50);
+
+  /* Muted: Gray 800 / Gray 400 */
+  --color-muted: var(--color-gray-800);
+  --color-muted-foreground: var(--color-gray-400);
+
+  /* Accent: Gray 700 */
+  --color-accent: var(--color-gray-700);
+  --color-accent-foreground: var(--color-gray-50);
+
+  /* Primary interaction states: Blue 475 / Blue 525 */
+  --color-primary-hover: var(--color-blue-475);
+  --color-primary-active: var(--color-blue-525);
+
+  /* Destructive: Red 700 / Red 400 text */
+  --color-destructive: var(--color-red-700);
+  --color-destructive-foreground: var(--color-red-400);
+
+  /* Destructive interaction states: Red 700 / ~Red 750 */
+  --color-destructive-hover: var(--color-red-700);
+  --color-destructive-active: #570621; /* between red-700 and red-800 */
+
+  --color-success: var(--color-seafoam-500);
+
+  /* Secondary interaction states: ~Gray 850 / Gray 900 */
+  --color-secondary-hover: #1A1F27; /* between gray-800 and gray-900 */
+  --color-secondary-active: var(--color-gray-900);
+
+  /* Borders & inputs: Gray 700 */
+  --color-border: var(--color-gray-700);
+  --color-input: var(--color-gray-700);
+
+  /* Ring: Blue 500 */
+  --color-ring: var(--color-blue-500);
+
+  /* Chart colors (brighter for dark backgrounds) */
+  --color-chart-1: var(--color-blue-400);
+  --color-chart-2: var(--color-seafoam-500);
+  --color-chart-3: var(--color-cyan-500);
+  --color-chart-4: var(--color-yellow-500);
+  --color-chart-5: var(--color-purple-400);
+
+  /* Sidebar: Gray 950 (darkest, contrasts with background) */
+  --color-sidebar: var(--color-gray-950);
+  --color-sidebar-foreground: var(--color-gray-50);
+  --color-sidebar-primary: var(--color-blue-400);
+  --color-sidebar-primary-foreground: var(--color-blue-900);
+  --color-sidebar-accent: rgba(255, 255, 255, 0.06);
+  --color-sidebar-accent-foreground: var(--color-gray-50);
+  --color-sidebar-border: var(--color-gray-700);
+  --color-sidebar-ring: var(--color-blue-500);
+  --color-sidebar-icon: var(--color-gray-500);
+}
+
+@layer base {
+  * {
+    @apply border-border;
+    font-feature-settings: "cv11" on;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+  }
+}
+
+/* Error state shared by dropdown-style triggers so they match an invalid Input:
+ * an inset destructive border plus the same 3px glow. */
+@utility shadow-invalid {
+  box-shadow:
+    inset 0 0 0 1px var(--color-destructive),
+    0 0 0 3px oklch(0.469 0.173 10.9 / 0.2);
+
+  &:is(.dark *) {
+    box-shadow:
+      inset 0 0 0 1px var(--color-destructive),
+      0 0 0 3px oklch(0.469 0.173 10.9 / 0.4);
+  }
+}
+
+/* Thin icon strokes read lighter than the border, so darken them to match. */
+@utility text-invalid {
+  color: color-mix(in oklch, var(--color-destructive) 50%, var(--color-destructive-hover));
+}

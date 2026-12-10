@@ -2,10 +2,12 @@ package web
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -39,6 +41,7 @@ type harness struct {
 	calls    []relayCall
 	reply    client.Reply
 	relayErr error
+	hold     func(ctx context.Context) error
 	runs     *fakeRuns
 	dialed   []string
 	daemon   func(ctx context.Context, conn *websocket.Conn)
@@ -68,14 +71,20 @@ func newHarness(t *testing.T) *harness {
 }
 
 func (h *harness) relay(
-	_ context.Context,
+	ctx context.Context,
 	method, path string,
 	body []byte,
 ) (client.Reply, error) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	h.calls = append(h.calls, relayCall{method, path, string(body)})
-	return h.reply, h.relayErr
+	reply, relayErr, hold := h.reply, h.relayErr, h.hold
+	h.mu.Unlock()
+	if hold != nil {
+		if err := hold(ctx); err != nil {
+			return client.Reply{}, err
+		}
+	}
+	return reply, relayErr
 }
 
 // dial connects to a fake daemon terminal that runs h.daemon.
@@ -212,7 +221,11 @@ func TestLaunchTradesTheKeyForAStrictHttpOnlyCookie(t *testing.T) {
 
 func TestPageAndAssetsAreServedWithoutTheCookie(t *testing.T) {
 	h := newHarness(t)
-	for path, want := range map[string]string{"/": "<title>hopper</title>", "/assets/app.js": "console.log"} {
+	for path, want := range map[string]string{
+		"/":              "<title>hopper</title>",
+		"/tasks/t-1":     "<title>hopper</title>",
+		"/assets/app.js": "console.log",
+	} {
 		resp, body := h.do(call{method: "GET", path: path})
 		if resp.StatusCode != http.StatusOK || !strings.Contains(body, want) {
 			t.Errorf("GET %s: %d %q", path, resp.StatusCode, body)
@@ -280,6 +293,78 @@ func TestRelayReportsAnUnreachableDaemon(t *testing.T) {
 	}
 	if resp.StatusCode != http.StatusBadGateway || apiErr.Code != string(codeUnavailable) || !strings.Contains(apiErr.Message, "connection refused") {
 		t.Errorf("view: %d %s", resp.StatusCode, body)
+	}
+}
+
+// captureLogs sends slog's output to the returned buffer for the rest of the test.
+func captureLogs(t *testing.T) *syncBuffer {
+	t.Helper()
+	buf := &syncBuffer{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return buf
+}
+
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func TestARelayedReadGivesUpOnAnUnreachableDaemon(t *testing.T) {
+	logs := captureLogs(t)
+	h := newHarness(t)
+	h.srv.readTimeout = 50 * time.Millisecond
+	h.hold = func(ctx context.Context) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	start := time.Now()
+	resp, body := h.do(call{method: "GET", path: "/api/tasks/t1", cookie: h.cookie})
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("the read took %s; it should give up after the read timeout", elapsed)
+	}
+	if resp.StatusCode != http.StatusBadGateway || !strings.Contains(body, string(codeUnavailable)) {
+		t.Errorf("read: %d %s", resp.StatusCode, body)
+	}
+	if !strings.Contains(logs.String(), "relay to daemon failed") || !strings.Contains(logs.String(), "path=/v1/tasks/t1") {
+		t.Errorf("logs = %q, want the failed relay", logs.String())
+	}
+}
+
+func TestALateRelayIsLogged(t *testing.T) {
+	logs := captureLogs(t)
+	h := newHarness(t)
+	h.srv.lateRelay = 10 * time.Millisecond
+	h.hold = func(context.Context) error {
+		time.Sleep(30 * time.Millisecond)
+		return nil
+	}
+	if resp, body := h.do(call{method: "GET", path: "/api/view", cookie: h.cookie}); resp.StatusCode != http.StatusOK {
+		t.Fatalf("view: %d %s", resp.StatusCode, body)
+	}
+	if !strings.Contains(logs.String(), "daemon answered a relayed call late") || !strings.Contains(logs.String(), "path=/v1/view") {
+		t.Errorf("logs = %q, want the late relay", logs.String())
+	}
+
+	h.hold = nil
+	h.srv.lateRelay = time.Hour
+	before := logs.String()
+	h.do(call{method: "GET", path: "/api/view", cookie: h.cookie})
+	if logs.String() != before {
+		t.Errorf("a prompt relay was logged: %q", strings.TrimPrefix(logs.String(), before))
 	}
 }
 

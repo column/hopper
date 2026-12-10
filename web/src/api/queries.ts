@@ -1,0 +1,43 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type Answer, answer, getRun, getTask, getTaskRuns, getView, listRuns, type Request } from "./client";
+
+export const keys = {
+  view: ["view"] as const,
+  tasks: ["task"] as const,
+  task: (id: string) => ["task", id] as const,
+  runs: ["runs"] as const,
+  run: (id: string) => ["runs", "one", id] as const,
+  taskRuns: (taskId: string) => ["runs", "task", taskId] as const,
+};
+
+export function useView() {
+  return useQuery({ queryKey: keys.view, queryFn: ({ signal }) => getView(signal) });
+}
+
+export function useTask(id: string | undefined) {
+  return useQuery({ queryKey: keys.task(id ?? ""), queryFn: ({ signal }) => getTask(id!, signal), enabled: !!id });
+}
+
+export function useRunList() {
+  return useQuery({ queryKey: [...keys.runs, "list"], queryFn: ({ signal }) => listRuns(signal) });
+}
+
+export function useRun(id: string) {
+  return useQuery({ queryKey: keys.run(id), queryFn: ({ signal }) => getRun(id, signal) });
+}
+
+export function useTaskRuns(taskId: string) {
+  return useQuery({ queryKey: keys.taskRuns(taskId), queryFn: ({ signal }) => getTaskRuns(taskId, signal) });
+}
+
+// useAnswer sends an answer; the view and the task refresh once it lands.
+export function useAnswer() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ request, a }: { request: Request; a: Answer }) => answer(request.id, a),
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: keys.view });
+      void client.invalidateQueries({ queryKey: keys.tasks });
+    },
+  });
+}

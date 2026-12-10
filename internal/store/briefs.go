@@ -19,9 +19,8 @@ type Brief struct {
 	TaskID    string   `json:"task_id"`
 	Goal      string   `json:"goal"`
 	Status    string   `json:"status"`
+	Todo      []string `json:"todo"`
 	Done      []string `json:"done"`
-	Next      []string `json:"next"`
-	Decided   []string `json:"decided"`
 	SessionID string   `json:"session_id,omitempty"`
 	Turn      int      `json:"turn"`
 	Stale     bool     `json:"stale"`
@@ -39,7 +38,7 @@ func (b *Brief) StopBlockedIn(sessionID string, turn int) bool {
 	return b.StopBlockedSession == sessionID && b.StopBlockedTurn == turn
 }
 
-const briefColumns = `task_id, goal, status, done, next, decided, session_id, turn, stale,
+const briefColumns = `task_id, goal, status, todo, done, session_id, turn, stale,
 stop_blocked_session, stop_blocked_turn, updated_at`
 
 func (s *Store) GetBrief(ctx context.Context, taskID string) (*Brief, error) {
@@ -77,13 +76,12 @@ func (s *Store) UpdateBrief(
 		}
 		_, err = tx.ExecContext(ctx, `
 INSERT INTO brief (`+briefColumns+`)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (task_id) DO UPDATE SET
     goal = excluded.goal,
     status = excluded.status,
+    todo = excluded.todo,
     done = excluded.done,
-    next = excluded.next,
-    decided = excluded.decided,
     session_id = excluded.session_id,
     turn = excluded.turn,
     stale = excluded.stale,
@@ -108,15 +106,15 @@ func getBrief(
 	taskID string,
 ) (*Brief, error) {
 	var (
-		b                   Brief
-		done, next, decided string
-		updatedAt           string
+		b          Brief
+		todo, done string
+		updatedAt  string
 	)
 	err := q.QueryRowContext(ctx, `
 SELECT `+briefColumns+`
 FROM brief
 WHERE task_id = ?`, taskID).Scan(
-		&b.TaskID, &b.Goal, &b.Status, &done, &next, &decided, &b.SessionID, &b.Turn, &b.Stale,
+		&b.TaskID, &b.Goal, &b.Status, &todo, &done, &b.SessionID, &b.Turn, &b.Stale,
 		&b.StopBlockedSession, &b.StopBlockedTurn, &updatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -128,7 +126,7 @@ WHERE task_id = ?`, taskID).Scan(
 	for _, list := range []struct {
 		raw  string
 		dest *[]string
-	}{{done, &b.Done}, {next, &b.Next}, {decided, &b.Decided}} {
+	}{{todo, &b.Todo}, {done, &b.Done}} {
 		if err := json.Unmarshal([]byte(list.raw), list.dest); err != nil {
 			return nil, fmt.Errorf("decode brief for task %s: %w", taskID, err)
 		}
@@ -140,8 +138,8 @@ WHERE task_id = ?`, taskID).Scan(
 }
 
 func briefValues(b *Brief) ([]any, error) {
-	lists := make([]string, 0, 3)
-	for _, items := range [][]string{b.Done, b.Next, b.Decided} {
+	lists := make([]string, 0, 2)
+	for _, items := range [][]string{b.Todo, b.Done} {
 		if items == nil {
 			items = []string{}
 		}
@@ -152,7 +150,7 @@ func briefValues(b *Brief) ([]any, error) {
 		lists = append(lists, string(raw))
 	}
 	return []any{
-		b.TaskID, b.Goal, b.Status, lists[0], lists[1], lists[2], b.SessionID, b.Turn, b.Stale,
+		b.TaskID, b.Goal, b.Status, lists[0], lists[1], b.SessionID, b.Turn, b.Stale,
 		b.StopBlockedSession, b.StopBlockedTurn, formatTime(b.UpdatedAt),
 	}, nil
 }

@@ -313,7 +313,7 @@ func TestPollIgnoresASessionStillLaunching(t *testing.T) {
 
 var (
 	askRule   = fakeagent.Rule{When: "ask ", Steps: []fakeagent.Step{{Hopper: []string{"ask", "{{rest}}", "-o", "yes", "-o", "no"}}}}
-	briefRule = fakeagent.Rule{When: "brief ", Steps: []fakeagent.Step{{Hopper: []string{"brief", "set", "--goal", "fake goal", "--status", "{{rest}}", "--next", "fake next"}}}}
+	briefRule = fakeagent.Rule{When: "brief ", Steps: []fakeagent.Step{{Hopper: []string{"brief", "set", "--goal", "fake goal", "--status", "{{rest}}", "--todo", "fake todo"}}}}
 )
 
 func countOf[T comparable](items []T, want T) int {

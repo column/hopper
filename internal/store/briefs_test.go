@@ -39,7 +39,7 @@ func TestBriefIsCreatedOnFirstWriteAndKeepsItsLists(t *testing.T) {
 	updatedAt := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	_, err = s.UpdateBrief(ctx, task.ID, EventBriefUpdated, func(b *Brief) error {
 		b.Goal, b.Status = "goal", "status"
-		b.Done, b.Next, b.Decided = []string{"a", "b"}, []string{"c"}, nil
+		b.Done, b.Todo = []string{"a", "b"}, []string{"c"}
 		b.SessionID, b.Turn, b.UpdatedAt = "s-1", 2, updatedAt
 		return nil
 	})
@@ -50,8 +50,8 @@ func TestBriefIsCreatedOnFirstWriteAndKeepsItsLists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Goal != "goal" || !slices.Equal(got.Done, []string{"a", "b"}) || !slices.Equal(got.Next, []string{"c"}) ||
-		len(got.Decided) != 0 || !got.WrittenIn("s-1", 2) || got.WrittenIn("s-1", 3) || !got.UpdatedAt.Equal(updatedAt) {
+	if got.Goal != "goal" || !slices.Equal(got.Done, []string{"a", "b"}) || !slices.Equal(got.Todo, []string{"c"}) ||
+		!got.WrittenIn("s-1", 2) || got.WrittenIn("s-1", 3) || !got.UpdatedAt.Equal(updatedAt) {
 		t.Errorf("after set: %+v", got)
 	}
 

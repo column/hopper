@@ -1,0 +1,223 @@
+import { FitAddon } from "@xterm/addon-fit";
+import { type ITheme, Terminal } from "@xterm/xterm";
+import "@xterm/xterm/css/xterm.css";
+import { useEffect, useRef, useState } from "react";
+import { cn } from "@/lib/utils";
+import type { OutputTarget } from "~/components/requests/Run";
+import { connectTerm, type TermStatus } from "~/components/terminal/connection";
+import { RunsTab } from "~/components/terminal/RunsTab";
+
+const STATUS = "ml-auto truncate text-[12px] text-muted-foreground";
+const DOWN = "text-yellow-700 dark:text-yellow-500";
+
+// A tab is a terminal on a session (its agent, or a shell beside it), the
+// task's approved commands, or a note that what it would show is not running.
+export type TermTab = { id: string; label: string } & (
+  | { kind: "xterm"; sessionId: string; shell: boolean }
+  | { kind: "runs" }
+  | { kind: "none"; note: string }
+);
+
+interface PaneProps {
+  tabs: TermTab[];
+  tab: string;
+  taskId: string;
+  // The step the runs tab shows; without one, the latest.
+  output: OutputTarget | null;
+  onTab: (id: string) => void;
+  onOutput: (target: OutputTarget) => void;
+}
+
+// TerminalPane is the bottom of the task: its agents' terminals, a shell, and
+// run output. A terminal stays connected once opened, until the task changes.
+export function TerminalPane({ tabs, tab, taskId, output, onTab, onOutput }: PaneProps) {
+  const current = tabs.find((t) => t.id === tab) ?? tabs[0];
+  const [opened, setOpened] = useState<Set<string>>(() => new Set([current.id]));
+  const [focused, setFocused] = useState(false);
+  // Clicking a tab puts the cursor in its terminal.
+  const [focusToken, setFocusToken] = useState(0);
+  const [statuses, setStatuses] = useState<Record<string, TermStatus>>({});
+
+  useEffect(() => {
+    setOpened((o) => (o.has(current.id) ? o : new Set(o).add(current.id)));
+  }, [current.id]);
+
+  const status = statuses[current.id];
+  return (
+    <section className={cn("flex h-full min-h-0 flex-col px-3 pt-2 pb-2", focused && "shadow-[inset_0_2px_0_var(--color-ring)]")}>
+      <nav className="flex items-center gap-1 pb-2">
+        {tabs.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            className={cn(
+              "inline-flex h-7 cursor-pointer items-center rounded-md px-2.5 text-[12px] text-muted-foreground",
+              t.id === current.id && "bg-gray-100 text-foreground dark:bg-white/[0.07]",
+            )}
+            onClick={() => {
+              onTab(t.id);
+              setFocusToken((n) => n + 1);
+            }}
+          >
+            {t.label}
+          </button>
+        ))}
+        {current.kind === "xterm" && status && <TermStatusLine status={status} />}
+      </nav>
+      {tabs
+        .filter((t): t is Extract<TermTab, { kind: "xterm" }> => t.kind === "xterm" && opened.has(t.id))
+        .map((t) => (
+          <TermView
+            key={`${t.sessionId}-${t.shell}`}
+            sessionId={t.sessionId}
+            shell={t.shell}
+            active={t.id === current.id}
+            focusToken={focusToken}
+            onFocus={setFocused}
+            onStatus={(st) => setStatuses((all) => ({ ...all, [t.id]: st }))}
+          />
+        ))}
+      {current.kind === "runs" && <RunsTab taskId={taskId} output={output} onOutput={onOutput} />}
+      {current.kind === "none" && <p className="m-auto text-[13px] text-muted-foreground">{current.note}</p>}
+      {(focused || status?.state === "closed") && (
+        <p className="mt-1.5 text-[12px] text-muted-foreground">
+          {[focused && "⌘b leaves the terminal", status?.state === "closed" && "enter reconnects"].filter(Boolean).join(" · ")}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function TermStatusLine({ status }: { status: TermStatus }) {
+  switch (status.state) {
+    case "live":
+      return null;
+    case "connecting":
+      return <span className={STATUS}>connecting</span>;
+    case "reconnecting":
+      return <span className={cn(STATUS, DOWN)}>reconnecting: {status.reason}</span>;
+    case "closed":
+      return <span className={cn(STATUS, DOWN)}>closed: {status.reason}</span>;
+  }
+}
+
+interface ViewProps {
+  sessionId: string;
+  shell: boolean;
+  active: boolean;
+  focusToken: number;
+  onFocus: (focused: boolean) => void;
+  onStatus: (s: TermStatus) => void;
+}
+
+function TermView({ sessionId, shell, active, focusToken, onFocus, onStatus }: ViewProps) {
+  const host = useRef<HTMLDivElement>(null);
+  const termRef = useRef<Terminal | null>(null);
+  const fitRef = useRef<FitAddon | null>(null);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const callbacks = useRef({ onFocus, onStatus });
+  callbacks.current = { onFocus, onStatus };
+
+  useEffect(() => {
+    const term = new Terminal({
+      fontFamily: 'ui-monospace, "SF Mono", Menlo, monospace',
+      fontSize: 13,
+      cursorBlink: true,
+      macOptionClickForcesSelection: true,
+      theme: pageTheme(),
+    });
+    const fit = new FitAddon();
+    term.loadAddon(fit);
+    term.open(host.current!);
+    termRef.current = term;
+    fitRef.current = fit;
+    fitIfShown(term, fit, host.current!);
+
+    let closed = false;
+    const conn = connectTerm({ sessionId, shell }, { cols: term.cols, rows: term.rows }, {
+      reset: () => term.reset(),
+      data: (bytes) => term.write(bytes),
+      status: (s) => {
+        closed = s.state === "closed";
+        callbacks.current.onStatus(s);
+      },
+    });
+
+    term.attachCustomKeyEventHandler((e) => {
+      if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "b") {
+        if (e.type === "keydown") {
+          e.preventDefault();
+          term.blur();
+        }
+        return false;
+      }
+      // Claude Code reads Escape then Enter as a new line; xterm sends Shift+Enter as a plain Enter.
+      if (!shell && e.key === "Enter" && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (e.type === "keydown") conn.send("\x1b\r");
+        return false;
+      }
+      return true;
+    });
+    const subscriptions = [
+      term.onData((data) => {
+        if (closed && data === "\r") {
+          conn.reconnect();
+          return;
+        }
+        conn.send(data);
+      }),
+      term.onBinary((data) => conn.send(Uint8Array.from(data, (c) => c.charCodeAt(0)))),
+      term.onResize(({ cols, rows }) => conn.resize(cols, rows)),
+    ];
+    const textarea = term.textarea;
+    const focus = () => callbacks.current.onFocus(true);
+    const blur = () => callbacks.current.onFocus(false);
+    textarea?.addEventListener("focus", focus);
+    textarea?.addEventListener("blur", blur);
+    const observer = new ResizeObserver(() => fitIfShown(term, fit, host.current!));
+    observer.observe(host.current!);
+
+    return () => {
+      observer.disconnect();
+      textarea?.removeEventListener("focus", focus);
+      textarea?.removeEventListener("blur", blur);
+      subscriptions.forEach((s) => s.dispose());
+      conn.close();
+      term.dispose();
+      termRef.current = null;
+      fitRef.current = null;
+      callbacks.current.onFocus(false);
+    };
+  }, [sessionId, shell]);
+
+  useEffect(() => {
+    if (!active || !termRef.current) return;
+    fitIfShown(termRef.current, fitRef.current!, host.current!);
+  }, [active]);
+
+  useEffect(() => {
+    if (active && focusToken > 0) termRef.current?.focus();
+  }, [active, focusToken]);
+
+  return <div ref={host} className="min-h-0 flex-1" hidden={!active} />;
+}
+
+function fitIfShown(term: Terminal, fit: FitAddon, el: HTMLElement) {
+  if (el.offsetWidth === 0 || el.offsetHeight === 0) return;
+  const size = fit.proposeDimensions();
+  if (!size || !Number.isFinite(size.cols) || !Number.isFinite(size.rows)) return;
+  if (size.cols !== term.cols || size.rows !== term.rows) fit.fit();
+}
+
+function pageTheme(): ITheme {
+  const css = getComputedStyle(document.documentElement);
+  const v = (name: string) => css.getPropertyValue(name).trim();
+  return {
+    background: v("--color-background"),
+    foreground: v("--color-foreground"),
+    cursor: v("--color-foreground"),
+    cursorAccent: v("--color-background"),
+    selectionBackground: v("--color-border"),
+  };
+}

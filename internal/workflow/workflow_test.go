@@ -138,7 +138,7 @@ func TestTurnEndIsBlockedOnceWithoutABriefThenMarkedStale(t *testing.T) {
 	}
 
 	h.startTurn(h.sess.ID)
-	h.setBrief(brief.Fields{Goal: "the goal", Status: "it's going", Done: []string{"a", "b"}, Next: []string{"c"}})
+	h.setBrief(brief.Fields{Goal: "the goal", Status: "it's going", Done: []string{"a", "b"}, Todo: []string{"c"}})
 	if block := h.beforeTurnEnd(); block != "" {
 		t.Errorf("brief written this turn, but blocked: %q", block)
 	}
@@ -148,7 +148,7 @@ func TestTurnEndIsBlockedOnceWithoutABriefThenMarkedStale(t *testing.T) {
 
 	h.startTurn(h.sess.ID)
 	block = h.beforeTurnEnd()
-	want := `hopper brief set --goal 'the goal' --status 'it'\''s going' --done 'a' --done 'b' --next 'c' --decided '<a decision and why>'`
+	want := `hopper brief set --goal 'the goal' --status 'it'\''s going' --todo 'c' --done 'a' --done 'b'`
 	if !strings.Contains(block, want) {
 		t.Errorf("block should carry the current brief as\n%s\ngot\n%s", want, block)
 	}
@@ -189,7 +189,7 @@ func TestATurnEndingWithNothingOpenRaisesAReview(t *testing.T) {
 	if _, _, err := h.flow.Answer(h.ctx, open[0].ID, request.Answer{Text: "keep going"}); err != nil {
 		t.Fatalf("answer: %v", err)
 	}
-	h.setBrief(brief.Fields{Goal: "g", Status: strings.Repeat("s", 600), Next: []string{"open the PR", "land it"}})
+	h.setBrief(brief.Fields{Goal: "g", Status: strings.Repeat("s", brief.StatusLimit), Todo: []string{"open the PR", "land it"}})
 	if err := h.flow.AfterTurnEnd(h.ctx, h.sess.ID); err != nil {
 		t.Fatalf("after turn end: %v", err)
 	}
@@ -285,7 +285,7 @@ func TestRequestsFromAnEndedSessionAreRefused(t *testing.T) {
 func TestTaskViewFeedsTheReducer(t *testing.T) {
 	h := newHarness(t)
 	h.startTurn(h.sess.ID)
-	h.setBrief(brief.Fields{Goal: "g", Status: "s", Next: []string{"write tests"}})
+	h.setBrief(brief.Fields{Goal: "g", Status: "s", Todo: []string{"write tests"}})
 	view, err := h.flow.TaskView(h.ctx, *h.task)
 	if err != nil {
 		t.Fatal(err)

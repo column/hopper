@@ -38,8 +38,8 @@ func (s *Service) raiseReview(ctx context.Context, sess *store.Session) (bool, e
 	if review.Summary == "" {
 		review.Summary = noBriefSummary
 	}
-	if len(current.Next) > 0 {
-		review.Next = current.Next[0]
+	if len(current.Todo) > 0 {
+		review.Next = current.Todo[0]
 	}
 	payload, err := json.Marshal(review)
 	if err != nil {

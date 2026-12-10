@@ -1,0 +1,30 @@
+import type { Answer, Request } from "~/api/client";
+import { CardText } from "./common";
+import { Question } from "./Question";
+import { Review } from "./Review";
+import { type OutputTarget, Run } from "./Run";
+
+interface Props {
+  request: Request;
+  active: boolean;
+  onAnswer: (request: Request, a: Answer) => Promise<void>;
+  onExecuting: (target: OutputTarget) => void;
+  onOpen: (target: OutputTarget) => void;
+  // Called once a run has nothing left to approve.
+  onDecided?: () => void;
+}
+
+// RequestCard is one request, answered with its keys while active.
+export function RequestCard({ request, active, onAnswer, onExecuting, onOpen, onDecided }: Props) {
+  const submit = (a: Answer) => onAnswer(request, a);
+  switch (request.type) {
+    case "question":
+      return <Question request={request} active={active} submit={submit} />;
+    case "review":
+      return <Review request={request} active={active} submit={submit} />;
+    case "run":
+      return <Run request={request} active={active} onExecuting={onExecuting} onOpen={onOpen} onDecided={onDecided} />;
+    default:
+      return <CardText>{request.title}</CardText>;
+  }
+}

@@ -41,7 +41,7 @@ func TestReduce(t *testing.T) {
 		},
 		{
 			rule: 3, name: "a session mid-turn shows the stage and the next step",
-			in:        Input{Stage: "coding", Sessions: running, BriefNext: []string{"write the reducer", "test it"}},
+			in:        Input{Stage: "coding", Sessions: running, BriefTodo: []string{"write the reducer", "test it"}},
 			wantState: Working, wantReason: "coding: write the reducer", wantSince: t0.Add(time.Minute),
 		},
 		{

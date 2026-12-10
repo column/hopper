@@ -41,7 +41,7 @@ type Input struct {
 	CreatedAt    time.Time
 	Sessions     []Session
 	OpenRequests []Request
-	BriefNext    []string
+	BriefTodo    []string
 	Waits        []Wait
 }
 
@@ -71,7 +71,7 @@ func Reduce(in Input) Verdict {
 	}
 	running := slices.DeleteFunc(slices.Clone(in.Sessions), func(s Session) bool { return !s.Running })
 	if len(running) > 0 {
-		return Verdict{Working, workingReason(in.Stage, in.BriefNext), lastEvent(in.CreatedAt, running)}
+		return Verdict{Working, workingReason(in.Stage, in.BriefTodo), lastEvent(in.CreatedAt, running)}
 	}
 	if len(in.Waits) > 0 {
 		oldest := slices.MinFunc(in.Waits, func(a, b Wait) int { return a.Since.Compare(b.Since) })
@@ -114,9 +114,9 @@ func lastEvent(created time.Time, sessions []Session) time.Time {
 	return latest
 }
 
-func workingReason(stage string, next []string) string {
-	if len(next) == 0 {
+func workingReason(stage string, todo []string) string {
+	if len(todo) == 0 {
 		return stage
 	}
-	return stage + ": " + next[0]
+	return stage + ": " + todo[0]
 }

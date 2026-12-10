@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/column/hopper/internal/brief"
 	"github.com/column/hopper/internal/store"
 )
 
@@ -17,17 +18,15 @@ var briefCmd = &cobra.Command{
 var briefSetCmd = &cobra.Command{
 	Use:   "set",
 	Short: "Rewrite this session's task brief (run every turn)",
-	Long: `Rewrite the whole brief of this session's task. Limits: goal 200 characters;
-status 600; up to 7 --done of 120; up to 3 --next of 120; up to 7 --decided of
-160. Repeat --done, --next and --decided once per item.`,
+	Long: "Rewrite the whole brief of this session's task, in short plain sentences. Limits: " + brief.Limits() +
+		". Repeat --todo and --done once per item.",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		flags := cmd.Flags()
 		goal, _ := flags.GetString("goal")
 		status, _ := flags.GetString("status")
+		todo, _ := flags.GetStringArray("todo")
 		done, _ := flags.GetStringArray("done")
-		next, _ := flags.GetStringArray("next")
-		decided, _ := flags.GetStringArray("decided")
 		sessionID, err := agentSession("brief set")
 		if err != nil {
 			return err
@@ -38,7 +37,7 @@ status 600; up to 7 --done of 120; up to 3 --next of 120; up to 7 --decided of
 		}
 		params := map[string]any{
 			"session_id": sessionID, "goal": goal, "status": status,
-			"done": done, "next": next, "decided": decided,
+			"todo": todo, "done": done,
 		}
 		var b store.Brief
 		if err := c.Call(cmd.Context(), "brief.set", params, &b); err != nil {
@@ -92,7 +91,7 @@ func briefText(b *store.Brief) string {
 	for _, list := range []struct {
 		name  string
 		items []string
-	}{{"Done", b.Done}, {"Next", b.Next}, {"Decided", b.Decided}} {
+	}{{"Todo", b.Todo}, {"Done", b.Done}} {
 		if len(list.items) == 0 {
 			continue
 		}
@@ -106,11 +105,10 @@ func briefText(b *store.Brief) string {
 
 func init() {
 	f := briefSetCmd.Flags()
-	f.String("goal", "", "What the task is for (at most 200 characters)")
-	f.String("status", "", "Where it stands now, in prose (at most 600 characters)")
-	f.StringArray("done", nil, "Something finished (repeat, up to 7, at most 120 characters each)")
-	f.StringArray("next", nil, "A next step, most immediate first (repeat, up to 3, at most 120 characters each)")
-	f.StringArray("decided", nil, "A decision and why (repeat, up to 7, at most 160 characters each)")
+	f.String("goal", "", fmt.Sprintf("What the task is for (at most %d characters)", brief.GoalLimit))
+	f.String("status", "", fmt.Sprintf("Where it stands now (at most %d characters)", brief.StatusLimit))
+	f.StringArray("todo", nil, fmt.Sprintf("A step still to do, most immediate first (repeat, up to %d, at most %d characters each)", brief.MaxTodo, brief.ItemLimit))
+	f.StringArray("done", nil, fmt.Sprintf("Something finished (repeat, up to %d, at most %d characters each)", brief.MaxDone, brief.ItemLimit))
 	briefCmd.AddCommand(briefSetCmd, briefShowCmd)
 	rootCmd.AddCommand(briefCmd)
 }

@@ -1,0 +1,7 @@
+import { createBrowserRouter } from "react-router";
+import { QueuePage } from "~/pages/QueuePage";
+
+export const router = createBrowserRouter([
+  { path: "/", element: <QueuePage /> },
+  { path: "/tasks/:taskId", element: <QueuePage /> },
+]);

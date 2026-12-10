@@ -288,7 +288,7 @@ func (s *Service) SetBrief(
 	now := s.now()
 	return s.store.UpdateBrief(ctx, sess.TaskID, store.EventBriefUpdated, func(b *store.Brief) error {
 		b.Goal, b.Status = f.Goal, f.Status
-		b.Done, b.Next, b.Decided = f.Done, f.Next, f.Decided
+		b.Todo, b.Done = f.Todo, f.Done
 		b.SessionID, b.Turn = sess.ID, sess.Turn
 		b.Stale = false
 		b.UpdatedAt = now
@@ -357,7 +357,7 @@ func (s *Service) taskView(ctx context.Context, t store.Task, q *startQueue) (Ta
 	if err != nil {
 		return TaskView{}, err
 	}
-	in := task.Input{Kind: string(t.Kind), Stage: string(t.Stage), CreatedAt: t.CreatedAt, BriefNext: current.Next}
+	in := task.Input{Kind: string(t.Kind), Stage: string(t.Stage), CreatedAt: t.CreatedAt, BriefTodo: current.Todo}
 	if t.Stage == store.StageQueued {
 		in.OverCap = q.overCap(t.ID)
 		if gaveUp(t) {
@@ -421,5 +421,5 @@ func (s *Service) briefOrEmpty(ctx context.Context, taskID string) (*store.Brief
 }
 
 func fieldsOf(b *store.Brief) brief.Fields {
-	return brief.Fields{Goal: b.Goal, Status: b.Status, Done: b.Done, Next: b.Next, Decided: b.Decided}
+	return brief.Fields{Goal: b.Goal, Status: b.Status, Todo: b.Todo, Done: b.Done}
 }

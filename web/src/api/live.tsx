@@ -1,0 +1,93 @@
+import { type QueryClient, type QueryKey, useQueryClient } from "@tanstack/react-query";
+import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
+import { type BastionStatus, getBastion, type Link, subscribe, type TailnetView } from "./client";
+import { keys } from "./queries";
+
+// Changes arrive in bursts; one refresh follows the burst, and a long burst
+// still refreshes at least this often.
+const refreshDelay = 50;
+const refreshMaxDelay = 250;
+
+export interface Live {
+  pageLive: boolean;
+  link: Link;
+  tailnet: TailnetView | null;
+  bastion: BastionStatus | null;
+}
+
+const LiveContext = createContext<Live>({ pageLive: true, link: { connected: false }, tailnet: null, bastion: null });
+
+export function useLive(): Live {
+  return useContext(LiveContext);
+}
+
+// An invalidation joins a first fetch still in flight, which may predate the
+// change, so that query is fetched once more after it lands.
+function refetch(client: QueryClient, queryKey: QueryKey) {
+  const first = client.getQueryCache().findAll({ queryKey }).some((q) => q.state.data === undefined && q.state.fetchStatus === "fetching");
+  void client.invalidateQueries({ queryKey }).then(() => {
+    if (first) void client.invalidateQueries({ queryKey });
+  });
+}
+
+// LiveProvider follows hopper up's event stream: it holds what the stream
+// pushes and refreshes the queries a change touches.
+export function LiveProvider({ children }: { children: ReactNode }) {
+  const client = useQueryClient();
+  const [live, setLive] = useState<Live>({ pageLive: true, link: { connected: false }, tailnet: null, bastion: null });
+
+  useEffect(() => {
+    const update = (patch: Partial<Live>) => setLive((l) => ({ ...l, ...patch }));
+    const refreshRuns = () => refetch(client, keys.runs);
+    let timer: number | undefined;
+    let firstChange = 0;
+    const refreshSoon = () => {
+      const now = Date.now();
+      if (timer === undefined) firstChange = now;
+      else if (now - firstChange >= refreshMaxDelay) return;
+      clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        refetch(client, keys.view);
+        refetch(client, keys.tasks);
+        refetch(client, keys.runs);
+      }, refreshDelay);
+    };
+    const unsubscribe = subscribe({
+      open: () => {
+        update({ pageLive: true });
+        getBastion().then(
+          (bastion) => update({ bastion }),
+          () => update({ bastion: null }),
+        );
+        refreshRuns();
+        refreshSoon();
+      },
+      closed: () => update({ pageLive: false }),
+      link: (link) => {
+        update({ link });
+        if (link.connected) refreshSoon();
+      },
+      change: refreshSoon,
+      bastion: (bastion) => {
+        update({ bastion });
+        refreshRuns();
+        refreshSoon();
+      },
+      runs: () => {
+        refreshRuns();
+        refreshSoon();
+      },
+      tailnet: (tailnet) => {
+        update({ tailnet });
+        refreshRuns();
+      },
+    });
+    return () => {
+      clearTimeout(timer);
+      unsubscribe();
+    };
+  }, [client]);
+
+  return <LiveContext.Provider value={live}>{children}</LiveContext.Provider>;
+}

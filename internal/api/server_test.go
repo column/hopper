@@ -325,7 +325,7 @@ func TestRequestAndBriefMethods(t *testing.T) {
 	}
 	invalid("request.answer", map[string]any{"request_id": asked.ID, "option": 1}, "already answered")
 
-	if err := c.Call(ctx, "brief.set", map[string]any{"session_id": sessionID, "goal": "g", "status": "s", "next": []string{"n"}}, nil); err != nil {
+	if err := c.Call(ctx, "brief.set", map[string]any{"session_id": sessionID, "goal": "g", "status": "s", "todo": []string{"n"}}, nil); err != nil {
 		t.Fatalf("brief.set: %v", err)
 	}
 	var b store.Brief

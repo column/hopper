@@ -5,5 +5,11 @@
     "outDir": ".test-out",
     "rootDir": "src"
   },
-  "include": ["src/terminal/connection.ts", "src/text.ts", "src/requests/answering.ts"]
+  "include": [
+    "src/components/terminal/connection.ts",
+    "src/lib/text.ts",
+    "src/components/requests/answering.ts",
+    "src/lib/shell.ts",
+    "src/components/queue/order.ts"
+  ]
 }

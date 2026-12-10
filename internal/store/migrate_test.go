@@ -141,7 +141,7 @@ func TestOpenMigratesAVersionSixDatabaseAndKeepsItsRows(t *testing.T) {
 		t.Errorf("wait = %+v", rec.Wait)
 	}
 	brief, err := s.GetBrief(ctx, task.ID)
-	if err != nil || brief.Goal != "keep rows" || !slices.Equal(brief.Next, []string{"migrate"}) {
+	if err != nil || brief.Goal != "keep rows" || !slices.Equal(brief.Todo, []string{"migrate"}) {
 		t.Errorf("brief = %+v, %v", brief, err)
 	}
 	if seq, err := s.LastEventSeq(ctx); err != nil || seq != 7 {
@@ -153,7 +153,7 @@ func TestOpenMigratesAVersionSixDatabaseAndKeepsItsRows(t *testing.T) {
 			t.Errorf("table %s: %v", table, err)
 		}
 	}
-	if got := appliedMigrations(t, s); !slices.Equal(got, []string{"baseline", "workflow_parity"}) {
+	if got := appliedMigrations(t, s); !slices.Equal(got, []string{"baseline", "workflow_parity", "brief_todo"}) {
 		t.Errorf("applied = %v", got)
 	}
 	var legacy int
@@ -256,8 +256,8 @@ func TestOpenRefusesADatabaseNewerThanTheBinary(t *testing.T) {
 		"schema_migrations": {
 			seed: `
 CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL);
-INSERT INTO schema_migrations VALUES (1, 'baseline', ''), (2, 'workflow_parity', ''), (3, 'from_the_future', '');`,
-			want: "database schema version 3 is newer than this hopper understands (2)",
+INSERT INTO schema_migrations VALUES (1, 'baseline', ''), (2, 'workflow_parity', ''), (3, 'brief_todo', ''), (4, 'from_the_future', '');`,
+			want: "database schema version 4 is newer than this hopper understands (3)",
 		},
 	}
 	for name, c := range cases {

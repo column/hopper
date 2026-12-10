@@ -49,18 +49,15 @@ func briefMissing(current brief.Fields) string {
 	}
 	flag("goal", current.Goal, "<what this task is for>")
 	flag("status", current.Status, "<where it stands now, in prose>")
+	flags("todo", current.Todo, "<a step still to do>")
 	flags("done", current.Done, "<something finished>")
-	flags("next", current.Next, "<the next step>")
-	flags("decided", current.Decided, "<a decision and why>")
 
 	return fmt.Sprintf(`Do not end your turn yet: rewrite the task brief first. The brief is all a fresh session gets to pick this task up. Run this, with every value rewritten for where things stand now:
 
 %s
 
-Repeat --done, --next and --decided once per item. Limits: goal %d characters; status %d; up to %d done items of %d; up to %d next steps of %d; up to %d decisions of %d. Then end your turn.`,
-		cmd.String(),
-		brief.GoalLimit, brief.StatusLimit, brief.MaxDone, brief.DoneLimit,
-		brief.MaxNext, brief.NextLimit, brief.MaxDecided, brief.DecidedLimit,
+Limits: %s. Write short, plain sentences, with no history or hedging. Repeat --todo and --done once per item. Then end your turn.`,
+		cmd.String(), brief.Limits(),
 	)
 }
 

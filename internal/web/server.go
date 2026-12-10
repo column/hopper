@@ -18,7 +18,12 @@ import (
 )
 
 const (
-	readTimeout       = 30 * time.Second
+	// A read the page makes is shown or replaced within seconds, so one held
+	// up by an unreachable daemon (the laptop on another tailnet) gives up
+	// rather than leaving the page waiting.
+	readTimeout       = 5 * time.Second
+	lateRelay         = 2 * time.Second
+	writeTimeout      = 30 * time.Second
 	answerTimeout     = 30 * time.Minute
 	readHeaderTimeout = 10 * time.Second
 	shutdownGrace     = 3 * time.Second
@@ -49,6 +54,8 @@ type Server struct {
 	heartbeat     time.Duration
 	termKeepAlive time.Duration
 	outputTicks   func() (<-chan time.Time, func())
+	readTimeout   time.Duration
+	lateRelay     time.Duration
 }
 
 // New makes the server for the page at host, the listener's 127.0.0.1:port.
@@ -76,6 +83,8 @@ func New(
 		heartbeat:     heartbeatInterval,
 		termKeepAlive: termKeepAlive,
 		outputTicks:   pollEvery(outputPoll),
+		readTimeout:   readTimeout,
+		lateRelay:     lateRelay,
 	}, nil
 }
 
@@ -114,6 +123,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/api/", s.guard.requireSession(apiMux))
 	mux.HandleFunc("GET /{$}", s.index)
+	mux.HandleFunc("GET /tasks/{id}", s.index)
 	mux.Handle("GET /assets/", http.FileServerFS(s.assets))
 	return securityHeaders(s.guard.wrap(mux))
 }
@@ -160,9 +170,9 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) relayGet(path func(*http.Request) string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), readTimeout)
+		ctx, cancel := context.WithTimeout(r.Context(), s.readTimeout)
 		defer cancel()
-		s.forward(ctx, w, http.MethodGet, path(r), nil)
+		s.forward(ctx, w, http.MethodGet, path(r), nil, s.lateRelay)
 	}
 }
 
@@ -178,9 +188,9 @@ func (s *Server) relayWrite(path func(*http.Request) string) http.HandlerFunc {
 		if len(body) == 0 {
 			body = nil
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), readTimeout)
+		ctx, cancel := context.WithTimeout(r.Context(), writeTimeout)
 		defer cancel()
-		s.forward(ctx, w, r.Method, path(r), body)
+		s.forward(ctx, w, r.Method, path(r), body, 0)
 	}
 }
 
@@ -194,20 +204,27 @@ func (s *Server) answer(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), answerTimeout)
 	defer cancel()
-	s.forward(ctx, w, http.MethodPost, "/v1/requests/"+url.PathEscape(r.PathValue("id"))+"/answer", body)
+	s.forward(ctx, w, http.MethodPost, "/v1/requests/"+url.PathEscape(r.PathValue("id"))+"/answer", body, 0)
 }
 
+// forward logs a reply that took late or longer; zero never logs one.
 func (s *Server) forward(
 	ctx context.Context,
 	w http.ResponseWriter,
 	method, path string,
 	body []byte,
+	late time.Duration,
 ) {
+	start := time.Now()
 	reply, err := s.relay(ctx, method, path, body)
+	elapsed := time.Since(start)
 	if err != nil {
-		slog.Warn("relay to daemon failed", "method", method, "path", path, "err", err)
+		slog.Warn("relay to daemon failed", "method", method, "path", path, "elapsed", elapsed, "err", err)
 		writeError(w, http.StatusBadGateway, codeUnavailable, err.Error())
 		return
+	}
+	if late > 0 && elapsed >= late {
+		slog.Warn("daemon answered a relayed call late", "method", method, "path", path, "elapsed", elapsed, "status", reply.Status)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(reply.Status)

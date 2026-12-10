@@ -85,28 +85,28 @@ If a turn ends with nothing asked, hopper raises a review for you from the brief
 
 ## Rewrite the brief every turn
 
-The brief is how anyone, including a fresh session after this one dies, picks the task up. Rewrite all of it before every turn ends:
+The brief is what Ben reads in the queue, and all a fresh session gets if this one dies. Rewrite all of it before every turn ends:
 
 ```
 hopper brief set \
-  --goal "Requests, brief and state for hopper (ENG-39135)" \
-  --status "Store and reducer done and tested. Working on the Stop hook; the CLI is next." \
-  --done "request and brief tables" --done "reducer with table test" \
-  --next "Stop hook blocks once without a brief" \
-  --decided "Answers are delivered before they are recorded, so a failed send leaves the request open"
+  --goal "Inbox cards answered from the queue (ENG-39225)" \
+  --status "Brief limits and the relay cap are in. The inbox renders; focus after an answer is next." \
+  --todo "Move focus to the next card after an answer" --todo "Screenshots for the report" \
+  --done "Brief limits, with tests" --done "Relay reads capped at 5s"
 ```
 
 | Field | Limit |
 |---|---|
-| `--goal` | 200 characters |
-| `--status` | 600 characters, prose: where it stands now |
-| `--done` | up to 7, each 120 characters |
-| `--next` | up to 3, each 120 characters; the first shows in Ben's queue while you work |
-| `--decided` | up to 7, each 160 characters; decisions and why |
+| `--goal` | 120 characters: the outcome, not the steps |
+| `--status` | 120 characters: where it stands now, in one line |
+| `--todo` | up to 3, each 100 characters, most immediate first; the first shows in Ben's queue |
+| `--done` | up to 3, each 100 characters: what a fresh session must not redo |
 
-Repeat `--done`, `--next` and `--decided` once per item. Each `brief set` replaces the whole brief. `hopper brief show` prints the current one.
+Write short, plain sentences. Leave out history, hedging and anything already in the code or the ticket. Replace old items rather than adding to them. Repeat `--todo` and `--done` once per item. Each `brief set` replaces the whole brief; `hopper brief show` prints it.
 
-If you try to end a turn without rewriting the brief, hopper stops you once and gives you the exact command to run. Run it, then end your turn. A turn that ends without it marks the brief stale for Ben.
+A brief over a limit is refused, with what to cut. Cut it and run the command again.
+
+If a turn ends without a new brief, hopper stops it once with the command to run. Run it, then end your turn. A second miss marks the brief stale.
 
 ## Order at the end of a turn
 

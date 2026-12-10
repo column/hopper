@@ -1,0 +1,25 @@
+import { CircleAlert, CircleDashed, CircleDot, CircleHelp, Eye, type LucideIcon, SquareTerminal } from "lucide-react";
+import { cn } from "@/lib/utils";
+import type { RequestType, State } from "~/api/client";
+
+const STATE: Record<State, { icon: LucideIcon; tone: string }> = {
+  "needs you": { icon: CircleAlert, tone: "text-orange-500 dark:text-orange-400" },
+  working: { icon: CircleDot, tone: "text-blue-500 dark:text-blue-400" },
+  waiting: { icon: CircleDashed, tone: "text-gray-400 dark:text-gray-500" },
+};
+
+const TYPE: Record<RequestType, { icon: LucideIcon; tone: string }> = {
+  question: { icon: CircleHelp, tone: "text-blue-500 dark:text-blue-400" },
+  review: { icon: Eye, tone: "text-purple-500 dark:text-purple-400" },
+  run: { icon: SquareTerminal, tone: "text-orange-500 dark:text-orange-400" },
+};
+
+export function StateIcon({ state, className }: { state: State; className?: string }) {
+  const { icon: Icon, tone } = STATE[state] ?? STATE.waiting;
+  return <Icon aria-label={state} className={cn("size-4 shrink-0", tone, className)} />;
+}
+
+export function TypeIcon({ type, className }: { type: RequestType; className?: string }) {
+  const { icon: Icon, tone } = TYPE[type] ?? TYPE.question;
+  return <Icon aria-label={type} className={cn("size-4 shrink-0", tone, className)} />;
+}

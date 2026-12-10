@@ -1,0 +1,30 @@
+@import "./ui/styles.css";
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+/* A character that is not plain ASCII in a run's command or target, and the
+   code point of one that does not print. */
+.unusual-char {
+  margin: 0 1px;
+  padding: 0 2px;
+  border-radius: 3px;
+  outline: 1px solid var(--color-yellow-700);
+  background: color-mix(in srgb, var(--color-yellow-500) 35%, transparent);
+  color: var(--color-foreground);
+}
+
+.unusual-char[data-code-point]::after {
+  content: attr(data-code-point);
+  font-size: 10px;
+}
+
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}

@@ -1,0 +1,333 @@
+export type State = "needs you" | "working" | "waiting";
+
+export type RequestType = "question" | "review" | "run";
+
+export interface Request {
+  id: string;
+  task_id: string;
+  type: RequestType;
+  payload: unknown;
+  state: string;
+  raised_by: "agent" | "daemon";
+  created_at: string;
+  title: string;
+  choices: string[];
+}
+
+export interface Row {
+  id: string;
+  kind: string;
+  title: string;
+  ticket?: string;
+  pr_url?: string;
+  stage?: string;
+  state: State;
+  reason: string;
+  since: string;
+  created_at: string;
+  brief_stale?: boolean;
+  requests: Request[];
+  actions: string[];
+}
+
+export interface View {
+  seq: number;
+  rows: Row[];
+}
+
+export interface Brief {
+  goal: string;
+  status: string;
+  todo: string[] | null;
+  done: string[] | null;
+  stale: boolean;
+  updated_at?: string;
+}
+
+export interface Session {
+  id: string;
+  task_id: string;
+  role: "main" | "review";
+  turn_state: "idle" | "running";
+  created_at: string;
+}
+
+export interface TaskDetail {
+  seq: number;
+  task: Row;
+  brief: Brief | null;
+  sessions: Session[];
+}
+
+export interface Question {
+  text: string;
+  options: string[];
+  context?: string;
+  // Set on a question the daemon raised and acts on; it takes an option only.
+  action?: string;
+}
+
+export interface Review {
+  summary: string;
+  next?: string;
+}
+
+export interface Resolved {
+  account_id?: string;
+  account_name?: string;
+  role?: string;
+  region?: string;
+  context?: string;
+  cluster?: string;
+  server?: string;
+  namespace?: string;
+}
+
+export type StepState = "awaiting approval" | "approved" | "running" | "succeeded" | "failed" | "denied" | "skipped" | "unknown";
+
+export interface StepStatus {
+  step: number;
+  run_id: string;
+  tool: string;
+  action?: string;
+  argv?: string[];
+  resolved?: Resolved;
+  capture?: Record<string, string>;
+  state: StepState;
+  exit_code?: number;
+  started_at?: string;
+  ended_at?: string;
+  summary?: string;
+  output_dir?: string;
+  reported: boolean;
+}
+
+// RunStatus is a run as this laptop composed and resolved it.
+export interface RunStatus {
+  id: string;
+  task_id: string;
+  session_id?: string;
+  created_at: string;
+  decided_at?: string;
+  site: string;
+  reason: string;
+  evidence: string;
+  expected?: string;
+  digest?: string;
+  problem?: string;
+  // What Ben should know before approving the steps left.
+  warning?: string;
+  // The tailnet its cluster steps need, and why an approved step waits for it.
+  tailnet?: string;
+  waiting?: string;
+  switch?: PendingSwitch;
+  next: number;
+  steps: StepStatus[];
+}
+
+export function finalState(s: StepState): boolean {
+  return s === "succeeded" || s === "failed" || s === "denied" || s === "skipped" || s === "unknown";
+}
+
+export type Answer = { option: number } | { text: string };
+
+export interface Link {
+  connected: boolean;
+  error?: string;
+}
+
+export type SwitchMode = "ask" | "auto";
+
+export interface PendingSwitch {
+  to: string;
+  runs: string[];
+  drop_seconds: number;
+  needs_click: boolean;
+  switching: boolean;
+}
+
+export interface WaitingRun {
+  run_id: string;
+  tailnet: string;
+  reason: string;
+}
+
+export interface TailnetView {
+  current?: string;
+  home: string;
+  mode: SwitchMode;
+  switched?: { from: string; to: string; at: string };
+  batch?: string[];
+  pending?: PendingSwitch;
+  waiting?: WaitingRun[];
+  error?: string;
+}
+
+export interface Change {
+  seq: number;
+  task_id?: string;
+  type: string;
+}
+
+export type BastionState = "down" | "starting" | "up" | "lost" | "stopping";
+
+export interface BastionStatus {
+  state: BastionState;
+  expires_at?: string;
+  idle_stop_at?: string;
+  queued: number;
+  running: number;
+  knows_targets: boolean;
+  message?: string;
+  problem?: string;
+  pin_prompt?: string;
+}
+
+// RunSummary is the part of a laptop run the page reads so far.
+export interface RunSummary {
+  id: string;
+  site: string;
+  next: number;
+  problem?: string;
+}
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  const resp = await fetch(path, { ...init, headers: { "Content-Type": "application/json", ...init?.headers } });
+  const body = await resp.text();
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    throw new ApiError(resp.status, "invalid_reply", body.trim() || resp.statusText);
+  }
+  if (!resp.ok) {
+    const err = parsed as { code?: string; message?: string };
+    throw new ApiError(resp.status, err.code ?? "error", err.message ?? resp.statusText);
+  }
+  return parsed as T;
+}
+
+export function getView(signal?: AbortSignal): Promise<View> {
+  return call<View>("/api/view", { signal });
+}
+
+export function getTask(id: string, signal?: AbortSignal): Promise<TaskDetail> {
+  return call<TaskDetail>(`/api/tasks/${encodeURIComponent(id)}`, { signal });
+}
+
+export function answer(requestId: string, a: Answer): Promise<unknown> {
+  return call(`/api/requests/${encodeURIComponent(requestId)}/answer`, {
+    method: "POST",
+    body: JSON.stringify(a),
+  });
+}
+
+export function getBastion(signal?: AbortSignal): Promise<BastionStatus> {
+  return call<BastionStatus>("/api/bastion", { signal });
+}
+
+export function bastionAction(action: "start" | "stop" | "decline"): Promise<BastionStatus> {
+  return call<BastionStatus>(`/api/bastion/${action}`, { method: "POST", body: "{}" });
+}
+
+export function enterPIN(pin: string): Promise<BastionStatus> {
+  return call<BastionStatus>("/api/bastion/pin", { method: "POST", body: JSON.stringify({ pin }) });
+}
+
+export function listRuns(signal?: AbortSignal): Promise<RunSummary[]> {
+  return call<RunSummary[]>("/api/runs", { signal });
+}
+
+export function getRun(id: string, signal?: AbortSignal): Promise<RunStatus> {
+  return call<RunStatus>(`/api/runs/${encodeURIComponent(id)}`, { signal });
+}
+
+export function getTaskRuns(taskId: string, signal?: AbortSignal): Promise<RunStatus[]> {
+  return call<RunStatus[]>(`/api/tasks/${encodeURIComponent(taskId)}/runs`, { signal });
+}
+
+// approveRun sends the digest of the run as the page showed it; hopper up
+// refuses it if the run would now compose or resolve to anything else.
+export function approveRun(id: string, digest: string, step: boolean): Promise<RunStatus> {
+  return call<RunStatus>(`/api/runs/${encodeURIComponent(id)}/approve`, {
+    method: "POST",
+    body: JSON.stringify({ digest, step }),
+  });
+}
+
+export function denyRun(id: string, reason: string): Promise<RunStatus> {
+  return call<RunStatus>(`/api/runs/${encodeURIComponent(id)}/deny`, {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+  });
+}
+
+export interface StepEnd {
+  state: StepState;
+  exit_code?: number;
+  started_at?: string;
+  ended_at?: string;
+}
+
+export interface OutputHandlers {
+  // reset is called when the stream (re)opens: it sends the output from the start.
+  reset: () => void;
+  output: (text: string, skipped: number) => void;
+  state: (s: StepEnd) => void;
+}
+
+// streamOutput follows one step's output until the step ends.
+export function streamOutput(runId: string, step: number, h: OutputHandlers): () => void {
+  const source = new EventSource(`/api/runs/${encodeURIComponent(runId)}/steps/${step}/output`);
+  source.onopen = h.reset;
+  source.addEventListener("output", (e) => {
+    const o = JSON.parse((e as MessageEvent).data) as { text: string; skipped?: number };
+    h.output(o.text, o.skipped ?? 0);
+  });
+  source.addEventListener("state", (e) => {
+    const s = JSON.parse((e as MessageEvent).data) as StepEnd;
+    h.state(s);
+    if (finalState(s.state)) source.close();
+  });
+  return () => source.close();
+}
+
+export function confirmSwitch(tailnet: string): Promise<TailnetView> {
+  return call<TailnetView>("/api/tailnet/switch", { method: "POST", body: JSON.stringify({ tailnet }) });
+}
+
+export function setSwitchMode(mode: SwitchMode): Promise<TailnetView> {
+  return call<TailnetView>("/api/tailnet/mode", { method: "POST", body: JSON.stringify({ mode }) });
+}
+
+export interface StreamHandlers {
+  open: () => void;
+  closed: () => void;
+  link: (l: Link) => void;
+  change: (c: Change) => void;
+  bastion: (b: BastionStatus) => void;
+  runs: () => void;
+  tailnet: (t: TailnetView) => void;
+}
+
+export function subscribe(h: StreamHandlers): () => void {
+  const source = new EventSource("/api/events");
+  source.onopen = h.open;
+  source.onerror = h.closed;
+  source.addEventListener("link", (e) => h.link(JSON.parse((e as MessageEvent).data)));
+  source.addEventListener("change", (e) => h.change(JSON.parse((e as MessageEvent).data)));
+  source.addEventListener("bastion", (e) => h.bastion(JSON.parse((e as MessageEvent).data)));
+  source.addEventListener("runs", h.runs);
+  source.addEventListener("tailnet", (e) => h.tailnet(JSON.parse((e as MessageEvent).data)));
+  return () => source.close();
+}

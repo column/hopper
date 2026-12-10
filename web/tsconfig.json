@@ -11,7 +11,11 @@
     "noFallthroughCasesInSwitch": true,
     "isolatedModules": true,
     "skipLibCheck": true,
-    "types": []
+    "types": [],
+    "paths": {
+      "@/*": ["./src/ui/*"],
+      "~/*": ["./src/*"]
+    }
   },
   "include": ["src"]
 }

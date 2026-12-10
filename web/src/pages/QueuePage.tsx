@@ -1,0 +1,139 @@
+import { useEffect, useMemo, useState } from "react";
+import { useDefaultLayout } from "react-resizable-panels";
+import { useNavigate, useParams } from "react-router";
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
+import { type Answer, type ApiError, type Request, type TailnetView } from "~/api/client";
+import { useLive } from "~/api/live";
+import { useAnswer, useTask, useView } from "~/api/queries";
+import { Header } from "~/components/layout/Header";
+import { nextWaiting, openCards, orderTasks } from "~/components/queue/order";
+import { QueueList } from "~/components/queue/QueueList";
+import { ErrorText } from "~/components/requests/common";
+import { BastionCard } from "~/components/status/Bastion";
+import { offHome, TailnetNotice } from "~/components/status/Tailnet";
+import { TaskPane } from "~/components/task/TaskPane";
+import { useTerminal } from "~/components/terminal/useTerminal";
+
+const ageTick = 30_000;
+const PANE = "flex min-h-0 flex-col";
+const HANDLE = "after:w-2 hover:bg-ring focus-visible:ring-0 focus-visible:bg-ring";
+
+function useNow(): number {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), ageTick);
+    return () => clearInterval(t);
+  }, []);
+  return now;
+}
+
+// QueuePage is the whole page: the queue, and the selected task beside it.
+export function QueuePage() {
+  const { taskId } = useParams();
+  const navigate = useNavigate();
+  const now = useNow();
+  const { tailnet, bastion } = useLive();
+  const view = useView();
+  const detail = useTask(taskId);
+  const send = useAnswer();
+  const term = useTerminal(taskId);
+  const layout = useDefaultLayout({ id: "hopper-queue-split", storage: localStorage });
+  const [sent, setSent] = useState<ReadonlySet<string>>(new Set());
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const tasks = useMemo(() => orderTasks(view.data?.rows ?? []), [view.data]);
+  const row = tasks.find((t) => t.id === taskId) ?? null;
+  const cards = row ? openCards(row, sent) : [];
+  const select = (id: string) => {
+    setActiveId(null);
+    setNotice(null);
+    navigate(`/tasks/${id}`, { replace: true });
+  };
+
+  // The first task is selected until Ben picks one, and again if the
+  // selected task leaves the list.
+  useEffect(() => {
+    if (view.data && !row && tasks.length > 0) select(tasks[0].id);
+  }, [view.data, row, tasks]);
+
+  const markSent = (id: string, isSent: boolean) =>
+    setSent((s) => {
+      const next = new Set(s);
+      if (isSent) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+
+  // Answering moves on straight away: to the task's next card, else to the
+  // next task still waiting. The answered card leaves once the daemon closes it.
+  const moveOn = (req: Request) => {
+    markSent(req.id, true);
+    const after = new Set(sent).add(req.id);
+    if (req.task_id !== taskId || (row && openCards(row, after).length > 0)) return;
+    const next = nextWaiting(tasks, req.task_id, after);
+    if (next) select(next.id);
+  };
+
+  const onAnswer = async (req: Request, a: Answer) => {
+    moveOn(req);
+    setNotice(null);
+    try {
+      await send.mutateAsync({ request: req, a });
+    } catch (e) {
+      markSent(req.id, false);
+      select(req.task_id);
+      setActiveId(req.id);
+      setNotice(e instanceof Error ? e.message : String(e));
+      throw e;
+    }
+  };
+
+  return (
+    <div className="flex h-svh flex-col bg-background">
+      <Header now={now} />
+      <TailnetNotice view={tailnet} />
+      {bastion && <BastionCard status={bastion} now={now} />}
+      <ResizablePanelGroup
+        orientation="horizontal"
+        className="min-h-0 flex-1"
+        defaultLayout={layout.defaultLayout}
+        onLayoutChanged={layout.onLayoutChanged}
+      >
+        <ResizablePanel id="queue" defaultSize="22%" minSize="220px" className={PANE}>
+          {view.error && <ErrorText className="m-3">{describe(view.error, tailnet)}</ErrorText>}
+          {view.data && <QueueList tasks={tasks} selectedId={row?.id ?? null} sent={sent} now={now} onSelect={select} />}
+        </ResizablePanel>
+        <ResizableHandle className={HANDLE} />
+        <ResizablePanel id="task" defaultSize="78%" minSize="480px" className={PANE}>
+          {row && (
+            <TaskPane
+              key={row.id}
+              row={row}
+              detail={detail.data ?? null}
+              error={detail.error && !view.error ? describe(detail.error, tailnet) : null}
+              now={now}
+              cards={cards}
+              activeId={activeId}
+              notice={notice}
+              term={term}
+              onActivate={setActiveId}
+              onAnswer={onAnswer}
+              onDecided={moveOn}
+            />
+          )}
+        </ResizablePanel>
+      </ResizablePanelGroup>
+    </div>
+  );
+}
+
+function describe(e: Error, tailnet: TailnetView | null): string {
+  const api = e as Partial<ApiError>;
+  if (api.status === 401) return "Open this page from `hopper up`.";
+  if (api.code === "unavailable" && offHome(tailnet)) {
+    return `Daemon unreachable: the laptop is on ${tailnet.current}, the daemon on ${tailnet.home}.`;
+  }
+  if (api.code === "not_found") return "This task is gone.";
+  return e.message;
+}
