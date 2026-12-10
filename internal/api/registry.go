@@ -72,6 +72,7 @@ func (srv *Server) registerMethods() map[string]Handler {
 		"ticket.show":    srv.ticketShow,
 		"ticket.state":   srv.ticketState,
 		"comment.post":   srv.commentPost,
+		"grant.raise":    srv.grantRaise,
 		"pairing.create": srv.pairingCreate,
 		"daemon.status":  srv.daemonStatus,
 	}

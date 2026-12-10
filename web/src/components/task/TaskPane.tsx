@@ -65,6 +65,7 @@ const cardLabels: Record<Request["type"], string> = {
   close: "Close",
   error: "Agent stopped",
   problem: "Problem",
+  grant: "Grant",
 };
 
 // shownInCards is the text an open review already shows, so the brief does

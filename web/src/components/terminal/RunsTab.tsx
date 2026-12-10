@@ -56,7 +56,10 @@ export function RunsTab({ taskId, output, onOutput }: Props) {
         }
         return (
           <li key={key} data-step={key} className="text-[13px]">
-            <p className="font-medium">{title(step)}</p>
+            <p className="font-medium">
+              {title(step)}
+              {step.grant_id && <span className="ml-2 text-[12px] font-normal text-muted-foreground">granted by {step.grant_id}</span>}
+            </p>
             <StepCommand step={step} />
             <Withheld step={step} />
             {!started(step) ? (

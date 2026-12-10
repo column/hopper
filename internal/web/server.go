@@ -170,6 +170,10 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("POST /api/tailnet/switch", s.confirmSwitch)
 	apiMux.HandleFunc("POST /api/tailnet/mode", s.setSwitchMode)
 	apiMux.HandleFunc("POST /api/tailnet/release-held", s.releaseHeld)
+	apiMux.HandleFunc("GET /api/grants", s.listGrants)
+	apiMux.HandleFunc("POST /api/grants/requests/{id}/approve", s.approveGrant)
+	apiMux.HandleFunc("POST /api/grants/requests/{id}/deny", s.denyGrant)
+	apiMux.HandleFunc("POST /api/grants/{id}/revoke", s.revokeGrant)
 
 	mux := http.NewServeMux()
 	mux.Handle("/api/", s.guard.requireSession(apiMux))

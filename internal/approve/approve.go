@@ -51,6 +51,8 @@ func refused(format string, args ...any) error {
 
 type Daemon interface {
 	UnfinishedRuns(ctx context.Context) ([]workflow.RunView, error)
+	OpenGrants(ctx context.Context) ([]workflow.GrantView, error)
+	DecideGrant(ctx context.Context, requestID string, d workflow.GrantDecision) error
 }
 
 type Config struct {
@@ -71,6 +73,8 @@ type Config struct {
 	// PCIAllowlist starts a pci run whose every step is on the allow table
 	// without a card.
 	PCIAllowlist bool
+	// GrantsChanged is called whenever a grant or grant request changes.
+	GrantsChanged func()
 }
 
 type StepState string
@@ -143,6 +147,8 @@ type StepStatus struct {
 	// Withheld is a pci step whose summary looked like it held a card
 	// number or a credential, so the daemon was not sent it.
 	Withheld bool `json:"withheld,omitempty"`
+	// GrantID is the grant that approved the step, if one did.
+	GrantID string `json:"grant_id,omitempty"`
 }
 
 type Service struct {
@@ -160,7 +166,15 @@ type Service struct {
 	// without a card.
 	pciAllowlist bool
 
+	grantsChanged func()
+	grantReports  chan struct{}
+
 	executions sync.WaitGroup
+
+	gmu           sync.Mutex
+	grantRequests map[string]workflow.GrantView
+	// reporting is the grant requests whose decision is being delivered.
+	reporting map[string]*grantReport
 
 	mu sync.Mutex
 	// base is the lifetime of Run, which executions run under.
@@ -190,8 +204,19 @@ func New(cfg Config) *Service {
 		held:     map[string]workflow.RunView{},
 		active:   map[string]bool{},
 
-		pciAllowlist: cfg.PCIAllowlist,
+		pciAllowlist:  cfg.PCIAllowlist,
+		grantsChanged: orNothing(cfg.GrantsChanged),
+		grantReports:  make(chan struct{}, 1),
+		grantRequests: map[string]workflow.GrantView{},
+		reporting:     map[string]*grantReport{},
 	}
+}
+
+func orNothing(f func()) func() {
+	if f == nil {
+		return func() {}
+	}
+	return f
 }
 
 // Wake asks for the held runs to be read from the daemon again.
@@ -222,16 +247,21 @@ func (s *Service) Run(ctx context.Context) error {
 	s.mu.Lock()
 	s.base = ctx
 	s.mu.Unlock()
-	var switching sync.WaitGroup
+	var switching, reporting sync.WaitGroup
 	switching.Go(func() { s.switcher.run(ctx) })
+	reporting.Go(func() { s.reportGrants(ctx) })
 	defer func() {
 		s.executions.Wait()
 		switching.Wait()
+		reporting.Wait()
 		s.switcher.undo(context.WithoutCancel(ctx))
 	}()
 	ticker := time.NewTicker(refreshInterval)
 	defer ticker.Stop()
 	for {
+		if err := s.refreshGrantRequests(ctx); err != nil && ctx.Err() == nil {
+			slog.Warn("read grant requests from the daemon", "err", err)
+		}
 		if err := s.Refresh(ctx); err != nil && ctx.Err() == nil {
 			slog.Warn("read runs from the daemon", "err", err)
 		}
@@ -247,7 +277,8 @@ func (s *Service) Run(ctx context.Context) error {
 // Refresh holds every run the daemon still has unfinished. A run the daemon
 // has finished stays held if this laptop decided any of it, so its outcome
 // can still be read here. Once Ben decides any step of a run, it is held as
-// he was shown it, whatever the daemon sends later.
+// he was shown it, whatever the daemon sends later. A run a live grant
+// covers is approved and started here.
 func (s *Service) Refresh(ctx context.Context) error {
 	runs, err := s.daemon.UnfinishedRuns(ctx)
 	if err != nil {
@@ -276,13 +307,16 @@ func (s *Service) Refresh(ctx context.Context) error {
 			undecided = append(undecided, id)
 		}
 	}
+	if err := s.noteSeen(ctx, undecided); err != nil {
+		return err
+	}
 	s.held = held
 	for _, id := range undecided {
 		if err := s.allowlist(ctx, id); err != nil {
 			slog.Error("start an allowlisted pci run", "request", id, "err", err)
 		}
 	}
-	return nil
+	return s.grantRuns(ctx)
 }
 
 // pin puts back the run as Ben was shown it when he made his first
@@ -380,7 +414,7 @@ func (s *Service) Approve(
 		decisions = append(decisions, d)
 		entries = append(entries, decisionEntry(v, st, d))
 	}
-	if err := s.record(ctx, decisions, entries); err != nil {
+	if err := s.record(ctx, decisions, entries, nil); err != nil {
 		return RunStatus{}, err
 	}
 	slog.Info("run approved", "request", id, "steps", slices.Sorted(maps.Keys(chosen)), "from_step", st.Next, "digest", st.Digest)
@@ -452,7 +486,7 @@ func (s *Service) Deny(
 		return RunStatus{}, refused("%s has no step awaiting a decision", id)
 	}
 	d := s.decision(v, st, st.Next, Denied, reason)
-	if err := s.record(ctx, []approval{d}, []runlog.Entry{decisionEntry(v, st, d)}); err != nil {
+	if err := s.record(ctx, []approval{d}, []runlog.Entry{decisionEntry(v, st, d)}, nil); err != nil {
 		return RunStatus{}, err
 	}
 	slog.Info("run denied", "request", id, "step", st.Next)
@@ -681,7 +715,7 @@ func (s *Service) status(ctx context.Context, v workflow.RunView) (RunStatus, er
 		case ran:
 			ss.State, ss.Argv, ss.ExitCode, ss.Summary = StepState(e.State), e.Argv, e.ExitCode, e.Summary
 			ss.StartedAt, ss.EndedAt, ss.Reported = e.StartedAt, e.EndedAt, e.ReportedVersion == e.Version
-			ss.Decision, ss.Withheld = e.Decision, e.Withheld()
+			ss.Decision, ss.Withheld, ss.GrantID = e.Decision, e.Withheld(), e.GrantID
 			if e.StdoutPath != "" {
 				ss.OutputDir = s.runDir(v.ID)
 			}

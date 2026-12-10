@@ -19,7 +19,8 @@ const (
 	codeConflict api.ErrorCode = "conflict"
 )
 
-// Runs is the laptop's side of a run: what it holds, and Ben's decisions.
+// Runs is the laptop's side of a run: what it holds, and Ben's decisions,
+// and of a grant.
 type Runs interface {
 	List(ctx context.Context) ([]approve.RunStatus, error)
 	Get(ctx context.Context, id string) (approve.RunStatus, error)
@@ -31,6 +32,10 @@ type Runs interface {
 	ConfirmSwitch(to tailnet.Name) (approve.TailnetView, error)
 	SetSwitchMode(mode tailnet.Mode) (approve.TailnetView, error)
 	ReleaseHeld() (approve.TailnetView, error)
+	Grants(ctx context.Context) (approve.GrantsView, error)
+	ApproveGrant(ctx context.Context, requestID, digest, duration string, maxRuns int) (approve.GrantStatus, error)
+	DenyGrant(ctx context.Context, requestID, reason string) error
+	RevokeGrant(ctx context.Context, id string) (approve.GrantStatus, error)
 }
 
 func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {

@@ -35,7 +35,7 @@ func (s *Service) allowlist(ctx context.Context, id string) error {
 		decisions = append(decisions, d)
 		entries = append(entries, decisionEntry(v, st, d))
 	}
-	if err := s.record(ctx, decisions, entries); err != nil {
+	if err := s.record(ctx, decisions, entries, nil); err != nil {
 		return err
 	}
 	slog.Info("pci run allowlisted", "request", id, "steps", len(st.Steps), "digest", st.Digest)

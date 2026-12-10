@@ -120,6 +120,7 @@ func (e Entry) Report() workflow.StepReport {
 		EndedAt:   e.EndedAt,
 		ExitCode:  e.ExitCode,
 		Summary:   e.Summary,
+		GrantID:   e.GrantID,
 	}
 	if e.Withheld() {
 		rep.Summary = pci.Withheld

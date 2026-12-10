@@ -56,6 +56,8 @@ type StepReport struct {
 	ExitCode  *int           `json:"exit_code,omitempty"`
 	Summary   string         `json:"summary,omitempty"`
 	OutputRef string         `json:"output_ref,omitempty"`
+	// GrantID is the grant that approved the step, if one did.
+	GrantID string `json:"grant_id,omitempty"`
 }
 
 type runAnswer struct {
@@ -124,6 +126,9 @@ func applyReport(
 		return fmt.Errorf("run %s is not a step of %s", runID, rec.Request.ID)
 	}
 	step := &rec.Steps[i]
+	if step.GrantID == "" {
+		step.GrantID = rep.GrantID
+	}
 	if step.State.Final() {
 		if step.State == rep.State {
 			return nil

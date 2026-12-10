@@ -36,22 +36,29 @@ type approval struct {
 	Reason    string
 	Run       run.Request
 	At        time.Time
+	// GrantID is the grant that approved the step in Ben's place, if one did.
+	GrantID string
 }
 
-const approvalColumns = `request_id, task_id, site, step, run_id, digest, decision, reason, run, at`
+const approvalColumns = `request_id, task_id, site, step, run_id, digest, decision, reason, run, at, grant_id`
 
 // record saves decisions and their run log entries in one transaction, so a
-// decision is never kept without the entry that reports it.
+// decision is never kept without the entry that reports it. A run approved
+// by grants counts against each of them in the same transaction.
 func (s *Service) record(
 	ctx context.Context,
 	approvals []approval,
 	entries []runlog.Entry,
+	grants []string,
 ) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
 	}
 	defer tx.Rollback()
+	if err := useGrants(ctx, tx, grants, s.now()); err != nil {
+		return err
+	}
 	for _, a := range approvals {
 		r, err := json.Marshal(a.Run)
 		if err != nil {
@@ -59,8 +66,9 @@ func (s *Service) record(
 		}
 		_, err = tx.ExecContext(ctx, `
 INSERT INTO approval (`+approvalColumns+`)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			a.RequestID, a.TaskID, a.Site, a.Step, a.RunID, a.Digest, a.Decision, a.Reason, string(r), a.At.UTC().Format(time.RFC3339Nano))
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			a.RequestID, a.TaskID, a.Site, a.Step, a.RunID, a.Digest, a.Decision, a.Reason, string(r),
+			a.At.UTC().Format(time.RFC3339Nano), a.GrantID)
 		if err != nil {
 			return fmt.Errorf("record the decision on %s step %d: %w", a.RequestID, a.Step, err)
 		}
@@ -107,7 +115,8 @@ func (s *Service) queryApprovals(
 			a     approval
 			r, at string
 		)
-		if err := rows.Scan(&a.RequestID, &a.TaskID, &a.Site, &a.Step, &a.RunID, &a.Digest, &a.Decision, &a.Reason, &r, &at); err != nil {
+		err := rows.Scan(&a.RequestID, &a.TaskID, &a.Site, &a.Step, &a.RunID, &a.Digest, &a.Decision, &a.Reason, &r, &at, &a.GrantID)
+		if err != nil {
 			return nil, fmt.Errorf("scan approval: %w", err)
 		}
 		if err := json.Unmarshal([]byte(r), &a.Run); err != nil {

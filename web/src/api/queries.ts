@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type Answer, answer, deleteComment, draftComment, editComment, getDocRaw, getRun, getTask, getTaskRuns, getView, listParents, listRuns, type Request, resolveThread } from "./client";
+import { type Answer, answer, deleteComment, draftComment, editComment, getDocRaw, getGrants, getRun, getTask, getTaskRuns, getView, listParents, listRuns, type Request, resolveThread } from "./client";
 
 export const keys = {
   view: ["view"] as const,
@@ -10,6 +10,7 @@ export const keys = {
   taskRuns: (taskId: string) => ["runs", "task", taskId] as const,
   doc: (id: string) => ["doc", id] as const,
   parents: ["parents"] as const,
+  grants: ["grants"] as const,
 };
 
 // prReread is how often the view is read again while a PR is open: the
@@ -48,6 +49,11 @@ export function useRun(id: string) {
 
 export function useTaskRuns(taskId: string) {
   return useQuery({ queryKey: keys.taskRuns(taskId), queryFn: ({ signal }) => getTaskRuns(taskId, signal) });
+}
+
+// useGrants is the grant requests waiting on Ben and the grants in force.
+export function useGrants() {
+  return useQuery({ queryKey: keys.grants, queryFn: ({ signal }) => getGrants(signal) });
 }
 
 // useAnswer sends an answer; the view and the task refresh once it lands.

@@ -24,6 +24,9 @@ const (
 	// PageUpdate tells the page the daemon runs a build this hopper up is not,
 	// and whether hopper up could update itself to it.
 	PageUpdate PageEventType = "update"
+	// PageGrants tells the page that a grant or grant request changed: a
+	// decision, a run counted against a grant, or a revoke.
+	PageGrants PageEventType = "grants"
 )
 
 // Update is a daemon build this hopper up has not caught up with. Error says
@@ -121,6 +124,10 @@ func (h *Hub) Bastion(st any) {
 
 func (h *Hub) RunsChanged() {
 	h.publish(PageEvent{Type: PageRuns, Data: struct{}{}})
+}
+
+func (h *Hub) GrantsChanged() {
+	h.publish(PageEvent{Type: PageGrants, Data: struct{}{}})
 }
 
 func (h *Hub) publish(e PageEvent) {

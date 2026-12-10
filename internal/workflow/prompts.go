@@ -126,6 +126,14 @@ func runHeadline(v RunView) string {
 }
 
 func stepLine(st store.Run) string {
+	line := stepOutcomeLine(st)
+	if st.GrantID != "" {
+		line += fmt.Sprintf(" Approved by grant %s.", st.GrantID)
+	}
+	return line
+}
+
+func stepOutcomeLine(st store.Run) string {
 	command := strings.Join(st.Argv, " ")
 	switch {
 	case st.StartedAt.IsZero():
@@ -200,4 +208,34 @@ func duration(st store.Run) string {
 
 func indent(text string) string {
 	return "    " + strings.ReplaceAll(text, "\n", "\n    ")
+}
+
+// grantDecided tells the agent Ben's decision on its grant request and, for
+// an approval, how to use the grant.
+func grantDecided(
+	id string,
+	asked run.Grant,
+	d GrantDecision,
+	now time.Time,
+) string {
+	if d.Decision == GrantDenied {
+		return fmt.Sprintf("Ben denied your grant request %s. His reason: %s\n\nEach run still needs his approval. "+
+			"Do not ask for the same grant again without changing what he objected to.", id, d.Reason)
+	}
+	left := d.ExpiresAt.Sub(now).Round(time.Minute)
+	var b strings.Builder
+	fmt.Fprintf(&b, "Ben approved your grant request %s as grant %s: %s. It lasts until %s (%s from now) and covers up to %d runs.",
+		id, d.GrantID, asked.Scope.Words(), d.ExpiresAt.UTC().Format(time.RFC3339), left, d.MaxRuns)
+	if asked.MaxRuns > d.MaxRuns || shorter(asked, left) {
+		b.WriteString(" That is less than you asked for.")
+	}
+	b.WriteString("\n\nA run whose every step falls inside the grant now runs without asking: raise it with " +
+		"`hopper run --wait 5m -f <file>` and its result prints inline. A run with any step outside it still waits for Ben, " +
+		"and so does every run once the grant expires, reaches its cap or Ben revokes it.")
+	return b.String()
+}
+
+func shorter(asked run.Grant, left time.Duration) bool {
+	want, err := asked.Length()
+	return err == nil && left < want-time.Minute
 }

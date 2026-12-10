@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -105,7 +106,7 @@ type bastionHarness struct {
 	now time.Time
 }
 
-func newBastionHarness(t *testing.T) *bastionHarness {
+func newBastionHarness(t *testing.T, configure ...func(*BastionConfig)) *bastionHarness {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "hopper")
 	if err != nil {
@@ -116,7 +117,11 @@ func newBastionHarness(t *testing.T) *bastionHarness {
 	if err := os.Mkdir(h.home, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	h.b = NewBastion(BastionConfig{Dir: filepath.Join(dir, "hopper")})
+	cfg := BastionConfig{Dir: filepath.Join(dir, "hopper")}
+	for _, c := range configure {
+		c(&cfg)
+	}
+	h.b = NewBastion(cfg)
 	h.b.attachArgv = []string{os.Args[0]}
 	h.b.attachEnv = func(string) ([]string, error) {
 		h.dials++
@@ -445,6 +450,25 @@ func TestBastionIsNotIdleWhileStepsWaitOrRun(t *testing.T) {
 	h.b.Poll(context.Background())
 	if st := h.b.Status(); h.stopped != 1 || st.State != BastionDown {
 		t.Errorf("status %+v, stopped %d; want a lost, idle bastion stopped", st, h.stopped)
+	}
+}
+
+func TestBastionStaysUpWhileAGrantIsLive(t *testing.T) {
+	var granted atomic.Bool
+	granted.Store(true)
+	h := newBastionHarness(t, func(cfg *BastionConfig) { cfg.Granted = granted.Load })
+	h.b.mu.Lock()
+	h.b.state = BastionUp
+	h.b.mu.Unlock()
+	h.advance(time.Hour)
+	h.b.Poll(context.Background())
+	if h.stopped != 0 {
+		t.Fatal("stopped an idle bastion with a grant live")
+	}
+	granted.Store(false)
+	h.b.Poll(context.Background())
+	if st := h.b.Status(); h.stopped != 1 || st.State != BastionDown {
+		t.Errorf("status %+v, stopped %d; want it stopped once the grant ended", st, h.stopped)
 	}
 }
 

@@ -53,3 +53,12 @@ func fileDigests(files map[string][]byte) map[string]string {
 	}
 	return sums
 }
+
+// GrantDigest binds a grant approval to the request as Ben was shown it: its
+// scope, length, run cap and reason.
+func GrantDigest(g run.Grant) string {
+	g.MaxRuns = g.Runs()
+	data, _ := json.Marshal(g)
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}

@@ -45,8 +45,9 @@ body of 64 KB.
 End your turn after raising a run: Ben approves it on his laptop, and the
 result arrives as your next message. With --wait (at most 10m) hopper run
 blocks until the result is ready and prints it, for a short run Ben is about to
-approve; if the bound passes first it says the run is pending, and the result
-arrives as your next message.`,
+approve, or for a run inside a live grant, which runs without asking; if the
+bound passes first it says the run is pending, and the result arrives as your
+next message.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		file, _ := cmd.Flags().GetString("file")

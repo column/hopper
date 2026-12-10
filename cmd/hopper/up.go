@@ -27,6 +27,7 @@ import (
 	"github.com/column/hopper/internal/approve"
 	"github.com/column/hopper/internal/client"
 	"github.com/column/hopper/internal/forward"
+	"github.com/column/hopper/internal/run"
 	"github.com/column/hopper/internal/runlog"
 	"github.com/column/hopper/internal/site"
 	"github.com/column/hopper/internal/store"
@@ -153,12 +154,16 @@ func runUp(
 	hub := web.NewHub()
 	tailscale := tailnet.New()
 	var asks *askReporter
+	// runs is set before the bastion's loop starts, which is the only
+	// caller of Granted.
+	var runs *approve.Service
 	bastion := site.NewBastion(site.BastionConfig{
 		Dir: filepath.Join(home, bastionDir),
 		Changed: func(st site.BastionStatus) {
 			hub.Bastion(st)
 			asks.Wake()
 		},
+		Granted: func() bool { return runs.LiveGrant(run.SiteBastion) },
 	})
 	sites := []site.Site{site.NewLaptop(tailscale), site.NewPCI(tailscale), bastion, site.NewProxy(proxyURL(), tailscale)}
 	runs, reporter, err := openRuns(ctx, home, cfg, cursors.DB(), daemon, sites, tailscale, hub, func() { asks.Wake() })
@@ -307,6 +312,7 @@ func openRuns(
 		Settings:       filepath.Join(home, settingsFile),
 		TailnetChanged: hub.SetTailnet,
 		PCIAllowlist:   cfg.PCIAllowlist,
+		GrantsChanged:  hub.GrantsChanged,
 	})
 	if err := runs.Recover(ctx); err != nil {
 		return nil, nil, fmt.Errorf("recover runs from the last hopper up: %w", err)
