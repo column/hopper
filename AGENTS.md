@@ -6,12 +6,12 @@ hopper is one Go binary with three roles: `hopper daemon` (the devbox orchestrat
 
 Nobody reviews hopper's code. A ticket is done when you have used the capability end to end, the way Ben will, and the PR description shows the commands you ran and their real output. Tests passing is not proof. If something could not be exercised, say so in the PR.
 
-"The way Ben will" means on the devbox. A daemon on the laptop (`hopper daemon --dev`, a scratch `HOPPER_HOME`) is for development; it is not proof.
+Try a change on a scratch daemon, never on the live one. The `hopper` unit on `devbox-bdoyle` is Ben's: only `make deploy` of a commit whose CI passed on main changes it, and its tmux sessions are read-only to you.
 
-1. `make deploy` builds this checkout, installs it on the laptop and on `devbox-bdoyle`, restarts the daemon's systemd unit there (tmux sessions keep running), runs `hopper doctor` on the box and pairs the laptop if its token stopped working. Every doctor check should say `ok`. Daemon logs: `ssh devbox-bdoyle 'journalctl --user -u hopper'`. `deploy/README.md` has the rest.
-2. Make or reuse a task on the box: `ssh devbox-bdoyle '~/.local/bin/hopper task new --title "<what to try>" --dir ~/hopper'`.
-3. Exercise the change from the laptop with `hopper up` (default home) against that daemon. Check the box's side over ssh (`tmux -L hopper capture-pane -p -t '=<session>:'`; quote the target, since zsh on the box expands `=word`).
-4. Hand over with the box on your build, a task there that shows the change, and no `hopper up` of yours still running (one client per home), so Ben only has to run `hopper up`.
+1. Run a scratch daemon on the laptop: `HOPPER_HOME=<scratch> hopper daemon --dev --listen 127.0.0.1:<port> --config <scratch config>`, with `TMUX_TMPDIR` set to a new directory so its sessions get their own tmux server. Pair a scratch client with `hopper pair` and `HOPPER_HOME=<scratch client> hopper up --pair`, then `hopper up --no-window --listen 127.0.0.1:<port>`. Put fakes for `gh` and the agents first on PATH when the change doesn't need the real ones.
+2. When the change needs the box (its repos, tailnet or access), run the same scratch daemon there instead, with its own port, config, `HOPPER_HOME` and `TMUX_TMPDIR`, never `~/.hopper` or the `hopper` socket. A deploy stops every `hopper daemon` outside systemd, so start it again after one.
+3. Exercise the change through that daemon the way Ben would, with the CLI and the page, and check its tmux sessions with `tmux capture-pane` against its own `TMUX_TMPDIR`.
+4. Stop your scratch daemon and client when you are done. Once the change lands and CI passes, `make deploy` puts it on the box; `hopper doctor` there should say `ok` for every check. Daemon logs: `ssh devbox-bdoyle 'journalctl --user -u hopper'`. `deploy/README.md` has the rest.
 
 ## Build and test
 
