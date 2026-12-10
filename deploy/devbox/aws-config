@@ -6,11 +6,26 @@
 # the laptop's reads minus secret values, KMS decrypt and terraform state. The box's
 # instance role, the default credentials, can assume nothing else. No pci-prod: PCI reads are
 # laptop runs. hopper doctor --access checks every profile here.
+#
+# prod-agent-readonly and prod-readonly are the names column's aws-cli and rds-health-check
+# skills use; on the box they are the prod profile under another name.
 
 [default]
 region = us-west-2
 
 [profile prod]
+role_arn = arn:aws:iam::539749253309:role/devbox-readonly-DEVBOX_OWNER
+credential_source = Ec2InstanceMetadata
+role_session_name = DEVBOX_OWNER-devbox
+region = us-west-2
+
+[profile prod-agent-readonly]
+role_arn = arn:aws:iam::539749253309:role/devbox-readonly-DEVBOX_OWNER
+credential_source = Ec2InstanceMetadata
+role_session_name = DEVBOX_OWNER-devbox
+region = us-west-2
+
+[profile prod-readonly]
 role_arn = arn:aws:iam::539749253309:role/devbox-readonly-DEVBOX_OWNER
 credential_source = Ec2InstanceMetadata
 role_session_name = DEVBOX_OWNER-devbox

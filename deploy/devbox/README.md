@@ -58,6 +58,29 @@ Claude logs in with your claude.ai account, not `claude setup-token`, so session
 
 GitHub token: fine-grained at github.com/settings/personal-access-tokens/new, resource owner `column`, all repositories, Contents and Pull requests read/write, Actions read, nothing else.
 
+## Column dev environment (ENG-39216)
+
+After hopper is installed, on the box from `~/hopper`:
+
+```
+deploy/devbox/setup-column.sh      # repos, Go tools, test DBs, column's skills for every session
+deploy/devbox/check-column.sh      # one PASS/FAIL line per check; paste the output on the ticket
+```
+
+`setup-column.sh` is safe to rerun: it fast-forwards `~/column` (when clean, on main) and relinks column's skills into `~/.claude/skills` and `~/.agents/skills`, so a session gets them whatever repo its task runs in. It leaves out `linear-cli`: sessions use `hopper ticket` and `hopper comment`. It reads the repos from `~/.config/hopper/config.yaml`; pass another config, such as `deploy/devbox/config.yaml`, as its argument.
+
+The test databases' images come through prod's ECR. Until devbox-readonly in prod can get an ECR login token, the script says FALLBACK and pulls the same tags from Docker Hub's official images, through a compose override in `~/.cache/hopper`. A rerun leaves the databases alone when all are running, since column's local migrations drop and recreate each schema; `RESET_DBS=1` recreates them at column's latest.
+
+By hand, once:
+- Copy Claude plugins from the laptop, and only the user skills that are not tape's or named like hopper's (`code`, `pr`, `review`, `review-loop`, `hopper`): those would shadow hopper's own. The check fails if one is there.
+- Install agent-guard (sudo) and wire it into Claude's managed settings and Codex's config.
+
+Then the rate-limit spike, one run per harness, and fill in [`docs/spike-rate-limits.md`](../../docs/spike-rate-limits.md):
+```
+scripts/spike-load.sh --sessions 20 --harness claude
+scripts/spike-load.sh --sessions 20 --harness codex
+```
+
 ## Locked out
 
 The box is reachable only from the laptop's tailnet IPs. Its instance profile allows Session Manager's minimum, but `devbox shell` over SSM has not been tried on it.

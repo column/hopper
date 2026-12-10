@@ -11,7 +11,7 @@
 # call got past the policy (a secret that does not exist is "not found" only to a role allowed to
 # read secrets). The output of a call that succeeds is never shown.
 
-aws_profiles: [prod, staging, swift, internal-tools, ncnb, app-dev, network, tch, fld2, fld3, blackbetty, datascience, data-infra-prod]
+aws_profiles: [prod, prod-agent-readonly, prod-readonly, staging, swift, internal-tools, ncnb, app-dev, network, tch, fld2, fld3, blackbetty, datascience, data-infra-prod]
 kube_contexts: [eks-prod, eks-swift, eks-internal-tools, eks-ncnb, eks-fld2, eks-fld3, eks-staging, eks-tch, eks-fld1]
 
 reads:
