@@ -116,7 +116,7 @@ export function TaskPane(props: Props) {
 }
 
 // BriefColumn is the task's brief, or a doc of the task's when one is open.
-function BriefColumn({ row, docId, error, now, loaded }: Props & { loaded: TaskDetail | null }) {
+function BriefColumn({ row, docId, error, now, cards, loaded }: Props & { loaded: TaskDetail | null }) {
   if (docId && loaded) {
     const doc = loaded.docs.find((d) => d.id === docId);
     if (doc) return <DocView key={doc.id} taskId={row.id} doc={doc} docs={loaded.docs} threads={loaded.threads ?? []} />;
@@ -132,7 +132,7 @@ function BriefColumn({ row, docId, error, now, loaded }: Props & { loaded: TaskD
           <Notes notes={loaded.notes ?? []} now={now} />
         </div>
       )}
-      {loaded && <Links links={loaded.links ?? []} />}
+      {loaded && <Links taskId={row.id} links={loaded.links ?? []} oKey={!cards.some((c) => c.type === "close")} />}
       {loaded && <DocList taskId={row.id} docs={loaded.docs ?? []} threads={loaded.threads ?? []} />}
     </div>
   );

@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -195,6 +197,29 @@ func (e *RefusedError) Unwrap() error { return e.Err }
 // DialTerm opens a terminal websocket on the daemon; path is under /v1/term/.
 // ctx bounds the connection's life; only reaching the daemon is timed.
 func (d *Daemon) DialTerm(parent context.Context, path string) (*websocket.Conn, error) {
+	return d.dial(parent, path, "open terminal")
+}
+
+// DialBoxPort opens one TCP connection to the port on the daemon's machine,
+// which one of the task's agents linked, carried over a websocket. ctx bounds
+// the connection's life.
+func (d *Daemon) DialBoxPort(
+	ctx context.Context,
+	taskID string,
+	port int,
+) (net.Conn, error) {
+	path := "/v1/tasks/" + url.PathEscape(taskID) + "/ports/" + strconv.Itoa(port)
+	conn, err := d.dial(ctx, path, fmt.Sprintf("reach box:%d", port))
+	if err != nil {
+		return nil, err
+	}
+	return websocket.NetConn(ctx, conn, websocket.MessageBinary), nil
+}
+
+func (d *Daemon) dial(
+	parent context.Context,
+	path, what string,
+) (*websocket.Conn, error) {
 	ctx, cancel := context.WithCancelCause(parent)
 	connecting := time.AfterFunc(d.connectTimeout, func() {
 		cancel(fmt.Errorf("no answer from the daemon within %s", d.connectTimeout))
@@ -208,10 +233,10 @@ func (d *Daemon) DialTerm(parent context.Context, path string) (*websocket.Conn,
 		cancel(nil)
 		if resp != nil && resp.StatusCode != http.StatusSwitchingProtocols {
 			body, _ := io.ReadAll(resp.Body)
-			return nil, &RefusedError{Status: resp.StatusCode, Err: fmt.Errorf("open terminal: %w", Reply{Status: resp.StatusCode, Body: body}.err())}
+			return nil, &RefusedError{Status: resp.StatusCode, Err: fmt.Errorf("%s: %w", what, Reply{Status: resp.StatusCode, Body: body}.err())}
 		}
 		if cause := context.Cause(ctx); !stillConnecting && cause != nil {
-			return nil, fmt.Errorf("open terminal: %w", cause)
+			return nil, fmt.Errorf("%s: %w", what, cause)
 		}
 		return nil, fmt.Errorf("reach the daemon at %s: %w", d.cfg.URL, err)
 	}
@@ -238,4 +263,44 @@ func (d *Daemon) do(
 		return nil, fmt.Errorf("reach the daemon at %s: %w", d.cfg.URL, err)
 	}
 	return resp, nil
+}
+
+// LinkedBoxPorts is the ports the task's agents linked on the daemon's
+// machine, while the task is open: none for a closed or unknown task.
+func (d *Daemon) LinkedBoxPorts(ctx context.Context, taskID string) ([]int, error) {
+	ctx, cancel := context.WithTimeout(ctx, d.snapshotTimeout)
+	defer cancel()
+	path := "/v1/tasks/" + url.PathEscape(taskID)
+	reply, err := d.Relay(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return nil, err
+	}
+	if reply.Status == http.StatusNotFound {
+		return nil, nil
+	}
+	if err := reply.err(); err != nil {
+		return nil, fmt.Errorf("get %s: %w", path, err)
+	}
+	var detail struct {
+		Task struct {
+			Stage    store.Stage `json:"stage"`
+			ClosedAt time.Time   `json:"closed_at"`
+		} `json:"task"`
+		Links []struct {
+			BoxPort int `json:"box_port"`
+		} `json:"links"`
+	}
+	if err := json.Unmarshal(reply.Body, &detail); err != nil {
+		return nil, fmt.Errorf("decode %s: %w", path, err)
+	}
+	if detail.Task.Stage == store.StageClosed || !detail.Task.ClosedAt.IsZero() {
+		return nil, nil
+	}
+	var ports []int
+	for _, l := range detail.Links {
+		if l.BoxPort != 0 {
+			ports = append(ports, l.BoxPort)
+		}
+	}
+	return ports, nil
 }

@@ -91,6 +91,7 @@ func (srv *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/parents/{id}", serveJSON(srv.untrackParent))
 	mux.HandleFunc("GET /v1/events", srv.events)
 	mux.HandleFunc("GET /v1/term/{session}", srv.term)
+	mux.HandleFunc("GET /v1/tasks/{id}/ports/{port}", srv.boxPort)
 	return srv.auth.wrap(mux)
 }
 
@@ -190,6 +191,8 @@ func httpStatus(code api.ErrorCode) int {
 		return http.StatusUnauthorized
 	case CodeForbidden:
 		return http.StatusForbidden
+	case codeUnreachable:
+		return http.StatusBadGateway
 	default:
 		return http.StatusInternalServerError
 	}

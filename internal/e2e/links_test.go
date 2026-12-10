@@ -2,10 +2,15 @@ package e2e
 
 import (
 	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/column/hopper/internal/testkit/fakeagent"
 )
@@ -95,4 +100,118 @@ func TestLinks(t *testing.T) {
 	if own < 0 || entries[own].Err == "" {
 		t.Errorf("linking the daemon's own port did not fail: %+v", entries[max(own, 0)])
 	}
+}
+
+// TestBoxLinksOpenThroughHopperUp: an agent links a dev server that binds
+// only 127.0.0.1 on the box. The page's link sends the browser to a laptop
+// port hopper up forwards to it through the daemon. A port the task never
+// linked is refused, and the forward stops once the agent removes the link.
+func TestBoxLinksOpenThroughHopperUp(t *testing.T) {
+	d := startDaemon(t,
+		fakeagent.Rule{When: "relabel ", Steps: []fakeagent.Step{{Hopper: []string{"link", "{{rest}}", "--label", "Dev server"}}}},
+		fakeagent.Rule{When: "unlink ", Steps: []fakeagent.Step{{Hopper: []string{"link", "rm", "{{rest}}"}}}},
+		fakeagent.Rule{When: "Do not end your turn yet: rewrite the task brief", Steps: []fakeagent.Step{{Hopper: []string{
+			"brief", "set", "--goal", "Show the dev server", "--status", "Linked it",
+		}}}},
+	)
+	devLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "dev server on the box: %s", r.URL.Path)
+	})}
+	go func() { _ = dev.Serve(devLn) }()
+	t.Cleanup(func() { _ = dev.Close() })
+	devPort := devLn.Addr().(*net.TCPAddr).Port
+	devURL := fmt.Sprintf("http://127.0.0.1:%d/hello", devPort)
+
+	created := d.hopper("task", "new", "--title", "e2e: box links", "--dir", t.TempDir())
+	taskID := regexp.MustCompile(`Created (t-\S+):`).FindStringSubmatch(created)
+	sessionID := regexp.MustCompile(`Session (s-\S+) `).FindStringSubmatch(created)
+	if taskID == nil || sessionID == nil {
+		t.Fatalf("hopper task new printed:\n%s", created)
+	}
+	task, session := taskID[1], sessionID[1]
+	d.waitForEvent("the fake agent reports SessionStart", func(e event) bool {
+		return e.Type == "session.started" && e.field("session") == session
+	})
+	turn := 0
+	step := func(prompt string) {
+		t.Helper()
+		turn++
+		d.hopper("send", session, prompt)
+		d.waitForEvent(fmt.Sprintf("turn %d ends", turn), func(e event) bool {
+			return e.Type == "session.turn_ended" && e.field("session") == session && e.field("turn") == fmt.Sprint(turn)
+		})
+	}
+	step("relabel " + devURL)
+	var detail struct {
+		Links []struct {
+			URL     string `json:"url"`
+			Text    string `json:"text"`
+			BoxPort int    `json:"box_port"`
+		} `json:"links"`
+	}
+	d.http("GET", "/v1/tasks/"+task, nil, &detail)
+	if len(detail.Links) != 1 || detail.Links[0].BoxPort != devPort || detail.Links[0].Text != "Dev server" {
+		t.Fatalf("links = %+v, want the dev server on box port %d", detail.Links, devPort)
+	}
+
+	l := startPageLaptop(t, d)
+	resp, body := l.open(task, devURL)
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("open the dev server link: %s %s", resp.Status, body)
+	}
+	where, err := url.Parse(resp.Header.Get("Location"))
+	// localhost, not the page's 127.0.0.1, so the app is not sent the page's cookie.
+	if err != nil || where.Hostname() != "localhost" || where.Path != "/hello" || where.Port() == "" {
+		t.Fatalf("redirected to %q, want the dev server's path on a laptop port of localhost", resp.Header.Get("Location"))
+	}
+	t.Logf("box:%d opens at %s", devPort, where)
+	if got := fetch(t, where.String()); got != "dev server on the box: /hello" {
+		t.Errorf("through the forward: %q", got)
+	}
+
+	other, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { other.Close() })
+	unlinked := fmt.Sprintf("http://localhost:%d/", other.Addr().(*net.TCPAddr).Port)
+	if resp, body := l.open(task, unlinked); resp.StatusCode != http.StatusBadGateway || !strings.Contains(body, "has no link to box:") {
+		t.Errorf("a port the task never linked: %s %s", resp.Status, body)
+	}
+	daemonPort := d.addr[strings.LastIndex(d.addr, ":")+1:]
+	if resp, body := l.open(task, "http://localhost:"+daemonPort+"/v1/view"); resp.StatusCode != http.StatusBadGateway || !strings.Contains(body, "hopper's own") {
+		t.Errorf("the daemon's own port: %s %s", resp.Status, body)
+	}
+
+	step("unlink " + devURL)
+	d.waitFor("the laptop stops forwarding the unlinked port", func() bool {
+		c := http.Client{Timeout: time.Second}
+		resp, err := c.Get(where.String())
+		if err != nil {
+			return true
+		}
+		resp.Body.Close()
+		return false
+	})
+	if resp, body := l.open(task, devURL); resp.StatusCode != http.StatusBadGateway || !strings.Contains(body, "has no link to box:") {
+		t.Errorf("opening it once unlinked: %s %s", resp.Status, body)
+	}
+}
+
+func fetch(t *testing.T, u string) string {
+	t.Helper()
+	resp, err := (&http.Client{Timeout: waitTimeout}).Get(u)
+	if err != nil {
+		t.Fatalf("GET %s: %v", u, err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
 }

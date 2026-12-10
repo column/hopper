@@ -21,6 +21,7 @@ import (
 
 	"github.com/column/hopper/internal/approve"
 	"github.com/column/hopper/internal/client"
+	"github.com/column/hopper/internal/forward"
 	"github.com/column/hopper/internal/runlog"
 	"github.com/column/hopper/internal/site"
 	"github.com/column/hopper/internal/store"
@@ -152,7 +153,8 @@ func runUp(
 		return err
 	}
 	asks = newAskReporter(runs, bastion, daemon.SetAsks)
-	srv, err := web.New(ln.Addr().String(), page.Key, daemon.Relay, runs, daemon.DialTerm, bastion, hub, assets)
+	boxes := forward.New(daemon.DialBoxPort, daemon.LinkedBoxPorts)
+	srv, err := web.New(ln.Addr().String(), page.Key, daemon.Relay, runs, daemon.DialTerm, bastion, boxes, hub, assets)
 	if err != nil {
 		ln.Close()
 		return err
@@ -162,6 +164,9 @@ func runUp(
 			if affectsRuns(e.Type) {
 				runs.Wake()
 			}
+			if affectsLinks(e.Type) {
+				boxes.Wake(e.TaskID)
+			}
 			return hub.Apply(ctx, e)
 		},
 		func(l client.Link) {
@@ -169,6 +174,7 @@ func runUp(
 				runs.Wake()
 				reporter.Wake()
 				asks.Wake()
+				boxes.WakeAll()
 			}
 			hub.SetLink(l)
 		},
@@ -199,6 +205,7 @@ func runUp(
 		"run reporter":    reporter.Run,
 		"ask reporter":    asks.Run,
 		"bastion":         bastion.Run,
+		"box ports":       boxes.Run,
 	}
 	for name, run := range loops {
 		running.Go(func() {
@@ -270,6 +277,12 @@ func proxyURL() string {
 
 func affectsRuns(t store.EventType) bool {
 	return strings.HasPrefix(string(t), "request.") || strings.HasPrefix(string(t), "run.")
+}
+
+// affectsLinks is an event that may remove a task's link or close it, which
+// ends the forwards of its box ports.
+func affectsLinks(t store.EventType) bool {
+	return t == store.EventLinkRemoved || strings.HasPrefix(string(t), "task.")
 }
 
 func reopenWindow(ctx context.Context, home string) error {

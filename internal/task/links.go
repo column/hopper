@@ -3,6 +3,7 @@ package task
 import (
 	"net"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -13,6 +14,9 @@ type Link struct {
 	Text string `json:"text"`
 	// Source is "agent" for a link an agent added, "pr" for the task's PR.
 	Source string `json:"source"`
+	// BoxPort is the port of a localhost link: a server on the box, which
+	// hopper up forwards to the laptop for the page to open.
+	BoxPort int `json:"box_port,omitempty"`
 }
 
 // LinkChange is one link event: set adds the link or relabels it, and the
@@ -40,12 +44,17 @@ func FoldLinks(changes []LinkChange) []Link {
 		case c.Set && i >= 0:
 			links[i].Text = LinkText(c.URL, c.Label)
 		case c.Set:
-			links = append(links, Link{URL: c.URL, Text: LinkText(c.URL, c.Label), Source: "agent"})
+			links = append(links, AgentLink(c.URL, c.Label))
 		case i >= 0:
 			links = append(links[:i], links[i+1:]...)
 		}
 	}
 	return links
+}
+
+// AgentLink is the link an agent added with this URL and label.
+func AgentLink(raw, label string) Link {
+	return Link{URL: raw, Text: LinkText(raw, label), Source: "agent", BoxPort: BoxPort(raw)}
 }
 
 // LinkText is the label, or the host and path. A loopback host is the box
@@ -59,17 +68,30 @@ func LinkText(raw, label string) string {
 		return raw
 	}
 	host := u.Host
-	if IsLoopback(u.Hostname()) {
-		port := u.Port()
-		if port == "" {
-			port = map[string]string{"https": "443"}[u.Scheme]
-			if port == "" {
-				port = "80"
-			}
-		}
-		host = "box:" + port
+	if port := BoxPort(raw); port != 0 {
+		host = "box:" + strconv.Itoa(port)
 	}
 	return host + strings.TrimSuffix(u.EscapedPath(), "/")
+}
+
+// BoxPort is the port of an http or https URL on a loopback host, the box
+// the agent runs on, or 0 for any other URL.
+func BoxPort(raw string) int {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || !IsLoopback(u.Hostname()) {
+		return 0
+	}
+	if u.Port() == "" {
+		if u.Scheme == "https" {
+			return 443
+		}
+		return 80
+	}
+	port, err := strconv.Atoi(u.Port())
+	if err != nil || port < 1 || port > 65535 {
+		return 0
+	}
+	return port
 }
 
 // IsLoopback reports whether host names this machine.

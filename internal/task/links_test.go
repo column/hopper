@@ -19,7 +19,7 @@ func TestFoldLinks(t *testing.T) {
 	})
 	want := []Link{
 		{URL: "https://a.example/x", Text: "A, renamed", Source: "agent"},
-		{URL: "http://localhost:3000/app", Text: "box:3000/app", Source: "agent"},
+		{URL: "http://localhost:3000/app", Text: "box:3000/app", Source: "agent", BoxPort: 3000},
 		{URL: "https://b.example/", Text: "B again", Source: "agent"},
 	}
 	if !slices.Equal(got, want) {
@@ -45,5 +45,27 @@ func TestLinkText(t *testing.T) {
 	}
 	if got := LinkText("https://example.com/", "Dashboard"); got != "Dashboard" {
 		t.Errorf("a label is shown as given: %q", got)
+	}
+}
+
+func TestBoxPort(t *testing.T) {
+	tests := map[string]int{
+		"http://localhost:3000/app":   3000,
+		"http://127.0.0.1:8080":       8080,
+		"https://localhost/":          443,
+		"http://localhost":            80,
+		"http://[::1]:5173/":          5173,
+		"http://app.localhost:5173/x": 5173,
+		"http://0.0.0.0:9000/":        9000,
+		"https://example.com:3000/":   0,
+		"http://100.64.0.1:3000/":     0,
+		"ftp://localhost:21/":         0,
+		"http://localhost:99999/":     0,
+		"not a url":                   0,
+	}
+	for url, want := range tests {
+		if got := BoxPort(url); got != want {
+			t.Errorf("BoxPort(%q) = %d, want %d", url, got, want)
+		}
 	}
 }

@@ -160,6 +160,10 @@ hopper link http://localhost:5173/ --label "Dev server"
 
 Add one when you start a dev server, publish an artifact or a doc, open a PR, or find the dashboard or log search that shows what you are working on. The URL is http or https, and the label is at most 60 characters; without one the page shows the host and path. Run it again with the same URL to change the label, and remove a link that no longer works with `hopper link rm <url>`. A localhost URL is the box you run on, and the page shows it as `box:<port>`. hopper's own port cannot be linked. The task's PR shows by itself once hopper knows it.
 
+A localhost URL is a server on the box. Ben opens it from the page, or with `o` on the task, and `hopper up` forwards a port on his laptop to it, so it works whether the server binds 127.0.0.1 or every interface. Only the ports you link are reachable, and only while the link is there and the task is open; leave the server running while Ben reviews.
+
+For UI work, start the dev server, link it with a label that says what to look at (`hopper link http://localhost:3000/settings --label "Settings page"`), and say in your brief's status that it is linked: that status is the summary on Ben's review card, which shows the task's app links above the diff.
+
 ## Show Ben a document
 
 `hopper show <file> [--title "<title>"]` puts a markdown file (`.md`) or a PNG, JPEG, GIF or WebP image on the task page, where Ben can read it and comment on its lines. Write the file outside the worktree (`../plan.md`) so it stays out of the diff. It prints the doc's ID; `hopper review "<summary>" --doc <id>` asks Ben to review it. At most 10 MB a file and 50 docs a task.

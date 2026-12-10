@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -41,6 +42,14 @@ func TestADaemonThatNeverAnswersTimesOut(t *testing.T) {
 			_, err := d.DialTerm(ctx, "/v1/term/s-1")
 			return err
 		},
+		"box port": func() error {
+			_, err := d.DialBoxPort(ctx, "t-1", 3000)
+			return err
+		},
+		"linked box ports": func() error {
+			_, err := d.LinkedBoxPorts(ctx, "t-1")
+			return err
+		},
 	}
 	for name, call := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -51,7 +60,7 @@ func TestADaemonThatNeverAnswersTimesOut(t *testing.T) {
 				if err == nil {
 					t.Fatal("no error from a daemon that never answered")
 				}
-				if name != "snapshot" && !strings.Contains(err.Error(), "no answer from the daemon") {
+				if name != "snapshot" && name != "linked box ports" && !strings.Contains(err.Error(), "no answer from the daemon") {
 					t.Errorf("err = %v, want the connect timeout", err)
 				}
 			case <-time.After(2 * time.Second):
@@ -71,5 +80,30 @@ func TestDialTermCarriesTheDaemonsRefusal(t *testing.T) {
 	var apiErr *api.Error
 	if !errors.As(err, &apiErr) || apiErr.Code != api.CodeNotFound {
 		t.Errorf("err = %v, want the daemon's not_found error", err)
+	}
+}
+
+func TestLinkedBoxPortsAreAnOpenTasksLocalhostLinks(t *testing.T) {
+	details := map[string]string{
+		"/v1/tasks/t-open":   `{"task":{"stage":"coding"},"links":[{"url":"https://github.com/x/pull/1"},{"box_port":3000},{"box_port":5173}]}`,
+		"/v1/tasks/t-closed": `{"task":{"stage":"closed","closed_at":"2026-12-09T00:00:00Z"},"links":[{"box_port":3000}]}`,
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, ok := details[r.URL.Path]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"code":"not_found","message":"no task"}`))
+			return
+		}
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	d := NewDaemon(Config{URL: srv.URL, Token: "tok"})
+	ctx := context.Background()
+	for id, want := range map[string][]int{"t-open": {3000, 5173}, "t-closed": nil, "t-gone": nil} {
+		got, err := d.LinkedBoxPorts(ctx, id)
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("%s: %v, %v; want %v", id, got, err, want)
+		}
 	}
 }

@@ -53,7 +53,7 @@ func (s *Service) SetLink(ctx context.Context, sessionID, raw, label string) (ta
 		return task.Link{}, err
 	}
 	slog.Info("link set", "task", sess.TaskID, "session", sess.ID, "url", u)
-	return task.Link{URL: u, Text: task.LinkText(u, label), Source: "agent"}, nil
+	return task.AgentLink(u, label), nil
 }
 
 // RemoveLink removes a link from the session's task.
@@ -187,4 +187,33 @@ func prText(pr string) string {
 		return "PR #" + n
 	}
 	return "Pull request"
+}
+
+// CheckBoxPort is nil when the laptop may reach port on this machine for the
+// task: one of its agents linked a localhost URL on that port, the link is
+// still there, and the task is open. hopper's own port never is.
+func (s *Service) CheckBoxPort(ctx context.Context, taskID string, port int) error {
+	if port < 1 || port > 65535 {
+		return validate.Errorf("port %d is not a TCP port", port)
+	}
+	if s.httpPort != 0 && port == s.httpPort {
+		return validate.Errorf("port %d is hopper's own", port)
+	}
+	t, err := s.store.GetTask(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	if t.Stage == store.StageClosed || !t.ClosedAt.IsZero() {
+		return validate.Errorf("task %s is closed", t.ID)
+	}
+	events, err := s.store.LinkEvents(ctx, t.ID)
+	if err != nil {
+		return err
+	}
+	for _, l := range task.FoldLinks(linkChanges(events)) {
+		if l.BoxPort == port {
+			return nil
+		}
+	}
+	return validate.Errorf("task %s has no link to box:%d", t.ID, port)
 }

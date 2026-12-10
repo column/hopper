@@ -53,6 +53,7 @@ Complete each step in order.
 - For Terraform: in the changed root, `terraform init -backend=false`, then `terraform fmt -check` and `terraform validate`. A plan needs credentials this session does not have; raise a run (`hopper run -f`) or say so in your brief.
 - Fix every failing test and lint finding.
 - Work only in this worktree. If a search returns paths in another checkout, translate them to this one before editing.
+- For UI work, start the dev server in the background and leave it running, link it with `hopper link http://localhost:<port>/<page> --label "<what to look at>"`, and check the page yourself. Ben opens the link from his review card.
 
 #### Coding guidelines
 
@@ -87,7 +88,7 @@ func GetInfrastructureEndpointTxn(
 
 **Do not commit, push or open a PR**, even if the repo's CLAUDE.md or AGENTS.md says to. The `pr` skill does that, once Ben has approved the work.
 
-Write the brief (`hopper brief set`), then end your turn. Do not run `hopper review`: when your turn ends with the work in the worktree and nothing asked, hopper sends it to a reviewer agent, and once the reviewer approves, to Ben.
+Write the brief (`hopper brief set`); for UI work its status says the app is linked and what to try there. Then end your turn. Do not run `hopper review`: when your turn ends with the work in the worktree and nothing asked, hopper sends it to a reviewer agent, and once the reviewer approves, to Ben.
 
 ## Ask Ben
 

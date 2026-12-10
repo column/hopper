@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 import type { Request, ReviewItem, Review as ReviewShape, Thread } from "~/api/client";
 import { useTask } from "~/api/queries";
 import { BarRow, InBar } from "~/components/action/bar";
+import { AppLinks } from "~/components/task/Links";
 import { useKeys } from "~/lib/keys";
 import { Action, BarActions, CardText, Status, type Submit, TextBox, useSend } from "./common";
 import { approval, commentsChoice, diffDoc, draftCount, forBenText, nextIsForBen, redirect } from "./reviewing";
@@ -63,6 +64,7 @@ export function Review({ request, active, submit }: Props) {
           For you: <span className="text-foreground">{forBenText(r.next)}</span>
         </p>
       )}
+      <AppLinks taskId={request.task_id} links={detail?.links} />
       {r.items && r.items.length > 0 && (
         <ol className="mt-3 grid grid-cols-[minmax(0,1fr)] gap-2">
           {r.items.map((it, i) => (

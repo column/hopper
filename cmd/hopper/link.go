@@ -19,7 +19,9 @@ dashboard.
 The URL is http or https. The label is at most 60 characters; without one
 the page shows the host and path. Running it again with the same URL changes
 the label. A localhost URL is the box you run on; the page shows it as
-box:<port>. hopper's own port cannot be linked.
+box:<port>, and opening it forwards a port on Ben's laptop to it through
+hopper up, even when the server binds only 127.0.0.1. hopper's own port
+cannot be linked.
 
 'hopper link rm <url>' removes a link. The task's PR shows by itself once it
 has one.`,

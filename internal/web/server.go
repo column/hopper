@@ -53,6 +53,7 @@ type Server struct {
 	runs          Runs
 	dial          DialFunc
 	bastion       Bastion
+	boxes         Boxes
 	hub           *Hub
 	assets        fs.FS
 	heartbeat     time.Duration
@@ -70,6 +71,7 @@ func New(
 	runs Runs,
 	dial DialFunc,
 	bastion Bastion,
+	boxes Boxes,
 	hub *Hub,
 	assets fs.FS,
 ) (*Server, error) {
@@ -83,6 +85,7 @@ func New(
 		runs:          runs,
 		dial:          dial,
 		bastion:       bastion,
+		boxes:         boxes,
 		hub:           hub,
 		assets:        assets,
 		heartbeat:     heartbeatInterval,
@@ -130,6 +133,7 @@ func (s *Server) Handler() http.Handler {
 		return "/v1/comments/" + url.PathEscape(r.PathValue("id"))
 	}))
 	apiMux.HandleFunc("POST /api/tasks/{id}/comments/send", s.sendComments)
+	apiMux.HandleFunc("GET /api/tasks/{id}/open", s.openLink)
 	apiMux.HandleFunc("GET /api/events", s.events)
 	apiMux.HandleFunc("GET /api/runs", s.listRuns)
 	apiMux.HandleFunc("GET /api/runs/{id}", s.getRun)

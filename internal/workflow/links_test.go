@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"net"
 	"slices"
 	"strings"
@@ -46,7 +47,7 @@ func TestAnAgentAddsRelabelsAndRemovesALink(t *testing.T) {
 		t.Fatalf("relabel = %+v, %v", got, err)
 	}
 	want := []task.Link{
-		{URL: "http://localhost:3000/app", Text: "Dev server", Source: "agent"},
+		{URL: "http://localhost:3000/app", Text: "Dev server", Source: "agent", BoxPort: 3000},
 		{URL: "https://claude.ai/public/artifacts/abc", Text: "Design", Source: "agent"},
 	}
 	if links := h.links(); !slices.Equal(links, want) {
@@ -151,4 +152,41 @@ func TestAnEndedSessionCannotLink(t *testing.T) {
 	if _, err := h.flow.SetLink(h.ctx, h.sess.ID, "https://example.com/", ""); err == nil {
 		t.Error("an ended session linked")
 	}
+}
+
+func TestOnlyALinkedPortOfAnOpenTaskIsReachable(t *testing.T) {
+	h := newHarness(t)
+	h.flow.httpPort = 7467
+	wantInvalid(t, h.flow.CheckBoxPort(h.ctx, h.task.ID, 3000), "has no link to box:3000")
+	if _, err := h.flow.SetLink(h.ctx, h.sess.ID, "http://localhost:3000/app", "Dev server"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.flow.SetLink(h.ctx, h.sess.ID, "https://example.com:4000/", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.flow.CheckBoxPort(h.ctx, h.task.ID, 3000); err != nil {
+		t.Errorf("the linked port: %v", err)
+	}
+	wantInvalid(t, h.flow.CheckBoxPort(h.ctx, h.task.ID, 4000), "has no link to box:4000")
+	wantInvalid(t, h.flow.CheckBoxPort(h.ctx, h.task.ID, 7467), "hopper's own")
+	wantInvalid(t, h.flow.CheckBoxPort(h.ctx, h.task.ID, 0), "is not a TCP port")
+	if err := h.flow.CheckBoxPort(h.ctx, "t-nope", 3000); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("an unknown task: %v, want not found", err)
+	}
+
+	if err := h.flow.RemoveLink(h.ctx, h.sess.ID, "http://localhost:3000/app"); err != nil {
+		t.Fatal(err)
+	}
+	wantInvalid(t, h.flow.CheckBoxPort(h.ctx, h.task.ID, 3000), "has no link to box:3000")
+
+	if _, err := h.flow.SetLink(h.ctx, h.sess.ID, "http://127.0.0.1:3000/", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.store.UpdateTask(h.ctx, h.task.ID, func(t *store.Task) error {
+		t.Stage = store.StageClosed
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wantInvalid(t, h.flow.CheckBoxPort(h.ctx, h.task.ID, 3000), "is closed")
 }

@@ -107,11 +107,13 @@ export interface TaskDetail {
 }
 
 // TaskLink is a link on a task: its PR, or one an agent added. text is the label,
-// or the host and path.
+// or the host and path. box_port is set for a localhost link, a server on the
+// box that hopper up forwards to the laptop.
 export interface TaskLink {
   url: string;
   text: string;
   source: "agent" | "pr";
+  box_port?: number;
 }
 
 // Note is something from outside hopper on a task, such as a Linear comment.

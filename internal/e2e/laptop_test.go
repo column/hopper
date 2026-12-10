@@ -152,6 +152,28 @@ func (l *pageLaptop) page(
 	}
 }
 
+// open follows a task's link from the page, as a click opens it in a new
+// tab, without following the redirect.
+func (l *pageLaptop) open(taskID, link string) (*http.Response, string) {
+	l.t.Helper()
+	req, err := http.NewRequest("GET", l.origin+"/api/tasks/"+url.PathEscape(taskID)+"/open?"+url.Values{"url": {link}}.Encode(), nil)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	req.AddCookie(&http.Cookie{Name: "hopper_up", Value: l.secret})
+	c := &http.Client{Timeout: waitTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := c.Do(req)
+	if err != nil {
+		l.t.Fatalf("open %s: %v", link, err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	return resp, string(body)
+}
+
 // pageRun is a run as the page's card reads it.
 type pageRun struct {
 	ID     string `json:"id"`
