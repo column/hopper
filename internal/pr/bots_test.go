@@ -43,10 +43,10 @@ func TestCommentsTriageBots(t *testing.T) {
 		}},
 		"reviews": c{"nodes": []c{
 			{"databaseId": 501, "url": "u", "state": "COMMENTED", "body": codexReceiptBody, "submittedAt": "2026-12-09T12:01:00Z",
-				"author": c{"login": "chatgpt-codex-connector"},
+				"author":   c{"login": "chatgpt-codex-connector"},
 				"comments": c{"totalCount": 1, "nodes": []c{comment(701, "chatgpt-codex-connector", codexFindingBody)}}},
 			{"databaseId": 502, "url": "u", "state": "COMMENTED", "body": codexReceiptBody, "submittedAt": "2026-12-09T12:02:00Z",
-				"author": c{"login": "chatgpt-codex-connector"},
+				"author":   c{"login": "chatgpt-codex-connector"},
 				"comments": c{"totalCount": 3, "nodes": []c{}}},
 		}},
 	}

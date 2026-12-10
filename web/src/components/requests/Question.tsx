@@ -2,6 +2,8 @@ import { useState } from "react";
 import type { Question as QuestionShape, Request } from "~/api/client";
 import { BarRow, InBar } from "~/components/action/bar";
 import { useKeys } from "~/lib/keys";
+import { Text } from "~/review/Blocks";
+import { githubMarkdown } from "~/review/github";
 import { takesText } from "./answering";
 import { Action, BarActions, CardText, Status, type Submit, TextBox, useSend } from "./common";
 
@@ -34,7 +36,11 @@ export function Question({ request, active, submit }: Props) {
   return (
     <>
       <CardText>{q.text}</CardText>
-      {q.context && <p className="mt-1.5 text-[13px] whitespace-pre-wrap text-muted-foreground">{q.context}</p>}
+      {q.context && (
+        <p className="mt-1.5 text-[13px] whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">
+          <Text text={githubMarkdown(q.context)} />
+        </p>
+      )}
       {active && (
         <InBar>
           {writing && !sending ? (

@@ -88,8 +88,8 @@ func openPRTask(t *testing.T, extra ...fakeagent.Rule) (*daemon, string) {
 
 // TestPRNotes: comments on the PR, from people and bots, become notes on one
 // pr_comments question, and a later comment joins it. Linear's linkback is
-// dropped, and Codex's review with no findings is an info note on no card. Sending them queues
-// one message listing every comment. Failing checks become notes on a
+// dropped, and Codex's review with no findings is an info note on no card.
+// Sending them queues one message listing every comment. Failing checks become notes on a
 // ci_failed question that offers a rerun on the laptop when it can do one,
 // and the rerun is a run for the laptop with the exact gh and depot argument
 // lists.

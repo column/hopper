@@ -29,7 +29,7 @@ var (
 
 // triage decides how a comment reaches Ben. A bot's chatter is dropped, a
 // Codex review with no findings is a quiet comment, and a Codex finding is
-// its priority, title and text. Comments from anyone else pass unchanged.
+// its priority, title and text. Every comment kept is turned into markdown.
 // A bot's marker counts only where the bot puts it, so a person quoting one
 // is not taken for the bot.
 func triage(c Comment) (Comment, bool) {
@@ -47,7 +47,8 @@ func triage(c Comment) (Comment, bool) {
 	case strings.HasSuffix(body, markCodexFinding):
 		c.Author, c.Body = CodexAuthor, codexFinding(c.Body)
 	}
-	return c, strings.TrimSpace(c.Body) != ""
+	c.Body = Markdown(c.Body)
+	return c, c.Body != ""
 }
 
 // codexClean reports whether a Codex review summary says its completed review
