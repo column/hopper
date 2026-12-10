@@ -4,7 +4,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { createParent, type Parent, trackParent } from "~/api/client";
+import { createParent, type Parent, trackParent, untrackParent } from "~/api/client";
 import { keys, useParents } from "~/api/queries";
 import { Action, Actions, ErrorText } from "~/components/requests/common";
 import { Field, submitKeys } from "./fields";
@@ -20,12 +20,15 @@ type Mode = "track" | "create";
 // tracked project.
 const another = "another";
 
-// ParentForm tracks a parent issue or project, or files a new parent issue in
-// a project and tracks it, so Todo tickets under it become tasks. It stays
-// open after one, for the next.
+// ParentForm lists the tracked parents, each of which can be untracked, and
+// tracks a parent issue or project, or files a new parent issue in a project
+// and tracks it, so Todo tickets under it become tasks. It stays open after
+// one, for the next.
 export function ParentForm({ onCancel }: Props) {
   const client = useQueryClient();
-  const projects = tracked(useParents().data ?? []).filter((p) => p.kind === "project");
+  const parents = useParents();
+  const all = tracked(parents.data ?? []);
+  const projects = all.filter((p) => p.kind === "project");
   const [mode, setMode] = useState<Mode>("track");
   const [ref, setRef] = useState("");
   const [title, setTitle] = useState("");
@@ -57,11 +60,25 @@ export function ParentForm({ onCancel }: Props) {
         setText("");
         setDone(`Filed ${parentLabel(p)} in Backlog, and tracking it`);
       }
-      await Promise.all([client.invalidateQueries({ queryKey: keys.parents }), client.invalidateQueries({ queryKey: keys.view })]);
+      await refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setSending(false);
+    }
+  };
+
+  const refresh = () => Promise.all([client.invalidateQueries({ queryKey: keys.parents }), client.invalidateQueries({ queryKey: keys.view })]);
+
+  const untrack = async (p: Parent) => {
+    setError("");
+    setDone("");
+    try {
+      await untrackParent(p.id);
+      setDone(`Stopped tracking ${parentLabel(p)}; its tasks stay as they are. Track it again to undo`);
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -73,11 +90,13 @@ export function ParentForm({ onCancel }: Props) {
 
   return (
     <div className="no-scrollbar h-full overflow-y-auto px-6 pt-5 pb-8">
-      <h2 className="text-[20px] leading-[1.2] font-medium tracking-[-0.022em] text-blue-800 dark:text-white">New parent</h2>
+      <h2 className="text-[20px] leading-[1.2] font-medium tracking-[-0.022em] text-blue-800 dark:text-white">Parents</h2>
       <p className="mt-1.5 text-[13px] text-muted-foreground">
         Each Todo ticket under a tracked parent, with no sub-issues, becomes a queued task.
       </p>
-      <Tabs value={mode} onValueChange={switchTo} className="mt-4">
+      <ParentList parents={all} loading={parents.isPending} loadError={parents.error?.message ?? ""} onUntrack={(p) => void untrack(p)} />
+      <h3 className="mt-6 text-[14px] font-medium">Add a parent</h3>
+      <Tabs value={mode} onValueChange={switchTo} className="mt-3">
         <TabsList>
           <TabsTrigger value="track">Track one in Linear</TabsTrigger>
           <TabsTrigger value="create">File a new one</TabsTrigger>
@@ -155,5 +174,53 @@ export function ParentForm({ onCancel }: Props) {
         {error && <ErrorText className="mt-0">{error}</ErrorText>}
       </div>
     </div>
+  );
+}
+
+interface ListProps {
+  parents: Parent[];
+  loading: boolean;
+  loadError: string;
+  onUntrack: (p: Parent) => void;
+}
+
+function openTasks(n = 0): string {
+  return n === 1 ? "1 open task" : `${n} open tasks`;
+}
+
+// ParentList is the tracked parents, the longest tracked first, with how many
+// of each one's tasks are open.
+function ParentList({ parents, loading, loadError, onUntrack }: ListProps) {
+  const [confirming, setConfirming] = useState("");
+  if (loadError) return <ErrorText>Can't load the parents: {loadError}</ErrorText>;
+  if (loading) return <p className="mt-4 text-[13px] text-muted-foreground">Loading…</p>;
+  if (parents.length === 0) return <p className="mt-4 text-[13px] text-muted-foreground">No parents are tracked yet.</p>;
+  return (
+    <ul className="mt-4 max-w-xl divide-y rounded-md border">
+      {parents.map((p) => (
+        <li key={p.id} className="flex items-center gap-3 px-3 py-2 text-[13px]">
+          <span className="w-20 shrink-0 font-mono text-[12px] text-muted-foreground">{p.ticket ?? "project"}</span>
+          <span className="min-w-0 flex-1 truncate" title={p.title}>
+            {p.title}
+          </span>
+          <span className="shrink-0 text-[12px] text-muted-foreground">{openTasks(p.open_tasks)}</span>
+          {confirming === p.id ? (
+            <span className="flex shrink-0 gap-1.5">
+              <Action
+                label="Untrack"
+                primary
+                onClick={() => {
+                  setConfirming("");
+                  onUntrack(p);
+                }}
+              />
+              <Action label="Keep" onClick={() => setConfirming("")} />
+            </span>
+          ) : (
+            <Action label="Untrack" className="shrink-0" onClick={() => setConfirming(p.id)} />
+          )}
+        </li>
+      ))}
+    </ul>
   );
 }

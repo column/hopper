@@ -36,7 +36,7 @@ export function chatTitle(row: Row): string {
 // fileBlocked says why the new-task form can't file yet, or "" when it can.
 export function fileBlocked(title: string, parent: string, parentsError?: string): string {
   if (parentsError) return `Can't load the parents to file under: ${parentsError}`;
-  if (parent === "") return "No tracked parent to file under. Track one with New parent (p).";
+  if (parent === "") return "No tracked parent to file under. Track one under Parents (p).";
   if (title.trim() === "") return "Write a title first";
   return "";
 }

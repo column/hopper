@@ -96,7 +96,10 @@ export interface Parent {
   ticket?: string;
   title: string;
   kind: "issue" | "project";
+  tracked_at?: string;
   untracked_at?: string;
+  // open_tasks is how many of its tasks are open, on the parents list only.
+  open_tasks?: number;
 }
 
 // QuickTask is a ticket Ben files from the page: its issue goes in Todo under
@@ -603,6 +606,11 @@ export function listParents(signal?: AbortSignal): Promise<Parent[]> {
 // its URL or slug ID.
 export function trackParent(ref: string): Promise<Parent> {
   return call<Parent>("/api/parents", { method: "POST", body: JSON.stringify({ ref }) });
+}
+
+// untrackParent stops ingest for a parent; its tasks stay as they are.
+export function untrackParent(id: string): Promise<Parent> {
+  return call<Parent>(`/api/parents/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
 // NewParent is a parent issue Ben files in a project: a tracked one's ID or

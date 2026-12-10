@@ -77,7 +77,7 @@ export function QueueActions({ onChat, onNewTask, onNewParent }: Props) {
       <div className="flex flex-wrap items-center gap-2">
         <Action keyLabel={cardC ? undefined : "c"} label={starting ? "Starting…" : "New chat"} disabled={starting} onClick={() => void chat()} />
         <Action keyLabel={cardN ? undefined : "n"} label="New task" onClick={onNewTask} />
-        <Action keyLabel={cardP ? undefined : "p"} label="New parent" onClick={onNewParent} />
+        <Action keyLabel={cardP ? undefined : "p"} label="Parents" onClick={onNewParent} />
         {repos.length > 1 && (
           <Select value={repo || (repos.find((r) => r.default)?.name ?? "")} disabled={starting} onValueChange={pick}>
             <SelectTrigger

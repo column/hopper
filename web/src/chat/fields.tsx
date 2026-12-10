@@ -20,7 +20,7 @@ interface ParentSelectProps {
 
 export function ParentSelect({ parents, value, onChange }: ParentSelectProps) {
   if (parents.length === 0) {
-    return <p className="text-[13px] text-muted-foreground">No parents are tracked. Track one with New parent (p).</p>;
+    return <p className="text-[13px] text-muted-foreground">No parents are tracked. Track one under Parents (p).</p>;
   }
   return (
     <Select value={value} onValueChange={onChange}>

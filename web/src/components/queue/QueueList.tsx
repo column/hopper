@@ -43,7 +43,7 @@ export function QueueList({ tasks, selectedId, sent, now, onSelect }: Props) {
   if (tasks.length === 0) {
     return (
       <div className="grid gap-1.5 p-4 text-[13px] text-muted-foreground">
-        <p>Nothing yet: c starts a chat, n files a task, p tracks a parent</p>
+        <p>Nothing yet: c starts a chat, n files a task, p shows the parents</p>
         <p className="text-[12px] text-muted-foreground/70">j/k moves through the queue</p>
       </div>
     );
