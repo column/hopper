@@ -34,7 +34,7 @@ func TestMain(m *testing.M) {
 // "connection" and leaves serve and its commands running, as on a bastion.
 func fakeAttach(home string) int {
 	serve := exec.Command("columnctl", "bastion", "serve")
-	serve.Env = append(os.Environ(), "HOME="+home, fakeAttachHome+"=")
+	serve.Env = serveEnv(home)
 	serve.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	serve.Stderr = os.Stderr
 	in, err := serve.StdinPipe()
@@ -57,15 +57,36 @@ func fakeAttach(home string) int {
 	return serve.ProcessState.ExitCode()
 }
 
-// requireServe skips unless this laptop's columnctl has `bastion serve`.
+// realColumnctl opts in to the tests that run this laptop's columnctl as the
+// bastion's far end. They are off by default: columnctl updates itself from
+// the column checkout when it is behind, which rebuilds Ben's binary and can
+// take minutes.
+const realColumnctl = "HOPPER_TEST_REAL_COLUMNCTL"
+
+// serveEnv is the environment serve runs in: home as its home, and never a
+// self-update.
+func serveEnv(home string) []string {
+	return append(os.Environ(), "HOME="+home, "COLUMNCTL_NO_UPDATE=1", fakeAttachHome+"=")
+}
+
+// requireServe skips unless the run opted in to the real columnctl and it
+// has `bastion serve`.
 func requireServe(t *testing.T) {
 	t.Helper()
+	if os.Getenv(realColumnctl) != "1" {
+		t.Skipf("runs this laptop's columnctl; set %s=1 to run it", realColumnctl)
+	}
 	if _, err := exec.LookPath("columnctl"); err != nil {
 		t.Skip("columnctl is not on PATH")
 	}
-	cmd := exec.Command("columnctl", "bastion", "serve")
-	cmd.Env = append(os.Environ(), "HOME="+t.TempDir())
-	out, _ := cmd.Output()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "columnctl", "bastion", "serve")
+	cmd.Env = serveEnv(t.TempDir())
+	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		t.Fatalf("columnctl bastion serve did not exit when its input ended: %v", err)
+	}
 	if !bytes.HasPrefix(out, []byte(`{"event":"ready"`)) {
 		t.Skipf("columnctl has no bastion serve: %q", out)
 	}
