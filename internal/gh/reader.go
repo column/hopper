@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 )
@@ -67,20 +66,16 @@ func (r AppReader) graphql(ctx context.Context, args []string) ([]byte, error) {
 	return out, cliError(args, err)
 }
 
-var (
-	graphqlComment = regexp.MustCompile(`#[^\n\r]*`)
-	graphqlToken   = regexp.MustCompile(`[_A-Za-z][_0-9A-Za-z]*|\.\.\.|[^\s_A-Za-z0-9]`)
-)
-
 // queryOnly refuses a GraphQL document that is not one or more queries: its
 // first token, past the BOM, comments, commas and white space GraphQL
 // ignores, must open a query, and no name in it may be mutation or
-// subscription.
+// subscription. String values are skipped whole, so a repo named
+// mutation-testing is no operation.
 func queryOnly(doc string) error {
-	doc = strings.ReplaceAll(doc, "\ufeff", "")
-	doc = graphqlComment.ReplaceAllString(doc, " ")
-	doc = strings.ReplaceAll(doc, ",", " ")
-	tokens := graphqlToken.FindAllString(doc, -1)
+	tokens, err := graphqlTokens(doc)
+	if err != nil {
+		return err
+	}
 	if len(tokens) == 0 || (tokens[0] != "query" && tokens[0] != "{") {
 		return errors.New("only a query is a read")
 	}
@@ -90,6 +85,63 @@ func queryOnly(doc string) error {
 		}
 	}
 	return nil
+}
+
+// graphqlTokens are the document's names and punctuators, without its
+// ignored tokens and string values.
+func graphqlTokens(doc string) ([]string, error) {
+	var tokens []string
+	isName := func(c byte, first bool) bool {
+		return c == '_' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || !first && c >= '0' && c <= '9'
+	}
+	doc = strings.ReplaceAll(doc, "\ufeff", "")
+	for i := 0; i < len(doc); {
+		c := doc[i]
+		switch {
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == ',':
+			i++
+		case c == '#':
+			for i < len(doc) && doc[i] != '\n' && doc[i] != '\r' {
+				i++
+			}
+		case strings.HasPrefix(doc[i:], `"""`):
+			end := strings.Index(strings.ReplaceAll(doc[i+3:], `\"""`, "xxxx"), `"""`)
+			if end < 0 {
+				return nil, errors.New("an unterminated block string")
+			}
+			i += 3 + end + 3
+		case c == '"':
+			i++
+			for {
+				if i >= len(doc) || doc[i] == '\n' || doc[i] == '\r' {
+					return nil, errors.New("an unterminated string")
+				}
+				if doc[i] == '\\' {
+					i += 2
+					continue
+				}
+				if doc[i] == '"' {
+					i++
+					break
+				}
+				i++
+			}
+		case isName(c, true):
+			j := i + 1
+			for j < len(doc) && isName(doc[j], false) {
+				j++
+			}
+			tokens = append(tokens, doc[i:j])
+			i = j
+		case strings.HasPrefix(doc[i:], "..."):
+			tokens = append(tokens, "...")
+			i += 3
+		default:
+			tokens = append(tokens, doc[i:i+1])
+			i++
+		}
+	}
+	return tokens, nil
 }
 
 func (r AppReader) rest(ctx context.Context, args []string) ([]byte, error) {

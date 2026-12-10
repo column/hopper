@@ -423,6 +423,8 @@ func TestQueryOnly(t *testing.T) {
 		"{ viewer { login } }",
 		"\ufeff  # hopper's\n,,query($id: ID!) { node(id: $id) { id } }",
 		"query {\n  p0: repository(owner: \"column\", name: \"hopper\") { pullRequest(number: 1) { ...prFields } }\n}\nfragment prFields on PullRequest { number }",
+		`query { p0: repository(owner: "column", name: "subscription-service") { id } p1: repository(owner: "column", name: "mutation-testing") { id } }`,
+		`query { a(s: "say \"mutation\" # not a comment") { id } b(s: """block "" mutation""") { id } }`,
 	} {
 		if err := queryOnly(doc); err != nil {
 			t.Errorf("%q: %v", doc, err)
@@ -440,6 +442,9 @@ func TestQueryOnly(t *testing.T) {
 		"query { a } mutation{x}",
 		"fragment f on PullRequest { number }",
 		"Mutation { x }",
+		`query { a(s: "unterminated) } mutation { x }`,
+		`query { a(s: """open) } mutation { x }`,
+		`query { a(s: "x") } "y" mutation { x }`,
 	} {
 		if err := queryOnly(doc); err == nil {
 			t.Errorf("%q is taken for a read", doc)
