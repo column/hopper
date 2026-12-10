@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 
 	"github.com/column/hopper/internal/store"
 )
@@ -26,10 +27,14 @@ func (s *Service) verdictGiven(ctx context.Context, sess *store.Session) (string
 		return "", nil
 	}
 	// A round the reviewer has not been sent yet is not owed by this turn:
-	// the coder answered while the reviewer was still busy.
+	// the coder answered while the reviewer was still busy. The message that
+	// started this turn may not be marked delivered yet; it was read.
 	pending, err := s.store.ListMessages(ctx, store.MessageFilter{TaskID: sess.TaskID, Role: store.SessionRoleReview, State: store.MessagePending})
-	if err != nil || len(pending) > 0 {
+	if err != nil {
 		return "", err
+	}
+	if slices.ContainsFunc(pending, func(m store.Message) bool { return !s.startedTurn(m.ID, sess) }) {
+		return "", nil
 	}
 	t, err := s.store.GetTask(ctx, sess.TaskID)
 	if err != nil {

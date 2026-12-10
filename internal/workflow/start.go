@@ -209,8 +209,14 @@ func (s *Service) sessionLaunched(ctx context.Context, taskID string) (bool, err
 	if slices.ContainsFunc(sessions, func(sess store.Session) bool { return sess.TmuxName != "" }) {
 		return true, nil
 	}
+	return s.adoptUnrecorded(ctx, sessions)
+}
+
+// adoptUnrecorded adopts the first live session among sessions whose tmux
+// launch was never recorded, and reports whether it found one running.
+func (s *Service) adoptUnrecorded(ctx context.Context, sessions []store.Session) (bool, error) {
 	for _, sess := range sessions {
-		if sess.Ended() || s.adoptSession == nil {
+		if sess.Ended() || sess.TmuxName != "" || s.adoptSession == nil {
 			continue
 		}
 		adopted, err := s.adoptSession(ctx, sess.ID)
@@ -218,7 +224,7 @@ func (s *Service) sessionLaunched(ctx context.Context, taskID string) (bool, err
 			return false, fmt.Errorf("adopt session %s: %w", sess.ID, err)
 		}
 		if adopted {
-			slog.Info("adopted a session whose launch was not recorded", "task", taskID, "session", sess.ID)
+			slog.Info("adopted a session whose launch was not recorded", "task", sess.TaskID, "session", sess.ID, "role", sess.Role)
 			return true, nil
 		}
 	}

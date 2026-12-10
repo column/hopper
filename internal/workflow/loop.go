@@ -476,23 +476,37 @@ func (s *Service) maybeStartReviewer(ctx context.Context, taskID string) error {
 	if err != nil || l.Phase != store.LoopPhaseAgent {
 		return ignoreNotFound(err)
 	}
-	sessions, err := s.store.ListSessions(ctx, store.SessionFilter{TaskID: taskID, IncludeEnded: true})
+	reviewers, err := s.reviewers(ctx, taskID)
 	if err != nil {
 		return err
 	}
-	launched := slices.DeleteFunc(sessions, func(sess store.Session) bool {
-		return sess.Role != store.SessionRoleReview || sess.TmuxName == ""
-	})
+	launched := slices.DeleteFunc(slices.Clone(reviewers), func(sess store.Session) bool { return sess.TmuxName == "" })
 	if slices.ContainsFunc(launched, func(sess store.Session) bool { return !sess.Ended() }) {
 		return nil
 	}
 	if len(launched) > 0 {
 		return s.reviewerExited(ctx, taskID)
 	}
+	// A daemon that stopped between launching a reviewer and recording it
+	// left one running.
+	if adopted, err := s.adoptUnrecorded(ctx, reviewers); err != nil || adopted {
+		return err
+	}
 	sess, startErr := s.startReviewer(ctx, taskID)
 	if startErr == nil {
 		s.forgetReviewerStart(taskID)
 		slog.Info("reviewer started", "task", taskID, "session", sess.ID, "harness", sess.Harness)
+		return nil
+	}
+	// tmux may have launched the reviewer before the error; starting again
+	// would put a second one in the worktree.
+	running, err := s.reviewerRunning(ctx, taskID)
+	if err != nil {
+		return errors.Join(startErr, err)
+	}
+	if running {
+		s.forgetReviewerStart(taskID)
+		slog.Warn("the reviewer launched though its start failed", "task", taskID, "err", startErr)
 		return nil
 	}
 	if s.noteReviewerStart(taskID) < maxReviewerStarts {
@@ -540,6 +554,28 @@ func (s *Service) reviewerExited(ctx context.Context, taskID string) error {
 		slog.Warn("the reviewer's session ended in the agent review; sent to Ben", "task", taskID, "round", round)
 	}
 	return nil
+}
+
+// reviewers is the task's reviewer sessions, ended ones included.
+func (s *Service) reviewers(ctx context.Context, taskID string) ([]store.Session, error) {
+	sessions, err := s.store.ListSessions(ctx, store.SessionFilter{TaskID: taskID, IncludeEnded: true})
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(sessions, func(sess store.Session) bool { return sess.Role != store.SessionRoleReview }), nil
+}
+
+// reviewerRunning reports whether a live reviewer launched, adopting one
+// whose launch was not recorded.
+func (s *Service) reviewerRunning(ctx context.Context, taskID string) (bool, error) {
+	reviewers, err := s.reviewers(ctx, taskID)
+	if err != nil {
+		return false, err
+	}
+	if slices.ContainsFunc(reviewers, func(sess store.Session) bool { return sess.TmuxName != "" && !sess.Ended() }) {
+		return true, nil
+	}
+	return s.adoptUnrecorded(ctx, reviewers)
 }
 
 func (s *Service) noteReviewerStart(taskID string) int {

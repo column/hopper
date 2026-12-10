@@ -34,22 +34,23 @@ func (s *Service) startReview(ctx context.Context, sess *store.Session) (bool, e
 	if !changed {
 		return false, nil
 	}
-	l, err := s.store.GetLoop(ctx, t.ID)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return false, err
-	}
-	skip := !s.cfg.Review.Auto || (l != nil && l.Phase == store.LoopPhaseBen)
 	review, err := s.briefReview(ctx, t.ID)
 	if err != nil {
 		return false, err
 	}
 	tk := s.ticketFor(ctx, *t)
-	started := false
+	started, skip := false, false
 	err = s.store.InTx(ctx, func(tx store.Tx) error {
 		current, err := tx.GetTask(ctx, t.ID)
 		if err != nil || current.Stage != store.StageCoding {
 			return err
 		}
+		// Read with the write, so a skip saved a moment ago is not lost.
+		marker, err := tx.GetLoop(ctx, t.ID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		skip = !s.cfg.Review.Auto || (marker != nil && marker.Phase == store.LoopPhaseBen)
 		started = true
 		l := &store.Loop{TaskID: t.ID, Round: 1, Phase: store.LoopPhaseAgent, WaitingOn: store.WaitingOnReviewer}
 		if skip {

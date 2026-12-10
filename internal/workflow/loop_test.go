@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -556,6 +557,88 @@ func TestAReviewerTurnIsNotHeldForARoundItWasNotSent(t *testing.T) {
 	}
 	if block := h.reviewerTurnEnds(rev); !strings.HasPrefix(block, "Do not end your turn yet: give your verdict on round 2.") {
 		t.Errorf("the turn that got round 2 ended without a verdict: block = %q", block)
+	}
+}
+
+func TestAReviewerTurnStartedByARoundIsHeldBeforeItsDeliveryIsRecorded(t *testing.T) {
+	h := newHarness(t)
+	rev := h.inAgentReview()
+	h.reviewerTurn(rev)
+	h.feedback(rev, "Rename x to y.")
+	h.reviewerTurnEnds(rev)
+	if _, err := h.flow.Ready(h.ctx, h.sess.ID, "Renamed it."); err != nil {
+		t.Fatalf("ready: %v", err)
+	}
+	h.coderTurn()
+
+	// The reviewer takes the re-review, works and stops before the outbox
+	// records the delivery.
+	var block string
+	h.duringSend = func() {
+		h.duringSend = nil
+		h.startTurn(rev.ID)
+		var err error
+		if block, err = h.flow.BeforeTurnEnd(h.ctx, rev.ID); err != nil {
+			t.Errorf("before the reviewer's turn ends: %v", err)
+		}
+	}
+	if err := h.deliver(); err != nil {
+		t.Fatalf("deliver: %v", err)
+	}
+	if !strings.HasPrefix(block, "Do not end your turn yet: give your verdict on round 2.") {
+		t.Errorf("block = %q, want the turn the re-review started held for its verdict", block)
+	}
+}
+
+func TestAReviewerWhoseLaunchWasNotRecordedIsAdopted(t *testing.T) {
+	h := newHarness(t)
+	h.inAgentReview()
+	h.clearReviewers()
+	orphan := h.newSession(store.SessionRoleReview)
+	running := map[string]bool{orphan.ID: true}
+	var adopted []string
+	h.flow.adoptSession = func(_ context.Context, id string) (bool, error) {
+		if !running[id] {
+			return false, nil
+		}
+		adopted = append(adopted, id)
+		_, err := h.store.UpdateSession(h.ctx, id, store.EventSessionLaunched, func(s *store.Session) error {
+			s.TmuxName = "tmux-" + id
+			return nil
+		})
+		return true, err
+	}
+	starts := 0
+	h.flow.startReviewer = func(ctx context.Context, taskID string) (*store.Session, error) {
+		starts++
+		sess, err := h.store.CreateSession(ctx, store.Session{TaskID: taskID, Role: store.SessionRoleReview, Harness: "fake"})
+		if err != nil {
+			return nil, err
+		}
+		running[sess.ID] = true
+		return nil, errors.New("record the launch: disk full")
+	}
+
+	for range 2 {
+		if err := h.flow.PollReviewers(h.ctx); err != nil {
+			t.Fatalf("poll: %v", err)
+		}
+	}
+	if starts != 0 || !slices.Equal(adopted, []string{orphan.ID}) {
+		t.Fatalf("starts = %d, adopted = %v; want the running reviewer adopted and none started", starts, adopted)
+	}
+
+	// A start that launches and then fails is adopted, not started again.
+	h.clearReviewers()
+	running = map[string]bool{}
+	adopted = nil
+	for range 2 {
+		if err := h.flow.PollReviewers(h.ctx); err != nil {
+			t.Fatalf("poll: %v", err)
+		}
+	}
+	if starts != 1 || len(adopted) != 1 || len(h.open()) != 0 {
+		t.Errorf("starts = %d, adopted = %v, open = %+v; want one start, its launch adopted, nothing for Ben", starts, adopted, h.open())
 	}
 }
 
