@@ -52,9 +52,10 @@ export function TerminalPane({ tabs, tab, taskId, output, onTab, onOutput, aside
     setOpened((o) => (o.has(current.id) ? o : new Set(o).add(current.id)));
   }, [current.id]);
 
-  // q opens the Ask tab with the cursor in its box; [ and ] move to the tab
+  // q opens the Ask tab with the cursor in its box; { and } move to the tab
   // before or after, leaving the cursor on the page so they can be pressed
-  // again. Keys typed in a terminal or a box stay there.
+  // again ([ and ] belong to the cards). Keys typed in a terminal or a box
+  // stay there.
   useFallbackKeys((e) => {
     const ask = tabs.find((t) => t.kind === "ask");
     if (e.key === "q" && ask) {
@@ -62,8 +63,9 @@ export function TerminalPane({ tabs, tab, taskId, output, onTab, onOutput, aside
       setFocusToken((n) => n + 1);
       return true;
     }
-    if (e.key === "[" || e.key === "]") {
-      onTab(cycle(tabs, current.id, e.key === "]" ? 1 : -1));
+    if (e.key === "{" || e.key === "}") {
+      setFocusToken(0);
+      onTab(cycle(tabs, current.id, e.key === "}" ? 1 : -1));
       return true;
     }
     return false;
@@ -97,7 +99,7 @@ export function TerminalPane({ tabs, tab, taskId, output, onTab, onOutput, aside
             {t.label}
           </button>
         ))}
-        {tabs.length > 1 && <span className="ml-1 text-[11px] text-muted-foreground/70">[ ] switch tabs{ask ? " · q asks" : ""}</span>}
+        {tabs.length > 1 && <span className="ml-1 text-[11px] text-muted-foreground/70">{"{ }"} switch tabs{ask ? " · q asks" : ""}</span>}
         <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-3">
           {current.kind === "xterm" && status && <TermStatusLine status={status} />}
           {aside?.(current)}
