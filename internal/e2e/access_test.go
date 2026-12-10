@@ -148,8 +148,9 @@ func TestInstallWritesTheBoxConfigs(t *testing.T) {
 	fakes := t.TempDir()
 	for name, script := range map[string]string{
 		"loginctl":   "#!/bin/sh\necho yes\n",
-		"systemctl":  "#!/bin/sh\nexit 0\n",
+		"systemctl":  "#!/bin/sh\ncase \"$*\" in *is-active*) echo active ;; *MainPID*) echo 4242 ;; esac\nexit 0\n",
 		"journalctl": "#!/bin/sh\nexit 0\n",
+		"flock":      "#!/bin/sh\nexit 0\n",
 		"pkill":      "#!/bin/sh\nexit 1\n",
 		"pgrep":      "#!/bin/sh\nexit 1\n",
 		"tmux":       "#!/bin/sh\nexit 1\n",
@@ -158,7 +159,7 @@ func TestInstallWritesTheBoxConfigs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(src, "hopper"), []byte("#!/bin/sh\necho fake-hopper\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(src, "hopper"), []byte("#!/bin/sh\n[ \"$1\" = doctor ] && echo \"ok  daemon      fake\"\necho fake-hopper\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	home := t.TempDir()
