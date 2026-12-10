@@ -212,3 +212,43 @@ func TestDiffFromBase(t *testing.T) {
 		t.Errorf("a fresh clone: diff %q, %v; want none", diff, err)
 	}
 }
+
+func TestPatchID(t *testing.T) {
+	ctx := context.Background()
+	o := gitorigin.New(t)
+	id := func() string {
+		t.Helper()
+		got, err := PatchID(ctx, o.Clone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := id(); got != "" {
+		t.Fatalf("no change: %q, want none", got)
+	}
+	if err := os.WriteFile(filepath.Join(o.Clone, "x.txt"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	uncommitted := id()
+	if uncommitted == "" {
+		t.Fatal("an untracked file has no patch ID")
+	}
+	o.Git(o.Clone, "add", "x.txt")
+	o.Git(o.Clone, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "add x")
+	if got := id(); got != uncommitted {
+		t.Errorf("committed: %s, want the uncommitted %s", got, uncommitted)
+	}
+	o.Commit("main", "elsewhere on main", map[string]string{"other.txt": "other\n"})
+	o.Git(o.Clone, "fetch", "-q", "origin")
+	o.Git(o.Clone, "-c", "user.name=t", "-c", "user.email=t@example.com", "rebase", "-q", "origin/main")
+	if got := id(); got != uncommitted {
+		t.Errorf("after a clean rebase: %s, want %s", got, uncommitted)
+	}
+	if err := os.WriteFile(filepath.Join(o.Clone, "x.txt"), []byte("y\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := id(); got == uncommitted {
+		t.Error("a changed file kept the patch ID")
+	}
+}

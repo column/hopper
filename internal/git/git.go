@@ -31,6 +31,10 @@ func Run(ctx context.Context, dir string, args ...string) ([]byte, error) {
 }
 
 func run(ctx context.Context, dir string, env []string, args ...string) ([]byte, error) {
+	return runInput(ctx, dir, env, nil, args...)
+}
+
+func runInput(ctx context.Context, dir string, env []string, stdin []byte, args ...string) ([]byte, error) {
 	if len(args) == 0 {
 		return nil, errors.New("git: no subcommand")
 	}
@@ -39,6 +43,9 @@ func run(ctx context.Context, dir string, env []string, args ...string) ([]byte,
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
 	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C"), env...)
+	if stdin != nil {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -164,6 +171,22 @@ func DiffFromBase(ctx context.Context, dir string) ([]byte, error) {
 		return nil, err
 	}
 	return run(ctx, dir, env, "diff", "--cached", "--no-color", "--no-ext-diff", "--no-textconv", base)
+}
+
+// PatchID is `git patch-id --stable` of DiffFromBase: the same for the same
+// change, committed or not and whatever commit of origin's default branch it
+// sits on, and different once the change is. No change is "".
+func PatchID(ctx context.Context, dir string) (string, error) {
+	diff, err := DiffFromBase(ctx, dir)
+	if err != nil || len(diff) == 0 {
+		return "", err
+	}
+	out, err := runInput(ctx, dir, nil, diff, "patch-id", "--stable")
+	if err != nil {
+		return "", err
+	}
+	id, _, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
+	return id, nil
 }
 
 // ChangedFiles are the files the commits on HEAD change since it left
