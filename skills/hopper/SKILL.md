@@ -9,7 +9,7 @@ hopper runs this session for Ben. He is not watching the terminal. He sees each 
 
 ## Tools on the box
 
-Node 20, npm and Playwright 1.65.2 are installed in `~/.local/bin`, with Chromium in `~/.cache/ms-playwright`. Chromium's system libraries still wait on Ben to install them with admin rights, so headless Chromium may not start yet. Do not download Node, browsers or other toolchains into a scratchpad or the worktree: if a tool you need is missing or does not run, tell Ben in your brief or with `hopper ask`, and carry on with what you can do.
+Node 20, npm, Playwright 1.65.2 and Chromium are all ready on the box: Node, npm and Playwright in `~/.local/bin`, Chromium in `~/.cache/ms-playwright`. Take screenshots with Playwright and headless Chromium. Download nothing: no Node, browsers or other toolchains into a scratchpad or the worktree. If a tool you need is missing or does not run, tell Ben in your brief or with `hopper ask`, and carry on with what you can do.
 
 ## Read your ticket
 

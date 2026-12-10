@@ -50,7 +50,8 @@ Pair first with the daemon's address and a token from 'hopper pair':
   hopper up --pair http://127.0.0.1:7467 -- <token>
 
 That writes $HOPPER_HOME/client.json (mode 0600). While one hopper up runs,
-another only opens its window again. The page keeps its port and key across
+another only opens its window again, or with --no-window prints its link
+and opens nothing. The page keeps its port and key across
 restarts ($HOPPER_HOME/page.json), so a window left open reconnects.`,
 	Args: func(cmd *cobra.Command, args []string) error {
 		if pair, _ := cmd.Flags().GetBool("pair"); pair {
@@ -116,7 +117,7 @@ func runUp(
 	}
 	cursors, err := client.OpenCursors(ctx, filepath.Join(home, cursorsFile))
 	if errors.Is(err, client.ErrClientRunning) {
-		return reopenWindow(ctx, home)
+		return reopenWindow(ctx, home, openWindow)
 	}
 	if err != nil {
 		return err
@@ -219,7 +220,7 @@ func runUp(
 	slog.Info("hopper up started", "version", version, "pid", os.Getpid(), "page", "http://"+ln.Addr().String(), "daemon", cfg.URL)
 	fmt.Printf("The page: %s\n", srv.LaunchURL())
 	if openWindow {
-		if err := web.OpenWindow(ctx, srv.LaunchURL()); err != nil {
+		if err := openAppWindow(ctx, srv.LaunchURL()); err != nil {
 			slog.Warn("could not open the app window; open the page link instead", "err", err)
 		}
 	}
@@ -285,7 +286,12 @@ func affectsLinks(t store.EventType) bool {
 	return t == store.EventLinkRemoved || strings.HasPrefix(string(t), "task.")
 }
 
-func reopenWindow(ctx context.Context, home string) error {
+// openAppWindow is web.OpenWindow, swapped in tests.
+var openAppWindow = web.OpenWindow
+
+// reopenWindow points at the running hopper up's page: it opens its window,
+// or with openWindow false only prints the link.
+func reopenWindow(ctx context.Context, home string, openWindow bool) error {
 	path := filepath.Join(home, upStateFile)
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -295,8 +301,12 @@ func reopenWindow(ctx context.Context, home string) error {
 	if err := json.Unmarshal(data, &state); err != nil {
 		return fmt.Errorf("decode %s: %w", path, err)
 	}
+	if !openWindow {
+		fmt.Printf("hopper up is already running (pid %d). The page: %s\n", state.PID, state.URL)
+		return nil
+	}
 	fmt.Printf("hopper up is already running (pid %d); opening its window.\n", state.PID)
-	return web.OpenWindow(ctx, state.URL)
+	return openAppWindow(ctx, state.URL)
 }
 
 // listenPage listens where the page should be served and returns the page

@@ -1,7 +1,13 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
+	"io"
 	"net"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/column/hopper/internal/client"
@@ -59,4 +65,74 @@ func TestThePrintedPairCommandTakesATokenThatStartsWithADash(t *testing.T) {
 	if args[1] != "-t3HKSMRo" {
 		t.Errorf("token is %q; want -t3HKSMRo", args[1])
 	}
+}
+
+// A second hopper up, while one runs, opens the running one's window only
+// when asked to; with --no-window it prints the page link and opens nothing.
+func TestASecondUpOpensAWindowOnlyWithoutNoWindow(t *testing.T) {
+	ctx := context.Background()
+	home := t.TempDir()
+	cfg, err := client.NewConfig("http://127.0.0.1:7467", "token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.SaveConfig(home, cfg); err != nil {
+		t.Fatal(err)
+	}
+	running, err := client.OpenCursors(ctx, filepath.Join(home, cursorsFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer running.Close()
+	const page = "http://127.0.0.1:58771/?key=k"
+	state, _ := json.Marshal(upState{PID: 4242, URL: page})
+	if err := os.WriteFile(filepath.Join(home, upStateFile), state, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var opened []string
+	old := openAppWindow
+	openAppWindow = func(_ context.Context, u string) error {
+		opened = append(opened, u)
+		return nil
+	}
+	t.Cleanup(func() { openAppWindow = old })
+
+	out := captureStdout(t, func() {
+		if err := runUp(ctx, home, "", false); err != nil {
+			t.Errorf("second up with --no-window: %v", err)
+		}
+	})
+	if len(opened) != 0 {
+		t.Errorf("--no-window opened %q", opened)
+	}
+	if !strings.Contains(out, "pid 4242") || !strings.Contains(out, page) {
+		t.Errorf("--no-window printed %q; want the pid and the page link", out)
+	}
+
+	captureStdout(t, func() {
+		if err := runUp(ctx, home, "", true); err != nil {
+			t.Errorf("second up: %v", err)
+		}
+	})
+	if len(opened) != 1 || opened[0] != page {
+		t.Errorf("without --no-window opened %q; want %q", opened, page)
+	}
+}
+
+func captureStdout(t *testing.T, f func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stdout
+	os.Stdout = w
+	defer func() { os.Stdout = old }()
+	f()
+	w.Close()
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
 }
