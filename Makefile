@@ -47,7 +47,12 @@ install: web
 # under systemd, and pairs the laptop with it. deploy/README.md has the details.
 # One deploy at a time from this laptop: the laptop install and the box's run
 # under a lock (the box takes its own as well).
-deploy: build-all
+# deploy refuses a commit whose CI on main did not pass; FORCE=1 skips that,
+# for an emergency rollback only.
+deploy: export FORCE := $(FORCE)
+deploy:
+	scripts/deploy-check.sh
+	$(MAKE) build-all
 	python3 deploy/with-lock.py "$(HOME)/.cache/hopper-deploy.lock" \
 		sh -c 'go install -ldflags "$(LDFLAGS)" ./cmd/hopper && deploy/deploy.sh $(HOST)'
 

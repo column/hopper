@@ -1,8 +1,9 @@
 #!/bin/sh
 # Lands HEAD on main as one squash commit on top of origin/main. It refuses
 # when HEAD is not on top of origin/main, since the squash takes HEAD's whole
-# tree and would undo whatever landed on main since. With WAIT=1 it waits for
-# CI on the squash and fails if CI does.
+# tree and would undo whatever landed on main since. Afterwards the branch is
+# the squash, so `make deploy` finds its CI run. With WAIT=1 it waits for CI on
+# the squash and fails if CI does.
 # Usage: scripts/land.sh "ENG-123: What the change does"
 set -eu
 
@@ -18,7 +19,7 @@ printf '%s\n' "$title" | grep -Eq '^[A-Z][A-Z0-9]*-[0-9]+: [^ ]' ||
 [ -z "$(git status --porcelain)" ] || refuse "there are uncommitted or untracked files; commit or remove them first"
 git fetch --quiet origin main
 # One commit for the whole run: other worktrees share origin/main and can move it.
-base=$(git rev-parse --verify origin/main^{commit})
+base=$(git rev-parse --verify "origin/main^{commit}")
 git merge-base --is-ancestor "$base" HEAD ||
 	refuse "HEAD is not on top of origin/main; run git rebase origin/main first"
 
@@ -28,6 +29,7 @@ stat=$(git diff --stat "$base" "$sq")
 printf '%s\n' "$stat"
 
 git push origin "$sq:main"
+git reset --quiet --soft "$sq"
 echo "landed $sq"
 
 [ "${WAIT:-}" = 1 ] || exit 0
@@ -47,4 +49,7 @@ done
 gh run view "$run" --json jobs --jq '.jobs[] | "\(.conclusion)\t\(.name)"'
 conclusion=$(gh run view "$run" --json conclusion,url --jq '"\(.conclusion) \(.url)"')
 echo "CI: $conclusion"
-[ "${conclusion%% *}" = success ]
+if [ "${conclusion%% *}" != success ]; then
+	printf '\n*** CI FAILED on %s: %s\n*** main is red. Do not deploy; fix it forward now.\n\n' "$sq" "$conclusion" >&2
+	exit 1
+fi

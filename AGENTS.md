@@ -22,7 +22,9 @@ Nobody reviews hopper's code. A ticket is done when you have used the capability
 
 ## Landing
 
-`make land` is the only way to put a change on main. Rebase onto `origin/main` first, then run `make land TITLE="ENG-123: What the change does"`. It lands HEAD as one squash commit on top of `origin/main`, with the Co-Authored-By trailer, and pushes it to main without force. It refuses when you have uncommitted or untracked files, when HEAD is not on top of `origin/main` (the squash takes HEAD's whole tree, so it would undo whatever landed since), or when the squash changes nothing. Check the `git diff --stat` it prints: it should list only your ticket's files. If the push is rejected, rebase and run it again. Add `WAIT=1` to wait for CI on the squash and fail if CI fails. TITLE goes through make, so write a `$` in it as `$$`.
+`make land` is the only way to put a change on main. Rebase onto `origin/main` first, then run `make land TITLE="ENG-123: What the change does"`. It lands HEAD as one squash commit on top of `origin/main`, with the Co-Authored-By trailer, and pushes it to main without force. It refuses when you have uncommitted or untracked files, when HEAD is not on top of `origin/main` (the squash takes HEAD's whole tree, so it would undo whatever landed since), or when the squash changes nothing. Check the `git diff --stat` it prints: it should list only your ticket's files. If the push is rejected, rebase and run it again. Add `WAIT=1` to wait for CI on the squash and fail if CI fails. Afterwards your branch is the squash, so `WAIT=1 make land TITLE="..." && make deploy` ships it once CI passes. TITLE goes through make, so write a `$` in it as `$$`.
+
+`make deploy` refuses unless the checkout is clean and is exactly a commit whose CI run on main passed. `FORCE=1 make deploy` skips that check; use it only for an emergency rollback.
 
 ## Dependencies
 
