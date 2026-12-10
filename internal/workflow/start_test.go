@@ -33,6 +33,7 @@ type startRig struct {
 	now       time.Time
 	started   []string
 	startErr  error
+	stopErr   error
 	// running holds the session IDs AdoptSession finds a tmux session for.
 	running map[string]bool
 	adopted []string
@@ -80,6 +81,16 @@ func (r *startRig) deps(cfg config.Config) Deps {
 			}
 			r.started = append(r.started, taskID)
 			return r.store.CreateSession(ctx, store.Session{TaskID: taskID, Role: store.SessionRoleMain, Harness: "fake", TmuxName: "tmux-" + taskID})
+		},
+		StopSession: func(ctx context.Context, sessionID, _ string) error {
+			if r.stopErr != nil {
+				return r.stopErr
+			}
+			_, err := r.store.UpdateSession(ctx, sessionID, store.EventSessionEnded, func(s *store.Session) error {
+				s.EndedAt = r.now
+				return nil
+			})
+			return err
 		},
 		AdoptSession: func(_ context.Context, sessionID string) (bool, error) {
 			if !r.running[sessionID] {

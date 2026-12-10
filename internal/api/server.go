@@ -25,11 +25,22 @@ const (
 )
 
 // A send waits for the session's current turn to end, which can take minutes.
+// A chat with no spare to claim waits for a fetch and a vendor run.
 var methodTimeouts = map[string]time.Duration{
 	"session.send":   30 * time.Minute,
 	"request.answer": 30 * time.Minute,
 	"run.wait":       MaxRunWait + time.Minute,
+	"chat.new":       ChatStartTimeout,
+	"task.promote":   PromoteTimeout,
 }
+
+const (
+	// ChatStartTimeout is how long a chat that is not a claimed spare has to
+	// start.
+	ChatStartTimeout = 15 * time.Minute
+	// PromoteTimeout covers a promotion's Linear calls and branch checkout.
+	PromoteTimeout = 2 * time.Minute
+)
 
 type Request struct {
 	ID     int64           `json:"id"`

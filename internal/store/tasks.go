@@ -94,13 +94,7 @@ func (s *Store) CreateTask(ctx context.Context, t Task, waits ...Wait) (*Task, e
 	normalizeTimes(&t)
 
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `
-INSERT INTO task (`+taskColumns+`)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, taskValues(&t)...)
-		if err != nil {
-			return fmt.Errorf("insert task: %w", err)
-		}
-		if err := appendTaskEvent(ctx, tx, now, EventTaskCreated, &t); err != nil {
+		if err := insertTask(ctx, tx, now, &t); err != nil {
 			return err
 		}
 		for _, w := range waits {
@@ -128,6 +122,16 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, taskValues(&t)...)
 		return nil, err
 	}
 	return &t, nil
+}
+
+func insertTask(ctx context.Context, tx *sql.Tx, now time.Time, t *Task) error {
+	_, err := tx.ExecContext(ctx, `
+INSERT INTO task (`+taskColumns+`)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, taskValues(t)...)
+	if err != nil {
+		return fmt.Errorf("insert task: %w", err)
+	}
+	return appendTaskEvent(ctx, tx, now, EventTaskCreated, t)
 }
 
 func (s *Store) GetTask(ctx context.Context, id string) (*Task, error) {
@@ -167,7 +171,7 @@ func (s *Store) UpdateTask(
 	var updated *Task
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		updated, err = s.updateTask(ctx, tx, id, update)
+		updated, err = updateTask(ctx, tx, s.now(), id, update)
 		return err
 	})
 	if err != nil {
@@ -203,7 +207,7 @@ func (s *Store) ClaimTask(
 		if waiting || slices.ContainsFunc(open, holds) {
 			return fmt.Errorf("claim task %s: %w", id, ErrHeld)
 		}
-		updated, err = s.updateTask(ctx, tx, id, update)
+		updated, err = updateTask(ctx, tx, s.now(), id, update)
 		return err
 	})
 	if err != nil {
@@ -226,7 +230,7 @@ func (s *Store) UpdateTaskRaising(
 	)
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		updated, err = s.updateTask(ctx, tx, id, func(t *Task) error {
+		updated, err = updateTask(ctx, tx, s.now(), id, func(t *Task) error {
 			raised, err = update(t)
 			return err
 		})
@@ -242,9 +246,10 @@ func (s *Store) UpdateTaskRaising(
 	return updated, raised, nil
 }
 
-func (s *Store) updateTask(
+func updateTask(
 	ctx context.Context,
 	tx *sql.Tx,
+	now time.Time,
 	id string,
 	update func(*Task) error,
 ) (*Task, error) {
@@ -283,7 +288,7 @@ WHERE id = ?`, append(values[1:], id)...)
 	if err != nil {
 		return nil, fmt.Errorf("update task %s: %w", id, err)
 	}
-	if err := appendTaskEvent(ctx, tx, s.now(), EventTaskUpdated, t); err != nil {
+	if err := appendTaskEvent(ctx, tx, now, EventTaskUpdated, t); err != nil {
 		return nil, err
 	}
 	return t, nil

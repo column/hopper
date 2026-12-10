@@ -100,14 +100,18 @@ func (s *Server) Handler() http.Handler {
 	}))
 	apiMux.HandleFunc("POST /api/requests/{id}/answer", s.answer)
 	apiMux.HandleFunc("GET /api/parents", s.relayGet(func(*http.Request) string { return "/v1/parents" }))
-	apiMux.HandleFunc("POST /api/parents", s.relayWrite(func(*http.Request) string { return "/v1/parents" }))
-	apiMux.HandleFunc("DELETE /api/parents/{id}", s.relayWrite(func(r *http.Request) string {
+	apiMux.HandleFunc("POST /api/tasks", s.relayWrite(api.ChatStartTimeout, func(*http.Request) string { return "/v1/tasks" }))
+	apiMux.HandleFunc("POST /api/tasks/{id}/actions/{name}", s.relayWrite(api.PromoteTimeout, func(r *http.Request) string {
+		return "/v1/tasks/" + url.PathEscape(r.PathValue("id")) + "/actions/" + url.PathEscape(r.PathValue("name"))
+	}))
+	apiMux.HandleFunc("POST /api/parents", s.relayWrite(writeTimeout, func(*http.Request) string { return "/v1/parents" }))
+	apiMux.HandleFunc("DELETE /api/parents/{id}", s.relayWrite(writeTimeout, func(r *http.Request) string {
 		return "/v1/parents/" + url.PathEscape(r.PathValue("id"))
 	}))
-	apiMux.HandleFunc("POST /api/tasks/{id}/actions/skip-review", s.relayWrite(func(r *http.Request) string {
+	apiMux.HandleFunc("POST /api/tasks/{id}/actions/skip-review", s.relayWrite(writeTimeout, func(r *http.Request) string {
 		return "/v1/tasks/" + url.PathEscape(r.PathValue("id")) + "/actions/skip-review"
 	}))
-	apiMux.HandleFunc("POST /api/tasks/{id}/actions/diff", s.relayWrite(func(r *http.Request) string {
+	apiMux.HandleFunc("POST /api/tasks/{id}/actions/diff", s.relayWrite(writeTimeout, func(r *http.Request) string {
 		return "/v1/tasks/" + url.PathEscape(r.PathValue("id")) + "/actions/diff"
 	}))
 	apiMux.HandleFunc("GET /api/docs/{id}/raw", s.docRaw)
@@ -185,8 +189,9 @@ func (s *Server) relayGet(path func(*http.Request) string) http.HandlerFunc {
 }
 
 // relayWrite forwards a write with its body, if it has one, under the same
-// method.
-func (s *Server) relayWrite(path func(*http.Request) string) http.HandlerFunc {
+// method. A new chat with no spare to claim waits for its worktree, so its
+// timeout is the daemon's.
+func (s *Server) relayWrite(timeout time.Duration, path func(*http.Request) string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 		if err != nil {
@@ -196,7 +201,7 @@ func (s *Server) relayWrite(path func(*http.Request) string) http.HandlerFunc {
 		if len(body) == 0 {
 			body = nil
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), writeTimeout)
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()
 		s.forward(ctx, w, r.Method, path(r), body, 0)
 	}

@@ -196,6 +196,12 @@ func TestCallErrorsCarryACode(t *testing.T) {
 		{"event without name", "session.event", map[string]string{"session_id": "s-1"}, api.CodeInvalidParams},
 		{"send without text", "session.send", map[string]string{"session_id": "s-1"}, api.CodeInvalidParams},
 		{"event limit too big", "event.list", map[string]int{"limit": 5000}, api.CodeInvalidParams},
+		{"chat.new in a repo not configured", "chat.new", map[string]string{"repo": "nope"}, api.CodeInvalidParams},
+		{"chat.title without a session", "chat.title", map[string]string{"title": "x"}, api.CodeInvalidParams},
+		{"task.promote naming no chat", "task.promote", map[string]string{"title": "x", "parent": "ENG-1"}, api.CodeInvalidParams},
+		{"task.promote naming two", "task.promote", map[string]string{"task_id": "t-1", "session_id": "s-1"}, api.CodeInvalidParams},
+		{"task.say without a task", "task.say", map[string]string{"text": "hi"}, api.CodeInvalidParams},
+		{"task.say to no task", "task.say", map[string]string{"task_id": "t-nope", "text": "hi"}, api.CodeNotFound},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

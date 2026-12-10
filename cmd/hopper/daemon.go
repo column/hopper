@@ -61,8 +61,12 @@ its sessions apart from the real one's.
 
 LINEAR_API_KEY in the daemon's environment turns on Linear: tracked parents'
 Todo tickets become tasks every linear.poll, a started task's ticket moves to
-In Progress, and agents read tickets with 'hopper ticket'. Without it, none of
-that happens. --linear-url sends Linear calls elsewhere, such as to a fake.`,
+In Progress, agents read tickets with 'hopper ticket', and quick tasks and
+promoted chats file their issues. Without it, none of that happens.
+--linear-url sends Linear calls elsewhere, such as to a fake.
+
+With spare.repo set in the config, one chat in that repo is kept started and
+idle, so 'hopper chat new' (or the page) opens it at once.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		listen, _ := cmd.Flags().GetString("listen")
@@ -238,6 +242,9 @@ func runDaemon(
 		AdoptSession: func(ctx context.Context, sessionID string) (bool, error) {
 			return sessions.Adopt(ctx, sessionID)
 		},
+		StopSession: func(ctx context.Context, sessionID, reason string) error {
+			return sessions.Stop(ctx, sessionID, reason)
+		},
 		Linear:   lin,
 		HTTPPort: portOf(httpAddr),
 		DocsDir:  filepath.Join(home, "docs"),
@@ -252,6 +259,7 @@ func runDaemon(
 		"outbox":           flow.RunOutbox,
 	}
 	loops["task starts"] = flow.RunStarts
+	loops["spare chat"] = flow.RunSpare
 	if lin != nil {
 		loops["linear ingest"] = ingest.New(ingest.Deps{Store: st, Flow: flow, Linear: lin, Interval: cfg.Linear.Poll}).Run
 	} else {

@@ -13,10 +13,14 @@ import (
 
 // raiseReview raises a review when the main session's turn ended with nothing
 // open and nothing to wait on, so finished work always reaches Ben. A task
-// Ben has passed to the PR is left alone: there an idle coder is normal.
+// Ben has passed to the PR is left alone: there an idle coder is normal. A
+// chat's turn ending is Ben's to read, not a review.
 func (s *Service) raiseReview(ctx context.Context, sess *store.Session) (bool, error) {
 	if sess.Role != store.SessionRoleMain {
 		return false, nil
+	}
+	if chat, err := s.isChat(ctx, sess); err != nil || chat {
+		return false, err
 	}
 	t, err := s.store.GetTask(ctx, sess.TaskID)
 	if err != nil {

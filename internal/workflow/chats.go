@@ -1,0 +1,684 @@
+package workflow
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/column/hopper/internal/config"
+	"github.com/column/hopper/internal/linear"
+	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/validate"
+	"github.com/column/hopper/internal/worktree"
+)
+
+const (
+	chatTitle      = "New chat"
+	maxTitleLength = 200
+	maxSayLength   = 20000
+	sparePoll      = 30 * time.Second
+	// chatCleanup bounds clearing a chat away, which goes on after the
+	// request that failed to start it has given up.
+	chatCleanup = 2 * time.Minute
+	// spareBackoff times the failures in a row is the wait before the next
+	// spare is tried, up to maxSpareBackoff.
+	spareBackoff    = 30 * time.Second
+	maxSpareBackoff = 10 * time.Minute
+
+	MessageSay      store.MessageKind = "say"
+	MessagePromoted store.MessageKind = "promoted"
+)
+
+var errNotChat = errors.New("the task is no longer a chat")
+
+// NewChat starts a chat in a detached worktree of repo, or of the default
+// repo. A ready spare of that repo is claimed at once and another is made;
+// otherwise the chat's worktree and session are made before it returns.
+func (s *Service) NewChat(ctx context.Context, repoName string) (*store.Task, error) {
+	repo, err := s.chatRepo(repoName)
+	if err != nil {
+		return nil, err
+	}
+	if repo.Name == s.cfg.Spare.Repo {
+		claimed, err := s.store.ClaimSpare(ctx, repo.Name)
+		if err == nil {
+			s.WakeSpare()
+			slog.Info("claimed the spare chat", "task", claimed.ID, "repo", repo.Name)
+			return claimed, nil
+		}
+		if !errors.Is(err, store.ErrNotFound) {
+			return nil, err
+		}
+		s.WakeSpare()
+	}
+	t, _, err := s.store.CreateChat(ctx, store.Task{Title: chatTitle, Repo: repo.Name}, false)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.prepareChat(ctx, t); err != nil {
+		startErr := fmt.Errorf("start the chat: %w", err)
+		cleanCtx, cancel := cleanupContext(ctx)
+		defer cancel()
+		return nil, errors.Join(startErr, s.dropChat(cleanCtx, t.ID, false, "the chat did not start"))
+	}
+	slog.Info("chat started", "task", t.ID, "repo", repo.Name)
+	return s.store.GetTask(ctx, t.ID)
+}
+
+// chatRepo is the named repo, or the default repo, or the spare's.
+func (s *Service) chatRepo(name string) (config.Repo, error) {
+	name = cmp.Or(strings.TrimSpace(name), s.cfg.DefaultRepo, s.cfg.Spare.Repo)
+	if name == "" {
+		return config.Repo{}, validate.Errorf("repo is required: the daemon's config has no default_repo (repos: %v)", s.cfg.RepoNames())
+	}
+	repo, ok := s.cfg.Repo(name)
+	if !ok {
+		return config.Repo{}, validate.Errorf("repo %q is not in the daemon's config (repos: %v)", name, s.cfg.RepoNames())
+	}
+	return repo, nil
+}
+
+func (s *Service) chatWorktree(repo config.Repo, taskID string) worktree.Worktree {
+	return worktree.Worktree{Repo: repo.Path, Dir: filepath.Join(s.cfg.WorktreesDir, repo.Name, taskID)}
+}
+
+// prepareChat makes the chat's detached worktree at origin/HEAD, readies it
+// and starts its session on the spare's harness.
+func (s *Service) prepareChat(ctx context.Context, t *store.Task) error {
+	if s.startSession == nil {
+		return errors.New("this daemon cannot start sessions")
+	}
+	repo, err := s.chatRepo(t.Repo)
+	if err != nil {
+		return err
+	}
+	w := s.chatWorktree(repo, t.ID)
+	if err := worktree.CreateDetached(ctx, w); err != nil {
+		return err
+	}
+	if err := worktree.Prepare(ctx, w, repo.Vendor); err != nil {
+		return err
+	}
+	if _, err := s.store.UpdateTask(ctx, t.ID, func(t *store.Task) error {
+		t.Worktree = w.Dir
+		return nil
+	}); err != nil {
+		return err
+	}
+	agent := store.Agent{TaskID: t.ID, Role: store.SessionRoleMain, Harness: s.cfg.Spare.Harness}
+	if _, err := s.store.SetAgentsIfAbsent(ctx, []store.Agent{agent}); err != nil {
+		return fmt.Errorf("record the chat's agent: %w", err)
+	}
+	_, err = s.startSession(ctx, t.ID)
+	return err
+}
+
+func cleanupContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), chatCleanup)
+}
+
+// dropChat closes a chat, then stops its sessions and removes its worktree.
+// The task is closed first, so nothing restarts a session being stopped. With
+// spareOnly it leaves a spare Ben has claimed since alone.
+func (s *Service) dropChat(ctx context.Context, taskID string, spareOnly bool, reason string) error {
+	t, err := s.store.CloseChat(ctx, taskID, spareOnly)
+	if err != nil {
+		return err
+	}
+	return s.clearChat(ctx, *t, reason)
+}
+
+// clearChat stops a closed chat's sessions and removes its worktree, then
+// deletes its chat row. A chat whose clearing fails keeps its row, and the
+// spare loop tries again.
+func (s *Service) clearChat(ctx context.Context, t store.Task, reason string) error {
+	var errs []error
+	sessions, err := s.store.ListSessions(ctx, store.SessionFilter{TaskID: t.ID})
+	if err != nil {
+		errs = append(errs, err)
+	}
+	for _, sess := range sessions {
+		if s.stopSession == nil {
+			errs = append(errs, errors.New("this daemon cannot stop sessions"))
+			break
+		}
+		if err := s.stopSession(ctx, sess.ID, reason); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	// A worktree a session may still run in is left for the next try. A
+	// daemon that stopped mid-start may have made the worktree without
+	// recording it, so its place is worked out again.
+	if repo, ok := s.cfg.Repo(t.Repo); ok && len(errs) == 0 {
+		if err := worktree.Remove(ctx, s.chatWorktree(repo, t.ID)); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if err := errors.Join(errs...); err != nil {
+		return fmt.Errorf("clear chat %s away: %w", t.ID, err)
+	}
+	if err := s.store.DeleteChat(ctx, t.ID); err != nil {
+		return err
+	}
+	slog.Info("chat dropped", "task", t.ID, "reason", reason)
+	return nil
+}
+
+// clearClosedChats finishes clearing the chats that were closed but whose
+// session or worktree was not cleared away.
+func (s *Service) clearClosedChats(ctx context.Context) error {
+	closed, err := s.store.ListChats(ctx, store.ChatFilter{Closed: true})
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, c := range closed {
+		t, err := s.store.GetTask(ctx, c.TaskID)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if err := s.clearChat(ctx, *t, "chat closed"); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// RecoverChats drops the chats a stopped daemon was starting for Ben: made
+// before this daemon started, with no worktree or no session that ever
+// launched. Ben never got them, and their start may have been cut off
+// anywhere.
+func (s *Service) RecoverChats(ctx context.Context) error {
+	chats, err := s.store.ListChats(ctx, store.ChatFilter{})
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, c := range chats {
+		if c.Spare {
+			continue
+		}
+		t, err := s.store.GetTask(ctx, c.TaskID)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if !t.CreatedAt.Before(s.started) {
+			continue
+		}
+		started, err := s.chatStarted(ctx, *t)
+		if err != nil || started {
+			errs = append(errs, err)
+			continue
+		}
+		if err := s.dropChat(ctx, t.ID, false, "the daemon stopped before the chat started"); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// chatStarted reports whether the chat's worktree was recorded and a session
+// of it ever launched.
+func (s *Service) chatStarted(ctx context.Context, t store.Task) (bool, error) {
+	if t.Worktree == "" {
+		return false, nil
+	}
+	sessions, err := s.store.ListSessions(ctx, store.SessionFilter{TaskID: t.ID, IncludeEnded: true})
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(sessions, func(sess store.Session) bool { return sess.TmuxName != "" }), nil
+}
+
+// RunSpare first drops the chats a stopped daemon was starting, then keeps
+// one spare chat ready for the config's spare repo, when woken and on a
+// timer. Its first pass cleans up the spares a stopped daemon left.
+func (s *Service) RunSpare(ctx context.Context) error {
+	if err := s.RecoverChats(ctx); err != nil && ctx.Err() == nil {
+		slog.Warn("drop chats a stopped daemon was starting", "err", err)
+	}
+	ticker := time.NewTicker(sparePoll)
+	defer ticker.Stop()
+	for {
+		if err := s.PollSpare(ctx); err != nil && ctx.Err() == nil {
+			slog.Warn("keep a spare chat", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-s.spareWake:
+		case <-ticker.C:
+		}
+	}
+}
+
+// WakeSpare makes RunSpare look at the spare now.
+func (s *Service) WakeSpare() {
+	select {
+	case s.spareWake <- struct{}{}:
+	default:
+	}
+}
+
+// PollSpare finishes clearing away closed chats, makes a spare when there is
+// no ready one younger than max_age, then drops every other spare: one too old, of a repo the config no longer
+// names, or whose worktree or session a stopped daemon never finished.
+func (s *Service) PollSpare(ctx context.Context) error {
+	var errs []error
+	if err := s.clearClosedChats(ctx); err != nil {
+		errs = append(errs, err)
+	}
+	spares, err := s.store.ListChats(ctx, store.ChatFilter{Spare: true})
+	if err != nil {
+		return errors.Join(append(errs, err)...)
+	}
+	var keep string
+	for _, c := range spares {
+		ready, err := s.spareReady(ctx, c)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if ready && keep == "" {
+			keep = c.TaskID
+		}
+	}
+	if keep == "" && s.cfg.Spare.Repo != "" && s.spareDue() {
+		made, err := s.makeSpare(ctx)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		keep = made
+	}
+	for _, c := range spares {
+		if c.TaskID == keep {
+			continue
+		}
+		err := s.dropChat(ctx, c.TaskID, true, "spare replaced")
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// spareReady reports whether a spare is of the spare repo, younger than
+// max_age, with its worktree made and a live session.
+func (s *Service) spareReady(ctx context.Context, c store.Chat) (bool, error) {
+	t, err := s.store.GetTask(ctx, c.TaskID)
+	if err != nil {
+		return false, err
+	}
+	if c.Repo != s.cfg.Spare.Repo || t.Worktree == "" || !s.now().Before(t.CreatedAt.Add(s.cfg.Spare.MaxAge)) {
+		return false, nil
+	}
+	sessions, err := s.store.ListSessions(ctx, store.SessionFilter{TaskID: c.TaskID})
+	if err != nil {
+		return false, err
+	}
+	for _, sess := range sessions {
+		if sess.TmuxName != "" {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// makeSpare writes the spare's chat row, then makes its worktree and starts
+// its session. It returns the spare's task ID, or "" when it did not start.
+func (s *Service) makeSpare(ctx context.Context) (string, error) {
+	t, _, err := s.store.CreateChat(ctx, store.Task{Title: chatTitle, Repo: s.cfg.Spare.Repo}, true)
+	if err != nil {
+		return "", err
+	}
+	if err := s.prepareChat(ctx, t); err != nil {
+		s.spareFailed()
+		startErr := fmt.Errorf("start a spare chat: %w", err)
+		cleanCtx, cancel := cleanupContext(ctx)
+		defer cancel()
+		dropErr := s.dropChat(cleanCtx, t.ID, true, "the spare did not start")
+		if errors.Is(dropErr, store.ErrNotFound) {
+			dropErr = nil
+		}
+		return "", errors.Join(startErr, dropErr)
+	}
+	s.mu.Lock()
+	s.spareFailures = 0
+	s.mu.Unlock()
+	slog.Info("spare chat ready", "task", t.ID, "repo", t.Repo)
+	return t.ID, nil
+}
+
+func (s *Service) spareDue() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.now().Before(s.spareRetryAt)
+}
+
+func (s *Service) spareFailed() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.spareFailures++
+	s.spareRetryAt = s.now().Add(min(time.Duration(s.spareFailures)*spareBackoff, maxSpareBackoff))
+}
+
+// TitleChat names the chat of the session's task, as its agent does once it
+// knows what the chat is about.
+func (s *Service) TitleChat(ctx context.Context, sessionID, title string) (*store.Task, error) {
+	title = strings.TrimSpace(title)
+	if err := validate.Text("title", title, maxTitleLength); err != nil {
+		return nil, err
+	}
+	sess, err := s.liveSession(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	t, err := s.store.UpdateTask(ctx, sess.TaskID, func(t *store.Task) error {
+		if t.Kind != store.TaskKindChat {
+			return validate.Errorf("task %s is not a chat; a task takes its title from its ticket", t.ID)
+		}
+		t.Title = title
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+// Say queues Ben's text for the task's main session, delivered once it is
+// idle.
+func (s *Service) Say(ctx context.Context, taskID, text string) (*store.Task, error) {
+	if err := validate.Text("text", text, maxSayLength); err != nil {
+		return nil, err
+	}
+	t, err := s.store.GetTask(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if !t.ClosedAt.IsZero() {
+		return nil, validate.Errorf("task %s is closed", t.ID)
+	}
+	err = s.store.InTx(ctx, func(tx store.Tx) error {
+		return s.Queue(ctx, tx, store.Message{TaskID: t.ID, Role: store.SessionRoleMain, Kind: MessageSay, Body: text})
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.wakeOutbox()
+	return t, nil
+}
+
+// ListTasks lists the tasks Ben sees: all but the spare chats.
+func (s *Service) ListTasks(ctx context.Context, filter store.TaskFilter) ([]store.Task, error) {
+	tasks, err := s.store.ListTasks(ctx, filter)
+	if err != nil {
+		return nil, err
+	}
+	spares, err := s.store.ListChats(ctx, store.ChatFilter{Spare: true})
+	if err != nil {
+		return nil, err
+	}
+	spare := map[string]bool{}
+	for _, c := range spares {
+		spare[c.TaskID] = true
+	}
+	return slices.DeleteFunc(tasks, func(t store.Task) bool { return spare[t.ID] }), nil
+}
+
+// isChat reports whether the session's task is a chat, which never has its
+// stop held for a brief or a review raised.
+func (s *Service) isChat(ctx context.Context, sess *store.Session) (bool, error) {
+	t, err := s.store.GetTask(ctx, sess.TaskID)
+	if err != nil {
+		return false, err
+	}
+	return t.Kind == store.TaskKindChat, nil
+}
+
+// QuickTask is a task Ben files from the page: an issue in Todo under a
+// tracked parent, named by its ID, ticket or title, and its queued task.
+type QuickTask struct {
+	Title  string
+	Text   string
+	Parent string
+	Repo   string
+}
+
+// CreateQuickTask files the issue and makes its queued task in one call. A
+// pass of ingest cannot land between the two, so it never makes a second
+// task of the ticket.
+func (s *Service) CreateQuickTask(ctx context.Context, q QuickTask) (*store.Task, error) {
+	q.Title = strings.TrimSpace(q.Title)
+	if err := validate.Text("title", q.Title, maxTitleLength); err != nil {
+		return nil, err
+	}
+	if err := validate.OptionalText("text", q.Text, maxSayLength); err != nil {
+		return nil, err
+	}
+	repo, label, err := s.ticketRepo(q.Repo)
+	if err != nil {
+		return nil, err
+	}
+	if s.linear == nil {
+		return nil, errNoLinear
+	}
+	parents, err := s.store.ListParents(ctx, store.ParentFilter{})
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(q.Parent) == "" {
+		return nil, validate.Errorf("parent is required: a tracked parent's ticket, title or ID")
+	}
+	parent, ok := findParent(parents, q.Parent)
+	if !ok {
+		return nil, validate.Errorf("parent %q is not tracked; a quick task goes under a tracked parent", q.Parent)
+	}
+	n := linear.NewIssue{Title: q.Title, Description: q.Text, State: linear.Todo, Label: label}
+	if parent.Kind == store.ParentProject {
+		n.Project = parent.LinearID
+	} else {
+		n.Parent = parent.Ticket
+	}
+	s.ingestMu.Lock()
+	defer s.ingestMu.Unlock()
+	issue, err := s.createIssue(ctx, n)
+	if err != nil {
+		return nil, err
+	}
+	t, err := s.store.CreateTask(ctx, store.Task{
+		Kind:     store.TaskKindTask,
+		Stage:    store.StageQueued,
+		Ticket:   issue.Identifier,
+		Title:    q.Title,
+		Repo:     repo,
+		ParentID: parent.ID,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("%s was filed in Linear, but its task was not made; ingest makes it on its next pass: %w", issue.Identifier, err)
+	}
+	slog.Info("filed a quick task", "task", t.ID, "ticket", t.Ticket, "parent", parent.ID)
+	s.WakeStarts()
+	return t, nil
+}
+
+// ticketRepo is the repo a filed ticket's task has, and the label that names
+// it in Linear: none for the default repo, as ingest reads a ticket without a
+// repo label.
+func (s *Service) ticketRepo(name string) (repo, label string, err error) {
+	name = strings.TrimSpace(name)
+	if name == "" || name == s.cfg.DefaultRepo {
+		return "", "", nil
+	}
+	if _, ok := s.cfg.Repo(name); !ok {
+		return "", "", validate.Errorf("repo %q is not in the daemon's config (repos: %v)", name, s.cfg.RepoNames())
+	}
+	return name, "repo:" + name, nil
+}
+
+func (s *Service) createIssue(ctx context.Context, n linear.NewIssue) (linear.CreatedIssue, error) {
+	ctx, cancel := context.WithTimeout(ctx, linearCallTimeout)
+	defer cancel()
+	issue, err := s.linear.CreateIssue(ctx, n)
+	if err != nil {
+		return linear.CreatedIssue{}, linearErr(err)
+	}
+	return issue, nil
+}
+
+// Promotion makes a chat a ticket, named by the chat's task or by a session
+// of it, under a parent issue or a project (a tracked one's title, or any
+// one's URL or slug ID). Repo, when given, must be the chat's.
+type Promotion struct {
+	TaskID    string
+	SessionID string
+	Title     string
+	Parent    string
+	Project   string
+	Repo      string
+}
+
+// Promote files the chat's issue In Progress, checks out its branch in the
+// chat's worktree, and makes the chat a task in coding with the ticket, with
+// a message telling the agent so.
+func (s *Service) Promote(ctx context.Context, p Promotion) (*store.Task, error) {
+	p.Title = strings.TrimSpace(p.Title)
+	if err := validate.Text("title", p.Title, maxTitleLength); err != nil {
+		return nil, err
+	}
+	if (p.Parent == "") == (p.Project == "") {
+		return nil, validate.Errorf("give a parent ticket or a project, not both")
+	}
+	// Held from the check that this is still a chat to the write that makes
+	// it a task, so two promotions never both file an issue and branch.
+	s.ingestMu.Lock()
+	defer s.ingestMu.Unlock()
+	chat, err := s.promotedChat(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	_, label, err := s.ticketRepo(chat.Repo)
+	if err != nil {
+		return nil, err
+	}
+	if s.linear == nil {
+		return nil, errNoLinear
+	}
+	n, parentID, err := s.promotionTarget(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	n.Title, n.State, n.Label = p.Title, linear.InProgress, label
+	issue, err := s.createIssue(ctx, n)
+	if err != nil {
+		return nil, err
+	}
+	branch := worktree.BranchName(issue.Identifier, p.Title, "")
+	if err := worktree.CheckoutNewBranch(ctx, chat.Worktree, branch); err != nil {
+		return nil, fmt.Errorf("%s was filed in Linear, but branch %s was not checked out in %s: %w", issue.Identifier, branch, chat.Worktree, err)
+	}
+	promoted, err := s.makeTask(ctx, chat.ID, issue.Identifier, p.Title, branch, parentID)
+	if err != nil {
+		return nil, fmt.Errorf("%s was filed in Linear and branch %s checked out, but the chat is still a chat: %w", issue.Identifier, branch, err)
+	}
+	if _, err := s.store.SetAgentsIfAbsent(ctx, agentsFor(chat.ID, s.cfg.Agents)); err != nil {
+		slog.Warn("record a promoted chat's reviewer", "task", chat.ID, "err", err)
+	}
+	slog.Info("promoted a chat", "task", chat.ID, "ticket", issue.Identifier, "branch", branch)
+	s.wakeOutbox()
+	return promoted, nil
+}
+
+// promotedChat is the chat a promotion names, which Ben has claimed and whose
+// worktree is made.
+func (s *Service) promotedChat(ctx context.Context, p Promotion) (*store.Task, error) {
+	id := p.TaskID
+	if p.SessionID != "" {
+		sess, err := s.liveSession(ctx, p.SessionID)
+		if err != nil {
+			return nil, err
+		}
+		id = sess.TaskID
+	}
+	if id == "" {
+		return nil, validate.Errorf("a chat, or a session of one, is required")
+	}
+	t, err := s.store.GetTask(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	c, err := s.store.GetChat(ctx, t.ID)
+	if t.Kind != store.TaskKindChat || errors.Is(err, store.ErrNotFound) || (err == nil && c.Spare) {
+		return nil, validate.Errorf("task %s is not a chat", t.ID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if p.Repo != "" && p.Repo != t.Repo {
+		return nil, validate.Errorf("the chat's worktree is a checkout of %s, not %s; leave the repo out", t.Repo, p.Repo)
+	}
+	if t.Worktree == "" {
+		return nil, validate.Errorf("chat %s has no worktree yet", t.ID)
+	}
+	return t, nil
+}
+
+// promotionTarget is where the issue is filed, and the tracked parent it is
+// under, if any.
+func (s *Service) promotionTarget(ctx context.Context, p Promotion) (linear.NewIssue, string, error) {
+	parents, err := s.store.ListParents(ctx, store.ParentFilter{})
+	if err != nil {
+		return linear.NewIssue{}, "", err
+	}
+	if p.Parent != "" {
+		ticket := strings.ToUpper(strings.TrimSpace(p.Parent))
+		if !ticketPattern.MatchString(ticket) {
+			return linear.NewIssue{}, "", validate.Errorf("parent %q is not a ticket ID like ENG-123", p.Parent)
+		}
+		tracked, _ := findParent(parents, ticket)
+		return linear.NewIssue{Parent: ticket}, tracked.ID, nil
+	}
+	if tracked, ok := findParent(parents, p.Project); ok && tracked.Kind == store.ParentProject {
+		return linear.NewIssue{Project: tracked.LinearID}, tracked.ID, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, linearCallTimeout)
+	defer cancel()
+	project, err := s.linear.Project(ctx, p.Project)
+	if err != nil {
+		return linear.NewIssue{}, "", linearErr(err)
+	}
+	return linear.NewIssue{Project: project.ID}, "", nil
+}
+
+// makeTask turns the chat into a task in coding on its ticket and branch,
+// and queues the message that tells its agent, in one transaction.
+func (s *Service) makeTask(ctx context.Context, id, ticket, title, branch, parentID string) (*store.Task, error) {
+	var promoted *store.Task
+	err := s.store.InTx(ctx, func(tx store.Tx) error {
+		var err error
+		promoted, err = tx.UpdateTask(ctx, id, func(t *store.Task) error {
+			if t.Kind != store.TaskKindChat {
+				return errNotChat
+			}
+			t.Kind, t.Stage = store.TaskKindTask, store.StageCoding
+			t.Ticket, t.Title, t.Branch, t.ParentID = ticket, title, branch, parentID
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		if err := tx.DeleteChat(ctx, id); err != nil {
+			return err
+		}
+		return s.Queue(ctx, tx, store.Message{TaskID: id, Role: store.SessionRoleMain, Kind: MessagePromoted, Body: chatPromoted(ticket)})
+	})
+	return promoted, err
+}

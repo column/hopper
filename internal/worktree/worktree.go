@@ -71,6 +71,45 @@ func Create(ctx context.Context, w Worktree) error {
 	return err
 }
 
+// CreateDetached makes a worktree with no branch, its HEAD detached at
+// origin/HEAD after a fetch, as a chat works in. Branch is not used. A
+// directory that is already a worktree is reused as it is.
+func CreateDetached(ctx context.Context, w Worktree) error {
+	if err := w.checkPaths(); err != nil {
+		return err
+	}
+	reused, err := existing(ctx, w)
+	if err != nil || reused {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(w.Dir), 0o755); err != nil {
+		return fmt.Errorf("create %s: %w", filepath.Dir(w.Dir), err)
+	}
+	if err := git.Fetch(ctx, w.Repo); err != nil {
+		return err
+	}
+	base, err := git.OriginHead(ctx, w.Repo)
+	if err != nil {
+		return err
+	}
+	_, err = git.Run(ctx, w.Repo, "worktree", "add", "--quiet", "--detach", w.Dir, base)
+	return err
+}
+
+// CheckoutNewBranch makes branch at the worktree's HEAD and checks it out in
+// place, keeping whatever the worktree has changed. A branch of that name
+// that exists already is an error.
+func CheckoutNewBranch(ctx context.Context, dir, branch string) error {
+	if !filepath.IsAbs(dir) {
+		return fmt.Errorf("worktree dir %q is not an absolute path", dir)
+	}
+	if err := git.ValidBranch(ctx, branch); err != nil {
+		return fmt.Errorf("branch %q is not a valid branch name", branch)
+	}
+	_, err := git.Run(ctx, dir, "switch", "--quiet", "--no-track", "-c", branch)
+	return err
+}
+
 // existing reports whether Dir is already a linked worktree of Repo. A
 // directory that is something else is an error rather than something to use
 // or delete.
@@ -161,10 +200,15 @@ func goModVendor(ctx context.Context, dir string) error {
 	return nil
 }
 
-// Remove removes the worktree and its local branch. Either one already gone
-// counts as removed. The branch on origin is left alone.
+// Remove removes the worktree and its local branch, or only the worktree when
+// Branch is empty, as for a chat's. Either one already gone counts as
+// removed. The branch on origin is left alone.
 func Remove(ctx context.Context, w Worktree) error {
-	if err := w.check(); err != nil {
+	check := w.check
+	if w.Branch == "" {
+		check = w.checkPaths
+	}
+	if err := check(); err != nil {
 		return err
 	}
 	if err := removeDir(ctx, w); err != nil {
@@ -172,6 +216,9 @@ func Remove(ctx context.Context, w Worktree) error {
 	}
 	if _, err := git.Run(ctx, w.Repo, "worktree", "prune"); err != nil {
 		return err
+	}
+	if w.Branch == "" {
+		return nil
 	}
 	return deleteBranch(ctx, w.Repo, w.Branch)
 }
@@ -230,13 +277,21 @@ func deleteBranch(ctx context.Context, repo, branch string) error {
 }
 
 func (w Worktree) check() error {
+	if err := w.checkPaths(); err != nil {
+		return err
+	}
+	if w.Branch == "" || strings.HasPrefix(w.Branch, "-") {
+		return fmt.Errorf("worktree branch %q is not a branch name", w.Branch)
+	}
+	return nil
+}
+
+func (w Worktree) checkPaths() error {
 	switch {
 	case !filepath.IsAbs(w.Repo):
 		return fmt.Errorf("worktree repo %q is not an absolute path", w.Repo)
 	case !filepath.IsAbs(w.Dir):
 		return fmt.Errorf("worktree dir %q is not an absolute path", w.Dir)
-	case w.Branch == "" || strings.HasPrefix(w.Branch, "-"):
-		return fmt.Errorf("worktree branch %q is not a branch name", w.Branch)
 	}
 	return nil
 }

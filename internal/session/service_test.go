@@ -16,6 +16,7 @@ type recordingRunner struct {
 	started  []Spec
 	observed []harness.SignalKind
 	watched  []Ref
+	stopped  []Ref
 	events   chan Event
 }
 
@@ -36,7 +37,10 @@ func (f *recordingRunner) Send(context.Context, Ref, string) (int, error) { retu
 
 func (f *recordingRunner) Events() <-chan Event { return f.events }
 
-func (f *recordingRunner) Stop(context.Context, Ref) error { return nil }
+func (f *recordingRunner) Stop(_ context.Context, ref Ref) error {
+	f.stopped = append(f.stopped, ref)
+	return nil
+}
 
 func newTestService(t *testing.T) (*Service, *recordingRunner, *store.Session) {
 	t.Helper()
@@ -324,5 +328,23 @@ func TestACodexContinuationIsNeverBlocked(t *testing.T) {
 	hook("UserPromptSubmit", `{"session_id":"019a-thread","prompt":"explore","agent_id":"a-1"}`)
 	if got, err := svc.store.GetSession(ctx, sess.ID); err != nil || got.Turn != 1 || got.TurnState != store.TurnIdle {
 		t.Errorf("a subagent's prompt changed the session: %+v, %v", got, err)
+	}
+}
+
+func TestStopKillsTheSessionAndEndsIt(t *testing.T) {
+	ctx := context.Background()
+	svc, runner, sess := newTestService(t)
+	if err := svc.Stop(ctx, sess.ID, "spare retired"); err != nil {
+		t.Fatal(err)
+	}
+	if want := []Ref{{ID: sess.ID, TmuxName: "tmux-" + sess.ID}}; !slices.Equal(runner.stopped, want) {
+		t.Errorf("stopped %+v, want %+v", runner.stopped, want)
+	}
+	got, err := svc.store.GetSession(ctx, sess.ID)
+	if err != nil || !got.Ended() {
+		t.Errorf("session = %+v, %v; want ended", got, err)
+	}
+	if err := svc.Stop(ctx, sess.ID, "again"); err != nil || len(runner.stopped) != 1 {
+		t.Errorf("stopping an ended session: %v, stopped %+v", err, runner.stopped)
 	}
 }

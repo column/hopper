@@ -5,6 +5,7 @@ package fakelinear
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -81,12 +82,21 @@ type Server struct {
 	mu          sync.Mutex
 	issues      []*Issue
 	projects    []Project
+	labels      []string
+	created     []string
 	ops         []string
 	moves       []Move
 	rateLimited int
 	comments    int
 	lastComment time.Time
 }
+
+// The fake has one team, and the key's user is viewerID.
+const (
+	teamID   = "team-eng"
+	teamKey  = "ENG"
+	viewerID = "user-me"
+)
 
 // New starts a fake that stops when the test ends.
 func New(t testing.TB) *Server {
@@ -117,6 +127,31 @@ func (s *Server) AddIssue(i Issue) {
 	for _, c := range comments {
 		s.addComment(&i, c)
 	}
+}
+
+// AddLabel makes a workspace label that issues can be created with.
+func (s *Server) AddLabel(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.labels = append(s.labels, name)
+}
+
+// Issue is an issue as the fake has it now.
+func (s *Server) Issue(identifier string) (Issue, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := s.issue(identifier)
+	if i == nil {
+		return Issue{}, false
+	}
+	return *i, true
+}
+
+// Created is the identifier of every issue a client created, in order.
+func (s *Server) Created() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.created)
 }
 
 func (s *Server) AddProject(p Project) {
@@ -403,15 +438,46 @@ func (s *Server) answer(op string, vars map[string]any) (any, error) {
 		if i == nil {
 			return map[string]any{"issue": nil}, nil
 		}
-		var states []any
-		for name := range stateTypes {
-			states = append(states, map[string]any{"id": "state-" + name, "name": name})
-		}
 		return map[string]any{"issue": map[string]any{
 			"id":    i.ID,
 			"state": map[string]any{"name": i.State, "type": stateTypes[i.State]},
-			"team":  map[string]any{"states": map[string]any{"nodes": states}},
+			"team":  team(),
 		}}, nil
+	case "IssueTarget":
+		i := s.issue(str("id"))
+		if i == nil {
+			return map[string]any{"viewer": viewer(), "issue": nil}, nil
+		}
+		var project any
+		if p := s.project(i.Project); p != nil {
+			project = map[string]any{"id": p.ID}
+		}
+		return map[string]any{"viewer": viewer(), "issue": map[string]any{"id": i.ID, "project": project, "team": team()}}, nil
+	case "ProjectTarget":
+		p := s.project(str("id"))
+		if p == nil {
+			return map[string]any{"viewer": viewer(), "project": nil}, nil
+		}
+		return map[string]any{"viewer": viewer(), "project": map[string]any{
+			"id": p.ID, "name": p.Name, "teams": map[string]any{"nodes": []any{team()}},
+		}}, nil
+	case "IssueLabel":
+		var nodes []any
+		for _, l := range s.labels {
+			if strings.EqualFold(l, str("name")) {
+				nodes = append(nodes, map[string]any{"id": "label-" + l, "name": l, "team": nil})
+			}
+		}
+		return map[string]any{"issueLabels": map[string]any{"nodes": nonNil(nodes)}}, nil
+	case "CreateIssue":
+		in, _ := vars["input"].(map[string]any)
+		i, err := s.create(in)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"issueCreate": map[string]any{"success": true, "issue": map[string]any{
+			"id": i.ID, "identifier": i.Identifier, "title": i.Title, "url": "https://linear.app/fake/issue/" + i.Identifier,
+		}}}, nil
 	case "MoveIssue":
 		i := s.issue(str("id"))
 		to, ok := strings.CutPrefix(str("stateId"), "state-")
@@ -508,6 +574,73 @@ func dig(m map[string]any, path ...string) any {
 		v = next[key]
 	}
 	return v
+}
+
+func viewer() map[string]any { return map[string]any{"id": viewerID} }
+
+func team() map[string]any {
+	var states []any
+	for name := range stateTypes {
+		states = append(states, map[string]any{"id": "state-" + name, "name": name})
+	}
+	return map[string]any{"id": teamID, "states": map[string]any{"nodes": states}}
+}
+
+// create files an issue from an issueCreate input, as Linear would, and
+// insists on what hopper's client sends: the team, a state, an assignee and a
+// parent or project.
+func (s *Server) create(in map[string]any) (*Issue, error) {
+	str := func(name string) string { v, _ := in[name].(string); return v }
+	if str("teamId") != teamID || str("title") == "" {
+		return nil, fmt.Errorf("fakelinear: CreateIssue wants teamId %s and a title, got %v", teamID, in)
+	}
+	state, ok := strings.CutPrefix(str("stateId"), "state-")
+	if !ok || stateTypes[state] == "" {
+		return nil, fmt.Errorf("fakelinear: CreateIssue: unknown state %q", str("stateId"))
+	}
+	i := &Issue{Title: str("title"), Description: str("description"), State: state, NotMine: str("assigneeId") != viewerID}
+	if id := str("parentId"); id != "" {
+		parent := s.issue(id)
+		if parent == nil {
+			return nil, fmt.Errorf("fakelinear: CreateIssue: no parent %q", id)
+		}
+		i.Parent = parent.Identifier
+	}
+	if id := str("projectId"); id != "" {
+		if s.project(id) == nil {
+			return nil, fmt.Errorf("fakelinear: CreateIssue: no project %q", id)
+		}
+		i.Project = id
+	}
+	if i.Parent == "" && i.Project == "" {
+		return nil, errors.New("fakelinear: CreateIssue wants a parent or a project")
+	}
+	labelIDs, _ := in["labelIds"].([]any)
+	for _, v := range labelIDs {
+		id, _ := v.(string)
+		name, ok := strings.CutPrefix(id, "label-")
+		if !ok || !slices.Contains(s.labels, name) {
+			return nil, fmt.Errorf("fakelinear: CreateIssue: unknown label %q", id)
+		}
+		i.Labels = append(i.Labels, name)
+	}
+	i.Identifier = fmt.Sprintf("%s-%d", teamKey, s.nextNumber())
+	i.ID = "issue-" + strings.ToLower(i.Identifier)
+	s.issues = append(s.issues, i)
+	s.created = append(s.created, i.Identifier)
+	return i, nil
+}
+
+func (s *Server) nextNumber() int {
+	n := 0
+	for _, i := range s.issues {
+		if rest, ok := strings.CutPrefix(i.Identifier, teamKey+"-"); ok {
+			if m, err := strconv.Atoi(rest); err == nil && m > n {
+				n = m
+			}
+		}
+	}
+	return n + 1
 }
 
 // relations answers one page of the issues that block i, $relations at a

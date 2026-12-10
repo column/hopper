@@ -95,7 +95,7 @@ func (srv *Server) taskList(ctx context.Context, params json.RawMessage) (any, e
 	if err := decode(params, &p); err != nil {
 		return nil, err
 	}
-	tasks, err := srv.store.ListTasks(ctx, store.TaskFilter{IncludeClosed: p.All})
+	tasks, err := srv.flow.ListTasks(ctx, store.TaskFilter{IncludeClosed: p.All})
 	if err != nil {
 		return nil, err
 	}

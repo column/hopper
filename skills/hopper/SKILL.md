@@ -1,6 +1,6 @@
 ---
 name: hopper
-description: How to work inside a hopper session (HOPPER_SESSION is set). Use it before asking Ben anything, before asking him to run an aws or kubectl command, a script or an internalappsproxy write, before handing work back for review, when you start or publish something Ben will want to open, and before ending every turn, to keep the task brief current.
+description: How to work inside a hopper session (HOPPER_SESSION is set). Use it before asking Ben anything, before asking him to run an aws or kubectl command, a script or an internalappsproxy write, before handing work back for review, when you start or publish something Ben will want to open, before ending every turn, to keep the task brief current, and in a chat, to name it or make it a ticket.
 ---
 
 # Working in a hopper session
@@ -182,6 +182,20 @@ Write short, plain sentences. Leave out history, hedging and anything already in
 A brief over a limit is refused, with what to cut. Cut it and run the command again.
 
 If a turn ends without a new brief, hopper stops it once with the command to run. Run it, then end your turn. A second miss marks the brief stale.
+
+## In a chat
+
+A chat is Ben talking to you in a worktree with no branch, at origin/HEAD. It has no ticket and no brief, and a turn that ends with nothing asked raises no review. His messages arrive as plain text.
+
+- Once you know what the chat is about, name it, at most 200 characters: `hopper chat title "Why the e2e job is slow"`.
+- When Ben asks to make it a ticket, promote it:
+
+```
+hopper chat promote --title "Speed up the e2e job" --parent ENG-123
+hopper chat promote --title "Speed up the e2e job" --project "Infra"
+```
+
+`--project` is a tracked project's title, or a project's URL or slug ID. hopper files the issue In Progress, checks out its branch here with your changes kept, and makes the chat a task. You are then told `This chat is now ENG-...`: carry on with the `code` skill, and from then on the brief and review rules above apply.
 
 ## Order at the end of a turn
 

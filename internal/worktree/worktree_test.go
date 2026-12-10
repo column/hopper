@@ -347,3 +347,66 @@ func TestAGitFailureDuringRemoveDeletesNothing(t *testing.T) {
 		t.Error("the branch was deleted although the worktree was not removed")
 	}
 }
+
+func TestCreateDetachedAtOriginHeadThenBranchInPlace(t *testing.T) {
+	ctx := context.Background()
+	o := gitorigin.New(t)
+	latest := o.Commit("main", "after the clone", map[string]string{"new.txt": "x\n"})
+	w := newWorktree(t, o, "")
+
+	if err := CreateDetached(ctx, w); err != nil {
+		t.Fatalf("create detached: %v", err)
+	}
+	if got := o.Git(w.Dir, "rev-parse", "--abbrev-ref", "HEAD"); got != "HEAD" {
+		t.Errorf("HEAD is on %s, want detached", got)
+	}
+	if got := o.Head(w.Dir, "HEAD"); got != latest {
+		t.Errorf("based on %s, want origin/HEAD %s", got, latest)
+	}
+	if err := CreateDetached(ctx, w); err != nil {
+		t.Errorf("create detached again: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(w.Dir, "work.txt"), []byte("chat work\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := CheckoutNewBranch(ctx, w.Dir, "eng-7-from-a-chat"); err != nil {
+		t.Fatalf("check out a branch: %v", err)
+	}
+	if got := o.Git(w.Dir, "rev-parse", "--abbrev-ref", "HEAD"); got != "eng-7-from-a-chat" {
+		t.Errorf("branch: %s", got)
+	}
+	if _, err := os.Stat(filepath.Join(w.Dir, "work.txt")); err != nil {
+		t.Errorf("the branch lost the chat's work: %v", err)
+	}
+	if upstream := o.Git(w.Dir, "for-each-ref", "--format=%(upstream)", "refs/heads/eng-7-from-a-chat"); upstream != "" {
+		t.Errorf("the new branch tracks %q", upstream)
+	}
+	if err := CheckoutNewBranch(ctx, w.Dir, "eng-7-from-a-chat"); err == nil {
+		t.Error("checked out an existing branch as a new one")
+	}
+	if err := CheckoutNewBranch(ctx, w.Dir, "-bad"); err == nil {
+		t.Error("accepted a branch starting with '-'")
+	}
+}
+
+func TestRemoveADetachedWorktree(t *testing.T) {
+	ctx := context.Background()
+	o := gitorigin.New(t)
+	w := newWorktree(t, o, "")
+	if err := CreateDetached(ctx, w); err != nil {
+		t.Fatalf("create detached: %v", err)
+	}
+	if err := Remove(ctx, w); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	if _, err := os.Stat(w.Dir); !os.IsNotExist(err) {
+		t.Errorf("worktree dir still there: %v", err)
+	}
+	if err := Remove(ctx, w); err != nil {
+		t.Errorf("remove again: %v", err)
+	}
+	if err := Create(ctx, w); err == nil {
+		t.Error("Create made a worktree with no branch")
+	}
+}

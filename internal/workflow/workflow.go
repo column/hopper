@@ -38,6 +38,9 @@ type Deps struct {
 	// AdoptSession takes over a session a daemon stopped mid-start launched
 	// but never recorded, and reports whether there was one running.
 	AdoptSession func(ctx context.Context, sessionID string) (bool, error)
+	// StopSession kills a session and records that it ended, as a spare chat
+	// that is replaced is.
+	StopSession func(ctx context.Context, sessionID, reason string) error
 	// Linear is nil on a daemon without a Linear key: nothing is ingested and
 	// tickets are not moved.
 	Linear *linear.Client
@@ -66,11 +69,13 @@ type Service struct {
 	cfg           config.Config
 	now           func() time.Time
 	docsDir       string
+	stopSession   func(ctx context.Context, sessionID, reason string) error
 
 	deliveryWake chan struct{}
 	startWake    chan struct{}
 	outboxWake   chan struct{}
 	ingestWake   chan struct{}
+	spareWake    chan struct{}
 
 	// ingestMu keeps an untrack from landing while a look at the parent is
 	// being applied.
@@ -92,6 +97,13 @@ type Service struct {
 	lastStart map[string]time.Time
 	// reviewerStarts counts each task's failed reviewer starts in a row.
 	reviewerStarts map[string]int
+	// spareFailures counts the spares in a row that did not start, and
+	// spareRetryAt is when the next may be tried.
+	spareFailures int
+	spareRetryAt  time.Time
+	// started is when this daemon started; RecoverChats looks only at chats
+	// made before it.
+	started time.Time
 }
 
 func New(d Deps) *Service {
@@ -102,6 +114,7 @@ func New(d Deps) *Service {
 		startReviewer:  d.StartReviewer,
 		reviewerStarts: map[string]int{},
 		adoptSession:   d.AdoptSession,
+		stopSession:    d.StopSession,
 		linear:         d.Linear,
 		httpPort:       d.HTTPPort,
 		lookupIP:       net.DefaultResolver.LookupIPAddr,
@@ -118,6 +131,7 @@ func New(d Deps) *Service {
 		waiters:        map[string]chan string{},
 		handed:         map[string]time.Time{},
 		lastStart:      map[string]time.Time{},
+		spareWake:      make(chan struct{}, 1),
 	}
 	if s.cfg.Concurrency == 0 {
 		s.cfg = config.Default()
@@ -125,6 +139,7 @@ func New(d Deps) *Service {
 	if s.now == nil {
 		s.now = time.Now
 	}
+	s.started = s.now()
 	return s
 }
 

@@ -29,6 +29,10 @@ func reviewRedirected(id, text string) string {
 	return fmt.Sprintf("Ben replied to your review %s: %s", id, text)
 }
 
+func chatPromoted(ticket string) string {
+	return fmt.Sprintf("This chat is now %s, on its own branch. Use the `code` skill to carry on with it as that ticket.", ticket)
+}
+
 const noBriefSummary = "The turn ended with nothing asked, and the task has no brief yet."
 
 // briefMissing is the reason a Stop hook gives when it blocks a turn from

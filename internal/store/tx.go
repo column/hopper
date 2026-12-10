@@ -14,7 +14,7 @@ func (tx Tx) UpdateTask(
 	id string,
 	update func(*Task) error,
 ) (*Task, error) {
-	return tx.s.updateTask(ctx, tx.tx, id, update)
+	return updateTask(ctx, tx.tx, tx.now, id, update)
 }
 
 // CreateRequest raises r in tx. It sets r's ID, state and creation time.

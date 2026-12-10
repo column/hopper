@@ -279,6 +279,35 @@ func transition(sig harness.Signal, now time.Time) (store.EventType, func(*store
 	}
 }
 
+// Stop kills a session's tmux session and records that it ended. A session
+// whose launch was never recorded is looked for under the name StartSession
+// gives it. Stopping one that has ended does nothing.
+func (s *Service) Stop(ctx context.Context, id, reason string) error {
+	sess, err := s.store.GetSession(ctx, id)
+	if err != nil {
+		return err
+	}
+	if sess.Ended() {
+		return nil
+	}
+	ref := Ref{ID: sess.ID, TmuxName: sess.TmuxName}
+	if ref.TmuxName == "" {
+		found, ok, err := s.runner.Find(ctx, sess.ID)
+		if err != nil {
+			return err
+		}
+		if ok {
+			ref = found
+		}
+	}
+	if ref.TmuxName != "" {
+		if err := s.runner.Stop(ctx, ref); err != nil {
+			return fmt.Errorf("stop session %s: %w", id, err)
+		}
+	}
+	return s.end(ctx, id, reason)
+}
+
 // Run adopts the sessions an earlier daemon left running, then records the
 // sessions the runner sees end.
 func (s *Service) Run(ctx context.Context) error {

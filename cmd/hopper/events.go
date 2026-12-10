@@ -77,7 +77,7 @@ func eventDetail(e store.Event) string {
 			return ""
 		}
 		detail := fmt.Sprintf("stage=%s", t.Stage)
-		for _, kv := range [][2]string{{"ticket", t.Ticket}, {"parent", t.ParentID}, {"repo", t.Repo}} {
+		for _, kv := range [][2]string{{"kind", chatKind(t.Kind)}, {"ticket", t.Ticket}, {"parent", t.ParentID}, {"repo", t.Repo}, {"branch", t.Branch}} {
 			if kv[1] != "" {
 				detail += " " + kv[0] + "=" + kv[1]
 			}
@@ -147,6 +147,12 @@ func eventDetail(e store.Event) string {
 			return ""
 		}
 		return fmt.Sprintf("doc=%s kind=%s round=%d %s", d.ID, d.Kind, d.Round, d.Title)
+	case strings.HasPrefix(string(e.Type), "chat."):
+		var c store.Chat
+		if err := json.Unmarshal(e.Payload, &c); err != nil {
+			return ""
+		}
+		return fmt.Sprintf("repo=%s spare=%t", c.Repo, c.Spare)
 	case strings.HasPrefix(string(e.Type), "agent."):
 		var a store.Agent
 		if err := json.Unmarshal(e.Payload, &a); err != nil {
@@ -161,6 +167,14 @@ func eventDetail(e store.Event) string {
 // its event's row.
 func oneLine(s string) string {
 	return strings.Join(strings.Fields(s), " ")
+}
+
+// chatKind names a chat's kind; a task's, the usual, is left out.
+func chatKind(k store.TaskKind) string {
+	if k == store.TaskKindChat {
+		return string(k)
+	}
+	return ""
 }
 
 func sessionDetail(payload json.RawMessage) string {

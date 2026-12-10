@@ -83,19 +83,29 @@ func (s *Service) UntrackParent(ctx context.Context, ref string) (*store.Parent,
 	if err != nil {
 		return nil, err
 	}
-	i := slices.IndexFunc(parents, func(p store.Parent) bool {
-		return p.ID == ref || (p.Ticket != "" && strings.EqualFold(p.Ticket, ref)) || strings.EqualFold(p.Title, ref)
-	})
-	if ref == "" || i < 0 {
+	p, ok := findParent(parents, ref)
+	if !ok {
 		return nil, fmt.Errorf("tracked parent %q: %w", ref, store.ErrNotFound)
 	}
 	s.ingestMu.Lock()
 	defer s.ingestMu.Unlock()
 	now := s.now()
-	return s.store.UpdateParent(ctx, parents[i].ID, store.EventParentUntracked, func(p *store.Parent) error {
+	return s.store.UpdateParent(ctx, p.ID, store.EventParentUntracked, func(p *store.Parent) error {
 		p.UntrackedAt = now
 		return nil
 	})
+}
+
+// findParent finds a parent by its ID, ticket or title.
+func findParent(parents []store.Parent, ref string) (store.Parent, bool) {
+	ref = strings.TrimSpace(ref)
+	i := slices.IndexFunc(parents, func(p store.Parent) bool {
+		return p.ID == ref || (p.Ticket != "" && strings.EqualFold(p.Ticket, ref)) || strings.EqualFold(p.Title, ref)
+	})
+	if ref == "" || i < 0 {
+		return store.Parent{}, false
+	}
+	return parents[i], true
 }
 
 // ParentView is a tracked parent and how many of its tasks are open.

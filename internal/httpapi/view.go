@@ -28,11 +28,13 @@ type Row struct {
 
 // Seq is the last event the snapshot includes; a client streams events after
 // it to stay current.
-// Groups list every row's ID once, under its parent.
+// Groups list every task row's ID once, under its parent; Chats lists the
+// chat rows' IDs, in the order of the rows. Spare chats are not shown.
 type View struct {
-	Seq    int64   `json:"seq"`
-	Rows   []Row   `json:"rows"`
-	Groups []Group `json:"groups"`
+	Seq    int64    `json:"seq"`
+	Rows   []Row    `json:"rows"`
+	Groups []Group  `json:"groups"`
+	Chats  []string `json:"chats"`
 }
 
 type TaskDetail struct {
@@ -52,7 +54,7 @@ func (srv *Server) view(ctx context.Context, _ *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	tasks, err := srv.store.ListTasks(ctx, store.TaskFilter{})
+	tasks, err := srv.flow.ListTasks(ctx, store.TaskFilter{})
 	if err != nil {
 		return nil, err
 	}
@@ -67,11 +69,20 @@ func (srv *Server) view(ctx context.Context, _ *http.Request) (any, error) {
 	slices.SortStableFunc(rows, func(a, b Row) int {
 		return cmp.Or(cmp.Compare(stateOrder[a.State], stateOrder[b.State]), a.Since.Compare(b.Since))
 	})
-	groups, err := srv.groups(ctx, rows)
+	chats := []string{}
+	queue := make([]Row, 0, len(rows))
+	for _, r := range rows {
+		if r.Kind == store.TaskKindChat {
+			chats = append(chats, r.ID)
+			continue
+		}
+		queue = append(queue, r)
+	}
+	groups, err := srv.groups(ctx, queue)
 	if err != nil {
 		return nil, err
 	}
-	return View{Seq: seq, Rows: rows, Groups: groups}, nil
+	return View{Seq: seq, Rows: rows, Groups: groups, Chats: chats}, nil
 }
 
 func (srv *Server) taskDetail(ctx context.Context, r *http.Request) (any, error) {
