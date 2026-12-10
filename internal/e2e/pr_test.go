@@ -23,7 +23,7 @@ func openPR(when string) fakeagent.Rule {
 	return fakeagent.Rule{When: when, Steps: []fakeagent.Step{
 		{Run: []string{"sh", "-c", `git add -A && git -c user.name=coder -c user.email=coder@example.com commit -qm "Rename x to y" &&
 gh pr create --title "Rename x to y" --body "Renames x to y."`}},
-		{Hopper: []string{"brief", "set", "--goal", "Rename x", "--status", "Renamed x to y", "--next", "Wait for review",
+		{Hopper: []string{"brief", "set", "--goal", "Rename x", "--status", "Renamed x to y", "--todo", "Wait for review",
 			"--done", "Renamed x to y", "--done", "Opened the PR"}},
 	}}
 }
@@ -275,7 +275,7 @@ func todoToMerged(t *testing.T, coder fakeagent.Dialect) {
 func TestPRNoneAndFailedCIGoBackToTheCoder(t *testing.T) {
 	origin := gitorigin.New(t)
 	worktrees := filepath.Join(t.TempDir(), "worktrees")
-	brief := fakeagent.Step{Hopper: []string{"brief", "set", "--goal", "Rename x", "--status", "Looking at CI", "--next", "Fix it"}}
+	brief := fakeagent.Step{Hopper: []string{"brief", "set", "--goal", "Rename x", "--status", "Looking at CI", "--todo", "Fix it"}}
 	rules := append([]fakeagent.Rule{
 		openPR("Your branch for "),
 		{When: "CI failed on PR #", Steps: []fakeagent.Step{brief}},
