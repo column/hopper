@@ -21,6 +21,9 @@ const (
 	// hostWait is how long hopper stays on a tailnet it switched to while
 	// the runs' hosts do not resolve there, before it switches back.
 	hostWait = time.Minute
+	// passiveGrace is how long allowlisted runs may keep the laptop on a
+	// tailnet hopper switched to once the runs Ben approved are done.
+	passiveGrace = 30 * time.Second
 	// stepEstimate is a guess at one step's length, for telling Ben how long
 	// a switch keeps him off the main tailnet.
 	stepEstimate = 10 * time.Second
@@ -75,6 +78,10 @@ type waiter struct {
 	// which the laptop has been on since hostsSince.
 	unresolved string
 	hostsSince time.Time
+	// passive is an allowlisted pci run, which Ben has not seen: it runs
+	// when the laptop is on its tailnet but never causes a switch or keeps
+	// the laptop there.
+	passive bool
 }
 
 // switcher is the only code that switches the laptop's tailnet. A run holds
@@ -91,6 +98,7 @@ type switcher struct {
 	switchedBack func()
 	poll         time.Duration
 	hostWait     time.Duration
+	passiveGrace time.Duration
 	now          func() time.Time
 	wake         chan struct{}
 
@@ -103,6 +111,11 @@ type switcher struct {
 	record    *tailnet.Record
 	mode      tailnet.Mode
 	holders   map[string]tailnet.Name
+	// passive is the holders that are allowlisted runs, which keep the
+	// laptop on a tailnet hopper switched to for passiveGrace at most after
+	// the runs Ben approved, from lingerSince.
+	passive     map[string]bool
+	lingerSince time.Time
 	// steady is the runs running a step that needs no tailnet, which no
 	// switch may cut across.
 	steady  map[string]bool
@@ -137,10 +150,12 @@ func newSwitcher(
 		switchedBack: switchedBack,
 		poll:         tailnetPoll,
 		hostWait:     hostWait,
+		passiveGrace: passiveGrace,
 		now:          time.Now,
 		wake:         make(chan struct{}, 1),
 		mode:         tailnet.ModeAsk,
 		holders:      map[string]tailnet.Name{},
+		passive:      map[string]bool{},
 		steady:       map[string]bool{},
 		waiters:      map[string]*waiter{},
 		switchTime:   defaultSwitchTime,
@@ -208,10 +223,11 @@ func (w *switcher) acquire(
 	need tailnet.Name,
 	hosts []string,
 	steps int,
+	passive bool,
 ) error {
-	wt := &waiter{need: need, hosts: hosts, steps: steps, since: w.now(), granted: make(chan struct{})}
+	wt := &waiter{need: need, hosts: hosts, steps: steps, since: w.now(), granted: make(chan struct{}), passive: passive}
 	w.mu.Lock()
-	delete(w.holders, id)
+	w.dropHolderLocked(id)
 	w.waiters[id] = wt
 	w.mu.Unlock()
 	w.poke()
@@ -222,7 +238,7 @@ func (w *switcher) acquire(
 	case <-ctx.Done():
 		w.mu.Lock()
 		delete(w.waiters, id)
-		delete(w.holders, id)
+		w.dropHolderLocked(id)
 		w.mu.Unlock()
 		w.poke()
 		return ctx.Err()
@@ -251,7 +267,7 @@ func (w *switcher) stay(ctx context.Context, id string) error {
 
 func (w *switcher) release(id string) {
 	w.mu.Lock()
-	delete(w.holders, id)
+	w.dropHolderLocked(id)
 	delete(w.steady, id)
 	w.mu.Unlock()
 	w.poke()
@@ -317,7 +333,7 @@ func (w *switcher) step(ctx context.Context) bool {
 func (w *switcher) observe(st tailnet.Status) {
 	previous := w.current.Tailnet
 	w.current = st
-	busy := len(w.holders)+len(w.waiters) > 0
+	busy := len(w.holders)-len(w.passive)+w.activeWaiters() > 0
 	switch {
 	case w.record != nil && st.Tailnet != "" && st.Tailnet != w.record.To:
 		slog.Info("the tailnet was changed from the one hopper switched to; hopper leaves it as it is", "switched_to", w.record.To, "now", st.Tailnet)
@@ -385,6 +401,9 @@ func (w *switcher) grant(resolved map[*waiter]error) {
 			continue
 		}
 		w.holders[id] = wt.need
+		if wt.passive {
+			w.passive[id] = true
+		}
 		delete(w.waiters, id)
 		close(wt.granted)
 	}
@@ -395,7 +414,7 @@ func (w *switcher) grant(resolved map[*waiter]error) {
 func (w *switcher) hostsPending(name tailnet.Name) (bool, string) {
 	gaveUp := ""
 	for _, wt := range w.waiters {
-		if wt.need != name {
+		if wt.need != name || wt.passive {
 			continue
 		}
 		if wt.hostsSince.IsZero() || w.now().Sub(wt.hostsSince) < w.hostWait {
@@ -414,6 +433,10 @@ func (w *switcher) hostsPending(name tailnet.Name) (bool, string) {
 func (w *switcher) plan() (switchAction, bool) {
 	current := w.current.Tailnet
 	if w.holdersOn(current) > 0 || len(w.steady) > 0 {
+		w.lingerSince = time.Time{}
+		return switchAction{}, false
+	}
+	if w.lingering(current) {
 		return switchAction{}, false
 	}
 	if w.record != nil {
@@ -566,10 +589,49 @@ func (w *switcher) setMode(mode tailnet.Mode) error {
 	return nil
 }
 
+// lingering is whether allowlisted runs still within passiveGrace hold the
+// tailnet hopper switched to. w.mu is held.
+func (w *switcher) lingering(current tailnet.Name) bool {
+	passive := 0
+	for id := range w.passive {
+		if w.holders[id] == current {
+			passive++
+		}
+	}
+	if w.record == nil || passive == 0 {
+		w.lingerSince = time.Time{}
+		return false
+	}
+	if w.lingerSince.IsZero() {
+		w.lingerSince = w.now()
+	}
+	return w.now().Sub(w.lingerSince) < w.passiveGrace
+}
+
+func (w *switcher) dropHolderLocked(id string) {
+	delete(w.holders, id)
+	delete(w.passive, id)
+}
+
+// holdersOn is the runs Ben approved that hold the tailnet. An allowlisted
+// run on it does not count: hopper switches back from under it once
+// passiveGrace is up.
 func (w *switcher) holdersOn(name tailnet.Name) int {
 	n := 0
-	for _, held := range w.holders {
-		if held == name {
+	for id, held := range w.holders {
+		if held == name && !w.passive[id] {
+			n++
+		}
+	}
+	return n
+}
+
+// activeWaiters is the runs Ben approved that wait for a tailnet. w.mu is
+// held.
+func (w *switcher) activeWaiters() int {
+	n := 0
+	for _, wt := range w.waiters {
+		if !wt.passive {
 			n++
 		}
 	}
@@ -585,7 +647,7 @@ func (w *switcher) needsClick() bool {
 func (w *switcher) nextAway() tailnet.Name {
 	var oldest *waiter
 	for _, wt := range w.waiters {
-		if wt.need != tailnet.Main && (oldest == nil || wt.since.Before(oldest.since)) {
+		if wt.need != tailnet.Main && !wt.passive && (oldest == nil || wt.since.Before(oldest.since)) {
 			oldest = wt
 		}
 	}
@@ -598,7 +660,7 @@ func (w *switcher) nextAway() tailnet.Name {
 func (w *switcher) hostsFor(name tailnet.Name) []string {
 	var hosts []string
 	for _, wt := range w.waiters {
-		if wt.need == name {
+		if wt.need == name && !wt.passive {
 			hosts = append(hosts, wt.hosts...)
 		}
 	}
@@ -612,7 +674,7 @@ func (w *switcher) runsFor(name tailnet.Name) ([]string, int) {
 		steps int
 	)
 	for id, wt := range w.waiters {
-		if wt.need == name {
+		if wt.need == name && !wt.passive {
 			runs = append(runs, id)
 			steps += wt.steps
 		}
@@ -658,6 +720,9 @@ func (w *switcher) reasonLocked(wt *waiter) string {
 		return fmt.Sprintf("waiting for %s: you switched to %s, and hopper does not switch you back", tailnet.Main, current)
 	case current != tailnet.Main:
 		return fmt.Sprintf("waiting for %s: the laptop is on %s, which hopper leaves as you chose", wt.need, current)
+	case wt.passive:
+		return fmt.Sprintf("waiting for %s: this run started with no card, so it never switches the tailnet; "+
+			"it runs once the laptop is on %s", wt.need, wt.need)
 	case w.holdersOn(current)+len(w.steady) > 0:
 		return fmt.Sprintf("waiting for %s: hopper switches once the runs on %s finish", wt.need, current)
 	case w.needsClick() && w.confirmed != wt.need:

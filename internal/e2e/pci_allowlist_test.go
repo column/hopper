@@ -1,0 +1,219 @@
+package e2e
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// laptopFakeTools are the commands `hopper up` runs, standing in for the real
+// ones: each logs its arguments. The laptop stays on column.com, and any
+// tailscale switch or columnctl call fails.
+var laptopFakeTools = map[string]string{
+	"aws": `echo "aws $*" >> "$FAKE_LOG"
+echo '{"clusters": ["pci-prod-west"]}'`,
+	"kubectl": `echo "kubectl $*" >> "$FAKE_LOG"
+echo '{"items": []}'`,
+	"tailscale": `echo "tailscale $*" >> "$FAKE_LOG"
+case "$1 $2" in
+"status --json") echo '{"BackendState": "Running", "CurrentTailnet": {"Name": "column.com"}}' ;;
+"switch --list") echo '[{"id": "main", "tailnet": "column.com", "selected": true}, {"id": "pci", "tailnet": "_column_pci"}]' ;;
+*) exit 1 ;;
+esac`,
+	"columnctl": `echo "columnctl $*" >> "$FAKE_LOG"
+exit 1`,
+}
+
+const (
+	pciAWSConfig = `[profile pci-prod]
+sso_account_id = 767828725818
+sso_role_name = PciReadOnly
+`
+	pciKubeconfig = `clusters:
+  - name: eks-pci-prod-west
+    cluster: {server: "https://eks-pci-prod-west.tail95b85b.ts.net"}
+contexts:
+  - name: eks-pci-prod-west
+    context: {cluster: eks-pci-prod-west}
+`
+)
+
+// laptop is a scratch `hopper up` paired with the scratch daemon, with fake
+// aws, kubectl, tailscale and columnctl first on its PATH.
+type laptop struct {
+	home, fakeLog string
+}
+
+func startLaptop(t *testing.T, d *daemon, clientConfig map[string]any) *laptop {
+	t.Helper()
+	home, err := os.MkdirTemp("", "hopper-up")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := &laptop{home: home, fakeLog: filepath.Join(home, "fake-tools.log")}
+	bin, user := filepath.Join(home, "bin"), filepath.Join(home, "user")
+	for _, dir := range []string{bin, user} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, body := range laptopFakeTools {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := map[string]string{"aws-config": pciAWSConfig, "kubeconfig": pciKubeconfig, "fake-tools.log": ""}
+	cfg, err := json.Marshal(clientConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files["client.json"] = string(cfg)
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(home, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := append(scrubbedEnv(),
+		"HOPPER_HOME="+home, "HOME="+user, "FAKE_LOG="+l.fakeLog,
+		"AWS_CONFIG_FILE="+filepath.Join(home, "aws-config"), "KUBECONFIG="+filepath.Join(home, "kubeconfig"),
+		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
+	)
+	logPath := filepath.Join(home, "up.log")
+	logFile, err := os.Create(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(hopperBin, "up", "--no-window", "--listen", freeAddr(t))
+	cmd.Env, cmd.Stdout, cmd.Stderr = env, logFile, logFile
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start hopper up: %v", err)
+	}
+	exited := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		logFile.Close()
+		close(exited)
+	}()
+	t.Cleanup(func() {
+		if err := cmd.Process.Signal(syscall.SIGTERM); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			t.Errorf("stop hopper up: %v", err)
+		}
+		select {
+		case <-exited:
+		case <-time.After(10 * time.Second):
+			t.Error("hopper up did not stop within 10s of SIGTERM; killing it")
+			_ = cmd.Process.Kill()
+			<-exited
+		}
+		if t.Failed() {
+			t.Logf("hopper up log:\n%s", d.readFile(logPath))
+			t.Logf("fake tools log:\n%s", d.readFile(l.fakeLog))
+		}
+		if err := os.RemoveAll(home); err != nil {
+			t.Errorf("remove laptop home: %v", err)
+		}
+	})
+	return l
+}
+
+func (d *daemon) raiseRun(session, yaml string) (string, error) {
+	d.t.Helper()
+	path := filepath.Join(d.home, "run-"+strings.ReplaceAll(time.Now().Format(time.RFC3339Nano), ":", "")+".yaml")
+	if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
+		d.t.Fatal(err)
+	}
+	out, err := d.runAs([]string{"HOPPER_SESSION=" + session}, "run", "-f", path)
+	if err != nil {
+		return "", err
+	}
+	id := regexp.MustCompile(`Raised run (\S+) `).FindStringSubmatch(out)
+	if id == nil {
+		d.t.Fatalf("hopper run printed:\n%s", out)
+	}
+	return id[1], nil
+}
+
+func pciRunFile(step string) string {
+	return "site: pci\nreason: e2e allowlist\nevidence: read only\nsteps:\n" + step
+}
+
+const (
+	allowAWSStep  = "  - {tool: aws, target: {profile: pci-prod, region: us-west-2}, args: [eks, list-clusters]}\n"
+	askAWSStep    = "  - {tool: aws, target: {profile: pci-prod, region: us-west-2}, args: [guardduty, list-findings, --detector-id, d]}\n"
+	neverAWSStep  = "  - {tool: aws, target: {profile: pci-prod, region: us-west-2}, args: [secretsmanager, get-secret-value, --secret-id, x]}\n"
+	allowKubeStep = "  - {tool: kubectl, target: {context: eks-pci-prod-west}, args: [get, nodes]}\n"
+	neverKubeStep = "  - {tool: kubectl, target: {context: eks-pci-prod-west, namespace: app}, args: [get, secret/x, -o, yaml]}\n"
+)
+
+func runState(e event, request, state string) bool {
+	return e.Type == "run.updated" && e.field("request") == request && e.field("state") == state
+}
+
+func (d *daemon) runStates(request string) []string {
+	var states []string
+	for _, e := range d.events() {
+		if strings.HasPrefix(e.Type, "run.") && e.field("request") == request {
+			states = append(states, e.field("state"))
+		}
+	}
+	return states
+}
+
+// TestPCIAllowlisted: with pci_allowlist on, an allow-table pci run runs
+// with no card, a run with an ask-table step waits for Ben, a never-table
+// step cannot be raised, and an allow-table kubectl run waits for the PCI
+// tailnet without switching to it.
+func TestPCIAllowlisted(t *testing.T) {
+	d := startDaemon(t)
+	created := d.hopper("task", "new", "--title", "e2e: pci allowlist", "--dir", t.TempDir())
+	sessionID := regexp.MustCompile(`Session (s-\S+) `).FindStringSubmatch(created)
+	if sessionID == nil {
+		t.Fatalf("hopper task new printed:\n%s", created)
+	}
+	session := sessionID[1]
+	l := startLaptop(t, d, map[string]any{"url": "http://" + d.addr, "token": d.token, "pci_allowlist": true})
+
+	for _, step := range []string{neverAWSStep, neverKubeStep} {
+		_, err := d.raiseRun(session, pciRunFile(step))
+		if err == nil || !strings.Contains(err.Error(), "never table row") {
+			t.Errorf("raising a never-table step: err = %v, want a refusal naming its row", err)
+		}
+	}
+
+	asked, err := d.raiseRun(session, pciRunFile(allowAWSStep+askAWSStep))
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowed, err := d.raiseRun(session, pciRunFile(allowAWSStep))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.waitForEvent("the allow-table run succeeds with no card", func(e event) bool { return runState(e, allowed, "succeeded") })
+	if states := d.runStates(asked); strings.Contains(strings.Join(states, " "), "approved") {
+		t.Errorf("the run with an ask step went %v; want it pending for Ben", states)
+	}
+
+	clusterRead, err := d.raiseRun(session, pciRunFile(allowKubeStep))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.waitForEvent("the kubectl run is allowlisted", func(e event) bool { return runState(e, clusterRead, "approved") })
+	time.Sleep(2 * time.Second)
+	if states := d.runStates(clusterRead); strings.Contains(strings.Join(states, " "), "running") {
+		t.Errorf("the kubectl run went %v on column.com; want it held for the PCI tailnet", states)
+	}
+	log := d.readFile(l.fakeLog)
+	if strings.Contains(log, "kubectl") || strings.Contains(log, "tailscale switch pci") || strings.Contains(log, "columnctl") {
+		t.Errorf("fake tools log:\n%s\nwant no kubectl, no switch and no columnctl", log)
+	}
+	if n := strings.Count(log, "aws "); n != 1 || !strings.Contains(log, "aws --profile pci-prod --region us-west-2 eks list-clusters") {
+		t.Errorf("fake tools log:\n%s\nwant exactly the allow-table aws call", log)
+	}
+}

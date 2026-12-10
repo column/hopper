@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/column/hopper/internal/pci"
 	"github.com/column/hopper/internal/run"
 	"github.com/column/hopper/internal/runlog"
 	"github.com/column/hopper/internal/site"
@@ -32,6 +33,9 @@ type stepJob struct {
 	digest string
 	// approved is how many steps from index on are approved to run.
 	approved int
+	// allowlisted is a step hopper started with no card, which never
+	// switches the tailnet.
+	allowlisted bool
 }
 
 // start runs the request's approved steps in the background unless they are
@@ -66,7 +70,7 @@ func (s *Service) execute(ctx context.Context, id string) {
 			held = ""
 		}
 		if need != "" && held != need {
-			if err := s.switcher.acquire(ctx, id, need, hosts, job.approved); err != nil {
+			if err := s.switcher.acquire(ctx, id, need, hosts, job.approved, job.allowlisted); err != nil {
 				s.mu.Lock()
 				s.endLocked(id, false)
 				s.mu.Unlock()
@@ -183,7 +187,10 @@ func (s *Service) nextApproved(ctx context.Context, id string) (*stepJob, error)
 			return nil, nil
 		case e.State == store.RunSucceeded:
 		case e.State == store.RunApproved:
-			return &stepJob{view: s.held[id], index: i, runID: e.RunID, digest: e.Digest, approved: approvedFrom(entries, i)}, nil
+			return &stepJob{
+				view: s.held[id], index: i, runID: e.RunID, digest: e.Digest, approved: approvedFrom(entries, i),
+				allowlisted: e.Decision == string(Allowlisted),
+			}, nil
 		default:
 			return nil, nil
 		}
@@ -311,6 +318,9 @@ func (s *Service) prepare(
 	cmd, err := v.Run.ComposeStep(i, captured)
 	if err != nil {
 		return run.Command{}, nil, run.StepFiles{}, fmt.Errorf("compose the step with its captured values: %w", err)
+	}
+	if v := v.Run.Steps[i].Classify(cmd); job.allowlisted && v.Class != pci.Allow {
+		return run.Command{}, nil, run.StepFiles{}, fmt.Errorf("the step started with no card but is no longer on the allow table: %s", v)
 	}
 	target, err := s.sites[v.Run.Site].Resolve(ctx, v.Run.Steps[i], cmd)
 	if err != nil {

@@ -35,6 +35,22 @@ func TestConfigRoundTripsAndOnlyTheOwnerCanReadIt(t *testing.T) {
 	}
 }
 
+func TestConfigKeepsThePCIAllowlistAndDefaultsItOff(t *testing.T) {
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, configFile), []byte(`{"url":"http://h:1","token":"t"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := LoadConfig(home); err != nil || got.PCIAllowlist {
+		t.Fatalf("no field: %+v, %v; want off", got, err)
+	}
+	if err := SaveConfig(home, Config{URL: "http://h:1", Token: "t", PCIAllowlist: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := LoadConfig(home); err != nil || !got.PCIAllowlist {
+		t.Fatalf("set: %+v, %v; want on", got, err)
+	}
+}
+
 func TestNewConfigRefusesABadURLOrToken(t *testing.T) {
 	for _, tt := range []struct{ url, token string }{
 		{"127.0.0.1:7467", "tok"},

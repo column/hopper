@@ -81,6 +81,9 @@ func pairClient(
 	if _, err := client.NewDaemon(cfg).LastSeq(ctx); err != nil {
 		return fmt.Errorf("check the pairing: %w", err)
 	}
+	if old, err := client.LoadConfig(home); err == nil {
+		cfg.PCIAllowlist = old.PCIAllowlist
+	}
 	if err := client.SaveConfig(home, cfg); err != nil {
 		return err
 	}
@@ -135,7 +138,7 @@ func runUp(
 		Changed: func(st site.BastionStatus) { hub.Bastion(st) },
 	})
 	sites := []site.Site{site.NewLaptop(tailscale), site.NewPCI(tailscale), bastion}
-	runs, reporter, err := openRuns(ctx, home, cursors.DB(), daemon, sites, tailscale, hub)
+	runs, reporter, err := openRuns(ctx, home, cfg, cursors.DB(), daemon, sites, tailscale, hub)
 	if err != nil {
 		ln.Close()
 		return err
@@ -215,6 +218,7 @@ func runUp(
 func openRuns(
 	ctx context.Context,
 	home string,
+	cfg client.Config,
 	db *sql.DB,
 	daemon *client.Daemon,
 	sites []site.Site,
@@ -237,6 +241,7 @@ func openRuns(
 		SwitchRecord:   filepath.Join(home, switchRecordFile),
 		Settings:       filepath.Join(home, settingsFile),
 		TailnetChanged: hub.SetTailnet,
+		PCIAllowlist:   cfg.PCIAllowlist,
 	})
 	if err := runs.Recover(ctx); err != nil {
 		return nil, nil, fmt.Errorf("recover runs from the last hopper up: %w", err)

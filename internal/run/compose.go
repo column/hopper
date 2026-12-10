@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/column/hopper/internal/pci"
 	"github.com/column/hopper/internal/validate"
 )
 
@@ -93,6 +94,22 @@ func (s Step) compose(site Site) (Command, error) {
 	if err := checkArgLimits(s.Args); err != nil {
 		return Command{}, err
 	}
+	cmd, err := s.composeTool()
+	if err != nil || site != SitePCI {
+		return cmd, err
+	}
+	if v := s.Classify(cmd); v.Class == pci.Never {
+		return Command{}, validate.Errorf("refused on the pci site, never table row %s: %s", v.Row, v.Reason)
+	}
+	return cmd, nil
+}
+
+// Classify is the pci class of a composed pci step.
+func (s Step) Classify(cmd Command) pci.Verdict {
+	return pci.Classify(pci.Step{Tool: string(s.Tool), Namespace: cmd.Namespace, Args: s.Args})
+}
+
+func (s Step) composeTool() (Command, error) {
 	switch s.Tool {
 	case ToolAWS:
 		return composeAWS(s.Target, s.Args)

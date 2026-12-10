@@ -68,6 +68,9 @@ type Config struct {
 	Settings     string
 	// TailnetChanged is called with the tailnet view whenever it changes.
 	TailnetChanged func(TailnetView)
+	// PCIAllowlist starts a pci run whose every step is on the allow table
+	// without a card.
+	PCIAllowlist bool
 }
 
 type StepState string
@@ -127,6 +130,8 @@ type StepStatus struct {
 	OutputDir string            `json:"output_dir,omitempty"`
 	// Reported is whether the daemon has this step's latest state.
 	Reported bool `json:"reported"`
+	// Decision is how the step was decided: approved, denied or allowlisted.
+	Decision string `json:"decision,omitempty"`
 }
 
 type Service struct {
@@ -140,6 +145,9 @@ type Service struct {
 	progress time.Duration
 	refresh  chan struct{}
 	switcher *switcher
+	// pciAllowlist is Ben's setting that lets allow-table pci runs start
+	// without a card.
+	pciAllowlist bool
 
 	executions sync.WaitGroup
 
@@ -168,6 +176,8 @@ func New(cfg Config) *Service {
 		switcher: newSwitcher(cfg.Tailscale, cfg.SwitchRecord, cfg.Settings, cfg.TailnetChanged, cfg.Changed),
 		held:     map[string]workflow.RunView{},
 		active:   map[string]bool{},
+
+		pciAllowlist: cfg.PCIAllowlist,
 	}
 }
 
@@ -226,6 +236,7 @@ func (s *Service) Refresh(ctx context.Context) error {
 		offered[v.ID] = true
 	}
 	held := map[string]workflow.RunView{}
+	var undecided []string
 	for id, v := range candidates {
 		decided, err := s.approvals(ctx, id)
 		if err != nil {
@@ -236,9 +247,15 @@ func (s *Service) Refresh(ctx context.Context) error {
 			held[id] = pin(v, decided)
 		case offered[id]:
 			held[id] = v
+			undecided = append(undecided, id)
 		}
 	}
 	s.held = held
+	for _, id := range undecided {
+		if err := s.allowlist(ctx, id); err != nil {
+			slog.Error("start an allowlisted pci run", "request", id, "err", err)
+		}
+	}
 	return nil
 }
 
@@ -428,6 +445,7 @@ func decisionEntry(
 		Target:    resolvedJSON(step.Resolved),
 		Digest:    d.Digest,
 		State:     store.RunApproved,
+		Decision:  string(d.Decision),
 	}
 	if d.Decision == Denied {
 		e.State, e.EndedAt, e.Summary = store.RunDenied, d.At, d.Reason
@@ -563,6 +581,7 @@ func (s *Service) status(ctx context.Context, v workflow.RunView) (RunStatus, er
 		case ran:
 			ss.State, ss.Argv, ss.ExitCode, ss.Summary = StepState(e.State), e.Argv, e.ExitCode, e.Summary
 			ss.StartedAt, ss.EndedAt, ss.Reported = e.StartedAt, e.EndedAt, e.ReportedVersion == e.Version
+			ss.Decision = e.Decision
 			if e.StdoutPath != "" {
 				ss.OutputDir = s.runDir(v.ID)
 			}

@@ -8,6 +8,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/column/hopper/internal/pci"
 	"github.com/column/hopper/internal/run"
 	"github.com/column/hopper/internal/tailnet"
 	"github.com/column/hopper/internal/validate"
@@ -58,6 +59,11 @@ func (l *Laptop) Resolve(
 	step run.Step,
 	cmd run.Command,
 ) (run.Resolved, error) {
+	if l.pci {
+		if v := step.Classify(cmd); v.Class == pci.Never {
+			return run.Resolved{}, validate.Errorf("the pci site never runs this, never table row %s: %s", v.Row, v.Reason)
+		}
+	}
 	resolver, err := l.loadResolver()
 	if err != nil {
 		return run.Resolved{}, err

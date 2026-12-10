@@ -108,6 +108,25 @@ func TestPCIResolvesOnlyThePCIAccountAndClusters(t *testing.T) {
 	}
 }
 
+func TestPCIResolveRefusesNeverRows(t *testing.T) {
+	pci := withConfigs(t, NewPCI(nil))
+	step := kubectlStep("eks-pci-prod-west")
+	step.Args = run.Args{"get", "secrets"}
+	if _, err := pci.Resolve(context.Background(), step, run.Command{}); err == nil || !strings.Contains(err.Error(), "never table row B6") {
+		t.Errorf("get secrets on pci: %v", err)
+	}
+	step.Args = run.Args{"get", "pods"}
+	if _, err := pci.Resolve(context.Background(), step, run.Command{}); err != nil {
+		t.Errorf("get pods on pci: %v", err)
+	}
+	laptop := withConfigs(t, NewLaptop(nil))
+	staging := kubectlStep("eks-staging")
+	staging.Args = run.Args{"get", "secrets"}
+	if _, err := laptop.Resolve(context.Background(), staging, run.Command{}); err != nil {
+		t.Errorf("get secrets on the laptop: %v", err)
+	}
+}
+
 func TestLaptopRefusesPCITargets(t *testing.T) {
 	laptop := withConfigs(t, NewLaptop(nil))
 	if _, err := laptop.Resolve(context.Background(), awsStep("staging"), run.Command{}); err != nil {

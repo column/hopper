@@ -19,6 +19,9 @@ var ErrNotPaired = errors.New("this laptop is not paired with a daemon")
 type Config struct {
 	URL   string `json:"url"`
 	Token string `json:"token"`
+	// PCIAllowlist lets a pci run whose every step is on the allow table
+	// start without a card. Only Ben sets it, by editing the file.
+	PCIAllowlist bool `json:"pci_allowlist,omitempty"`
 }
 
 func NewConfig(rawURL, token string) (Config, error) {
@@ -52,7 +55,12 @@ func LoadConfig(home string) (Config, error) {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return Config{}, fmt.Errorf("decode %s: %w", path, err)
 	}
-	return NewConfig(cfg.URL, cfg.Token)
+	valid, err := NewConfig(cfg.URL, cfg.Token)
+	if err != nil {
+		return Config{}, err
+	}
+	valid.PCIAllowlist = cfg.PCIAllowlist
+	return valid, nil
 }
 
 func SaveConfig(home string, cfg Config) error {
