@@ -55,7 +55,9 @@ function Done({ items }: { items: string[] }) {
 }
 
 // Brief is where the task stands, what is left, and, folded, what is done.
-// shown holds text a card already shows; the brief leaves it out.
+// shown holds text a card already shows; the brief leaves out a status that
+// is a card's summary, but keeps every todo item, since a review's next step
+// is in the action bar only while that card is active.
 export function Brief({ brief, shown }: { brief: BriefShape | null; shown: Set<string> }) {
   if (!brief || (!brief.goal && !brief.status)) return null;
   return (
@@ -63,7 +65,7 @@ export function Brief({ brief, shown }: { brief: BriefShape | null; shown: Set<s
       {brief.stale && <p className="mb-2 text-[13px] text-yellow-700 dark:text-yellow-500">Brief not updated last turn</p>}
       <Text title="Goal">{brief.goal}</Text>
       {!shown.has(brief.status) && <Text title="Status">{brief.status}</Text>}
-      <Todo items={(brief.todo ?? []).filter((item) => !shown.has(item))} />
+      <Todo items={brief.todo ?? []} />
       <Done items={brief.done ?? []} />
     </div>
   );

@@ -23,6 +23,9 @@ var briefSetCmd = &cobra.Command{
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		flags := cmd.Flags()
+		if err := oldBriefFlags(cmd); err != nil {
+			return err
+		}
 		goal, _ := flags.GetString("goal")
 		status, _ := flags.GetString("status")
 		todo, _ := flags.GetStringArray("todo")
@@ -76,6 +79,21 @@ var briefShowCmd = &cobra.Command{
 	},
 }
 
+// oldBriefFlags refuses the flags the brief had before --todo and --done. A
+// session started before an upgrade still has the old skill text, and an
+// unknown-flag error alone does not say what to use instead.
+func oldBriefFlags(cmd *cobra.Command) error {
+	for _, old := range []struct{ name, instead string }{
+		{"next", "--next is now --todo: repeat --todo once per step still to do, most immediate first"},
+		{"decided", "--decided is gone: put what is finished in --done, and drop the rest"},
+	} {
+		if cmd.Flags().Changed(old.name) {
+			return fmt.Errorf("hopper brief set: %s. The flags are --goal, --status, --todo and --done; nothing was written", old.instead)
+		}
+	}
+	return nil
+}
+
 func briefText(b *store.Brief) string {
 	var out strings.Builder
 	fmt.Fprintf(&out, "Brief for %s", b.TaskID)
@@ -109,6 +127,10 @@ func init() {
 	f.String("status", "", fmt.Sprintf("Where it stands now (at most %d characters)", brief.StatusLimit))
 	f.StringArray("todo", nil, fmt.Sprintf("A step still to do, most immediate first (repeat, up to %d, at most %d characters each)", brief.MaxTodo, brief.ItemLimit))
 	f.StringArray("done", nil, fmt.Sprintf("Something finished (repeat, up to %d, at most %d characters each)", brief.MaxDone, brief.ItemLimit))
+	for _, old := range []string{"next", "decided"} {
+		f.StringArray(old, nil, "")
+		cobra.CheckErr(f.MarkHidden(old))
+	}
 	briefCmd.AddCommand(briefSetCmd, briefShowCmd)
 	rootCmd.AddCommand(briefCmd)
 }
