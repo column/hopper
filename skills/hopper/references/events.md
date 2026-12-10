@@ -12,7 +12,7 @@ hopper tells you what happened. What to do next is your call; these are the usua
 | `Ben sent you … on PR` | Change the code and push, or answer on GitHub with `gh`. |
 | `Ben sent you … from Linear` · `There is a new comment on` | Read it (`hopper ticket`) and weigh it by who wrote it. |
 | `Ben reviewed your work` · `Ben commented on your review` | Make the changes he asks for and reply to each thread. |
-| `Ben reviewed the diff and wants changes` | Make them, then end your turn. |
+| `Ben reviewed the diff and sent comments` | Do what he asks. Usually that's changes, then end your turn and hopper reviews again. If he asks for something else, like a commit, push or merge, do that. |
 | `Ben asks (question` | `hopper answer`, then carry on. |
 | `Ben answered your question` · `Ben approved your review` · `Ben replied to your review` | Carry on from his reply. |
 | `Your run` · `Ben denied your run` · `Ben stopped your run` | See `runs.md`: a denied run needs a change before you raise it again; an unknown step needs a read of the real state first. |

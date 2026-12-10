@@ -143,9 +143,7 @@ func rebaseMessage(number int) string {
 }
 
 func benRedirect(text string) string {
-	return fmt.Sprintf(`Ben reviewed the diff and wants changes before the PR:
+	return fmt.Sprintf(`Ben reviewed the diff and sent comments:
 
-%s
-
-Make them, then end your turn; hopper sends the work for review again. Do not commit or push.`, text)
+%s`, text)
 }

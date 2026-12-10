@@ -18,7 +18,7 @@ func beforePRRules() []fakeagent.Rule {
 	brief := fakeagent.Step{Hopper: []string{"brief", "set", "--goal", "Rename x", "--status", "Renamed x to y", "--todo", "Open the PR"}}
 	rules := []fakeagent.Rule{
 		{When: "Ben approved the diff for ", Steps: []fakeagent.Step{brief}},
-		{When: "Ben reviewed the diff and wants changes", Steps: []fakeagent.Step{
+		{When: "Ben reviewed the diff and sent comments", Steps: []fakeagent.Step{
 			{Write: &fakeagent.Write{Path: "redirect.txt", Text: "z\n"}},
 			brief,
 		}},
@@ -189,7 +189,7 @@ repos:
 		}
 
 		prompts := d.coderPrompts(task)
-		if len(prompts) < 3 || !strings.Contains(prompts[2], "Ben reviewed the diff and wants changes before the PR:\n\nAdd redirect.txt too.") {
+		if len(prompts) < 3 || !strings.Contains(prompts[2], "Ben reviewed the diff and sent comments:\n\nAdd redirect.txt too.") {
 			t.Errorf("the coder was sent %q", prompts)
 		}
 		events := d.events()
