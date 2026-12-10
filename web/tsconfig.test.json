@@ -17,7 +17,6 @@
     "src/components/task/stage.ts",
     "src/components/task/closing.ts",
     "src/components/requests/selection.ts",
-    "src/components/requests/target.ts",
     "src/chat/parents.ts",
     "src/review/markdown.ts",
     "src/review/anchors.ts",

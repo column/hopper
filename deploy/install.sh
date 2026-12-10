@@ -3,7 +3,8 @@
 # (hopper, hopper.service, agent-instructions.md), and the box's AWS config,
 # kubeconfig and access checks (aws-config, kubeconfig, access.yaml), runs the
 # daemon under a systemd user unit and checks the box with hopper doctor. Agent
-# sessions keep running through the restart.
+# sessions keep running through the restart. It fails, saying DEPLOY FAILED,
+# unless the new daemon is active, stays up and passes doctor's daemon check.
 # Usage: install.sh <owner>, the tailnet login allowed to call the daemon
 set -eu
 
@@ -13,10 +14,28 @@ bin=$HOME/.local/bin
 config=$HOME/.config/hopper
 units=$HOME/.config/systemd/user
 
+# One install at a time: two deploys at once can swap each other's binary in
+# half-written, or restart the daemon under the other's checks.
+install -d "$HOME/.cache"
+exec 9>"$HOME/.cache/hopper-install.lock"
+if ! flock -n 9; then
+	echo "another deploy is installing; waiting for it"
+	flock -w 900 9 || { echo "DEPLOY FAILED: another deploy held the install lock for 15 minutes" >&2; exit 1; }
+fi
+
+fail() {
+	echo "DEPLOY FAILED: $1" >&2
+	journalctl --user -u hopper -n 20 --no-pager >&2 || true
+	exit 1
+}
+
 install -d "$bin" "$units" "$HOME/.claude" "$HOME/.codex"
 install -d -m 700 "$config"
-install -m 755 "$src/hopper" "$bin/hopper.new"
-mv -f "$bin/hopper.new" "$bin/hopper"
+new=$(mktemp "$bin/.hopper.XXXXXX")
+cp "$src/hopper" "$new"
+chmod 0755 "$new"
+mv -f "$new" "$bin/hopper"
+[ -x "$bin/hopper" ] || fail "$bin/hopper is not executable"
 printf 'HOPPER_OWNER=%s\n' "$owner" >"$config/daemon.env.tmp"
 mv -f "$config/daemon.env.tmp" "$config/daemon.env"
 install -m 644 "$src/hopper.service" "$units/hopper.service"
@@ -64,16 +83,20 @@ tmux kill-session -t =hopperd 2>/dev/null || true
 
 systemctl --user enable --now hopper
 i=0
-until "$bin/hopper" task list >/dev/null 2>&1; do
+until [ "$(systemctl --user is-active hopper)" = active ] && "$bin/hopper" task list >/dev/null 2>&1; do
 	i=$((i + 1))
-	[ "$i" -le 100 ] || {
-		echo "the daemon is not answering on its socket" >&2
-		journalctl --user -u hopper -n 20 --no-pager >&2
-		exit 1
-	}
+	[ "$i" -le 300 ] || fail "the daemon is not active and answering on its socket after 30s"
 	sleep 0.1
 done
+# A daemon that starts and then exits comes back under a new PID, or not at all.
+pid=$(systemctl --user show hopper --property=MainPID --value)
+sleep 3
+[ "$(systemctl --user is-active hopper)" = active ] || fail "the daemon stopped within 3s of starting"
+[ "$(systemctl --user show hopper --property=MainPID --value)" = "$pid" ] || fail "the daemon restarted within 3s of starting"
 echo "daemon running under systemd: systemctl --user status hopper, journalctl --user -u hopper"
 # Find the harnesses where the unit's sessions do, whatever shell ssh started.
-PATH=$bin:$HOME/go/bin:/usr/local/go/bin:$PATH "$bin/hopper" doctor
+report=$(PATH=$bin:$HOME/go/bin:/usr/local/go/bin:$PATH "$bin/hopper" doctor 2>&1) && doctor=0 || doctor=$?
+echo "$report"
+echo "$report" | grep -q '^ok  *daemon ' || fail "doctor's daemon check did not pass"
+[ "$doctor" -eq 0 ] || { echo "DEPLOY FAILED: hopper doctor failed; the daemon is running" >&2; exit 1; }
 echo "access: run hopper doctor --access to check AWS, Kubernetes and proxy reads and the denied calls"

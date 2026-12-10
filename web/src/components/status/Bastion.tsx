@@ -44,8 +44,8 @@ function tasksRunning(runs: RunStatus[]): number {
 }
 
 // BastionClock is the header's status of the bastion, while hopper holds
-// one: minutes left in its hour, how many tasks run on it, and a stop. Each
-// task asks for the rest in its own bar.
+// one: minutes left in its hour, and how many tasks run on it. It has no
+// actions; each task asks for what it needs in its own bar.
 export function BastionClock({ status, now }: { status: BastionStatus; now: number }) {
   const runs = useRunList().data ?? [];
   switch (status.state) {
@@ -53,12 +53,9 @@ export function BastionClock({ status, now }: { status: BastionStatus; now: numb
       const left = minutesLeft(status, now);
       const running = tasksRunning(runs);
       return (
-        <span className="inline-flex items-center gap-3">
-          <span className={cn("tabular-nums", left !== null && left < shortOnTime && WARN)}>
-            bastion up{left !== null && ` · ${left}m left`}
-            {running > 0 && ` · ${plural(running, "task", "tasks")} running`}
-          </span>
-          <StopBastion running={status.running} />
+        <span className={cn("tabular-nums", left !== null && left < shortOnTime && WARN)}>
+          bastion up{left !== null && ` · ${left}m left`}
+          {running > 0 && ` · ${plural(running, "task", "tasks")} running`}
         </span>
       );
     }
@@ -71,48 +68,6 @@ export function BastionClock({ status, now }: { status: BastionStatus; now: numb
     default:
       return status.problem ? <span className={BAD} title={status.problem}>bastion failed</span> : null;
   }
-}
-
-const HEADER_BUTTON = "cursor-pointer hover:text-foreground disabled:cursor-default disabled:opacity-50";
-
-// StopBastion stops the bastion now. A running step is cut off, so Ben
-// confirms that first.
-function StopBastion({ running }: { running: number }) {
-  const { busy, error, act } = useAction();
-  const [confirming, setConfirming] = useState(false);
-  if (confirming) {
-    return (
-      <span className={cn("inline-flex items-center gap-2", WARN)}>
-        a step is running; stopping cuts it off
-        <button
-          type="button"
-          className={cn(HEADER_BUTTON, "font-medium")}
-          onClick={() => {
-            setConfirming(false);
-            void act("stop");
-          }}
-        >
-          Stop
-        </button>
-        <button type="button" className={HEADER_BUTTON} onClick={() => setConfirming(false)}>
-          Cancel
-        </button>
-      </span>
-    );
-  }
-  return (
-    <>
-      <button
-        type="button"
-        className={HEADER_BUTTON}
-        disabled={busy}
-        onClick={() => (running > 0 ? setConfirming(true) : void act("stop"))}
-      >
-        Stop bastion
-      </button>
-      {error && <span className={BAD} title={error}>couldn't stop it</span>}
-    </>
-  );
 }
 
 export interface BastionNeed {
