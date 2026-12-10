@@ -26,6 +26,9 @@ COMPOSE_SHA256=cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359
 CODEX_VERSION=0.172.0
 CODEX_SHA256=a2342a8f7f68f088be30620ccfe9cb84162c93a6b56177855961cda3ed6be392
 CLAUDE_VERSION=2.1.333
+# The EKS clusters' minor (1.35); hopper doctor --access uses it with ~/.kube/config.
+KUBECTL_VERSION=v1.35.11
+KUBECTL_SHA256=eeddea383a302f9a633a292af1d886054c7cf152fb407f827f12bfe286dc46d6
 GOLANGCI_VERSION=v2.15.0
 MIGRATE_VERSION=v4.18.2
 ZED_VERSION=v1.2.1
@@ -163,6 +166,9 @@ fetch "https://github.com/openai/codex/releases/download/rust-v${CODEX_VERSION}/
 tar -xzf /tmp/codex.tgz -C /tmp && install -m 755 /tmp/codex-x86_64-unknown-linux-musl /usr/local/bin/codex
 rm -f /tmp/codex.tgz /tmp/codex-x86_64-unknown-linux-musl
 
+fetch "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl" "$KUBECTL_SHA256" /tmp/kubectl
+install -m 755 /tmp/kubectl /usr/local/bin/kubectl && rm /tmp/kubectl
+
 # --- Shell profile (home volume) ---
 for rc in .zshrc .bashrc; do
   touch "$DEVHOME/$rc"
@@ -208,10 +214,17 @@ OWNER=bdoyle
 NAME=devbox-bdoyle
 INSTANCE_TYPE=m7i.4xlarge
 HOME_GB=200
+# devbox-instance-<owner> (terraform/prodv2/devbox-readonly.tf): the box's only AWS credentials, which can assume
+# devbox-readonly-<owner> in each account and nothing else.
 INSTANCE_PROFILE=${INSTANCE_PROFILE:-}
 INIT_SCRIPT=${INIT_SCRIPT:-$(dirname "$0")/devbox-bdoyle-init.sh}
 
 AWS=(aws --region "$REGION")
+
+[[ -n "$INSTANCE_PROFILE" ]] || {
+  echo "Set INSTANCE_PROFILE to the box's instance profile (devbox-instance-$OWNER) and retry." >&2
+  exit 1
+}
 
 account=$("${AWS[@]}" sts get-caller-identity --query Account --output text)
 if [[ "$account" != "$APP_DEV_ACCOUNT" ]]; then
@@ -269,15 +282,12 @@ trap 'rm -f "$userdata"' EXIT
 sed "s|^TS_AUTHKEY=.*|TS_AUTHKEY=$ts_authkey|" "$INIT_SCRIPT" > "$userdata"
 unset ts_authkey
 
-profile_args=()
-[[ -n "$INSTANCE_PROFILE" ]] && profile_args=(--iam-instance-profile "Name=$INSTANCE_PROFILE")
-
 id=$("${AWS[@]}" ec2 run-instances \
   --image-id resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64 \
   --instance-type "$INSTANCE_TYPE" \
   --subnet-id "$subnet" \
   --security-group-ids "$sg" \
-  "${profile_args[@]}" \
+  --iam-instance-profile "Name=$INSTANCE_PROFILE" \
   --metadata-options "HttpTokens=required,HttpEndpoint=enabled,HttpPutResponseHopLimit=1" \
   --block-device-mappings 'DeviceName=/dev/xvda,Ebs={VolumeSize=50,VolumeType=gp3,Encrypted=true,DeleteOnTermination=true}' \
   --user-data "file://$userdata" \

@@ -19,7 +19,8 @@ url=${DEVBOX_URL:-http://$host.$suffix:7467}
 
 stage=$(ssh "$host" 'mktemp -d')
 scp -q bin/hopper-linux-amd64 "$host:$stage/hopper"
-scp -q deploy/install.sh deploy/hopper.service deploy/devbox/agent-instructions.md "$host:$stage/"
+scp -q deploy/install.sh deploy/hopper.service deploy/devbox/agent-instructions.md \
+	deploy/devbox/aws-config deploy/devbox/kubeconfig deploy/devbox/access.yaml "$host:$stage/"
 echo "$host: installing $("$laptop_bin" version) for $owner"
 # shellcheck disable=SC2029 # $stage and $owner are expanded here on purpose
 ssh "$host" "sh $stage/install.sh '$owner'; rc=\$?; rm -rf $stage; exit \$rc"

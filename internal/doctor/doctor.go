@@ -47,19 +47,23 @@ type Doctor struct {
 	cfg          Config
 	daemonStatus func(context.Context) (api.DaemonStatus, error)
 	command      func(ctx context.Context, name string, args ...string) ([]byte, error)
-	tailnetSelf  func(context.Context) (tailscale.Self, error)
-	diskSpace    func(path string) (free, total uint64, err error)
-	claudeSetup  func() error
+	// accessCommand runs the access checks' calls with the box's own AWS and
+	// Kubernetes config.
+	accessCommand func(ctx context.Context, name string, args ...string) ([]byte, error)
+	tailnetSelf   func(context.Context) (tailscale.Self, error)
+	diskSpace     func(path string) (free, total uint64, err error)
+	claudeSetup   func() error
 }
 
 func New(cfg Config, daemonStatus func(context.Context) (api.DaemonStatus, error)) *Doctor {
 	return &Doctor{
-		cfg:          cfg,
-		daemonStatus: daemonStatus,
-		command:      runCommand,
-		tailnetSelf:  tailscale.New().Self,
-		diskSpace:    diskSpace,
-		claudeSetup:  checkClaudeSetup,
+		cfg:           cfg,
+		daemonStatus:  daemonStatus,
+		command:       runCommand,
+		accessCommand: runAccessCommand,
+		tailnetSelf:   tailscale.New().Self,
+		diskSpace:     diskSpace,
+		claudeSetup:   checkClaudeSetup,
 	}
 }
 

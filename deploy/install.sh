@@ -1,8 +1,9 @@
 #!/bin/sh
 # Runs on the devbox. Installs hopper from the files beside this script
-# (hopper, hopper.service, agent-instructions.md), runs the daemon under a
-# systemd user unit and checks the box with hopper doctor. Agent sessions keep
-# running through the restart.
+# (hopper, hopper.service, agent-instructions.md), and the box's AWS config,
+# kubeconfig and access checks (aws-config, kubeconfig, access.yaml), runs the
+# daemon under a systemd user unit and checks the box with hopper doctor. Agent
+# sessions keep running through the restart.
 # Usage: install.sh <owner>, the tailnet login allowed to call the daemon
 set -eu
 
@@ -21,6 +22,23 @@ mv -f "$config/daemon.env.tmp" "$config/daemon.env"
 install -m 644 "$src/hopper.service" "$units/hopper.service"
 install -m 644 "$src/agent-instructions.md" "$HOME/.claude/CLAUDE.md"
 install -m 644 "$src/agent-instructions.md" "$HOME/.codex/AGENTS.md"
+
+# Profiles assume devbox-readonly-$USER. A file this script did not write is
+# kept beside the new one once, as <file>.before-hopper.
+install_config() {
+	dest=$1
+	install -d -m 700 "$(dirname "$dest")"
+	if [ -f "$dest" ] && ! grep -q 'deploy/install.sh' "$dest" && [ ! -e "$dest.before-hopper" ]; then
+		cp -p "$dest" "$dest.before-hopper"
+		echo "kept the old $dest as $dest.before-hopper"
+	fi
+	sed "s/DEVBOX_OWNER/$USER/g" "$2" >"$dest.tmp"
+	chmod 600 "$dest.tmp"
+	mv -f "$dest.tmp" "$dest"
+}
+install_config "$HOME/.aws/config" "$src/aws-config"
+install_config "$HOME/.kube/config" "$src/kubeconfig"
+install_config "$config/access.yaml" "$src/access.yaml"
 echo "installed $("$bin/hopper" version) in $bin"
 
 if [ "$(loginctl show-user "$USER" --property=Linger --value)" != yes ]; then
@@ -58,3 +76,4 @@ done
 echo "daemon running under systemd: systemctl --user status hopper, journalctl --user -u hopper"
 # Find the harnesses where the unit's sessions do, whatever shell ssh started.
 PATH=$bin:$HOME/go/bin:/usr/local/go/bin:$PATH "$bin/hopper" doctor
+echo "access: run hopper doctor --access to check AWS, Kubernetes and proxy reads and the denied calls"

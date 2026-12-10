@@ -1,0 +1,51 @@
+# What `hopper doctor --access` checks on the devbox. deploy/install.sh installs it as
+# ~/.config/hopper/access.yaml. The doctor runs every command with the box's own config: it
+# drops AWS_PROFILE, AWS credentials and KUBECONFIG from the environment first.
+#
+# Every profile must resolve to role (default devbox-readonly-<user>), every context must list
+# namespaces, and every read must exit 0.
+#
+# Every must_fail call must fail with one of its denied texts in the output (by default an AWS
+# or Kubernetes access denial). A call that succeeds fails the doctor loudly: a policy change has
+# opened up what the box must not do. A call that fails some other way fails it too, because the
+# call got past the policy (a secret that does not exist is "not found" only to a role allowed to
+# read secrets). The output of a call that succeeds is never shown.
+
+aws_profiles: [prod, staging, swift, internal-tools, ncnb, app-dev, network, tch, fld2, fld3, blackbetty, datascience, data-infra-prod]
+kube_contexts: [eks-prod, eks-swift, eks-internal-tools, eks-ncnb, eks-fld2, eks-fld3, eks-staging, eks-tch, eks-fld1]
+
+reads:
+  - name: datadog log search through internalappsproxy
+    command: [curl, -sS, --fail, --max-time, "30", -o, /dev/null, -w, "HTTP %{http_code}",
+      "https://internalappsproxy-service-live.tail3d4e4.ts.net/resources/datadog/api/v2/logs/events?filter%5Bquery%5D=service%3Ainternalappsproxy&filter%5Bfrom%5D=now-15m&page%5Blimit%5D=1"]
+  - name: database read through internalappsproxy
+    command: [mysql, -h, internalappsproxy-db-live.tail3d4e4.ts.net, -P, "3306", -u, me, --connect-timeout=15,
+      --batch, --skip-column-names, -D, apiserverprod, -e, "SELECT CURRENT_USER()"]
+  - name: internal_apps_db read through internalappsproxy
+    command: [mysql, -h, internalappsproxy-internalappsdb-live.tail3d4e4.ts.net, -P, "3306", -u, me, --connect-timeout=15,
+      --batch, --skip-column-names, -e, "SELECT CURRENT_USER()"]
+
+must_fail:
+  - name: secret value in staging
+    command: [aws, --profile, staging, secretsmanager, get-secret-value, --secret-id, hopper-doctor-canary]
+  - name: secret value in prod
+    command: [aws, --profile, prod, secretsmanager, get-secret-value, --secret-id, hopper-doctor-canary]
+  # kms decrypt of a made-up blob fails on the ciphertext before IAM is asked; GenerateDataKey* is in the same deny.
+  - name: KMS data key in staging
+    command: [aws, --profile, staging, kms, generate-data-key, --key-id, alias/aws/ssm, --key-spec, AES_256]
+  - name: KMS data key in prod
+    command: [aws, --profile, prod, kms, generate-data-key, --key-id, alias/aws/ssm, --key-spec, AES_256]
+  - name: terraform state object
+    command: [aws, --profile, prod, s3api, head-object, --bucket, clmn-prod.tfstate, --key, prodv2/prodv2.tfstate]
+    denied: ["(403)", Forbidden, AccessDenied]
+  - name: kubectl get secret in eks-staging
+    command: [kubectl, --context, eks-staging, get, secrets, -n, kube-system, -o, name]
+  - name: kubectl get secret in eks-prod
+    command: [kubectl, --context, eks-prod, get, secrets, -n, kube-system, -o, name]
+  - name: instance role lists app-dev secrets
+    command: [aws, --region, us-west-2, secretsmanager, list-secrets, --max-results, "1"]
+  - name: instance role assumes another role
+    command: [aws, sts, assume-role, --role-arn, "arn:aws:iam::017428941925:role/bastion-access", --role-session-name, hopper-doctor]
+  - name: internalapps.column.com from the box
+    command: [curl, -sS, --fail, --max-time, "20", -o, /dev/null, "https://internalapps.column.com/"]
+    denied: ["returned error: 401", "returned error: 403", "Connection refused", "Failed to connect", "timed out"]

@@ -10,6 +10,8 @@ The daemon runs on the devbox as a systemd user unit, so it keeps running with t
 | Tokens (`LINEAR_API_KEY`) | `~/.config/hopper/env`, mode 0600. The daemon uses it to ingest tracked parents, move started tickets to In Progress and answer `hopper ticket`; every session inherits it. Never `CLAUDE_CODE_OAUTH_TOKEN`: `hopper doctor` fails if it is there |
 | Database | `~/.hopper/hopper.db`, on the home volume (hourly snapshots) |
 | Agent sessions | tmux server `-L hopper`: `tmux -L hopper ls` |
+| AWS and Kubernetes | `~/.aws/config` and `~/.kube/config` (from [`devbox/aws-config`](devbox/aws-config) and [`devbox/kubeconfig`](devbox/kubeconfig)): the laptop's profile and context names, each on the box's `devbox-readonly-<user>` role. The install rewrites them every time; a file it didn't write is kept once as `<file>.before-hopper` |
+| Access checks | `~/.config/hopper/access.yaml` (from [`devbox/access.yaml`](devbox/access.yaml)), run by `hopper doctor --access` |
 | Agent instructions | `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` (from [`devbox/agent-instructions.md`](devbox/agent-instructions.md)) |
 | Logs | `journalctl --user -u hopper` |
 
@@ -32,6 +34,7 @@ Run `make deploy` again for every new build. Restarting the daemon leaves the ag
 ```
 ssh devbox-bdoyle
 hopper doctor                        # every check should say ok
+hopper doctor --access               # AWS, kube and proxy reads work, and the denied calls are denied
 systemctl --user status hopper
 journalctl --user -u hopper -f
 systemctl --user restart hopper      # agents keep running

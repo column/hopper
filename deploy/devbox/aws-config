@@ -1,0 +1,89 @@
+# Installed as ~/.aws/config on the devbox by deploy/install.sh, which replaces DEVBOX_OWNER
+# with the box's user. Edits on the box are lost at the next deploy.
+#
+# Profiles are named as on the laptop, so skills and commands carry over. Each assumes that
+# account's devbox-readonly-<owner> role (the monorepo's terraform/modules/devbox-readonly):
+# the laptop's reads minus secret values, KMS decrypt and terraform state. The box's
+# instance role, the default credentials, can assume nothing else. No pci-prod: PCI reads are
+# laptop runs. hopper doctor --access checks every profile here.
+
+[default]
+region = us-west-2
+
+[profile prod]
+role_arn = arn:aws:iam::539749253309:role/devbox-readonly-DEVBOX_OWNER
+credential_source = Ec2InstanceMetadata
+role_session_name = DEVBOX_OWNER-devbox
+region = us-west-2
+
+[profile staging]
+role_arn = arn:aws:iam::420108642720:role/devbox-readonly-DEVBOX_OWNER
+credential_source = Ec2InstanceMetadata
+role_session_name = DEVBOX_OWNER-devbox
+region = us-west-2
+
+[profile swift]
+role_arn = arn:aws:iam::698042716962:role/devbox-readonly-DEVBOX_OWNER
+credential_source = Ec2InstanceMetadata
+role_session_name = DEVBOX_OWNER-devbox
+region = us-west-2
+
+[profile internal-tools]
+role_arn = arn:aws:iam::468279105763:role/devbox-readonly-DEVBOX_OWNER
+credential_source = Ec2InstanceMetadata
+role_session_name = DEVBOX_OWNER-devbox
+region = us-west-2
+
+[profile ncnb]
+role_arn = arn:aws:iam::975050324157:role/devbox-readonly-DEVBOX_OWNER
+credential_source = Ec2InstanceMetadata
+role_session_name = DEVBOX_OWNER-devbox
+region = us-east-1
+
+[profile app-dev]
+role_arn = arn:aws:iam::017428941925:role/devbox-readonly-DEVBOX_OWNER
+credential_source = Ec2InstanceMetadata
+role_session_name = DEVBOX_OWNER-devbox
+region = us-west-2
+
+[profile network]
+role_arn = arn:aws:iam::180982678101:role/devbox-readonly-DEVBOX_OWNER
+credential_source = Ec2InstanceMetadata
+role_session_name = DEVBOX_OWNER-devbox
+region = us-west-2
+
+[profile tch]
+role_arn = arn:aws:iam::604742630186:role/devbox-readonly-DEVBOX_OWNER
+credential_source = Ec2InstanceMetadata
+role_session_name = DEVBOX_OWNER-devbox
+region = us-west-2
+
+[profile fld2]
+role_arn = arn:aws:iam::374714939260:role/devbox-readonly-DEVBOX_OWNER
+credential_source = Ec2InstanceMetadata
+role_session_name = DEVBOX_OWNER-devbox
+region = us-west-1
+
+[profile fld3]
+role_arn = arn:aws:iam::640083577684:role/devbox-readonly-DEVBOX_OWNER
+credential_source = Ec2InstanceMetadata
+role_session_name = DEVBOX_OWNER-devbox
+region = us-west-2
+
+[profile blackbetty]
+role_arn = arn:aws:iam::316143666684:role/devbox-readonly-DEVBOX_OWNER
+credential_source = Ec2InstanceMetadata
+role_session_name = DEVBOX_OWNER-devbox
+region = us-west-2
+
+[profile datascience]
+role_arn = arn:aws:iam::009598357324:role/devbox-readonly-DEVBOX_OWNER
+credential_source = Ec2InstanceMetadata
+role_session_name = DEVBOX_OWNER-devbox
+region = us-west-2
+
+[profile data-infra-prod]
+role_arn = arn:aws:iam::091419593781:role/devbox-readonly-DEVBOX_OWNER
+credential_source = Ec2InstanceMetadata
+role_session_name = DEVBOX_OWNER-devbox
+region = us-west-2

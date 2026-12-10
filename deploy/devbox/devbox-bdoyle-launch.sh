@@ -8,10 +8,17 @@ OWNER=bdoyle
 NAME=devbox-bdoyle
 INSTANCE_TYPE=m7i.4xlarge
 HOME_GB=200
+# devbox-instance-<owner> (terraform/prodv2/devbox-readonly.tf): the box's only AWS credentials, which can assume
+# devbox-readonly-<owner> in each account and nothing else.
 INSTANCE_PROFILE=${INSTANCE_PROFILE:-}
 INIT_SCRIPT=${INIT_SCRIPT:-$(dirname "$0")/devbox-bdoyle-init.sh}
 
 AWS=(aws --region "$REGION")
+
+[[ -n "$INSTANCE_PROFILE" ]] || {
+  echo "Set INSTANCE_PROFILE to the box's instance profile (devbox-instance-$OWNER) and retry." >&2
+  exit 1
+}
 
 account=$("${AWS[@]}" sts get-caller-identity --query Account --output text)
 if [[ "$account" != "$APP_DEV_ACCOUNT" ]]; then
@@ -69,15 +76,12 @@ trap 'rm -f "$userdata"' EXIT
 sed "s|^TS_AUTHKEY=.*|TS_AUTHKEY=$ts_authkey|" "$INIT_SCRIPT" > "$userdata"
 unset ts_authkey
 
-profile_args=()
-[[ -n "$INSTANCE_PROFILE" ]] && profile_args=(--iam-instance-profile "Name=$INSTANCE_PROFILE")
-
 id=$("${AWS[@]}" ec2 run-instances \
   --image-id resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64 \
   --instance-type "$INSTANCE_TYPE" \
   --subnet-id "$subnet" \
   --security-group-ids "$sg" \
-  "${profile_args[@]}" \
+  --iam-instance-profile "Name=$INSTANCE_PROFILE" \
   --metadata-options "HttpTokens=required,HttpEndpoint=enabled,HttpPutResponseHopLimit=1" \
   --block-device-mappings 'DeviceName=/dev/xvda,Ebs={VolumeSize=50,VolumeType=gp3,Encrypted=true,DeleteOnTermination=true}' \
   --user-data "file://$userdata" \

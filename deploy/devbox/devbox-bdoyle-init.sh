@@ -24,6 +24,9 @@ COMPOSE_SHA256=cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359
 CODEX_VERSION=0.172.0
 CODEX_SHA256=a2342a8f7f68f088be30620ccfe9cb84162c93a6b56177855961cda3ed6be392
 CLAUDE_VERSION=2.1.333
+# The EKS clusters' minor (1.35); hopper doctor --access uses it with ~/.kube/config.
+KUBECTL_VERSION=v1.35.11
+KUBECTL_SHA256=eeddea383a302f9a633a292af1d886054c7cf152fb407f827f12bfe286dc46d6
 GOLANGCI_VERSION=v2.15.0
 MIGRATE_VERSION=v4.18.2
 ZED_VERSION=v1.2.1
@@ -160,6 +163,9 @@ fetch "https://github.com/openai/codex/releases/download/rust-v${CODEX_VERSION}/
   "$CODEX_SHA256" /tmp/codex.tgz
 tar -xzf /tmp/codex.tgz -C /tmp && install -m 755 /tmp/codex-x86_64-unknown-linux-musl /usr/local/bin/codex
 rm -f /tmp/codex.tgz /tmp/codex-x86_64-unknown-linux-musl
+
+fetch "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl" "$KUBECTL_SHA256" /tmp/kubectl
+install -m 755 /tmp/kubectl /usr/local/bin/kubectl && rm /tmp/kubectl
 
 # --- Shell profile (home volume) ---
 for rc in .zshrc .bashrc; do
