@@ -4,7 +4,6 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/componen
 import { cn } from "@/lib/utils";
 import type { Answer, Request, Review, Role, Row, Session, TaskDetail } from "~/api/client";
 import { ChatActions } from "~/chat/ChatActions";
-import { Conversation } from "~/chat/Conversation";
 import { BarTarget } from "~/components/action/bar";
 import { TypeIcon } from "~/components/icons";
 import { RequestCard } from "~/components/requests/Card";
@@ -117,8 +116,73 @@ function termTabs(row: Row, detail: TaskDetail | null): TermTab[] {
 }
 
 // TaskPane is the selected task: its brief and its open cards side by side,
-// over its terminals.
+// over its terminals. A chat is its terminals beside its cards.
 export function TaskPane(props: Props) {
+  if (props.row.kind === "chat") return <ChatPane {...props} />;
+  return <TicketPane {...props} />;
+}
+
+// ChatPane is a chat: its agent's terminal, or a doc of the chat's when one is
+// open, beside what it asks of Ben and making it a ticket.
+function ChatPane(props: Props) {
+  const { row, detail, docId, term } = props;
+  const loaded = detail?.task.id === row.id ? detail : null;
+  const cols = useDefaultLayout({ id: "hopper-chat-split", storage: localStorage });
+  const doc = docId && loaded ? loaded.docs.find((d) => d.id === docId) : undefined;
+  return (
+    <ResizablePanelGroup orientation="horizontal" defaultLayout={cols.defaultLayout} onLayoutChanged={cols.onLayoutChanged}>
+      <ResizablePanel id="terminals" defaultSize="64%" minSize="360px" className="flex min-h-0 flex-col">
+        {doc && loaded ? (
+          <DocView key={doc.id} taskId={row.id} doc={doc} docs={loaded.docs} threads={loaded.threads ?? []} />
+        ) : (
+          <Terminals row={row} loaded={loaded} term={term} tabs={termTabs(row, loaded)} />
+        )}
+      </ResizablePanel>
+      <ResizableHandle className={HANDLE} />
+      <ResizablePanel id="actions" defaultSize="36%" minSize="320px" className="flex min-h-0 flex-col">
+        <ActionColumn {...props} />
+      </ResizablePanel>
+    </ResizablePanelGroup>
+  );
+}
+
+// Terminals is the task's terminal tabs, with the agent controls beside an
+// agent's tab.
+function Terminals({ row, loaded, term, tabs, onCompactHeight }: {
+  row: Row;
+  loaded: TaskDetail | null;
+  term: TerminalState;
+  tabs: TermTab[];
+  onCompactHeight?: (h: number) => void;
+}) {
+  return (
+    <TerminalPane
+      key={row.id}
+      tabs={tabs}
+      onCompactHeight={onCompactHeight ?? (() => {})}
+      tab={term.tab}
+      taskId={row.id}
+      output={term.output}
+      onTab={term.show}
+      onOutput={term.showOutput}
+      aside={(t) => {
+        const role = agentRole[t.id];
+        if (!loaded || !role) return null;
+        return (
+          <AgentControls
+            key={`${row.id}-${t.id}`}
+            taskId={row.id}
+            role={role}
+            agent={loaded.agents?.find((a) => a.role === role)}
+            harnesses={loaded.harnesses ?? []}
+          />
+        );
+      }}
+    />
+  );
+}
+
+function TicketPane(props: Props) {
   const { row, detail, term } = props;
   const loaded = detail?.task.id === row.id ? detail : null;
   const rows = useDefaultLayout({ id: "hopper-task-rows", storage: localStorage });
@@ -170,42 +234,18 @@ export function TaskPane(props: Props) {
         }}
         className="flex min-h-0 flex-col"
       >
-        <TerminalPane
-          key={row.id}
-          tabs={tabs}
-          onCompactHeight={setCompactHeight}
-          tab={term.tab}
-          taskId={row.id}
-          output={term.output}
-          onTab={term.show}
-          onOutput={term.showOutput}
-          aside={(t) => {
-            const role = agentRole[t.id];
-            if (!loaded || !role) return null;
-            return (
-              <AgentControls
-                key={`${row.id}-${t.id}`}
-                taskId={row.id}
-                role={role}
-                agent={loaded.agents?.find((a) => a.role === role)}
-                harnesses={loaded.harnesses ?? []}
-              />
-            );
-          }}
-        />
+        <Terminals row={row} loaded={loaded} term={term} tabs={tabs} onCompactHeight={setCompactHeight} />
       </ResizablePanel>
     </ResizablePanelGroup>
   );
 }
 
 // BriefColumn is the task's brief, or a doc of the task's when one is open.
-// A chat's is its conversation, with the brief beside it.
 function BriefColumn({ row, docId, error, now, cards, loaded }: Props & { loaded: TaskDetail | null }) {
   if (docId && loaded) {
     const doc = loaded.docs.find((d) => d.id === docId);
     if (doc) return <DocView key={doc.id} taskId={row.id} doc={doc} docs={loaded.docs} threads={loaded.threads ?? []} />;
   }
-  if (row.kind === "chat") return <Conversation row={row} said={loaded ? (loaded.conversation ?? []) : null} error={error} now={now} />;
   return (
     <div className="no-scrollbar h-full overflow-y-auto px-6 pt-5 pb-8">
       <h2 className="text-[20px] leading-[1.2] font-medium tracking-[-0.022em] text-blue-800 [overflow-wrap:anywhere] dark:text-white">{row.title}</h2>
@@ -238,7 +278,21 @@ function BriefAndWork({ row, now, cards, loaded }: { row: Row; now: number; card
 
 // ActionColumn is what the task asks of Ben: its open cards, with the active
 // card's actions pinned at the bottom, each saying what it does.
-function ActionColumn({ row, detail, now, cards, activeId, notice, term, onActivate, onAnswer, onDecided, watched, onApproved, onClosing }: Props) {
+// ChatHeader names the chat and its repo over its cards.
+function ChatHeader({ row, now, error }: { row: Row; now: number; error: string | null }) {
+  return (
+    <div className="border-b px-6 pt-5 pb-4">
+      <h2 className="text-[17px] leading-[1.25] font-medium tracking-[-0.02em] text-blue-800 [overflow-wrap:anywhere] dark:text-white">{row.title}</h2>
+      <div className="mt-2 flex min-w-0 items-center gap-2">
+        {row.repo && <span className="shrink-0 text-[13px] text-muted-foreground">{row.repo}</span>}
+        <StageChip row={row} now={now} className="min-w-0" />
+      </div>
+      {error && <ErrorText>{error}</ErrorText>}
+    </div>
+  );
+}
+
+function ActionColumn({ row, detail, error, now, cards, activeId, notice, term, onActivate, onAnswer, onDecided, watched, onApproved, onClosing }: Props) {
   const [bar, setBar] = useState<HTMLElement | null>(null);
   const [confirming, setConfirming] = useState(false);
   const active = cards.find((r) => r.id === activeId) ?? cards[0];
@@ -260,6 +314,7 @@ function ActionColumn({ row, detail, now, cards, activeId, notice, term, onActiv
   return (
     <BarTarget.Provider value={bar}>
       <div className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto">
+        {row.kind === "chat" && <ChatHeader row={row} now={now} error={error} />}
         {cards.length === 0 && !need && !watching && row.kind !== "chat" && <p className="px-6 pt-5 text-[13px] text-muted-foreground">Nothing waiting on you</p>}
         {watching && (
           <section className="border-b px-6 pt-5 pb-6">
@@ -297,12 +352,14 @@ function ActionColumn({ row, detail, now, cards, activeId, notice, term, onActiv
             />
           </section>
         ))}
+        {row.kind === "chat" && <ChatActions key={row.id} row={row} />}
         {row.kind === "chat" && detail?.task.id === row.id && (
-          <div className="px-6 pt-1">
-            <BriefAndWork row={row} now={now} cards={cards} loaded={detail} />
+          <div className="px-6 pb-6">
+            <Links taskId={row.id} links={detail.links ?? []} oKey={!cards.some((c) => c.type === "close")} />
+            <Gallery taskId={row.id} docs={detail.docs ?? []} threads={detail.threads ?? []} />
+            <DocList taskId={row.id} docs={detail.docs ?? []} threads={detail.threads ?? []} />
           </div>
         )}
-        {row.kind === "chat" && <ChatActions key={row.id} row={row} />}
         {acting && (
           <div className="sticky bottom-0 shrink-0 border-t bg-gray-25 px-6 py-3.5 dark:bg-white/[0.03]">
             {notice && <ErrorText className="mt-0 mb-2">Not sent: {notice}</ErrorText>}

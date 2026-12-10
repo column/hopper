@@ -556,9 +556,21 @@ export function closeChat(chatId: string, opts: CloseOpts): Promise<unknown> {
   return call<unknown>(`/api/chats/${encodeURIComponent(chatId)}/close`, { method: "POST", body: JSON.stringify(opts) });
 }
 
-// createChat starts a chat, claiming the warm spare when one is ready.
-export function createChat(): Promise<Row> {
-  return call<Row>("/api/tasks", { method: "POST", body: JSON.stringify({ kind: "chat" }) });
+// createChat starts a chat in repo, or the default repo, claiming the repo's
+// warm spare when one is ready.
+export function createChat(repo = ""): Promise<Row> {
+  return call<Row>("/api/tasks", { method: "POST", body: JSON.stringify({ kind: "chat", repo }) });
+}
+
+// ChatRepo is a repo a chat can start in; spare says one is kept warm for it.
+export interface ChatRepo {
+  name: string;
+  default: boolean;
+  spare: boolean;
+}
+
+export function listRepos(signal?: AbortSignal): Promise<ChatRepo[]> {
+  return call<ChatRepo[]>("/api/repos", { signal });
 }
 
 export function createQuickTask(q: QuickTask): Promise<Row> {

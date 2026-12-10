@@ -146,7 +146,6 @@ export function QueuePage({ review = false }: { review?: boolean }) {
         <ResizablePanel id="queue" defaultSize="22%" minSize="264px" className={PANE}>
           {view.error && <ErrorText className="m-3">{describe(view.error, tailnet)}</ErrorText>}
           <QueueActions
-            chatOpen={row?.kind === "chat" && !docId && !composing && !review}
             onChat={(r: Row) => pick(r.id)}
             onNewTask={() => setComposing(true)}
           />

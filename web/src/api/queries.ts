@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type Answer, answer, deleteComment, draftComment, editComment, getDocRaw, getGrants, getRun, getTask, getTaskRuns, getView, listParents, listRuns, type Request, resolveThread } from "./client";
+import { type Answer, answer, deleteComment, draftComment, editComment, getDocRaw, getGrants, getRun, getTask, getTaskRuns, getView, listParents, listRepos, listRuns, type Request, resolveThread } from "./client";
 
 export const keys = {
   view: ["view"] as const,
@@ -11,6 +11,7 @@ export const keys = {
   doc: (id: string) => ["doc", id] as const,
   parents: ["parents"] as const,
   runGrants: ["run_grants"] as const,
+  repos: ["repos"] as const,
 };
 
 // prReread is how often the view is read again while a PR is open: the
@@ -37,6 +38,10 @@ export function useDocRaw(id: string | undefined) {
 
 export function useParents() {
   return useQuery({ queryKey: keys.parents, queryFn: ({ signal }) => listParents(signal) });
+}
+
+export function useRepos() {
+  return useQuery({ queryKey: keys.repos, queryFn: ({ signal }) => listRepos(signal), staleTime: Infinity, retry: false });
 }
 
 export function useRunList() {

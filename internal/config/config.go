@@ -129,8 +129,9 @@ type GitHubApp struct {
 	Org string
 }
 
+// Spare keeps one warm chat ready for each of Repos.
 type Spare struct {
-	Repo    string
+	Repos   []string
 	Harness string
 	MaxAge  time.Duration
 }
@@ -284,7 +285,9 @@ type githubFile struct {
 }
 
 type spareFile struct {
+	// Repo is the one repo of a config from before repos.
 	Repo    string        `yaml:"repo"`
+	Repos   []string      `yaml:"repos"`
 	Harness string        `yaml:"harness"`
 	MaxAge  time.Duration `yaml:"max_age"`
 }
@@ -334,7 +337,7 @@ func fromFile(f file, home string) (Config, error) {
 		},
 		Linear:     Linear(f.Linear),
 		GitHub:     GitHub{Poll: f.GitHub.Poll},
-		Spare:      Spare(f.Spare),
+		Spare:      Spare{Harness: f.Spare.Harness, MaxAge: f.Spare.MaxAge},
 		Supervisor: Supervisor(f.Supervisor),
 		repos:      map[string]Repo{},
 		harness:    map[string]Harness{},
@@ -380,9 +383,17 @@ func fromFile(f file, home string) (Config, error) {
 		_, ok := cfg.repos[cfg.DefaultRepo]
 		check(ok, "default_repo", "%q is not in repos", cfg.DefaultRepo)
 	}
-	if cfg.Spare.Repo != "" {
-		_, ok := cfg.repos[cfg.Spare.Repo]
-		check(ok, "spare.repo", "%q is not in repos", cfg.Spare.Repo)
+	if f.Spare.Repo != "" {
+		_, ok := cfg.repos[f.Spare.Repo]
+		check(ok, "spare.repo", "%q is not in repos", f.Spare.Repo)
+		cfg.Spare.Repos = append(cfg.Spare.Repos, f.Spare.Repo)
+	}
+	for _, name := range f.Spare.Repos {
+		_, ok := cfg.repos[name]
+		check(ok, "spare.repos", "%q is not in repos", name)
+		if !slices.Contains(cfg.Spare.Repos, name) {
+			cfg.Spare.Repos = append(cfg.Spare.Repos, name)
+		}
 	}
 	for name, h := range f.Harness {
 		check(name == HarnessClaude || name == HarnessCodex, "harness."+name, "the harnesses are claude and codex")
