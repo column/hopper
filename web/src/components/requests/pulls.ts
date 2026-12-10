@@ -49,6 +49,12 @@ export function ciText(ci: string): string {
   return words[ci] ?? `CI ${ci || "unknown"}`;
 }
 
+// liveCI is the CI state a PR card shows: the task's PR as GitHub was last
+// read, when it is the card's PR, else what the card was raised with.
+export function liveCI(raised: string, number: number, pr?: { number: number; ci: string }): string {
+  return pr && pr.number === number && pr.ci ? pr.ci : raised;
+}
+
 export function shortSHA(head: string): string {
   return head.slice(0, 7);
 }

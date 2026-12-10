@@ -271,6 +271,7 @@ function ActionColumn({ row, detail, now, cards, activeId, notice, term, onActiv
             <RequestCard
               request={r}
               active={r === active}
+              pr={row.pr}
               onAnswer={onAnswer}
               onExecuting={term.onExecuting}
               onOpen={term.showOutput}

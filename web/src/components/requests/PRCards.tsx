@@ -2,17 +2,22 @@ import { useState } from "react";
 import { Kbd } from "@/components/ui/kbd";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import type { CloseCard, LandedCommit, MergeCard, PRLink, Request, ReviewersCard } from "~/api/client";
+import type { CloseCard, LandedCommit, MergeCard, PRLink, PRView, Request, ReviewersCard } from "~/api/client";
 import { BarRow, InBar } from "~/components/action/bar";
 import { useKeys } from "~/lib/keys";
 import { Markdown } from "~/review/Blocks";
 import { Action, Actions, BarActions, CardText, ErrorText, Fields, Status, type Submit, TextBox, useSend } from "./common";
-import { ciText, closeCommentLimit, closeDoes, commentCleared, keepOpenLimit, maxPicks, parseLogins, requestDoes, shortSHA, toggle, whyText } from "./pulls";
+import { ciText, closeCommentLimit, liveCI, closeDoes, commentCleared, keepOpenLimit, maxPicks, parseLogins, requestDoes, shortSHA, toggle, whyText } from "./pulls";
 
 interface Props {
   request: Request;
   active: boolean;
   submit: Submit;
+}
+
+interface PRProps extends Props {
+  // pr is the task's PR as GitHub was last read, for its live CI.
+  pr?: PRView;
 }
 
 function Overview({ children }: { children: React.ReactNode }) {
@@ -39,7 +44,7 @@ function ItemBox({ title, children }: { title: React.ReactNode; children: React.
 }
 
 // Reviewers is a pick list: who to ask for a review on the PR.
-export function Reviewers({ request, active, submit }: Props) {
+export function Reviewers({ request, active, submit, pr }: PRProps) {
   const c = request.payload as ReviewersCard;
   const [people, setPeople] = useState<string[]>(c.suggested ?? []);
   const [picks, setPicks] = useState<string[]>([]);
@@ -89,7 +94,7 @@ export function Reviewers({ request, active, submit }: Props) {
   return (
     <div>
       <Overview>
-        PR #{c.pr.number} · {whyText(c.why)}
+        PR #{c.pr.number} · {ciText(liveCI(c.ci, c.pr.number, pr))} · {whyText(c.why)}
       </Overview>
       <PRTitle pr={c.pr} />
       <ItemBox title={people.length > 0 ? "Who to ask" : "No suggestions: add someone with t"}>
@@ -153,7 +158,7 @@ export function Reviewers({ request, active, submit }: Props) {
 }
 
 // Merge asks Ben to merge the PR; the daemon squash-merges it.
-export function Merge({ request, active, submit }: Props) {
+export function Merge({ request, active, submit, pr }: PRProps) {
   const c = request.payload as MergeCard;
   const { sending, error, send } = useSend(submit);
   const merge = () => !sending && void send({ option: 1 });
@@ -173,7 +178,7 @@ export function Merge({ request, active, submit }: Props) {
   });
 
   const rows: [string, React.ReactNode][] = [
-    ["CI", ciText(c.ci).replace(/^CI /, "")],
+    ["CI", ciText(liveCI(c.ci, c.pr.number, pr)).replace(/^CI /, "")],
     ["Approved", c.approvals?.length ? c.approvals.join(", ") : "nobody"],
     ["Head", <span className="font-mono">{shortSHA(c.head)}</span>],
   ];

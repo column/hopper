@@ -1,4 +1,4 @@
-import type { Answer, Request } from "~/api/client";
+import type { Answer, PRView, Request } from "~/api/client";
 import { CardText } from "./common";
 import { Close, Merge, Reviewers } from "./PRCards";
 import { ErrorCard } from "./Error";
@@ -17,10 +17,12 @@ interface Props {
   // approved the rest, else onDecided.
   onDecided?: () => void;
   onApproved?: () => void;
+  // pr is the task's PR, for the PR cards' live CI.
+  pr?: PRView;
 }
 
 // RequestCard is one request, answered with its keys while active.
-export function RequestCard({ request, active, onAnswer, onExecuting, onOpen, onDecided, onApproved }: Props) {
+export function RequestCard({ request, active, onAnswer, onExecuting, onOpen, onDecided, onApproved, pr }: Props) {
   const submit = (a: Answer) => onAnswer(request, a);
   switch (request.type) {
     case "question":
@@ -28,9 +30,9 @@ export function RequestCard({ request, active, onAnswer, onExecuting, onOpen, on
     case "review":
       return <Review request={request} active={active} submit={submit} />;
     case "reviewers":
-      return <Reviewers request={request} active={active} submit={submit} />;
+      return <Reviewers request={request} active={active} submit={submit} pr={pr} />;
     case "merge":
-      return <Merge request={request} active={active} submit={submit} />;
+      return <Merge request={request} active={active} submit={submit} pr={pr} />;
     case "close":
       return <Close request={request} active={active} submit={submit} />;
     case "error":
