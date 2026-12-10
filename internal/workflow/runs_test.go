@@ -16,12 +16,11 @@ import (
 func (h *harness) raiseTwoStepRun() (*store.Request, []store.Run) {
 	h.t.Helper()
 	raised, err := h.flow.RaiseRun(h.ctx, h.sess.ID, run.Request{
-		Site:     run.SiteLaptop,
-		Reason:   "List the staging cluster's nodes",
-		Evidence: "Read only",
+		Site:    run.SiteLaptop,
+		Summary: "List the staging cluster's nodes",
 		Steps: []run.Step{
-			{Tool: run.ToolAWS, Target: run.Target{Profile: "staging", Region: "us-west-2"}, Args: run.Args{"eks", "list-clusters"}, Capture: map[string]string{"cluster": ".clusters[0]"}},
-			{Tool: run.ToolKubectl, Target: run.Target{Context: "eks-staging"}, Args: run.Args{"get", "nodes", "-l", "cluster={{cluster}}"}},
+			{Title: "List the clusters", Tool: run.ToolAWS, Target: run.Target{Profile: "staging", Region: "us-west-2"}, Args: run.Args{"eks", "list-clusters"}, Capture: map[string]string{"cluster": ".clusters[0]"}},
+			{Title: "List the cluster's nodes", Tool: run.ToolKubectl, Target: run.Target{Context: "eks-staging"}, Args: run.Args{"get", "nodes", "-l", "cluster={{cluster}}"}},
 		},
 	})
 	if err != nil {
@@ -257,6 +256,34 @@ func TestAStepThroughRunNeedsBenAtEachStep(t *testing.T) {
 	}
 }
 
+func TestALeftOutStepLetsTheNextRunAndTheAgentIsTold(t *testing.T) {
+	h := newHarness(t)
+	raised, steps := h.raiseTwoStepRun()
+	t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+
+	h.report(steps[0].ID, StepReport{State: store.RunOmitted, Summary: "Ben left this step out, so it did not run."})
+	h.approve(steps[1])
+	if req := h.request(raised.ID); req.State != store.RequestAnswered || string(req.Answer) != `{"decision":"approved"}` {
+		t.Errorf("request = %s %s; want answered, approved", req.State, req.Answer)
+	}
+	h.report(steps[1].ID, StepReport{StartedAt: t0, State: store.RunRunning})
+	got := h.report(steps[1].ID, ran(store.RunSucceeded, 0, t0, time.Second, "ip-10-0-0-1   Ready"))
+	if got.State != store.RunSucceeded {
+		t.Fatalf("step 2 = %s; want it run after the left-out step", got.State)
+	}
+	if err := h.flow.DeliverRuns(h.ctx); err != nil || len(h.sent) != 1 {
+		t.Fatalf("delivered %v, %v; want the result", h.sent, err)
+	}
+	for _, want := range []string{
+		"Your run " + raised.ID + " finished: the steps Ben approved succeeded. He left out step 1, which did not run.",
+		"Step 1, aws --profile staging --region us-west-2 eks list-clusters: omitted, not run.",
+	} {
+		if !strings.Contains(h.sent[0], want) {
+			t.Errorf("message lacks %q:\n%s", want, h.sent[0])
+		}
+	}
+}
+
 func TestAFailedStepSkipsAnApprovedOne(t *testing.T) {
 	h := newHarness(t)
 	raised, steps := h.raiseTwoStepRun()
@@ -402,5 +429,32 @@ func TestUnfinishedRunsListsWhatTheLaptopMayStillActOn(t *testing.T) {
 	all, err := h.flow.ListRuns(h.ctx, h.task.ID, time.Time{})
 	if err != nil || len(all) != 2 || all[1].ID != done.ID || all[1].Outcome != store.RunDenied {
 		t.Errorf("all runs = %+v, %v", all, err)
+	}
+}
+
+func TestAnAskFromTheLaptopPutsTheTaskInNeedsYouUntilItIsCleared(t *testing.T) {
+	h := newHarness(t)
+	_, steps := h.raiseTwoStepRun()
+	h.approve(steps...)
+	if v := h.view(); v.State != task.Waiting {
+		t.Fatalf("approved: %s %q; want waiting on the run", v.State, v.Reason)
+	}
+
+	pin := Ask{TaskID: h.task.ID, Key: "r-1:pin", Reason: "Enter your YubiKey PIN: the bastion for 2 approved steps is waiting on it"}
+	gone := Ask{TaskID: "t-gone", Key: "r-2:start", Reason: "Start a bastion"}
+	if err := h.flow.SetAsks(h.ctx, []Ask{pin, gone}); err != nil {
+		t.Fatal(err)
+	}
+	if v := h.view(); v.State != task.NeedsYou || v.Reason != pin.Reason {
+		t.Errorf("with the PIN asked for: %s %q; want needs you, saying so", v.State, v.Reason)
+	}
+	if err := h.flow.SetAsks(h.ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if v := h.view(); v.State != task.Waiting {
+		t.Errorf("after the PIN: %s %q; want waiting on the run again", v.State, v.Reason)
+	}
+	if err := h.flow.SetAsks(h.ctx, []Ask{{TaskID: h.task.ID, Key: "k", Reason: ""}}); !errors.Is(err, validate.ErrInvalid) {
+		t.Errorf("an ask with no reason: %v; want it refused", err)
 	}
 }

@@ -20,13 +20,18 @@ function isPrintableASCII(ch: string): boolean {
   return c >= 0x20 && c <= 0x7e;
 }
 
+// In multi-line text, such as a script, a newline or a tab is plain too.
+function isPlain(ch: string, multiline: boolean): boolean {
+  return isPrintableASCII(ch) || (multiline && (ch === "\n" || ch === "\t"));
+}
+
 const invisible = /^[\p{C}\p{Z}]$/u;
 
-export function segments(text: string): Segment[] {
+export function segments(text: string, multiline = false): Segment[] {
   const out: Segment[] = [];
   let plain = "";
   for (const ch of text) {
-    if (isPrintableASCII(ch)) {
+    if (isPlain(ch, multiline)) {
       plain += ch;
       continue;
     }
@@ -39,10 +44,13 @@ export function segments(text: string): Segment[] {
 }
 
 // unusual lists each distinct character outside printable ASCII, in order.
-export function unusual(texts: string[]): string[] {
+export function unusual(texts: string[], multiline: string[] = []): string[] {
   const seen = new Set<string>();
   for (const t of texts) {
     for (const ch of t) if (!isPrintableASCII(ch)) seen.add(ch);
+  }
+  for (const t of multiline) {
+    for (const ch of t) if (!isPlain(ch, true)) seen.add(ch);
   }
   return [...seen].map((ch) => (invisible.test(ch) ? codePoint(ch) : `${ch} ${codePoint(ch)}`));
 }
@@ -56,4 +64,11 @@ const controls = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g;
 // return starts a new line.
 export function cleanOutput(text: string): string {
   return text.replace(/\r\n/g, "\n").replace(escapes, "").replace(/\r/g, "\n").replace(controls, "");
+}
+
+// byteSize is a file's size as people read it: 412 B, 1.2 KB, 250 KB.
+export function byteSize(n: number): string {
+  if (n < 1024) return `${n} B`;
+  const kb = n / 1024;
+  return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB`;
 }

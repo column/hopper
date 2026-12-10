@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -99,6 +100,9 @@ func runHeadline(v RunView) string {
 	stopped := firstUnsucceeded(v.Steps)
 	switch v.Outcome {
 	case store.RunSucceeded:
+		if left := omitted(v.Steps); len(left) > 0 {
+			return fmt.Sprintf("Your run %s finished: the steps Ben approved succeeded. He left out %s, which did not run.", v.ID, stepList(left))
+		}
 		if len(v.Steps) == 1 {
 			return fmt.Sprintf("Your run %s finished: its step succeeded.", v.ID)
 		}
@@ -154,9 +158,30 @@ func lastStarted(steps []store.Run) int {
 	return last
 }
 
+func omitted(steps []store.Run) []int {
+	var left []int
+	for _, st := range steps {
+		if st.State == store.RunOmitted {
+			left = append(left, st.Step)
+		}
+	}
+	return left
+}
+
+func stepList(steps []int) string {
+	words := make([]string, len(steps))
+	for i, n := range steps {
+		words[i] = strconv.Itoa(n)
+	}
+	if len(words) == 1 {
+		return "step " + words[0]
+	}
+	return "steps " + strings.Join(words[:len(words)-1], ", ") + " and " + words[len(words)-1]
+}
+
 func firstUnsucceeded(steps []store.Run) store.Run {
 	for _, st := range steps {
-		if st.State != store.RunSucceeded {
+		if !st.State.Passed() {
 			return st
 		}
 	}

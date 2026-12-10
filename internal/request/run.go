@@ -8,6 +8,6 @@ type Run struct {
 	run.Request
 }
 
-func (r *Run) Title() string { return r.Reason }
+func (r *Run) Title() string { return r.Overview() }
 
 func (r *Run) Choices() []string { return []string{} }

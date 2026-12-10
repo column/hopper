@@ -1,14 +1,17 @@
 package runlog
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/column/hopper/internal/api"
+	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/workflow"
 )
 
@@ -64,6 +67,7 @@ func (r *Reporter) Poll(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	omittedFirst(entries)
 	held := map[string]bool{}
 	var errs []error
 	for _, e := range entries {
@@ -87,6 +91,22 @@ func (r *Reporter) Poll(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// omittedFirst sends a run's left-out steps ahead of its other steps. They
+// are Ben's decisions, final from the start, and the daemon must have them
+// before an earlier step's failure marks every later step skipped.
+func omittedFirst(entries []Entry) {
+	slices.SortStableFunc(entries, func(a, b Entry) int {
+		return cmp.Or(cmp.Compare(a.RequestID, b.RequestID), cmp.Compare(rank(a), rank(b)))
+	})
+}
+
+func rank(e Entry) int {
+	if e.State == store.RunOmitted {
+		return 0
+	}
+	return 1
 }
 
 func (e Entry) Report() workflow.StepReport {

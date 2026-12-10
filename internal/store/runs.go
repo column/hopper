@@ -21,6 +21,9 @@ const (
 	RunFailed    RunState = "failed"
 	RunDenied    RunState = "denied"
 	RunSkipped   RunState = "skipped"
+	// RunOmitted is a step Ben left out when he approved the rest: it never
+	// runs, and the steps after it run as if it had succeeded.
+	RunOmitted RunState = "omitted"
 	// RunUnknown is a step that was interrupted, so whether it took effect
 	// is not known. It is never run again automatically.
 	RunUnknown RunState = "unknown"
@@ -28,10 +31,16 @@ const (
 
 func (s RunState) Final() bool {
 	switch s {
-	case RunSucceeded, RunFailed, RunDenied, RunSkipped, RunUnknown:
+	case RunSucceeded, RunFailed, RunDenied, RunSkipped, RunUnknown, RunOmitted:
 		return true
 	}
 	return false
+}
+
+// Passed is whether the run goes on after a step in this state: it
+// succeeded, or Ben left it out.
+func (s RunState) Passed() bool {
+	return s == RunSucceeded || s == RunOmitted
 }
 
 const (

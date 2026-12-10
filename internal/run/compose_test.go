@@ -16,7 +16,7 @@ var (
 )
 
 func composeOne(s Step) (Command, error) {
-	r := Request{Site: SiteBastion, Reason: "r", Evidence: "e", Steps: []Step{s}}
+	r := Request{Site: SiteBastion, Summary: "r", Steps: []Step{s}}
 	cmds, err := r.Compose()
 	if err != nil {
 		return Command{}, err
@@ -244,7 +244,7 @@ func TestComposeRefuses(t *testing.T) {
 	}{
 		{"a tool not supported yet", Step{Tool: "helm", Target: eksProd, Args: Args{"rollback", "x"}}, SiteLaptop, `tool "helm" is not supported yet`},
 		{"no tool", Step{Target: eksProd, Args: Args{"get", "pods"}}, SiteLaptop, "tool is required"},
-		{"the proxy site", Step{Tool: ToolAWS, Target: staging, Args: Args{"eks", "list-clusters"}}, SiteProxy, "site proxy runs http steps"},
+		{"the proxy site", Step{Tool: ToolAWS, Target: staging, Args: Args{"eks", "list-clusters"}}, SiteProxy, "site proxy runs only http steps"},
 		{"aws with no region", Step{Tool: ToolAWS, Target: Target{Profile: "staging"}, Args: Args{"eks", "list-clusters"}}, SiteLaptop, "target.region is required"},
 		{"aws with no profile", Step{Tool: ToolAWS, Target: Target{Region: "us-west-2"}, Args: Args{"eks", "list-clusters"}}, SiteLaptop, "target.profile is required"},
 		{"aws with a context", Step{Tool: ToolAWS, Target: Target{Profile: "staging", Region: "us-west-2", Context: "eks-prod"}, Args: Args{"eks", "list-clusters"}}, SiteLaptop, "target.context does not apply to aws"},
@@ -272,7 +272,7 @@ func TestComposeRefuses(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := Request{Site: tt.site, Reason: "r", Evidence: "e", Steps: []Step{tt.step}}
+			r := Request{Site: tt.site, Summary: "r", Steps: []Step{tt.step}}
 			_, err := r.Compose()
 			if err == nil {
 				t.Fatal("composed; want it refused")

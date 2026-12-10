@@ -58,3 +58,22 @@ func (d *Daemon) ReportStep(
 	}
 	return nil
 }
+
+// SetAsks reports everything the laptop's runs wait on Ben for, replacing
+// what it reported before.
+func (d *Daemon) SetAsks(ctx context.Context, asks []workflow.Ask) error {
+	ctx, cancel := context.WithTimeout(ctx, d.snapshotTimeout)
+	defer cancel()
+	body, err := json.Marshal(map[string][]workflow.Ask{"asks": asks})
+	if err != nil {
+		return fmt.Errorf("encode asks: %w", err)
+	}
+	reply, err := d.Relay(ctx, http.MethodPut, "/v1/asks", body)
+	if err != nil {
+		return err
+	}
+	if err := reply.err(); err != nil {
+		return fmt.Errorf("put /v1/asks: %w", err)
+	}
+	return nil
+}

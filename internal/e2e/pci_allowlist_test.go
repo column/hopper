@@ -141,15 +141,15 @@ func (d *daemon) raiseRun(session, yaml string) (string, error) {
 }
 
 func pciRunFile(step string) string {
-	return "site: pci\nreason: e2e allowlist\nevidence: read only\nsteps:\n" + step
+	return "site: pci\nsummary: e2e allowlist, read only\nsteps:\n" + step
 }
 
 const (
-	allowAWSStep  = "  - {tool: aws, target: {profile: pci-prod, region: us-west-2}, args: [eks, list-clusters]}\n"
-	askAWSStep    = "  - {tool: aws, target: {profile: pci-prod, region: us-west-2}, args: [guardduty, list-findings, --detector-id, d]}\n"
-	neverAWSStep  = "  - {tool: aws, target: {profile: pci-prod, region: us-west-2}, args: [secretsmanager, get-secret-value, --secret-id, x]}\n"
-	allowKubeStep = "  - {tool: kubectl, target: {context: eks-pci-prod-west}, args: [get, nodes]}\n"
-	neverKubeStep = "  - {tool: kubectl, target: {context: eks-pci-prod-west, namespace: app}, args: [get, secret/x, -o, yaml]}\n"
+	allowAWSStep  = "  - {title: A step, tool: aws, target: {profile: pci-prod, region: us-west-2}, args: [eks, list-clusters]}\n"
+	askAWSStep    = "  - {title: A step, tool: aws, target: {profile: pci-prod, region: us-west-2}, args: [guardduty, list-findings, --detector-id, d]}\n"
+	neverAWSStep  = "  - {title: A step, tool: aws, target: {profile: pci-prod, region: us-west-2}, args: [secretsmanager, get-secret-value, --secret-id, x]}\n"
+	allowKubeStep = "  - {title: A step, tool: kubectl, target: {context: eks-pci-prod-west}, args: [get, nodes]}\n"
+	neverKubeStep = "  - {title: A step, tool: kubectl, target: {context: eks-pci-prod-west, namespace: app}, args: [get, secret/x, -o, yaml]}\n"
 )
 
 func runState(e event, request, state string) bool {

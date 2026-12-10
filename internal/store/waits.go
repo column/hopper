@@ -17,6 +17,11 @@ type WaitKind string
 // agent; its key is the run request's ID.
 const WaitRun WaitKind = "run"
 
+// WaitBen is the exception to a wait being on someone other than Ben: hopper
+// up reports that a task's run waits on him at the laptop, such as to start
+// the bastion or enter its PIN. Its key names the run and what it needs.
+const WaitBen WaitKind = "ben"
+
 // WaitTicket holds a queued task whose ticket is not ready to start in
 // Linear; its key names why.
 const WaitTicket WaitKind = "ticket"

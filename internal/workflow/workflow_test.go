@@ -314,12 +314,11 @@ func TestARunNeedsBenAndCannotBeAnsweredFromTheDaemon(t *testing.T) {
 	h := newHarness(t)
 	h.startTurn(h.sess.ID)
 	r := run.Request{
-		Site:     run.SiteBastion,
-		Reason:   "Roll the staging nodegroup to the patched AMI",
-		Evidence: "Nodegroup is on ami-0abc",
+		Site:    run.SiteBastion,
+		Summary: "Roll the staging nodegroup to the patched AMI",
 		Steps: []run.Step{
-			{Tool: run.ToolKubectl, Target: run.Target{Context: "eks-staging", Namespace: "karpenter"}, Args: run.Args{"create", "pdb", "tmp-roll"}},
-			{Tool: run.ToolAWS, Target: run.Target{Profile: "staging", Region: "us-west-2"}, Args: run.Args{"eks", "update-nodegroup-version"}},
+			{Title: "Hold the API to one pod down", Tool: run.ToolKubectl, Target: run.Target{Context: "eks-staging", Namespace: "karpenter"}, Args: run.Args{"create", "pdb", "tmp-roll"}},
+			{Title: "Roll the nodegroup", Tool: run.ToolAWS, Target: run.Target{Profile: "staging", Region: "us-west-2"}, Args: run.Args{"eks", "update-nodegroup-version"}},
 		},
 	}
 	raised, err := h.flow.RaiseRun(h.ctx, h.sess.ID, r)
@@ -354,8 +353,8 @@ func TestARunNeedsBenAndCannotBeAnsweredFromTheDaemon(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if view.State != task.NeedsYou || view.Reason != r.Reason {
-		t.Errorf("view = %s %q; want needs you with the run's reason", view.State, view.Reason)
+	if view.State != task.NeedsYou || view.Reason != r.Summary {
+		t.Errorf("view = %s %q; want needs you with the run's summary", view.State, view.Reason)
 	}
 
 	_, _, err = h.flow.Answer(h.ctx, raised.ID, request.Answer{Option: 1})
@@ -370,10 +369,9 @@ func TestARunNeedsBenAndCannotBeAnsweredFromTheDaemon(t *testing.T) {
 func TestAnInvalidRunRecordsNothing(t *testing.T) {
 	h := newHarness(t)
 	r := run.Request{
-		Site:     run.SiteLaptop,
-		Reason:   "r",
-		Evidence: "e",
-		Steps:    []run.Step{{Tool: run.ToolKubectl, Target: run.Target{Context: "eks-staging"}, Args: run.Args{"get", "pods", "--context", "eks-prod"}}},
+		Site:    run.SiteLaptop,
+		Summary: "r",
+		Steps:   []run.Step{{Title: "List the pods", Tool: run.ToolKubectl, Target: run.Target{Context: "eks-staging"}, Args: run.Args{"get", "pods", "--context", "eks-prod"}}},
 	}
 	_, err := h.flow.RaiseRun(h.ctx, h.sess.ID, r)
 	if !errors.Is(err, validate.ErrInvalid) || !strings.Contains(err.Error(), "sets --context") {

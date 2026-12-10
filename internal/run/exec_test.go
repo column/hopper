@@ -15,9 +15,8 @@ import (
 
 func clustersThenNodes() Request {
 	return Request{
-		Site:     SiteLaptop,
-		Reason:   "r",
-		Evidence: "e",
+		Site:    SiteLaptop,
+		Summary: "r",
 		Steps: []Step{
 			{Tool: ToolAWS, Target: staging, Args: Args{"eks", "list-clusters"}, Capture: map[string]string{"cluster": ".clusters[0]"}},
 			{Tool: ToolKubectl, Target: Target{Context: "eks-staging"}, Args: Args{"get", "nodes", "-l", "cluster={{cluster}}"}},

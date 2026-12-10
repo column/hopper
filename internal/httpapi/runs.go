@@ -48,3 +48,18 @@ func (srv *Server) runResult(ctx context.Context, r *http.Request) (any, error) 
 	}
 	return srv.flow.ReportRunStep(ctx, r.PathValue("id"), rep)
 }
+
+// setAsks is hopper up reporting everything its runs wait on Ben for at the
+// laptop; it replaces what it reported before.
+func (srv *Server) setAsks(ctx context.Context, r *http.Request) (any, error) {
+	var body struct {
+		Asks []workflow.Ask `json:"asks"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		return nil, err
+	}
+	if err := srv.flow.SetAsks(ctx, body.Asks); err != nil {
+		return nil, err
+	}
+	return map[string]int{"asks": len(body.Asks)}, nil
+}

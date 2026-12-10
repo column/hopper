@@ -1,15 +1,29 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
-import { approveRun, denyRun, type Request, type Resolved, type RunStatus, type StepState, type StepStatus } from "~/api/client";
+import { Kbd } from "@/components/ui/kbd";
+import {
+  approveRun,
+  denyRun,
+  finalState,
+  type HTTPView,
+  type Request,
+  type Resolved,
+  type RunStatus,
+  type ScriptView,
+  type StepState,
+  type StepStatus,
+} from "~/api/client";
+import { useLive } from "~/api/live";
 import { keys, useRun } from "~/api/queries";
 import { useKeys } from "~/lib/keys";
 import { commandLine } from "~/lib/shell";
-import { segments, unusual } from "~/lib/text";
+import { byteSize, segments, unusual } from "~/lib/text";
 import { BarRow, InBar } from "~/components/action/bar";
-import { Action, BarActions, CardText, ErrorText, Fields, Status, TextBox } from "./common";
+import { Action, BarActions, ErrorText, Status, TextBox } from "./common";
+import { blocked, pending, toggle } from "./selection";
 
-// The agent's reason for a run is at most this long; a denial's reason too.
+// A denial's reason is at most this long.
 const denyReasonLimit = 300;
 
 export interface OutputTarget {
@@ -26,71 +40,64 @@ interface Props {
   onDecided?: () => void;
 }
 
-type Armed = "all" | "step" | null;
-
 export function Run({ request, active, onExecuting, onOpen, onDecided }: Props) {
   const client = useQueryClient();
   const run = useRun(request.id);
   const status = run.data ?? null;
-  const [armed, setArmed] = useState<Armed>(null);
+  const [choice, setChoice] = useState<{ key: string; steps: Set<number> } | null>(null);
   const [denying, setDenying] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
-
-  // Enter approves what is on screen; if that changes, arm again.
-  useEffect(() => setArmed(null), [status?.digest, status?.next]);
 
   const executing = status?.steps.find((s) => s.state === "running" || s.state === "approved");
   useEffect(() => {
     if (executing) onExecuting({ runId: request.id, step: executing.step });
   }, [request.id, executing?.step]);
 
+  // Every step waiting on Ben starts selected, and again whenever the run
+  // shown changes.
+  const shown = status ? `${status.digest}:${status.next}` : "";
+  const open = status ? pending(status.steps) : [];
+  const selected = choice?.key === shown ? choice.steps : new Set(open.map((s) => s.step));
+  const flip = (n: number) => status && setChoice({ key: shown, steps: toggle(status.steps, selected, n) });
+
   // A refused decision shows the run as it is now, so a run that changed
-  // since it was shown must be read and confirmed again.
+  // since it was shown must be read and decided again.
   const decide = async (call: () => Promise<RunStatus>) => {
     setSending(true);
     setError("");
     try {
       const decided = await call();
       client.setQueryData(keys.run(request.id), decided);
-      if (decided.steps.every((s) => s.state !== "awaiting approval")) onDecided?.();
+      if (pending(decided.steps).length === 0) onDecided?.();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       void client.invalidateQueries({ queryKey: keys.run(request.id) });
     } finally {
       setSending(false);
-      setArmed(null);
     }
   };
 
   const waiting = status !== null && status.next > 0 && !sending && !denying;
-  const remaining = status ? status.steps.length - status.next + 1 : 0;
+  const chosen = open.filter((s) => selected.has(s.step)).map((s) => s.step);
+  const stuck = status ? status.problem || blocked(status.steps, selected) : "";
+  const approve = () => {
+    if (!status || chosen.length === 0 || stuck) return;
+    void decide(() => approveRun(status.id, status.digest ?? "", chosen));
+  };
 
   useKeys((e) => {
     if (!active || !waiting || !status) return false;
-    if (armed) {
-      if (e.key === "Enter") {
-        const digest = status.digest ?? "";
-        void decide(() => approveRun(status.id, digest, armed === "step"));
-        return true;
-      }
-      if (e.key === "Escape") {
-        setArmed(null);
-        return true;
-      }
-    }
     if (e.key === "d") {
-      setArmed(null);
       setDenying(true);
       return true;
     }
-    if (status.problem) return false;
     if (e.key === "a") {
-      setArmed(remaining > 1 ? "all" : "step");
+      approve();
       return true;
     }
-    if (e.key === "s") {
-      setArmed("step");
+    if (/^[1-9]$/.test(e.key) && open.some((s) => s.step === Number(e.key))) {
+      flip(Number(e.key));
       return true;
     }
     return false;
@@ -98,31 +105,35 @@ export function Run({ request, active, onExecuting, onOpen, onDecided }: Props) 
 
   if (!status) return run.error ? <ErrorText className="mt-0">{run.error.message}</ErrorText> : null;
 
-  const approve = (mode: Armed) => {
-    if (armed !== mode) return setArmed(mode);
-    void decide(() => approveRun(status.id, status.digest ?? "", mode === "step"));
-  };
-
   return (
     <div>
-      <p className="mb-1 text-[12px] text-muted-foreground">
-        {status.site} · {status.steps.length} step{status.steps.length === 1 ? "" : "s"}
-        {status.tailnet && <> · {status.tailnet}</>}
-        {status.digest && <> · <span className="font-mono">{status.digest.slice(0, 12)}</span></>}
-      </p>
-      <RunText status={status} />
-      {status.warning && <Warning>{status.warning}</Warning>}
-      {status.waiting && <Warning>{status.waiting}</Warning>}
-      <ol className="mt-3 grid gap-2">
-        {status.steps.map((s) => (
-          <Step key={s.step} step={s} next={s.step === status.next} onOpen={() => onOpen({ runId: status.id, step: s.step })} />
-        ))}
+      <p className="text-[14px] leading-5 whitespace-pre-wrap [overflow-wrap:anywhere]">{status.summary}</p>
+      {[status.warning, status.waiting].filter(Boolean).map((note) => (
+        <p key={note} className="mt-1.5 text-[12px] text-muted-foreground">
+          {note}
+        </p>
+      ))}
+      <ol className="mt-3 grid gap-1.5">
+        {status.steps.map((s) => {
+          const choosing = waiting && s.state === "awaiting approval";
+          return (
+            <Step
+              key={s.step}
+              step={s}
+              steps={status.steps}
+              choosing={choosing}
+              selected={selected.has(s.step)}
+              onToggle={choosing ? () => flip(s.step) : undefined}
+              onOpen={() => onOpen({ runId: status.id, step: s.step })}
+            />
+          );
+        })}
       </ol>
       {active && (
         <InBar>
           {denying && !sending ? (
             <TextBox
-              label={`Why not step ${status.next}? Your reason goes to the agent`}
+              label="Why not? Your reason goes to the agent"
               limit={denyReasonLimit}
               onCancel={() => setDenying(false)}
               onSend={(text) => {
@@ -131,14 +142,7 @@ export function Run({ request, active, onExecuting, onOpen, onDecided }: Props) 
               }}
             />
           ) : waiting ? (
-            <RunActions
-              status={status}
-              armed={armed}
-              remaining={remaining}
-              onApprove={approve}
-              onCancel={() => setArmed(null)}
-              onDeny={() => setDenying(true)}
-            />
+            <RunActions status={status} chosen={chosen} total={open.length} stuck={stuck} onApprove={approve} onDeny={() => setDenying(true)} />
           ) : (
             !sending && <p className="text-[13px] text-muted-foreground">{progress(status)}</p>
           )}
@@ -149,87 +153,70 @@ export function Run({ request, active, onExecuting, onOpen, onDecided }: Props) 
   );
 }
 
-function Warning({ children }: { children: React.ReactNode }) {
-  return <p className="mt-2 text-[13px] whitespace-pre-wrap text-yellow-700 dark:text-yellow-500">{children}</p>;
-}
-
 interface ActionsProps {
   status: RunStatus;
-  armed: Armed;
-  remaining: number;
-  onApprove: (mode: Armed) => void;
-  onCancel: () => void;
+  chosen: number[];
+  total: number;
+  stuck: string;
+  onApprove: () => void;
   onDeny: () => void;
 }
 
-// RunActions approves in two presses, a or s and then enter, so the second
-// press confirms the run as shown. Each says what will run, and where.
-function RunActions({ status, armed, remaining, onApprove, onCancel, onDeny }: ActionsProps) {
-  const next = status.next;
-  const left = status.steps.filter((s) => s.step >= next);
-  const all = remaining > 1 ? `steps ${next}–${status.steps.length}` : `step ${next}`;
-  if (armed) {
-    const what = armed === "all" ? all : `step ${next}`;
-    return (
-      <BarActions>
-        <BarRow button={<Action keyLabel="⏎" label={armed === "all" ? `Run ${remaining} steps` : `Run step ${next}`} primary onClick={() => onApprove(armed)} />}>
-          Confirm: run {what} exactly as shown, {where(status.site)}
-        </BarRow>
-        <BarRow button={<Action keyLabel="esc" label="Cancel" onClick={onCancel} />}>Back; nothing runs</BarRow>
-      </BarActions>
-    );
-  }
+// RunActions approves the selected steps exactly as shown, and says which
+// run, where, and which are skipped. A run this laptop cannot run can only be
+// denied; one waiting for the bastion's targets says so in the task's bar.
+function RunActions({ status, chosen, total, stuck, onApprove, onDeny }: ActionsProps) {
+  const { bastion } = useLive();
+  const awaitsTargets = status.site === "bastion" && bastion !== null && !bastion.knows_targets;
+  const skipped = status.steps.filter((s) => s.state === "awaiting approval" && !chosen.includes(s.step)).map((s) => s.step);
+  const what =
+    skipped.length === 0
+      ? `Run ${total === 1 ? "this step" : `all ${total} steps`} ${where(status.site)}`
+      : `Run ${steps(chosen)} ${where(status.site)}; ${steps(skipped)} ${skipped.length === 1 ? "is" : "are"} skipped and never run`;
   return (
     <BarActions>
-      {status.problem && <ErrorText className="mt-0">Can't approve: {status.problem}</ErrorText>}
+      {status.problem && !awaitsTargets && <ErrorText className="mt-0">Can't approve: {status.problem}</ErrorText>}
+      {!status.problem && stuck && <ErrorText className="mt-0">{stuck}</ErrorText>}
       {!status.problem && (
-        <BarRow button={<Action keyLabel="a" label={remaining > 1 ? "Approve all" : "Approve"} primary onClick={() => onApprove(remaining > 1 ? "all" : "step")} />}>
-          Run {all} {where(status.site)}: {scope(left)}
+        <BarRow button={<Action keyLabel="a" label="Approve" primary disabled={!!stuck || chosen.length === 0} onClick={onApprove} />}>
+          {chosen.length === 0 ? "Select a step to run, or deny the run" : what}
+          {neverGrantable(status.steps.filter((s) => chosen.includes(s.step)))}
+          {total > 1 && <span className="block text-[12px]">Click a step or press its number to skip it</span>}
         </BarRow>
       )}
-      {!status.problem && remaining > 1 && (
-        <BarRow button={<Action keyLabel="s" label="Step through" onClick={() => onApprove("step")} />}>
-          Run step {next} only: {scope(left.slice(0, 1))}; then decide on step {next + 1}
-        </BarRow>
-      )}
-      <BarRow button={<Action keyLabel="d" label="Deny" onClick={onDeny} />}>
-        Run nothing{remaining > 1 ? ` from step ${next} on` : ""}; write why, and the agent gets your reason
-      </BarRow>
+      <BarRow button={<Action keyLabel="d" label="Deny" onClick={onDeny} />}>Run nothing; write why, and the agent gets your reason</BarRow>
     </BarActions>
   );
 }
 
-function where(site: string): string {
-  return site === "laptop" ? "from the laptop" : `on ${site}`;
+function steps(ns: number[]): string {
+  return ns.length === 1 ? `step ${ns[0]}` : `steps ${ns.slice(0, -1).join(", ")} and ${ns[ns.length - 1]}`;
 }
 
-// scope names each tool once with where it acts: "aws in staging, kubectl in pci-prod".
-export function scope(steps: StepStatus[]): string {
-  const parts = steps.map((s) => {
-    const r = s.resolved ?? {};
-    const target = s.tool === "aws" ? r.account_name : (r.cluster ?? r.context);
-    return target ? `${s.tool} in ${target}` : s.tool;
-  });
-  return [...new Set(parts)].join(", ");
+// neverGrantable says when no grant can cover a selected step, so approving
+// it now is the only way it runs.
+function neverGrantable(chosen: StepStatus[]): string {
+  const never = chosen.filter((s) => s.never_grantable).map((s) => s.step);
+  if (never.length === 0) return "";
+  return `. No grant can cover ${steps(never)}; ${never.length === 1 ? "it is" : "they are"} approved every time`;
+}
+
+function where(site: string): string {
+  return site === "laptop" ? "from the laptop" : `on the ${site}`;
 }
 
 function progress(status: RunStatus): string {
   const live = status.steps.find((s) => s.state === "running" || s.state === "approved");
-  if (live) return `Step ${live.step} ${live.state === "running" ? "is running" : "is approved and about to run"} ${where(status.site)}`;
+  if (live) return `${title(live)}: ${live.state === "running" ? "running" : "approved, about to run"} ${where(status.site)}`;
   return "Nothing left to approve";
 }
 
-// RunText is the agent's account of the run: plain text, never markup.
-export function RunText({ status }: { status: RunStatus }) {
-  const rows: [string, string][] = [];
-  if (status.evidence) rows.push(["Evidence", status.evidence]);
-  if (status.expected) rows.push(["Expected", status.expected]);
-  return (
-    <>
-      <CardText>{status.reason}</CardText>
-      {rows.length > 0 && <Fields rows={rows} />}
-    </>
-  );
+// title is the step's short name; a run from before titles names its tool.
+export function title(step: StepStatus): string {
+  if (step.title) return step.title;
+  if (step.script) return `script ${step.script.file}`;
+  if (step.http) return `${step.http.method} request`;
+  return [step.tool, step.action].filter(Boolean).join(" ");
 }
 
 const STATE_TONE: Partial<Record<StepState, string>> = {
@@ -241,64 +228,121 @@ const STATE_TONE: Partial<Record<StepState, string>> = {
   unknown: "text-red-600 dark:text-red-400",
 };
 
-const stateLabels: Record<StepState, string> = {
-  "awaiting approval": "awaiting approval",
+export const stateLabels: Record<StepState, string> = {
+  "awaiting approval": "",
   approved: "approved",
   running: "running",
-  succeeded: "succeeded",
+  succeeded: "ran",
   failed: "failed",
   denied: "denied",
   skipped: "skipped",
+  omitted: "skipped",
   unknown: "outcome unknown",
 };
 
-export function Step({ step, next = false, onOpen }: { step: StepStatus; next?: boolean; onOpen?: () => void }) {
-  const marked = unusual([...(step.argv ?? []), ...Object.values(step.resolved ?? {})]);
+export function stateTone(state: StepState): string | undefined {
+  return STATE_TONE[state];
+}
+
+interface StepProps {
+  step: StepStatus;
+  steps: StepStatus[];
+  choosing: boolean;
+  selected: boolean;
+  onToggle?: () => void;
+  onOpen?: () => void;
+}
+
+// Step is the step's title over its command. While Ben decides, a click or
+// its number selects it or skips it.
+function Step({ step, steps, choosing, selected, onToggle, onOpen }: StepProps) {
+  const skipped = choosing && !selected;
   return (
     <li
+      onClick={onToggle}
+      aria-selected={choosing ? selected : undefined}
       className={cn(
         "rounded-md border bg-gray-25 px-2.5 py-2 text-[13px] dark:bg-white/[0.02]",
-        next && "border-gray-300 dark:border-white/20",
+        choosing && "cursor-pointer hover:border-gray-300 dark:hover:border-white/20",
+        skipped && "opacity-45",
       )}
     >
       <div className="flex items-baseline gap-2">
-        <span className="text-muted-foreground tabular-nums">{step.step}</span>
-        <span className="font-mono text-[12px] text-muted-foreground">{step.tool}</span>
-        {step.action && <strong className="font-mono text-[12px] font-medium">{step.action}</strong>}
+        {choosing && step.step <= 9 && (
+          <Kbd className={cn("self-center", selected && "bg-blue-500 text-white dark:bg-blue-500")}>{step.step}</Kbd>
+        )}
+        <span className={cn("font-medium [overflow-wrap:anywhere]", skipped && "line-through")}>{title(step)}</span>
         <span className={cn("ml-auto text-[12px] whitespace-nowrap text-muted-foreground", STATE_TONE[step.state])}>
-          {stateLabels[step.state] ?? step.state}
+          {skipped ? "skip" : stateLabels[step.state]}
         </span>
       </div>
-      {step.resolved && <Target tool={step.tool} resolved={step.resolved} />}
-      {step.argv && <Command argv={step.argv} />}
-      {marked.length > 0 && <p className="mt-1.5 text-[12px] text-yellow-700 dark:text-yellow-500">Not plain ASCII: {marked.join(", ")}</p>}
-      {step.capture &&
-        Object.entries(step.capture).map(([name, path]) => (
-          <p key={name} className="mt-1 text-[12px] text-muted-foreground">
-            captures <code className="font-mono">{`{{${name}}}`}</code> from <code className="font-mono">{path}</code>
-          </p>
-        ))}
+      <StepCommand step={step} steps={steps} />
       <Outcome step={step} onOpen={onOpen} />
     </li>
   );
 }
 
+// StepCommand is what the step runs, exactly: its command line, its http
+// call, or its script and the files beside it.
+export function StepCommand({ step, steps = [] }: { step: StepStatus; steps?: StepStatus[] }) {
+  const marked = unusual(
+    [
+      ...(step.argv ?? []),
+      ...Object.values(step.resolved ?? {}),
+      ...Object.values(step.capture ?? {}),
+      ...(step.http ? [step.http.url] : []),
+      ...(step.script?.files.map((f) => f.name) ?? []),
+    ],
+    [step.script?.text ?? "", step.http?.body ?? ""],
+  );
+  return (
+    <>
+      {step.http ? <Call http={step.http} /> : step.argv && <Command argv={step.argv} />}
+      {step.resolved && !step.http && !step.script && <Lands tool={step.tool} resolved={step.resolved} argv={step.argv ?? []} />}
+      {step.script && <Script script={step.script} />}
+      <Bindings step={step} steps={steps} />
+      {marked.length > 0 && <p className="mt-1.5 text-[12px] text-yellow-700 dark:text-yellow-500">Not plain ASCII: {marked.join(", ")}</p>}
+    </>
+  );
+}
+
+// Bindings are the values a step captures and the ones it uses, each with
+// the JSON path it is read from, since a later step's target can hang on it.
+function Bindings({ step, steps }: { step: StepStatus; steps: StepStatus[] }) {
+  const lines: string[] = Object.entries(step.capture ?? {}).map(([name, path]) => `captures {{${name}}} from ${path}`);
+  for (const name of step.uses ?? []) {
+    const from = steps.filter((s) => s.step < step.step && s.capture && name in s.capture).at(-1);
+    if (from) lines.push(`uses {{${name}}} from step ${from.step}: ${from.capture![name]}`);
+  }
+  return lines.map((line) => (
+    <p key={line} className="mt-1 font-mono text-[11px] text-muted-foreground [overflow-wrap:anywhere]">
+      <Marked text={line} />
+    </p>
+  ));
+}
+
 function Outcome({ step, onOpen }: { step: StepStatus; onOpen?: () => void }) {
-  const ended = step.state !== "awaiting approval" && step.state !== "approved" && step.state !== "running";
-  if (!ended && !onOpen) return null;
+  if (!finalState(step.state) || step.state === "omitted") return null;
   const parts: string[] = [];
   if (step.exit_code !== undefined) parts.push(`exit ${step.exit_code}`);
   if (step.started_at && step.ended_at) parts.push(duration(Date.parse(step.ended_at) - Date.parse(step.started_at)));
   return (
     <>
       {parts.length > 0 && <p className="mt-1 text-[12px] text-muted-foreground">{parts.join(" · ")}</p>}
-      {ended && step.summary && (
+      {step.summary && (
         <pre className="mt-1 max-h-30 overflow-auto font-mono text-[12px] leading-snug whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">
           {step.summary}
         </pre>
       )}
       {onOpen && step.output_dir && (
-        <button type="button" className="mt-1 cursor-pointer text-[12px] text-blue-600 hover:underline dark:text-blue-300" onClick={onOpen}>
+        <button
+          type="button"
+          className="mt-1 cursor-pointer text-[12px] text-blue-600 hover:underline dark:text-blue-300"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpen();
+          }}
+        >
           Open output
         </button>
       )}
@@ -314,34 +358,22 @@ export function duration(ms: number): string {
   return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
 
-function Target({ tool, resolved: r }: { tool: string; resolved: Resolved }) {
-  const fields: [string, string | undefined][] =
+// Lands is where the step's profile or context resolves on this site, past
+// what its command line already says: the account and role, or the cluster,
+// its API server and namespace. The digest covers it, so a change after Ben
+// approves stops the step.
+function Lands({ tool, resolved: r, argv }: { tool: string; resolved: Resolved; argv: string[] }) {
+  const parts =
     tool === "aws"
-      ? [
-          ["account", r.account_name],
-          ["id", r.account_id],
-          ["role", r.role],
-          ["region", r.region],
-        ]
-      : [
-          ["cluster", r.cluster],
-          ["namespace", r.namespace],
-          ["context", r.context],
-          ["server", r.server],
-        ];
+      ? [r.account_name && r.account_id ? `${r.account_name} ${r.account_id}` : (r.account_name ?? r.account_id), r.role, r.region]
+      : [r.cluster, r.server, r.namespace && `namespace ${r.namespace}`];
+  const said = new Set(argv);
+  const text = parts.filter((p) => p && !said.has(p.replace(/^namespace /, ""))).join(" · ");
+  if (!text) return null;
   return (
-    <dl className="mt-1.5 flex flex-wrap gap-x-3.5 gap-y-0.5 text-[12px]">
-      {fields
-        .filter(([, v]) => v)
-        .map(([label, v]) => (
-          <div key={label} className="flex gap-1.5">
-            <dt className="text-muted-foreground">{label}</dt>
-            <dd className="font-mono [overflow-wrap:anywhere]">
-              <Marked text={v!} />
-            </dd>
-          </div>
-        ))}
-    </dl>
+    <p className="mt-1 font-mono text-[11px] text-muted-foreground [overflow-wrap:anywhere]">
+      <Marked text={text} />
+    </p>
   );
 }
 
@@ -354,10 +386,55 @@ function Command({ argv }: { argv: string[] }) {
   );
 }
 
-function Marked({ text }: { text: string }) {
+// Script is the whole script, scrolled and never cut short, and the files it
+// runs beside.
+function Script({ script }: { script: ScriptView }) {
   return (
     <>
-      {segments(text).map((s, i) =>
+      <p className="mt-1.5 text-[12px] text-muted-foreground [overflow-wrap:anywhere]">
+        runs beside{" "}
+        {script.files.map((f, i) => (
+          <span key={f.name}>
+            {i > 0 && ", "}
+            <code className="font-mono text-foreground">
+              <Marked text={f.name} />
+            </code>{" "}
+            {byteSize(f.size)}
+          </span>
+        ))}
+      </p>
+      <Block label={script.file}>{script.text}</Block>
+    </>
+  );
+}
+
+// Call is an http step: its method and full URL, and the body it sends.
+function Call({ http }: { http: HTTPView }) {
+  return (
+    <>
+      <code className="mt-1.5 block rounded border bg-background px-2 py-1.5 font-mono text-[12px] leading-normal whitespace-pre-wrap select-text [overflow-wrap:anywhere]">
+        <strong className="font-medium">{http.method}</strong> <Marked text={http.url} />
+      </code>
+      {http.body ? <Block label="body">{http.body}</Block> : <p className="mt-1 text-[12px] text-muted-foreground">no body</p>}
+    </>
+  );
+}
+
+function Block({ label, children }: { label: string; children: string }) {
+  return (
+    <figure className="mt-1.5 overflow-hidden rounded border bg-background">
+      <figcaption className="border-b px-2 py-1 font-mono text-[11px] text-muted-foreground">{label}</figcaption>
+      <pre className="max-h-80 overflow-auto px-2 py-1.5 font-mono text-[12px] leading-normal select-text">
+        <Marked text={children} multiline />
+      </pre>
+    </figure>
+  );
+}
+
+function Marked({ text, multiline = false }: { text: string; multiline?: boolean }) {
+  return (
+    <>
+      {segments(text, multiline).map((s, i) =>
         s.codePoint ? (
           <mark key={i} className="unusual-char" title={s.codePoint} data-code-point={s.invisible ? s.codePoint : undefined}>
             {s.text}

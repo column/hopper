@@ -7,6 +7,7 @@ import { BarTarget } from "~/components/action/bar";
 import { TypeIcon } from "~/components/icons";
 import { RequestCard } from "~/components/requests/Card";
 import { ErrorText } from "~/components/requests/common";
+import { TaskBastion, useBastionNeed } from "~/components/status/Bastion";
 import { type TermTab, TerminalPane } from "~/components/terminal/TerminalPane";
 import type { TerminalState } from "~/components/terminal/useTerminal";
 import { age } from "~/lib/time";
@@ -125,11 +126,12 @@ function ActionColumn({ row, now, cards, activeId, notice, term, onActivate, onA
   const [bar, setBar] = useState<HTMLElement | null>(null);
   const active = cards.find((r) => r.id === activeId) ?? cards[0];
   const skippable = cards.length === 0 && row.actions.includes("skip-review");
-  const acting = cards.length > 0 || row.state === "needs you" || skippable;
+  const need = useBastionNeed(row.id);
+  const acting = cards.length > 0 || row.state === "needs you" || skippable || need !== null;
   return (
     <BarTarget.Provider value={bar}>
       <div className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto">
-        {cards.length === 0 && <p className="px-6 pt-5 text-[13px] text-muted-foreground">Nothing waiting on you</p>}
+        {cards.length === 0 && !need && <p className="px-6 pt-5 text-[13px] text-muted-foreground">Nothing waiting on you</p>}
         {cards.map((r) => (
           <section
             key={r.id}
@@ -155,7 +157,8 @@ function ActionColumn({ row, now, cards, activeId, notice, term, onActivate, onA
           <div className="sticky bottom-0 shrink-0 border-t bg-gray-25 px-6 py-3.5 dark:bg-white/[0.03]">
             {notice && <ErrorText className="mt-0 mb-2">Not sent: {notice}</ErrorText>}
             {cards.length > 1 && <p className="mb-2 text-[12px] text-muted-foreground">Answering {cards.indexOf(active) + 1} of {cards.length}; click a card to switch</p>}
-            {cards.length === 0 && row.state === "needs you" && <p className={cn("text-[13px]", skippable && "mb-2.5")}>Needs you: {row.reason}</p>}
+            {need && <TaskBastion need={need} />}
+            {cards.length === 0 && !need && row.state === "needs you" && <p className={cn("text-[13px]", skippable && "mb-2.5")}>Needs you: {row.reason}</p>}
             {skippable && <SkipReview key={row.id} row={row} />}
             <div ref={setBar} />
           </div>

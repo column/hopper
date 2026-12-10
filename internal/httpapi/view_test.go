@@ -67,11 +67,10 @@ func TestARunAloneOffersNoAnswer(t *testing.T) {
 	h := newHarness(t, Config{Dev: true})
 	tk, sess := h.task("needs a run")
 	_, err := h.flow.RaiseRun(context.Background(), sess.ID, run.Request{
-		Site:     run.SiteBastion,
-		Reason:   "Restart the staging deployment",
-		Evidence: "It is wedged",
+		Site:    run.SiteBastion,
+		Summary: "Restart the staging deployment",
 		Steps: []run.Step{
-			{Tool: run.ToolKubectl, Target: run.Target{Context: "eks-staging", Namespace: "api"}, Args: run.Args{"rollout", "restart", "deployment/api"}},
+			{Title: "Restart the API", Tool: run.ToolKubectl, Target: run.Target{Context: "eks-staging", Namespace: "api"}, Args: run.Args{"rollout", "restart", "deployment/api"}},
 		},
 	})
 	if err != nil {

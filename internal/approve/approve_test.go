@@ -39,12 +39,13 @@ type fakeSite struct {
 	suffix string
 	ts     *fakeTailscale
 
-	mu      sync.Mutex
-	execs   [][]string
-	ranOn   []tailnet.Name
-	script  []scripted
-	account string
-	started chan struct{}
+	mu       sync.Mutex
+	execs    [][]string
+	commands []run.Command
+	ranOn    []tailnet.Name
+	script   []scripted
+	account  string
+	started  chan struct{}
 	// notReady, when set, is why Tailscale cannot serve the site.
 	notReady string
 	// await, when set, is the site not being up yet.
@@ -63,6 +64,12 @@ func (f *fakeSite) Resolve(
 ) (run.Resolved, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	switch step.Tool {
+	case run.ToolScript:
+		return run.Resolved{}, nil
+	case run.ToolHTTP:
+		return run.Resolved{URL: "https://internalappsproxy-service-live." + f.suffix + cmd.HTTP.ProxyPath()}, nil
+	}
 	if step.Tool == run.ToolAWS {
 		return run.Resolved{AccountID: f.account, AccountName: step.Target.Profile, Role: "ReadOnly", Region: step.Target.Region}, nil
 	}
@@ -100,6 +107,7 @@ func (f *fakeSite) Exec(
 	on := f.ts.on()
 	f.mu.Lock()
 	f.execs = append(f.execs, cmd.Argv)
+	f.commands = append(f.commands, cmd)
 	f.ranOn = append(f.ranOn, on)
 	next := scripted{}
 	if len(f.script) > 0 {
@@ -242,6 +250,7 @@ type harness struct {
 	log    *runlog.Log
 	site   *fakeSite
 	pci    *fakeSite
+	proxy  *fakeSite
 	ts     *fakeTailscale
 	daemon *fakeDaemon
 	svc    *Service
@@ -271,6 +280,7 @@ func newHarness(t *testing.T, script ...scripted) *harness {
 		ts:     ts,
 		site:   &fakeSite{name: run.SiteLaptop, tailnet: tailnet.Main, suffix: "tail3d4e4.ts.net", ts: ts, script: script, account: "111111111111", started: make(chan struct{}, 1)},
 		pci:    &fakeSite{name: run.SitePCI, tailnet: tailnet.PCI, suffix: "tail95b85b.ts.net", ts: ts, account: "767828725818", started: make(chan struct{}, 1)},
+		proxy:  &fakeSite{name: run.SiteProxy, tailnet: tailnet.Main, suffix: "tail3d4e4.ts.net", ts: ts, started: make(chan struct{}, 1)},
 		daemon: &fakeDaemon{},
 		dir:    dir,
 		log:    runlog.New(db),
@@ -286,7 +296,7 @@ func (h *harness) newService() *Service {
 		DB:             h.db,
 		Log:            h.log,
 		Daemon:         h.daemon,
-		Sites:          []site.Site{h.site, h.pci},
+		Sites:          []site.Site{h.site, h.pci, h.proxy},
 		RunsDir:        filepath.Join(h.dir, "runs"),
 		Changed:        func() {},
 		Tailscale:      h.ts,
@@ -389,9 +399,8 @@ func (h *harness) states(st RunStatus) []StepState {
 
 func clustersThenNodes() run.Request {
 	return run.Request{
-		Site:     run.SiteLaptop,
-		Reason:   "List the staging cluster's nodes",
-		Evidence: "Read only",
+		Site:    run.SiteLaptop,
+		Summary: "List the staging cluster's nodes",
 		Steps: []run.Step{
 			{Tool: run.ToolAWS, Target: run.Target{Profile: "staging", Region: "us-west-2"}, Args: run.Args{"eks", "list-clusters"}, Capture: map[string]string{"cluster": ".clusters[0]"}},
 			{Tool: run.ToolKubectl, Target: run.Target{Context: "eks-staging"}, Args: run.Args{"get", "nodes", "-l", "alpha.eksctl.io/cluster-name={{cluster}}"}},
@@ -413,7 +422,7 @@ func TestOneApprovalRunsBothStepsWithTheCapturedValue(t *testing.T) {
 	if got := shown.Steps[0].Resolved; got == nil || got.AccountID != "111111111111" || got.Role != "ReadOnly" {
 		t.Errorf("step 1 resolves to %+v", got)
 	}
-	if _, err := h.svc.Approve(h.ctx, v.ID, shown.Digest, false); err != nil {
+	if _, err := h.svc.Approve(h.ctx, v.ID, shown.Digest, nil); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
 	st := h.settle(v.ID)
@@ -440,7 +449,7 @@ func TestOneApprovalRunsBothStepsWithTheCapturedValue(t *testing.T) {
 	if err != nil || len(entries) != 2 || entries[0].Digest != shown.Digest || !slices.Equal(entries[1].Argv, wantSecond) {
 		t.Errorf("run log = %+v, %v", entries, err)
 	}
-	if _, err := h.svc.Approve(h.ctx, v.ID, shown.Digest, false); !errors.Is(err, ErrRefused) {
+	if _, err := h.svc.Approve(h.ctx, v.ID, shown.Digest, nil); !errors.Is(err, ErrRefused) {
 		t.Errorf("approve again: %v; want it refused", err)
 	}
 }
@@ -450,7 +459,7 @@ func TestADigestThatDoesNotMatchIsRefused(t *testing.T) {
 	v := h.offer(clustersThenNodes())
 	shown := h.status(v.ID)
 
-	_, err := h.svc.Approve(h.ctx, v.ID, strings.Repeat("0", 64), false)
+	_, err := h.svc.Approve(h.ctx, v.ID, strings.Repeat("0", 64), nil)
 	if !errors.Is(err, ErrDigestMismatch) || !errors.Is(err, ErrRefused) {
 		t.Errorf("approve with another digest: %v; want ErrDigestMismatch", err)
 	}
@@ -458,7 +467,7 @@ func TestADigestThatDoesNotMatchIsRefused(t *testing.T) {
 	h.site.mu.Lock()
 	h.site.account = "222222222222"
 	h.site.mu.Unlock()
-	if _, err := h.svc.Approve(h.ctx, v.ID, shown.Digest, false); !errors.Is(err, ErrDigestMismatch) {
+	if _, err := h.svc.Approve(h.ctx, v.ID, shown.Digest, nil); !errors.Is(err, ErrDigestMismatch) {
 		t.Errorf("approve after the profile moved to another account: %v; want ErrDigestMismatch", err)
 	}
 	if ran := h.site.ran(); len(ran) != 0 {
@@ -477,7 +486,7 @@ func TestAFailingFirstStepSkipsTheSecond(t *testing.T) {
 	h := newHarness(t, scripted{stderr: "An error occurred (ExpiredToken)\n", code: 254})
 	v := h.offer(clustersThenNodes())
 
-	if _, err := h.svc.Approve(h.ctx, v.ID, h.status(v.ID).Digest, false); err != nil {
+	if _, err := h.svc.Approve(h.ctx, v.ID, h.status(v.ID).Digest, nil); err != nil {
 		t.Fatal(err)
 	}
 	st := h.settle(v.ID)
@@ -493,7 +502,7 @@ func TestACaptureThatIsNotInTheOutputFailsTheStep(t *testing.T) {
 	h := newHarness(t, scripted{stdout: `{"clusters": []}`})
 	v := h.offer(clustersThenNodes())
 
-	if _, err := h.svc.Approve(h.ctx, v.ID, h.status(v.ID).Digest, false); err != nil {
+	if _, err := h.svc.Approve(h.ctx, v.ID, h.status(v.ID).Digest, nil); err != nil {
 		t.Fatal(err)
 	}
 	st := h.settle(v.ID)
@@ -511,7 +520,7 @@ func TestACapturedValueCannotSetTheTarget(t *testing.T) {
 	r.Steps[1].Args = run.Args{"get", "nodes", "{{cluster}}"}
 	v := h.offer(r)
 
-	if _, err := h.svc.Approve(h.ctx, v.ID, h.status(v.ID).Digest, false); err != nil {
+	if _, err := h.svc.Approve(h.ctx, v.ID, h.status(v.ID).Digest, nil); err != nil {
 		t.Fatal(err)
 	}
 	st := h.settle(v.ID)
@@ -523,26 +532,104 @@ func TestACapturedValueCannotSetTheTarget(t *testing.T) {
 	}
 }
 
-func TestStepThroughRunsOneStepAtATime(t *testing.T) {
-	h := newHarness(t, scripted{stdout: `{"clusters": ["staging-main"]}`}, scripted{stdout: "ok"})
-	v := h.offer(clustersThenNodes())
+// threeSteps is three steps with no captures between them.
+func threeSteps() run.Request {
+	r := clustersThenNodes()
+	r.Steps[0].Capture = nil
+	r.Steps[1] = run.Step{Title: "List the pods", Tool: run.ToolKubectl, Target: run.Target{Context: "eks-staging"}, Args: run.Args{"get", "pods"}}
+	r.Steps = append(r.Steps, run.Step{Title: "List the services", Tool: run.ToolKubectl, Target: run.Target{Context: "eks-staging"}, Args: run.Args{"get", "services"}})
+	return r
+}
 
-	if _, err := h.svc.Approve(h.ctx, v.ID, h.status(v.ID).Digest, true); err != nil {
+func TestALeftOutStepNeverRuns(t *testing.T) {
+	h := newHarness(t, scripted{stdout: "{}"}, scripted{stdout: "services"})
+	v := h.offer(threeSteps())
+
+	if _, err := h.svc.Approve(h.ctx, v.ID, h.status(v.ID).Digest, []int{1, 3}); err != nil {
 		t.Fatal(err)
 	}
 	st := h.settle(v.ID)
-	if st.Next != 2 || len(h.site.ran()) != 1 {
-		t.Fatalf("after step 1: next %d, ran %q; want step 2 waiting", st.Next, h.site.ran())
+	if want := []StepState{StepSucceeded, StepState(store.RunOmitted), StepSucceeded}; !slices.Equal(h.states(st), want) {
+		t.Fatalf("states = %v, want %v", h.states(st), want)
 	}
-	if got := st.Steps[1].Argv[len(st.Steps[1].Argv)-1]; got != "alpha.eksctl.io/cluster-name=staging-main" {
-		t.Errorf("step 2 shows %q; want the captured value filled in", got)
+	ran := h.site.ran()
+	if len(ran) != 2 || slices.Contains(ran[0], "pods") || slices.Contains(ran[1], "pods") || !slices.Contains(ran[1], "services") {
+		t.Errorf("ran %q; want steps 1 and 3, never step 2", ran)
 	}
-	if _, err := h.svc.Approve(h.ctx, v.ID, st.Digest, true); err != nil {
+	if st.Steps[1].Summary != omittedNote || st.Next != 0 {
+		t.Errorf("step 2 = %+v, next %d; want it left out with nothing left to decide", st.Steps[1], st.Next)
+	}
+	if _, err := h.svc.Approve(h.ctx, v.ID, st.Digest, []int{2}); !errors.Is(err, ErrRefused) {
+		t.Errorf("approving the left-out step afterwards: %v; want it refused", err)
+	}
+	entries, err := h.log.ListRequest(h.ctx, v.ID)
+	if err != nil || len(entries) != 3 || entries[1].State != store.RunOmitted || !entries[1].StartedAt.IsZero() {
+		t.Errorf("run log = %+v, %v; want step 2 left out, never started", entries, err)
+	}
+}
+
+func TestApprovingRefusesASelectionThatCannotRun(t *testing.T) {
+	h := newHarness(t)
+	v := h.offer(clustersThenNodes())
+	digest := h.status(v.ID).Digest
+	tests := []struct {
+		name  string
+		steps []int
+		want  string
+	}{
+		{"a step that uses a value only a left-out step captures", []int{2}, "step 2 uses {{cluster}}, which step 1 captures"},
+		{"a step the run does not have", []int{1, 3}, "step 3 is not one awaiting approval"},
+		{"step 0", []int{0}, "step 0 is not one awaiting approval"},
+		{"an empty selection", []int{}, "select at least one step"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := h.svc.Approve(h.ctx, v.ID, digest, tt.steps)
+			if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("err = %v; want refused with %q", err, tt.want)
+			}
+		})
+	}
+	if st := h.status(v.ID); st.Next != 1 || len(h.site.ran()) != 0 {
+		t.Errorf("after refusals: next %d, ran %q; want nothing decided or run", st.Next, h.site.ran())
+	}
+}
+
+func TestALaterCaptureStandsInForALeftOutOne(t *testing.T) {
+	h := newHarness(t, scripted{stdout: `{"clusters": ["staging-main"]}`}, scripted{stdout: "ok"})
+	r := clustersThenNodes()
+	r.Steps = append([]run.Step{r.Steps[0]}, r.Steps...)
+	v := h.offer(r)
+	if _, err := h.svc.Approve(h.ctx, v.ID, h.status(v.ID).Digest, []int{2, 3}); err != nil {
+		t.Fatalf("approve steps 2 and 3, where step 2 captures what step 3 uses: %v", err)
+	}
+	st := h.settle(v.ID)
+	if want := []StepState{StepState(store.RunOmitted), StepSucceeded, StepSucceeded}; !slices.Equal(h.states(st), want) {
+		t.Errorf("states = %v, want %v", h.states(st), want)
+	}
+}
+
+func TestAConfigChangeStopsASelectedStepAfterALeftOutOne(t *testing.T) {
+	hold := make(chan struct{})
+	h := newHarness(t, scripted{stdout: "{}", hold: hold}, scripted{stdout: "ok"})
+	r := threeSteps()
+	r.Steps[2] = r.Steps[0]
+	v := h.offer(r)
+	if _, err := h.svc.Approve(h.ctx, v.ID, h.status(v.ID).Digest, []int{1, 3}); err != nil {
 		t.Fatal(err)
 	}
-	st = h.settle(v.ID)
-	if want := []StepState{StepSucceeded, StepSucceeded}; !slices.Equal(h.states(st), want) || len(h.site.ran()) != 2 {
-		t.Errorf("states %v, ran %d; want both steps run", h.states(st), len(h.site.ran()))
+	<-h.site.started
+	h.site.mu.Lock()
+	h.site.account = "222222222222"
+	h.site.mu.Unlock()
+	close(hold)
+
+	st := h.settle(v.ID)
+	if st.Steps[2].State != StepState(store.RunFailed) || !strings.Contains(st.Steps[2].Summary, "no longer resolves to what was approved") {
+		t.Errorf("step 3 = %s %q; want it failed before running", st.Steps[2].State, st.Steps[2].Summary)
+	}
+	if len(h.site.ran()) != 1 {
+		t.Errorf("ran %q; want only step 1", h.site.ran())
 	}
 }
 
@@ -560,7 +647,7 @@ func TestDenyRecordsTheReasonAndRunsNothing(t *testing.T) {
 	if st.Steps[0].State != StepState(store.RunDenied) || st.Steps[0].Summary != "Use the read-only profile" || st.Next != 0 {
 		t.Errorf("after deny = %+v", st)
 	}
-	if _, err := h.svc.Approve(h.ctx, v.ID, st.Digest, false); !errors.Is(err, ErrRefused) {
+	if _, err := h.svc.Approve(h.ctx, v.ID, st.Digest, nil); !errors.Is(err, ErrRefused) {
 		t.Errorf("approve after deny: %v; want it refused", err)
 	}
 	unreported, err := h.log.ListUnreported(h.ctx)
@@ -582,7 +669,7 @@ func TestARunThisLaptopCannotResolveCanOnlyBeDenied(t *testing.T) {
 	if st.Problem == "" || st.Digest != "" || st.Next != 1 {
 		t.Fatalf("status = problem %q, digest %q, next %d", st.Problem, st.Digest, st.Next)
 	}
-	if _, err := h.svc.Approve(h.ctx, v.ID, "", false); !errors.Is(err, ErrRefused) {
+	if _, err := h.svc.Approve(h.ctx, v.ID, "", nil); !errors.Is(err, ErrRefused) {
 		t.Errorf("approve: %v; want it refused", err)
 	}
 	if _, err := h.svc.Deny(h.ctx, v.ID, "No bastion yet"); err != nil {
@@ -594,7 +681,7 @@ func TestStoppingMidStepMarksItUnknown(t *testing.T) {
 	h := newHarness(t, scripted{stdout: "half", block: true})
 	v := h.offer(clustersThenNodes())
 
-	if _, err := h.svc.Approve(h.ctx, v.ID, h.status(v.ID).Digest, false); err != nil {
+	if _, err := h.svc.Approve(h.ctx, v.ID, h.status(v.ID).Digest, nil); err != nil {
 		t.Fatal(err)
 	}
 	<-h.site.started
@@ -666,7 +753,7 @@ func TestTheDaemonCannotChangeAnApprovedRun(t *testing.T) {
 	hold := make(chan struct{})
 	h := newHarness(t, scripted{stdout: `{"clusters": ["staging-main"]}`, hold: hold}, scripted{stdout: "ok"})
 	v := h.offer(clustersThenNodes())
-	if _, err := h.svc.Approve(h.ctx, v.ID, h.status(v.ID).Digest, false); err != nil {
+	if _, err := h.svc.Approve(h.ctx, v.ID, h.status(v.ID).Digest, nil); err != nil {
 		t.Fatal(err)
 	}
 	<-h.site.started
@@ -697,7 +784,7 @@ func TestAConfigChangeBetweenStepsStopsTheRun(t *testing.T) {
 	r.Steps[1] = r.Steps[0]
 	r.Steps[1].Capture = nil
 	v := h.offer(r)
-	if _, err := h.svc.Approve(h.ctx, v.ID, h.status(v.ID).Digest, false); err != nil {
+	if _, err := h.svc.Approve(h.ctx, v.ID, h.status(v.ID).Digest, nil); err != nil {
 		t.Fatal(err)
 	}
 	<-h.site.started
@@ -734,7 +821,7 @@ func TestAnApprovedStepWaitsForItsSiteAndFailsIfBenDeclinesToStartIt(t *testing.
 	h := newHarness(t)
 	h.site.await = make(chan error)
 	v := h.offer(clustersThenNodes())
-	if _, err := h.svc.Approve(h.ctx, v.ID, h.status(v.ID).Digest, false); err != nil {
+	if _, err := h.svc.Approve(h.ctx, v.ID, h.status(v.ID).Digest, nil); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(20 * time.Millisecond)
@@ -754,7 +841,7 @@ func TestAnApprovedStepWaitsForItsSiteAndFailsIfBenDeclinesToStartIt(t *testing.
 func TestAStepWhoseOutcomeTheSiteLostEndsUnknown(t *testing.T) {
 	h := newHarness(t, scripted{stdout: "half", err: fmt.Errorf("%w: the bastion it ran on has stopped", run.ErrOutcomeUnknown)})
 	v := h.offer(clustersThenNodes())
-	if _, err := h.svc.Approve(h.ctx, v.ID, h.status(v.ID).Digest, false); err != nil {
+	if _, err := h.svc.Approve(h.ctx, v.ID, h.status(v.ID).Digest, nil); err != nil {
 		t.Fatal(err)
 	}
 	st := h.settle(v.ID)

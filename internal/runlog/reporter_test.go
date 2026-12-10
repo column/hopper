@@ -111,3 +111,19 @@ func TestReporterDropsAReportTheDaemonRefuses(t *testing.T) {
 		t.Errorf("unreported = %v, %v; want the refused report dropped", left, err)
 	}
 }
+
+func TestReporterSendsLeftOutStepsBeforeAnEarlierFailure(t *testing.T) {
+	ctx := context.Background()
+	l := openLog(t)
+	failed := record(t, l, "r-a", 1, store.RunFailed)
+	omitted := record(t, l, "r-a", 2, store.RunOmitted)
+	skipped := record(t, l, "r-a", 3, store.RunSkipped)
+	d := &fakeDaemon{}
+	if err := NewReporter(l, d.post).Poll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	want := []post{{omitted, store.RunOmitted}, {failed, store.RunFailed}, {skipped, store.RunSkipped}}
+	if !slices.Equal(d.posts, want) {
+		t.Errorf("posts = %v, want %v: the daemon must hear step 2 was left out before step 1 fails the rest", d.posts, want)
+	}
+}

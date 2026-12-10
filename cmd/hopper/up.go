@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -136,16 +137,21 @@ func runUp(
 	daemon := client.NewDaemon(cfg)
 	hub := web.NewHub()
 	tailscale := tailnet.New()
+	var asks *askReporter
 	bastion := site.NewBastion(site.BastionConfig{
-		Dir:     filepath.Join(home, bastionDir),
-		Changed: func(st site.BastionStatus) { hub.Bastion(st) },
+		Dir: filepath.Join(home, bastionDir),
+		Changed: func(st site.BastionStatus) {
+			hub.Bastion(st)
+			asks.Wake()
+		},
 	})
-	sites := []site.Site{site.NewLaptop(tailscale), site.NewPCI(tailscale), bastion}
-	runs, reporter, err := openRuns(ctx, home, cfg, cursors.DB(), daemon, sites, tailscale, hub)
+	sites := []site.Site{site.NewLaptop(tailscale), site.NewPCI(tailscale), bastion, site.NewProxy(proxyURL(), tailscale)}
+	runs, reporter, err := openRuns(ctx, home, cfg, cursors.DB(), daemon, sites, tailscale, hub, func() { asks.Wake() })
 	if err != nil {
 		ln.Close()
 		return err
 	}
+	asks = newAskReporter(runs, bastion, daemon.SetAsks)
 	srv, err := web.New(ln.Addr().String(), page.Key, daemon.Relay, runs, daemon.DialTerm, bastion, hub, assets)
 	if err != nil {
 		ln.Close()
@@ -162,6 +168,7 @@ func runUp(
 			if l.Connected {
 				runs.Wake()
 				reporter.Wake()
+				asks.Wake()
 			}
 			hub.SetLink(l)
 		},
@@ -190,6 +197,7 @@ func runUp(
 		"daemon follower": follower.Run,
 		"runs":            runs.Run,
 		"run reporter":    reporter.Run,
+		"ask reporter":    asks.Run,
 		"bastion":         bastion.Run,
 	}
 	for name, run := range loops {
@@ -227,6 +235,7 @@ func openRuns(
 	sites []site.Site,
 	tailscale *tailnet.Client,
 	hub *web.Hub,
+	changed func(),
 ) (*approve.Service, *runlog.Reporter, error) {
 	log := runlog.New(db)
 	reporter := runlog.NewReporter(log, daemon.ReportStep)
@@ -239,6 +248,7 @@ func openRuns(
 		Changed: func() {
 			reporter.Wake()
 			hub.RunsChanged()
+			changed()
 		},
 		Tailscale:      tailscale,
 		SwitchRecord:   filepath.Join(home, switchRecordFile),
@@ -250,6 +260,12 @@ func openRuns(
 		return nil, nil, fmt.Errorf("recover runs from the last hopper up: %w", err)
 	}
 	return runs, reporter, nil
+}
+
+// proxyURL is internalappsproxy, or HOPPER_PROXY_URL to try http steps
+// against a local stand-in. The card shows the full URL either way.
+func proxyURL() string {
+	return cmp.Or(os.Getenv("HOPPER_PROXY_URL"), site.DefaultProxyURL)
 }
 
 func affectsRuns(t store.EventType) bool {

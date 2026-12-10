@@ -17,7 +17,7 @@ func TestStepOutputHoldsBothStreamsInOrder(t *testing.T) {
 	if _, err := h.svc.StepOutput(h.ctx, v.ID, 1); !errors.Is(err, ErrNotFound) {
 		t.Errorf("output before a decision: %v; want ErrNotFound", err)
 	}
-	if _, err := h.svc.Approve(h.ctx, v.ID, h.status(v.ID).Digest, true); err != nil {
+	if _, err := h.svc.Approve(h.ctx, v.ID, h.status(v.ID).Digest, []int{1}); err != nil {
 		t.Fatal(err)
 	}
 	h.settle(v.ID)
@@ -38,7 +38,7 @@ func TestStepOutputHoldsBothStreamsInOrder(t *testing.T) {
 func TestStepOutputFallsBackToStdoutThenStderr(t *testing.T) {
 	h := newHarness(t, scripted{stdout: `{"clusters": ["staging-main"]}`})
 	v := h.offer(clustersThenNodes())
-	if _, err := h.svc.Approve(h.ctx, v.ID, h.status(v.ID).Digest, true); err != nil {
+	if _, err := h.svc.Approve(h.ctx, v.ID, h.status(v.ID).Digest, []int{1}); err != nil {
 		t.Fatal(err)
 	}
 	h.settle(v.ID)
@@ -56,7 +56,7 @@ func TestStepOutputFallsBackToStdoutThenStderr(t *testing.T) {
 func TestHistoryOutlivesTheDaemonsCopyAndARestart(t *testing.T) {
 	h := newHarness(t, scripted{stdout: `{"clusters": ["staging-main"]}`}, scripted{stdout: "ok"})
 	ran := h.offer(clustersThenNodes())
-	if _, err := h.svc.Approve(h.ctx, ran.ID, h.status(ran.ID).Digest, false); err != nil {
+	if _, err := h.svc.Approve(h.ctx, ran.ID, h.status(ran.ID).Digest, nil); err != nil {
 		t.Fatal(err)
 	}
 	h.settle(ran.ID)
@@ -79,7 +79,7 @@ func TestHistoryOutlivesTheDaemonsCopyAndARestart(t *testing.T) {
 		t.Fatalf("history = %+v; want the denied run, then the one that ran, and not the undecided one", past)
 	}
 	got := past[1]
-	if got.DecidedAt.IsZero() || got.Reason != "List the staging cluster's nodes" || got.Digest == "" {
+	if got.DecidedAt.IsZero() || got.Summary != "List the staging cluster's nodes" || got.Digest == "" {
 		t.Errorf("past run = %+v", got)
 	}
 	if want := []StepState{StepSucceeded, StepSucceeded}; !slices.Equal(h.states(got), want) {

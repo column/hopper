@@ -12,6 +12,7 @@
     "src/components/requests/reviewing.ts",
     "src/lib/shell.ts",
     "src/components/queue/order.ts",
-    "src/components/task/loop.ts"
+    "src/components/task/loop.ts",
+    "src/components/requests/selection.ts"
   ]
 }

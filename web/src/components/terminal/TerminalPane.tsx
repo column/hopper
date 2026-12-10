@@ -22,7 +22,7 @@ interface PaneProps {
   tabs: TermTab[];
   tab: string;
   taskId: string;
-  // The step the runs tab shows; without one, the latest.
+  // The step the runs tab streams; without one, the one running or latest.
   output: OutputTarget | null;
   onTab: (id: string) => void;
   onOutput: (target: OutputTarget) => void;

@@ -18,6 +18,8 @@ const (
 	// Allowlisted is a pci run hopper started with no card, since every
 	// step is on the allow table and Ben turned the allowlist on.
 	Allowlisted Decision = "allowlisted"
+	// Omitted is a step Ben left out when he approved others; it never runs.
+	Omitted Decision = "omitted"
 )
 
 // approval is Ben's decision on one step. Each step is decided once, which

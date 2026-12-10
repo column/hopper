@@ -11,13 +11,14 @@ import (
 )
 
 const (
-	ReasonLimit   = 300
-	EvidenceLimit = 600
-	ExpectedLimit = 160
-	MaxSteps      = 10
-	MaxArgs       = 100
-	ArgByteLimit  = 4096
-	CaptureLimit  = 200
+	// ReasonLimit bounds Ben's reason for a denial.
+	ReasonLimit  = 300
+	SummaryLimit = 240
+	TitleLimit   = 60
+	MaxSteps     = 10
+	MaxArgs      = 100
+	ArgByteLimit = 4096
+	CaptureLimit = 200
 )
 
 var (
@@ -25,11 +26,42 @@ var (
 	captureRef  = regexp.MustCompile(`\{\{([A-Za-z0-9_]+)\}\}`)
 )
 
-// Validate checks the limits and composes every step, so a run that passes
-// is one the laptop can show and execute exactly.
+// Validate checks the summary, each step's title and the limits, and
+// composes every step, so a run that passes is one the laptop can show and
+// execute exactly.
 func (r *Request) Validate() error {
+	if err := r.validateText(); err != nil {
+		return err
+	}
 	_, err := r.Compose()
 	return err
+}
+
+// Overview is what the card shows at its head: the summary, or the reason of
+// a run raised before runs had a summary.
+func (r *Request) Overview() string {
+	if r.Summary != "" {
+		return r.Summary
+	}
+	return r.Reason
+}
+
+func (r *Request) validateText() error {
+	if err := validate.Text("summary", r.Summary, SummaryLimit); err != nil {
+		return err
+	}
+	if strings.ContainsFunc(r.Summary, isHiddenControl) {
+		return validate.Errorf("summary contains a control character; only newlines and tabs are allowed")
+	}
+	for i, s := range r.Steps {
+		if err := validate.Text("title", s.Title, TitleLimit); err != nil {
+			return stepError(i, err)
+		}
+		if strings.ContainsFunc(s.Title, unicode.IsControl) {
+			return stepError(i, validate.Errorf("title must be one line, with no control characters"))
+		}
+	}
+	return nil
 }
 
 // Compose validates the run and returns each step's command, in order.
@@ -37,13 +69,14 @@ func (r *Request) Compose() ([]Command, error) {
 	if err := r.validateFields(); err != nil {
 		return nil, err
 	}
+	files := r.fileMap()
 	captured := map[string]bool{}
 	commands := make([]Command, 0, len(r.Steps))
 	for i, s := range r.Steps {
 		if err := s.validateCaptures(captured); err != nil {
 			return nil, stepError(i, err)
 		}
-		cmd, err := s.compose(r.Site)
+		cmd, err := s.compose(r.Site, files)
 		if err != nil {
 			return nil, stepError(i, err)
 		}
@@ -62,27 +95,13 @@ func (r *Request) validateFields() error {
 	if !r.Site.valid() {
 		return validate.Errorf("site %q does not exist; use laptop, bastion, pci or proxy", r.Site)
 	}
-	if err := validate.Text("reason", r.Reason, ReasonLimit); err != nil {
-		return err
-	}
-	if err := validate.Text("evidence", r.Evidence, EvidenceLimit); err != nil {
-		return err
-	}
-	if err := validate.OptionalText("expected", r.Expected, ExpectedLimit); err != nil {
-		return err
-	}
-	for name, text := range map[string]string{"reason": r.Reason, "evidence": r.Evidence, "expected": r.Expected} {
-		if strings.ContainsFunc(text, isHiddenControl) {
-			return validate.Errorf("%s contains a control character; only newlines and tabs are allowed", name)
-		}
-	}
 	switch {
 	case len(r.Steps) == 0:
 		return validate.Errorf("a run needs at least 1 step")
 	case len(r.Steps) > MaxSteps:
 		return validate.Errorf("%d steps; the limit is %d", len(r.Steps), MaxSteps)
 	}
-	return nil
+	return r.validateFiles()
 }
 
 // validateCaptures checks this step's capture names and that every {{name}}
@@ -108,6 +127,18 @@ func (s Step) validateCaptures(earlier map[string]bool) error {
 		}
 	}
 	return nil
+}
+
+// Uses is the captured values the step's arguments use, by name.
+func (s Step) Uses() []string {
+	var names []string
+	for _, arg := range s.Args {
+		for _, m := range captureRef.FindAllStringSubmatch(arg, -1) {
+			names = append(names, m[1])
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
 }
 
 // isHiddenControl reports characters that could rewrite what a terminal or

@@ -2,6 +2,7 @@ package run
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -19,6 +20,9 @@ type Command struct {
 	// context's default namespace.
 	Namespace string `json:"namespace,omitempty"`
 	Action    Action `json:"action"`
+	// Files are a script step's attachments, by name, which it runs beside.
+	Files map[string][]byte `json:"files,omitempty"`
+	HTTP  *HTTPCall         `json:"http,omitempty"`
 }
 
 var (
@@ -87,9 +91,27 @@ var kubectlCommands = map[string]bool{
 	"taint": true, "top": true, "uncordon": true, "version": true, "wait": true,
 }
 
-func (s Step) compose(site Site) (Command, error) {
+func (s Step) compose(site Site, files map[string][]byte) (Command, error) {
+	switch s.Tool {
+	case ToolAWS, ToolKubectl:
+		return s.composeCLI(site)
+	case ToolScript:
+		return composeScript(site, s, files)
+	case ToolHTTP:
+		return composeHTTP(site, s)
+	case "":
+		return Command{}, validate.Errorf("tool is required: aws, kubectl, script or http")
+	default:
+		return Command{}, validate.Errorf("tool %q is not supported yet; use aws, kubectl, script or http", s.Tool)
+	}
+}
+
+func (s Step) composeCLI(site Site) (Command, error) {
 	if site == SiteProxy {
-		return Command{}, validate.Errorf("site proxy runs http steps, which hopper does not support yet")
+		return Command{}, validate.Errorf("site proxy runs only http steps")
+	}
+	if err := s.onlyFields("target", "args"); err != nil {
+		return Command{}, err
 	}
 	if err := checkArgLimits(s.Args); err != nil {
 		return Command{}, err
@@ -113,13 +135,30 @@ func (s Step) composeTool() (Command, error) {
 	switch s.Tool {
 	case ToolAWS:
 		return composeAWS(s.Target, s.Args)
-	case ToolKubectl:
-		return composeKubectl(s.Target, s.Args)
-	case "":
-		return Command{}, validate.Errorf("tool is required: aws or kubectl")
-	default:
-		return Command{}, validate.Errorf("tool %q is not supported yet; use aws or kubectl", s.Tool)
 	}
+	return composeKubectl(s.Target, s.Args)
+}
+
+// onlyFields refuses any field the step's tool does not take.
+func (s Step) onlyFields(allowed ...string) error {
+	given := []struct {
+		name string
+		set  bool
+	}{
+		{"target", s.Target != (Target{})},
+		{"args", len(s.Args) > 0},
+		{"file", s.File != ""},
+		{"method", s.Method != ""},
+		{"resource", s.Resource != ""},
+		{"path", s.Path != ""},
+		{"body", s.Body != ""},
+	}
+	for _, f := range given {
+		if f.set && !slices.Contains(allowed, f.name) {
+			return validate.Errorf("%s does not apply to %s steps", f.name, s.Tool)
+		}
+	}
+	return nil
 }
 
 func composeAWS(t Target, args Args) (Command, error) {

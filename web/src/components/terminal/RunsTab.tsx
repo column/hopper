@@ -1,7 +1,8 @@
+import { useEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
-import type { RunStatus, StepStatus } from "~/api/client";
+import { finalState, type RunStatus, type StepStatus } from "~/api/client";
 import { useTaskRuns } from "~/api/queries";
-import type { OutputTarget } from "~/components/requests/Run";
+import { duration, type OutputTarget, StepCommand, stateLabels, stateTone, title } from "~/components/requests/Run";
 import { RunPane } from "./RunPane";
 
 interface Props {
@@ -15,44 +16,61 @@ interface Item {
   step: StepStatus;
 }
 
-const live = (s: StepStatus) => s.state === "running" || s.state === "approved";
+const started = (s: StepStatus) => s.state === "running" || (finalState(s.state) && !!s.output_dir);
+const keyOf = (runId: string, step: number) => `${runId}-${step}`;
 
-// RunsTab lists the steps of the task's runs that ran, or are running, here
-// or on the bastion, and shows one step's output: the one picked, else the
-// one running, else the newest.
+// RunsTab is every step Ben approved for the task, in order: its title and
+// the command exactly as it ran. One step streams its output: the one picked,
+// else the one running, else the latest; the others show their state, so the
+// page holds one output stream open at most.
 export function RunsTab({ taskId, output, onOutput }: Props) {
   const runs = useTaskRuns(taskId).data ?? [];
-  const items: Item[] = runs.flatMap((run) => run.steps.filter((s) => live(s) || s.output_dir).map((step) => ({ run, step })));
-  const fallback = items.find((i) => live(i.step)) ?? items[0];
-  const target = output ?? (fallback ? { runId: fallback.run.id, step: fallback.step.step } : null);
-  if (!target) return <p className="m-auto text-[13px] text-muted-foreground">Nothing has run yet. When you approve an aws or kubectl step, its output streams here, from the laptop or the bastion.</p>;
+  const items: Item[] = runs.flatMap((run) => run.steps.filter((s) => s.state === "approved" || started(s)).map((step) => ({ run, step })));
+  const list = useRef<HTMLOListElement>(null);
+  const fallback = items.find((i) => i.step.state === "running") ?? items.filter((i) => started(i.step)).at(-1);
+  const shown = output ? keyOf(output.runId, output.step) : fallback ? keyOf(fallback.run.id, fallback.step.step) : "";
+
+  useEffect(() => {
+    if (shown) list.current?.querySelector(`[data-step="${shown}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [shown, items.length]);
+
+  if (items.length === 0) {
+    return <p className="m-auto text-[13px] text-muted-foreground">Nothing has run yet. When you approve a step, its output streams here, from the laptop, the bastion or the proxy.</p>;
+  }
   return (
-    <div className="flex min-h-0 flex-1 gap-3">
-      <ul className="no-scrollbar w-64 shrink-0 overflow-y-auto text-[12px]">
-        {items.map(({ run, step }) => {
-          const selected = run.id === target.runId && step.step === target.step;
-          return (
-            <li key={`${run.id}-${step.step}`}>
-              <button
-                type="button"
-                onClick={() => onOutput({ runId: run.id, step: step.step })}
-                className={cn(
-                  "flex w-full cursor-pointer items-baseline gap-2 rounded-md px-2 py-1 text-left hover:bg-gray-50 dark:hover:bg-white/[0.04]",
-                  selected && "bg-gray-100 dark:bg-white/[0.07]",
-                )}
-              >
-                <span className="truncate font-mono">
-                  {step.tool} {step.action}
-                </span>
-                <span className={cn("ml-auto shrink-0 text-muted-foreground", live(step) && "text-blue-500")}>
-                  {run.site} · {step.state}
-                </span>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-      <RunPane key={`${target.runId}-${target.step}`} target={target} />
-    </div>
+    <ol ref={list} className="no-scrollbar grid min-h-0 flex-1 content-start gap-4 overflow-y-auto pr-1">
+      {items.map(({ run, step }) => {
+        const key = keyOf(run.id, step.step);
+        return (
+          <li key={key} data-step={key} className="text-[13px]">
+            <p className="font-medium">{title(step)}</p>
+            <StepCommand step={step} steps={run.steps} />
+            {!started(step) ? (
+              <p className="mt-1.5 text-[12px] text-muted-foreground">approved, waiting to start</p>
+            ) : key === shown ? (
+              <RunPane target={{ runId: run.id, step: step.step }} />
+            ) : (
+              <p className="mt-1.5 flex gap-2 text-[12px] text-muted-foreground">
+                <span className={cn(stateTone(step.state))}>{stateLine(step)}</span>
+                <button
+                  type="button"
+                  className="cursor-pointer text-blue-600 hover:underline dark:text-blue-300"
+                  onClick={() => onOutput({ runId: run.id, step: step.step })}
+                >
+                  Show output
+                </button>
+              </p>
+            )}
+          </li>
+        );
+      })}
+    </ol>
   );
+}
+
+function stateLine(step: StepStatus): string {
+  const parts = [stateLabels[step.state] || step.state];
+  if (step.exit_code !== undefined) parts.push(`exit ${step.exit_code}`);
+  if (step.started_at && step.ended_at) parts.push(duration(Date.parse(step.ended_at) - Date.parse(step.started_at)));
+  return parts.join(" · ");
 }

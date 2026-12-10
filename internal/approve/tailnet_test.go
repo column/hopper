@@ -16,9 +16,8 @@ import (
 
 func pciRun() run.Request {
 	return run.Request{
-		Site:     run.SitePCI,
-		Reason:   "List the PCI cluster's nodes and pods",
-		Evidence: "Read only",
+		Site:    run.SitePCI,
+		Summary: "List the PCI cluster's nodes and pods",
 		Steps: []run.Step{
 			{Tool: run.ToolKubectl, Target: run.Target{Context: "eks-pci-prod-west"}, Args: run.Args{"get", "nodes"}},
 			{Tool: run.ToolKubectl, Target: run.Target{Context: "eks-pci-prod-west"}, Args: run.Args{"get", "pods", "-A"}},
@@ -28,9 +27,8 @@ func pciRun() run.Request {
 
 func pciAWSRun() run.Request {
 	return run.Request{
-		Site:     run.SitePCI,
-		Reason:   "List the PCI account's clusters",
-		Evidence: "Read only",
+		Site:    run.SitePCI,
+		Summary: "List the PCI account's clusters",
 		Steps: []run.Step{
 			{Tool: run.ToolAWS, Target: run.Target{Profile: "pci-prod", Region: "us-west-2"}, Args: run.Args{"eks", "list-clusters"}},
 		},
@@ -39,9 +37,8 @@ func pciAWSRun() run.Request {
 
 func laptopRun() run.Request {
 	return run.Request{
-		Site:     run.SiteLaptop,
-		Reason:   "List the staging cluster's nodes",
-		Evidence: "Read only",
+		Site:    run.SiteLaptop,
+		Summary: "List the staging cluster's nodes",
 		Steps: []run.Step{
 			{Tool: run.ToolKubectl, Target: run.Target{Context: "eks-staging"}, Args: run.Args{"get", "nodes"}},
 		},
@@ -64,7 +61,7 @@ func (h *harness) setMode(mode tailnet.Mode) {
 
 func (h *harness) approve(id string) {
 	h.t.Helper()
-	if _, err := h.svc.Approve(h.ctx, id, h.status(id).Digest, false); err != nil {
+	if _, err := h.svc.Approve(h.ctx, id, h.status(id).Digest, nil); err != nil {
 		h.t.Fatalf("approve %s: %v", id, err)
 	}
 }
@@ -201,7 +198,7 @@ func TestOnlyStepsThatNeedATailnetNeedTailscale(t *testing.T) {
 	if st := h.settle(aws.ID); st.Steps[0].State != StepSucceeded {
 		t.Errorf("aws run = %v; want it to run with Tailscale stopped", h.states(st))
 	}
-	_, err := h.svc.Approve(h.ctx, kube.ID, h.status(kube.ID).Digest, false)
+	_, err := h.svc.Approve(h.ctx, kube.ID, h.status(kube.ID).Digest, nil)
 	if err == nil || !strings.Contains(err.Error(), "Tailscale is Stopped") {
 		t.Errorf("approve a kubectl run with Tailscale stopped: %v", err)
 	}
@@ -216,13 +213,36 @@ func TestAStepApprovedAloneWaitsOnlyForItsOwnCluster(t *testing.T) {
 	r.Steps[1].Target.Context = "eks-pci-sandbox-west"
 	v := h.offer(r)
 
-	if _, err := h.svc.Approve(h.ctx, v.ID, h.status(v.ID).Digest, true); err != nil {
+	if _, err := h.svc.Approve(h.ctx, v.ID, h.status(v.ID).Digest, []int{1}); err != nil {
 		t.Fatal(err)
 	}
 	h.waitFor("step 1 to run", func() bool { return h.status(v.ID).Steps[0].State == StepSucceeded })
 	h.switchedBack()
 	if got := h.ts.waited; len(got) != 1 || !slices.Equal(got[0], []string{"eks-pci-prod-west.tail95b85b.ts.net"}) {
 		t.Errorf("waited for %q; want only the approved step's cluster", got)
+	}
+}
+
+func TestALeftOutStepsClusterNeedNotResolve(t *testing.T) {
+	const skipped = "eks-pci-sandbox-west.tail95b85b.ts.net"
+	h := newHarness(t)
+	h.setMode(tailnet.ModeAuto)
+	h.ts.setResolves(skipped, false)
+	r := pciRun()
+	r.Steps = append(r.Steps, r.Steps[0])
+	r.Steps[1].Target.Context = "eks-pci-sandbox-west"
+	v := h.offer(r)
+
+	if _, err := h.svc.Approve(h.ctx, v.ID, h.status(v.ID).Digest, []int{1, 3}); err != nil {
+		t.Fatal(err)
+	}
+	st := h.settle(v.ID)
+	h.switchedBack()
+	if want := []StepState{StepSucceeded, StepState(store.RunOmitted), StepSucceeded}; !slices.Equal(h.states(st), want) {
+		t.Errorf("states = %v, want %v", h.states(st), want)
+	}
+	if got := h.ts.waited; len(got) != 1 || !slices.Equal(got[0], []string{"eks-pci-prod-west.tail95b85b.ts.net"}) {
+		t.Errorf("waited for %q; want only the selected steps' cluster", got)
 	}
 }
 
@@ -667,7 +687,7 @@ func TestARunLetsGoOfItsTailnetBeforeItEnds(t *testing.T) {
 	h.setMode(tailnet.ModeAuto)
 	r := pciRun()
 	v := h.offer(r)
-	if _, err := h.svc.Approve(h.ctx, v.ID, h.status(v.ID).Digest, true); err != nil {
+	if _, err := h.svc.Approve(h.ctx, v.ID, h.status(v.ID).Digest, []int{1}); err != nil {
 		t.Fatal(err)
 	}
 	<-h.pci.started
@@ -695,13 +715,9 @@ func TestARunLetsGoOfItsTailnetBeforeItEnds(t *testing.T) {
 		t.Fatal("the run's execution ended while it still held the tailnet, so a new execution's hold could be let go")
 	}
 
-	h.waitFor("step 1 to end", func() bool { return h.status(v.ID).Steps[0].State == StepSucceeded })
-	if _, err := h.svc.Approve(h.ctx, v.ID, h.status(v.ID).Digest, true); err != nil {
-		t.Fatal(err)
-	}
 	st := h.settle(v.ID)
 	h.switchedBack()
-	if want := []StepState{StepSucceeded, StepSucceeded}; !slices.Equal(h.states(st), want) {
+	if want := []StepState{StepSucceeded, StepState(store.RunOmitted)}; !slices.Equal(h.states(st), want) {
 		t.Errorf("states = %v, want %v", h.states(st), want)
 	}
 	if got := h.pci.tailnets(); !allOn(got, tailnet.PCI) {

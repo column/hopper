@@ -16,11 +16,10 @@ func TestTheLaptopReportsARunOverHTTP(t *testing.T) {
 	h := newHarness(t, Config{Dev: true})
 	_, sess := h.task("needs a run")
 	raised, err := h.flow.RaiseRun(ctx, sess.ID, run.Request{
-		Site:     run.SiteLaptop,
-		Reason:   "List clusters",
-		Evidence: "Read only",
+		Site:    run.SiteLaptop,
+		Summary: "List clusters",
 		Steps: []run.Step{
-			{Tool: run.ToolAWS, Target: run.Target{Profile: "staging", Region: "us-west-2"}, Args: run.Args{"eks", "list-clusters"}},
+			{Title: "List the clusters", Tool: run.ToolAWS, Target: run.Target{Profile: "staging", Region: "us-west-2"}, Args: run.Args{"eks", "list-clusters"}},
 		},
 	})
 	if err != nil {
@@ -29,7 +28,7 @@ func TestTheLaptopReportsARunOverHTTP(t *testing.T) {
 
 	var unfinished []workflow.RunView
 	h.getJSON("/v1/runs/unfinished", &unfinished)
-	if len(unfinished) != 1 || unfinished[0].ID != raised.ID || len(unfinished[0].Steps) != 1 || unfinished[0].Run.Reason != "List clusters" {
+	if len(unfinished) != 1 || unfinished[0].ID != raised.ID || len(unfinished[0].Steps) != 1 || unfinished[0].Run.Summary != "List clusters" {
 		t.Fatalf("unfinished = %+v; want the run with its step and payload", unfinished)
 	}
 	stepID := unfinished[0].Steps[0].ID

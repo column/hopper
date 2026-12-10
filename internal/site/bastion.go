@@ -26,9 +26,12 @@ const (
 	BastionIdleLimit = 10 * time.Minute
 	// shortOnTime is when approving warns that the bastion's hour is ending.
 	shortOnTime = 5
-	bastionPoll = 15 * time.Second
-	infoTimeout = 30 * time.Second
-	closeGrace  = 5 * time.Second
+	// longStepWindow is when a step that waits on the cluster may outlast
+	// the bastion's hour.
+	longStepWindow = 15
+	bastionPoll    = 15 * time.Second
+	infoTimeout    = 30 * time.Second
+	closeGrace     = 5 * time.Second
 	// expiryGrace covers the bastion reporting whole minutes left, rounded
 	// down, and clock skew: a lost bastion is only taken to have stopped once
 	// its hour is over for certain, so its commands can still be fetched.
@@ -162,12 +165,15 @@ func (b *Bastion) Ready(context.Context) (Status, error) {
 }
 
 // Resolve uses the bastion's own targets, from its last report, since on the
-// bastion the laptop's profile names mean admin.
+// bastion the laptop's profile names mean admin. A script has no target.
 func (b *Bastion) Resolve(
 	_ context.Context,
 	step run.Step,
 	cmd run.Command,
 ) (run.Resolved, error) {
+	if step.Tool == run.ToolScript {
+		return run.Resolved{}, nil
+	}
 	b.mu.Lock()
 	info := b.info
 	b.mu.Unlock()
@@ -229,25 +235,25 @@ func (b *Bastion) Await(ctx context.Context) error {
 // bastion's hour.
 var longVerbs = map[string]bool{"wait": true, "rollout status": true}
 
+// Warning is one short line, only while a bastion is up and its hour is
+// near its end for the steps left.
 func (b *Bastion) Warning(remaining []run.Command) string {
 	b.mu.Lock()
 	left, known := b.minutesLeftLocked()
 	b.mu.Unlock()
-	long := ""
+	if !known {
+		return ""
+	}
+	if left < shortOnTime {
+		return fmt.Sprintf("The bastion stops in %s; a step still running then is cut off.", minutes(left))
+	}
+	if left >= longStepWindow {
+		return ""
+	}
 	for _, c := range remaining {
 		if c.Tool == run.ToolKubectl && longVerbs[c.Action.Verb] {
-			long = "kubectl " + c.Action.Verb
-			break
+			return fmt.Sprintf("kubectl %s can run long; the bastion stops in %s.", c.Action.Verb, minutes(left))
 		}
-	}
-	const cutOff = "a command still running when it stops is cut off"
-	switch {
-	case known && left < shortOnTime:
-		return fmt.Sprintf("The bastion stops for good in %s; %s.", minutes(left), cutOff)
-	case long != "" && known:
-		return fmt.Sprintf("%s can run long, and the bastion stops for good in %s; %s.", long, minutes(left), cutOff)
-	case long != "":
-		return fmt.Sprintf("%s can run long, and a bastion stops for good an hour after it starts; %s.", long, cutOff)
 	}
 	return ""
 }
@@ -299,7 +305,7 @@ func (b *Bastion) Exec(
 		}
 		req := attachRequest{Op: opFetch, ID: id, Offset: stream.offsets()}
 		if generation < 0 {
-			req = attachRequest{Op: opStart, ID: id, Argv: cmd.Argv}
+			req = attachRequest{Op: opStart, ID: id, Argv: cmd.Argv, Files: cmd.Files}
 			generation = current
 			slog.Info("bastion command started", "id", id, "argv", run.FormatArgv(cmd.Argv))
 		} else {

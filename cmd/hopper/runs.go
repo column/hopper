@@ -63,10 +63,6 @@ var runsShowCmd = &cobra.Command{
 			return err
 		}
 		printRunHeader(v)
-		fmt.Printf("  evidence: %s\n", v.Run.Evidence)
-		if v.Run.Expected != "" {
-			fmt.Printf("  expected: %s\n", v.Run.Expected)
-		}
 		if len(v.Answer) > 0 {
 			fmt.Printf("  answer: %s\n", v.Answer)
 		}
@@ -85,7 +81,7 @@ var runsShowCmd = &cobra.Command{
 
 func printRunHeader(v workflow.RunView) {
 	fmt.Printf("%s  %s  task %s  on %s, raised %s ago by %s\n  %s\n",
-		v.ID, v.Outcome, v.TaskID, v.Run.Site, age(v.CreatedAt), v.SessionID, v.Run.Reason)
+		v.ID, v.Outcome, v.TaskID, v.Run.Site, age(v.CreatedAt), v.SessionID, v.Run.Overview())
 }
 
 func runStepLine(st store.Run) string {

@@ -411,6 +411,10 @@ func (s *Service) taskView(ctx context.Context, t store.Task, q *startQueue) (Ta
 		}
 	}
 	for _, w := range waits {
+		if w.Kind == store.WaitBen {
+			in.Asks = append(in.Asks, task.Request{Title: w.Reason, CreatedAt: w.CreatedAt})
+			continue
+		}
 		in.Waits = append(in.Waits, task.Wait{Reason: w.Reason, Since: w.CreatedAt})
 	}
 	for _, sess := range sessions {

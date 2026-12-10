@@ -61,7 +61,8 @@ type runAnswer struct {
 
 func (r StepReport) validate() error {
 	switch r.State {
-	case store.RunApproved, store.RunRunning, store.RunSucceeded, store.RunFailed, store.RunDenied, store.RunSkipped, store.RunUnknown:
+	case store.RunApproved, store.RunRunning, store.RunSucceeded, store.RunFailed, store.RunDenied, store.RunSkipped, store.RunUnknown,
+		store.RunOmitted:
 		return nil
 	case "":
 		return validate.Errorf("state is required")
@@ -136,7 +137,7 @@ func applyReport(
 	step.ExitCode = rep.ExitCode
 	step.Summary = run.Tail(rep.Summary, SummaryLimit)
 	step.OutputRef = rep.OutputRef
-	if rep.State.Final() && rep.State != store.RunSucceeded {
+	if rep.State.Final() && !rep.State.Passed() {
 		for j := i + 1; j < len(rec.Steps); j++ {
 			if later := rec.Steps[j].State; later == store.RunPending || later == store.RunApproved {
 				rec.Steps[j].State = store.RunSkipped
@@ -160,6 +161,9 @@ func applyReport(
 }
 
 func checkEarlierSteps(earlier []store.Run, state store.RunState) error {
+	if state == store.RunOmitted {
+		return nil
+	}
 	for _, e := range earlier {
 		switch state {
 		case store.RunDenied, store.RunSkipped:
@@ -167,11 +171,11 @@ func checkEarlierSteps(earlier []store.Run, state store.RunState) error {
 				return validate.Errorf("step %d is still %s", e.Step, e.State)
 			}
 		case store.RunApproved:
-			if e.State == store.RunPending || (e.State.Final() && e.State != store.RunSucceeded) {
+			if e.State == store.RunPending || (e.State.Final() && !e.State.Passed()) {
 				return validate.Errorf("step %d is %s, so a later step cannot be approved", e.Step, e.State)
 			}
 		default:
-			if e.State != store.RunSucceeded {
+			if !e.State.Passed() {
 				return validate.Errorf("step %d is %s, so a later step cannot run", e.Step, e.State)
 			}
 		}
@@ -215,7 +219,7 @@ func runWaitReason(req store.Request) (string, error) {
 		return "", err
 	}
 	r := shape.(*request.Run)
-	return fmt.Sprintf("Run on %s: %s", r.Site, r.Reason), nil
+	return fmt.Sprintf("Run on %s: %s", r.Site, r.Overview()), nil
 }
 
 func stepIndex(steps []store.Run, runID string) int {
@@ -511,7 +515,7 @@ func outcome(req store.Request, steps []store.Run) store.RunState {
 		return store.RunRunning
 	}
 	for _, st := range steps {
-		if st.State != store.RunSucceeded {
+		if !st.State.Passed() {
 			return st.State
 		}
 	}

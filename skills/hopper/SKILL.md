@@ -1,6 +1,6 @@
 ---
 name: hopper
-description: How to work inside a hopper session (HOPPER_SESSION is set). Use it before asking Ben anything, before asking him to run an aws or kubectl command, before handing work back for review, when you start or publish something Ben will want to open, and before ending every turn, to keep the task brief current.
+description: How to work inside a hopper session (HOPPER_SESSION is set). Use it before asking Ben anything, before asking him to run an aws or kubectl command, a script or an internalappsproxy write, before handing work back for review, when you start or publish something Ben will want to open, and before ending every turn, to keep the task brief current.
 ---
 
 # Working in a hopper session
@@ -44,14 +44,16 @@ This session cannot write to AWS or Kubernetes. When a change needs an `aws` or 
 
 ```yaml
 site: bastion
-reason: Roll the staging nodegroup to the patched AMI
-evidence: Nodegroup is on ami-0abc; two nodes cordoned; PDBs allow one at a time
-expected: The update starts and the nodegroup reports UPDATING
+summary: >-
+  Roll the staging nodegroup to the patched AMI. It is on ami-0abc with two nodes
+  cordoned, and a PDB keeps one API pod down at a time; the nodegroup should report UPDATING.
 steps:
-  - tool: kubectl
+  - title: Hold the API to one pod down
+    tool: kubectl
     target: {context: eks-staging, namespace: karpenter}
     args: [create, pdb, tmp-roll, --selector, app=api, --max-unavailable, "1"]
-  - tool: aws
+  - title: Start the nodegroup update
+    tool: aws
     target: {profile: staging, region: us-west-2}
     args: [eks, update-nodegroup-version, --cluster-name, staging, --nodegroup-name, core]
     capture: {update_id: .update.id}
@@ -62,10 +64,12 @@ hopper run --dry-run -f run.yaml   # prints the exact argument lists; raises not
 hopper run -f run.yaml             # raises the run; then end your turn
 ```
 
-- **`site`**: where it runs. `laptop` runs on Ben's laptop, `bastion` on a bastion with its admin roles, `pci` on the laptop against the PCI account (profile `pci-prod`) and the clusters on the PCI tailnet (`eks-pci-*` contexts). PCI targets must use `site: pci`, and `pci` takes nothing else; hopper refuses the run otherwise. A profile name can mean a different role on each site: `staging` is read-only on the laptop and admin on the bastion.
-- **`reason`** (at most 300 characters) is what Ben sees in his queue. **`evidence`** (at most 600) is what you checked that makes this safe. **`expected`** (optional, at most 160) is what success looks like.
+- **`site`**: where it runs. `laptop` runs on Ben's laptop, `bastion` on a bastion with its admin roles, `pci` on the laptop against the PCI account (profile `pci-prod`) and the clusters on the PCI tailnet (`eks-pci-*` contexts), `proxy` is a call to internalappsproxy from the laptop as Ben (see http steps below). PCI targets must use `site: pci`, and `pci` takes nothing else; hopper refuses the run otherwise. A profile name can mean a different role on each site: `staging` is read-only on the laptop and admin on the bastion.
+- **`summary`** (at most 240 characters, two or three short lines) heads the card and Ben's queue: what the run does, why it is safe, and what success looks like.
 - **1 to 10 steps.** They run in order and stop at the first failure.
-- **`tool`** is `aws` or `kubectl`. Nothing else is supported yet.
+- **`title`** (every step, at most 60 characters, one line) names what the step does in plain words, such as `Create the busybox pod`. Ben reads it over the raw command.
+- Ben approves the steps he selects; any he leaves out never run, and the result says which. A step that uses a `{{name}}` another step captures cannot run without that step, so he cannot leave that one out.
+- **`tool`** is `aws`, `kubectl`, `script` or `http`. The rules below for `target`, `args` and `capture` are for `aws` and `kubectl`; scripts and http steps have their own sections.
 - **`target`** says where the step lands. `aws` needs `profile` and `region`; `kubectl` needs `context` and may give `namespace`. Leave `namespace` out to use the context's default, or leave it out and pass `-A` for all namespaces.
 - **`args`** is everything after `aws` or `kubectl`, one list item per argument. Each item is passed exactly as written. There is no shell: do not quote for one, and do not use pipes, `$(...)`, `&&` or redirects. `aws` args start with the service and the operation; `kubectl` args start with the command (`get`, `delete`, `rollout`...). Put options after them. Up to 100 arguments a step, 4096 bytes each.
 - **Never set the target inside `args`.** hopper refuses `--profile`, `--region` and `--endpoint-url` for `aws`, including abbreviations like `--regi`. For `kubectl` it refuses `--context`, `--namespace`, `-n`, `--cluster`, `--server`, `-s`, `--user`, `--as`, `--token`, `--kubeconfig` and the other credential flags. Every spelling is refused, even after `--`. Give each short flag as its own item: `[-o, json]`, not `-ojson`.
@@ -75,17 +79,60 @@ hopper run -f run.yaml             # raises the run; then end your turn
 
 If hopper refuses the file, the error names the step, the argument and the rule or limit. Fix it and try again. After `hopper run -f` succeeds, **end your turn**: the result arrives as your next message. For a quick read-only run, `hopper run --wait 5m -f run.yaml` waits up to that long (at most 10m) and prints the result; if Ben has not answered by then it says so, and you end your turn.
 
-`laptop` and `pci` runs run today. A `bastion` or `proxy` run waits until hopper can reach those sites. A `kubectl` step against a PCI cluster needs the laptop on the PCI tailnet, so hopper switches it there for those steps and back afterwards, and their result can arrive a little later. `aws` steps run from any tailnet with no switch, so a run of only `aws` steps comes back as quickly as a `laptop` run.
+`laptop`, `pci` and `proxy` runs run as soon as Ben approves them; a `bastion` run waits for him to start the bastion. A `kubectl` step against a PCI cluster needs the laptop on the PCI tailnet, so hopper switches it there for those steps and back afterwards, and their result can arrive a little later. `aws` steps run from any tailnet with no switch, so a run of only `aws` steps comes back as quickly as a `laptop` run.
 
 On `pci`, hopper refuses outright anything that reads card data, secrets or credentials, or runs code in the cluster: secret values and SSM parameters, KMS decrypt and payment-cryptography data calls, S3 objects, CloudWatch log events and records, database data, login tokens, user data (launch templates and configurations, spot requests), VPN connections, task definitions and stack templates, `kubectl get secrets` in any spelling, `-f` or `-k` manifests, `--raw`, `cluster-info dump`, `create token`, `exec`, `cp`, `port-forward`, `debug`, `run`, and `kubectl logs` outside `kube-system`, `karpenter`, `tailscale`, `datadog` and `ratelimit`. The error names the row. Do not look for another way to read the same thing. Ben may let plain reads run without a card: the named `describe`/`list` calls on the allow table, `rollout status` with `--timeout` up to 10m or `--watch=false`, and `kubectl get`, `describe` and `top` of common kinds spelled in full (`deployments`, not `deploy`) with `-o` of `name`, `json`, `yaml` or `wide`. A step with a captured value, a ConfigMap or anything else waits for Ben. A no-card `kubectl` read runs only while the laptop is already on the PCI tailnet; it never switches by itself.
 
 The result gives each step's exit code, how long it took and the end of its output. The full output stays on Ben's laptop. What it means:
 
 - **A failed step stops the run.** The steps after it are skipped and never run.
+- **Omitted** means Ben left the step out when he approved the others. It did not run; the steps after it ran.
 - **Denied** means nothing ran. The message gives Ben's reason. Do not raise the same run again without changing what he objected to.
 - **Unknown** means the laptop stopped while the step was running, so it may or may not have taken effect. hopper never runs it again. Check the real state with a read-only command before you propose it again.
 
 `hopper runs` lists the runs raised in the last day (`--since 72h`, `--task <id>`), and `hopper runs show <id>` shows one with each step's state and output. Use them to check a run from another session or after a restart.
+
+### Script steps
+
+When the work does not fit single `aws` or `kubectl` calls, such as a loop or a heredoc, attach a bash script. Prefer plain steps: a script is the escape hatch. Ben reads every line of it, and no grant can ever cover it, so each script run waits for him.
+
+```yaml
+site: laptop
+summary: List the deployments in three staging namespaces. Read only; one kubectl get each.
+files: [list.sh, namespaces.txt]
+steps:
+  - title: List the deployments
+    tool: script
+    file: list.sh
+```
+
+- **`files`** lists up to 5 files, 256 KB in total, by path relative to the run file. They are sent with the run.
+- **`file`** names the one to run. It runs as `bash <file>` in a new, empty directory holding all the attached files, so refer to them by name (`< namespaces.txt`). The directory is removed afterwards.
+- The script must be UTF-8 text with no control characters other than newlines and tabs, so what Ben reads is what runs. Other files are shown only by name and size: keep logic in the script, not in a file it sources.
+- A script step takes no `target` or `args`: set profiles and contexts inside it, where Ben can read them. It runs on `site: laptop` or `site: bastion`, never `pci`.
+- `--dry-run` prints the whole script and the files with their sizes.
+
+### http steps (`site: proxy`)
+
+Read through internalappsproxy from the devbox yourself, as you would on Ben's laptop. Raise an `http` step only for a write you want Ben to approve first, or one the proxy refuses to an agent session. The laptop makes the call as Ben.
+
+```yaml
+site: proxy
+summary: Mute the flapping staging monitor until the fix deploys. Monitor 123 pages on a known flap; ENG-1234 fixes it.
+steps:
+  - title: Mute monitor 123
+    tool: http
+    method: POST
+    resource: datadog
+    path: /api/v1/monitor/123/mute
+    body: '{"end": 1765400000}'
+```
+
+- **`method`** is `POST`, `PUT`, `PATCH` or `DELETE`, in capitals. `GET` is refused.
+- **`resource`** is the internalappsproxy resource; **`path`** is the path under it, starting with `/`, with any query string. The call goes to `/resources/<resource><path>`. Percent-encode spaces and other special characters; `.` and `..` segments, `//` and encoded `/`, `.` or `\` are refused.
+- **`body`** (optional, at most 64 KB) is JSON text, sent exactly as written with `Content-Type: application/json`. Write it as a quoted string or a block (`body: |`), not as a YAML map.
+- Ben sees the method, the full URL and the body. Redirects are not followed. The response body comes back as the step's output with the status line last (`HTTP 201 Created`); any status but 2xx fails the step. `capture` works on a JSON response; `{{name}}` is not filled into the path or body.
+- An http step is the only kind of step on `site: proxy`.
 
 ## Hand finished work back for review
 

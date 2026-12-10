@@ -1,6 +1,7 @@
 package approve
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,6 +25,7 @@ import (
 const (
 	interruptedNote = "hopper up stopped while this step ran, so whether it took effect is unknown. hopper never runs it again by itself."
 	unstartedNote   = "hopper up stopped before this step started, so it did not run. Raise a new run for it if it is still needed."
+	omittedNote     = "Ben left this step out, so it did not run."
 )
 
 type stepJob struct {
@@ -31,8 +33,9 @@ type stepJob struct {
 	index  int
 	runID  string
 	digest string
-	// approved is how many steps from index on are approved to run.
-	approved int
+	// approved are the indexes of the steps from index on that are approved
+	// to run, past any left out between them.
+	approved []int
 	// allowlisted is a step hopper started with no card, which never
 	// switches the tailnet.
 	allowlisted bool
@@ -70,7 +73,7 @@ func (s *Service) execute(ctx context.Context, id string) {
 			held = ""
 		}
 		if need != "" && held != need {
-			if err := s.switcher.acquire(ctx, id, need, hosts, job.approved, job.allowlisted); err != nil {
+			if err := s.switcher.acquire(ctx, id, need, hosts, len(job.approved), job.allowlisted); err != nil {
 				s.mu.Lock()
 				s.endLocked(id, false)
 				s.mu.Unlock()
@@ -134,18 +137,18 @@ func (s *Service) tailnetFor(ctx context.Context, job *stepJob) (tailnet.Name, [
 	}
 	need := needs[job.index]
 	var hosts []string
-	for i := job.index; i < min(len(needs), job.index+job.approved); i++ {
-		if needs[i] == need {
-			hosts = append(hosts, tailnet.Host(resolved[i].Server))
+	for _, i := range job.approved {
+		if i < len(needs) && needs[i] == need {
+			hosts = append(hosts, tailnet.Host(endpoint(resolved[i])))
 		}
 	}
 	slices.Sort(hosts)
 	return need, slices.Compact(hosts)
 }
 
-// stepTailnets is, for each step, the tailnet its cluster is on. aws steps,
-// clusters with public endpoints and sites that do not run on the laptop's
-// tailnet need none.
+// stepTailnets is, for each step, the tailnet its cluster or URL is on. aws
+// and script steps, public endpoints and sites that do not run on the
+// laptop's tailnet need none.
 func stepTailnets(
 	on site.Site,
 	steps []run.Step,
@@ -156,26 +159,35 @@ func stepTailnets(
 		return needs
 	}
 	for i := range resolved {
-		if i < len(steps) && steps[i].Tool == run.ToolKubectl {
-			needs[i], _ = tailnet.ForServer(resolved[i].Server)
+		if i < len(steps) && (steps[i].Tool == run.ToolKubectl || steps[i].Tool == run.ToolHTTP) {
+			needs[i], _ = tailnet.ForServer(endpoint(resolved[i]))
 		}
 	}
 	return needs
 }
 
-func approvedFrom(entries []runlog.Entry, i int) int {
-	n := 0
-	for _, e := range entries[i:] {
-		if e.Step != i+n+1 || e.State != store.RunApproved {
+// endpoint is the server a kubectl step or the URL an http step reaches.
+func endpoint(r run.Resolved) string {
+	return cmp.Or(r.URL, r.Server)
+}
+
+// approvedFrom is the indexes of the steps from i on that are approved to
+// run, through the decided steps, past the ones left out between them.
+func approvedFrom(entries []runlog.Entry, i int) []int {
+	var approved []int
+	for j, e := range entries[i:] {
+		if e.Step != i+j+1 || (e.State != store.RunApproved && e.State != store.RunOmitted) {
 			break
 		}
-		n++
+		if e.State == store.RunApproved {
+			approved = append(approved, i+j)
+		}
 	}
-	return n
+	return approved
 }
 
 // nextApproved is the first approved step, provided every step before it
-// succeeded.
+// succeeded or was left out.
 func (s *Service) nextApproved(ctx context.Context, id string) (*stepJob, error) {
 	entries, err := s.log.ListRequest(ctx, id)
 	if err != nil {
@@ -185,7 +197,7 @@ func (s *Service) nextApproved(ctx context.Context, id string) (*stepJob, error)
 		switch {
 		case e.Step != i+1:
 			return nil, nil
-		case e.State == store.RunSucceeded:
+		case e.State.Passed():
 		case e.State == store.RunApproved:
 			return &stepJob{
 				view: s.held[id], index: i, runID: e.RunID, digest: e.Digest, approved: approvedFrom(entries, i),
@@ -349,6 +361,9 @@ func (s *Service) captured(
 		e, err := s.stepEntry(ctx, v.ID, j+1)
 		if err != nil {
 			return nil, err
+		}
+		if e.State == store.RunOmitted {
+			continue
 		}
 		got, err := run.CaptureFromFile(e.StdoutPath, capture)
 		if err != nil {

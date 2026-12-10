@@ -15,7 +15,7 @@ var (
 )
 
 func pciRun(steps ...Step) Request {
-	return Request{Site: SitePCI, Reason: "r", Evidence: "e", Steps: steps}
+	return Request{Site: SitePCI, Summary: "r", Steps: steps}
 }
 
 func TestComposeRefusesNeverRowsOnPCI(t *testing.T) {
@@ -35,7 +35,7 @@ func TestComposeRefusesNeverRowsOnPCI(t *testing.T) {
 }
 
 func TestComposeAllowsNeverRowsOffPCI(t *testing.T) {
-	r := Request{Site: SiteLaptop, Reason: "r", Evidence: "e", Steps: []Step{
+	r := Request{Site: SiteLaptop, Summary: "r", Steps: []Step{
 		{Tool: ToolKubectl, Target: pciKube, Args: Args{"get", "secrets"}},
 	}}
 	if _, err := r.Compose(); err != nil {

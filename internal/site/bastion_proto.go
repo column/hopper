@@ -47,10 +47,13 @@ const (
 )
 
 type attachRequest struct {
-	Op     string         `json:"op"`
-	ID     string         `json:"id,omitempty"`
-	Argv   []string       `json:"argv,omitempty"`
-	Offset *streamOffsets `json:"offset,omitempty"`
+	Op   string   `json:"op"`
+	ID   string   `json:"id,omitempty"`
+	Argv []string `json:"argv,omitempty"`
+	// Files are written to a new directory that the command runs in; each
+	// is base64 on the wire.
+	Files  map[string][]byte `json:"files,omitempty"`
+	Offset *streamOffsets    `json:"offset,omitempty"`
 }
 
 // streamOffsets are byte offsets into a command's stdout and stderr.

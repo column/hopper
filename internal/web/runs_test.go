@@ -55,9 +55,9 @@ func (f *fakeRuns) Get(_ context.Context, id string) (approve.RunStatus, error) 
 func (f *fakeRuns) Approve(
 	_ context.Context,
 	id, digest string,
-	stepOnly bool,
+	steps []int,
 ) (approve.RunStatus, error) {
-	f.calls = append(f.calls, fmt.Sprintf("approve %s %s step=%t", id, digest, stepOnly))
+	f.calls = append(f.calls, fmt.Sprintf("approve %s %s steps=%v", id, digest, steps))
 	return approve.RunStatus{ID: id}, f.err
 }
 
@@ -105,7 +105,7 @@ func TestRunCallsPassTheDigestAndMapRefusals(t *testing.T) {
 	h := newHarness(t)
 	write := map[string]string{"Origin": h.origin()}
 
-	resp, body := h.do(call{method: "POST", path: "/api/runs/r-1/approve", body: `{"digest":"abc","step":true}`, cookie: h.cookie, header: write})
+	resp, body := h.do(call{method: "POST", path: "/api/runs/r-1/approve", body: `{"digest":"abc","steps":[1,3]}`, cookie: h.cookie, header: write})
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("approve: %d %s", resp.StatusCode, body)
 	}
@@ -117,7 +117,7 @@ func TestRunCallsPassTheDigestAndMapRefusals(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || !strings.Contains(body, `"task_id":"t-1"`) {
 		t.Fatalf("task runs: %d %s", resp.StatusCode, body)
 	}
-	want := []string{"approve r-1 abc step=true", "deny r-1 use the read role", "history t-1"}
+	want := []string{"approve r-1 abc steps=[1 3]", "deny r-1 use the read role", "history t-1"}
 	if !slices.Equal(h.runs.calls, want) {
 		t.Errorf("calls = %q, want %q", h.runs.calls, want)
 	}
@@ -132,7 +132,7 @@ func TestRunCallsPassTheDigestAndMapRefusals(t *testing.T) {
 	}
 	for _, tt := range tests {
 		h.runs.err = tt.err
-		resp, body := h.do(call{method: "POST", path: "/api/runs/r-1/approve", body: `{"digest":"abc"}`, cookie: h.cookie, header: write})
+		resp, body := h.do(call{method: "POST", path: "/api/runs/r-1/approve", body: `{"digest":"abc","steps":[1]}`, cookie: h.cookie, header: write})
 		if resp.StatusCode != tt.want {
 			t.Errorf("%v: status %d (%s), want %d", tt.err, resp.StatusCode, body, tt.want)
 		}
@@ -141,5 +141,9 @@ func TestRunCallsPassTheDigestAndMapRefusals(t *testing.T) {
 	resp, body = h.do(call{method: "POST", path: "/api/runs/r-1/approve", body: `{"digest":"abc","yes":true}`, cookie: h.cookie, header: write})
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("unknown field: status %d (%s), want 400", resp.StatusCode, body)
+	}
+	resp, body = h.do(call{method: "POST", path: "/api/runs/r-1/approve", body: `{"digest":"abc"}`, cookie: h.cookie, header: write})
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), "steps is required") {
+		t.Errorf("no steps: status %d (%s), want 400 saying steps is required", resp.StatusCode, body)
 	}
 }

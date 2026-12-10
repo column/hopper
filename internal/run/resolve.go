@@ -17,7 +17,8 @@ import (
 )
 
 // Resolved is where a step lands: for aws the account and role its profile
-// assumes, for kubectl the cluster its context points at.
+// assumes, for kubectl the cluster its context points at, for http the URL.
+// A script has no target.
 type Resolved struct {
 	AccountID   string `json:"account_id,omitempty"`
 	AccountName string `json:"account_name,omitempty"`
@@ -27,6 +28,8 @@ type Resolved struct {
 	Cluster     string `json:"cluster,omitempty"`
 	Server      string `json:"server,omitempty"`
 	Namespace   string `json:"namespace,omitempty"`
+	// URL is where an http step's call goes.
+	URL string `json:"url,omitempty"`
 }
 
 // Resolver resolves targets against one machine's configs. The laptop
@@ -46,6 +49,8 @@ func (r Resolver) Resolve(s Step, c Command) (Resolved, error) {
 		return Resolved{AccountID: p.AccountID, AccountName: p.AccountName, Role: p.Role, Region: s.Target.Region}, nil
 	case ToolKubectl:
 		return r.Kube.resolve(s.Target.Context, c.Namespace)
+	case ToolScript:
+		return Resolved{}, nil
 	default:
 		return Resolved{}, validate.Errorf("tool %q has no target to resolve", s.Tool)
 	}

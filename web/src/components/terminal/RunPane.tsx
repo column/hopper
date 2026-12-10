@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { finalState, type StepEnd, streamOutput } from "~/api/client";
-import { duration, type OutputTarget } from "~/components/requests/Run";
+import { duration, type OutputTarget, stateLabels } from "~/components/requests/Run";
 import { cleanOutput } from "~/lib/text";
 
 // The page keeps the end of a long output; all of it is in the laptop's files.
@@ -51,15 +51,19 @@ export function RunPane({ target }: { target: OutputTarget }) {
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <p className="mb-1.5 font-mono text-[12px] text-muted-foreground">
-        {target.runId} · step {target.step} · <StepLine state={state} />
-      </p>
-      <pre ref={view} className="m-0 min-h-0 flex-1 overflow-auto font-mono text-[13px] leading-snug whitespace-pre-wrap [overflow-wrap:anywhere]" onScroll={onScroll}>
+    <div className="mt-1.5">
+      <pre
+        ref={view}
+        className="m-0 max-h-72 overflow-auto rounded border bg-gray-25 px-2 py-1.5 font-mono text-[12px] leading-snug whitespace-pre-wrap empty:hidden [overflow-wrap:anywhere] dark:bg-white/[0.02]"
+        onScroll={onScroll}
+      >
         {skipped > 0 && <span className="text-muted-foreground">… {skipped} earlier characters are only in the output files on this laptop{"\n"}</span>}
         {cleanOutput(text)}
         {text === "" && state && !finalState(state.state) && <span className="text-muted-foreground">no output yet</span>}
       </pre>
+      <p className="mt-1 text-[12px] text-muted-foreground">
+        <StepLine state={state} />
+      </p>
     </div>
   );
 }
@@ -67,7 +71,7 @@ export function RunPane({ target }: { target: OutputTarget }) {
 function StepLine({ state }: { state: StepEnd | null }) {
   if (!state) return <span>connecting</span>;
   if (!finalState(state.state)) return <span className={tone(state.state)}>{state.state === "approved" ? "waiting to start" : state.state}</span>;
-  const parts: string[] = [state.state];
+  const parts: string[] = [stateLabels[state.state] || state.state];
   if (state.exit_code !== undefined) parts.push(`exit ${state.exit_code}`);
   if (state.started_at && state.ended_at) parts.push(duration(Date.parse(state.ended_at) - Date.parse(state.started_at)));
   return <span className={tone(state.state)}>{parts.join(" · ")}</span>;

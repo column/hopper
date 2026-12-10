@@ -78,6 +78,7 @@ func (srv *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/runs/{id}/approval", serveJSON(srv.runApproval))
 	mux.HandleFunc("POST /v1/runs/{id}/output", serveJSON(srv.runOutput))
 	mux.HandleFunc("POST /v1/runs/{id}/result", serveJSON(srv.runResult))
+	mux.HandleFunc("PUT /v1/asks", serveJSON(srv.setAsks))
 	mux.HandleFunc("GET /v1/parents", serveJSON(srv.listParents))
 	mux.HandleFunc("POST /v1/parents", serveJSON(srv.trackParent))
 	mux.HandleFunc("DELETE /v1/parents/{id}", serveJSON(srv.untrackParent))

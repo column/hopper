@@ -211,10 +211,14 @@ func (l *lockedBuffer) String() string {
 }
 
 func (h *bastionHarness) exec(argv ...string) (<-chan execResult, *lockedBuffer) {
+	return h.execCommand(run.Command{Argv: argv})
+}
+
+func (h *bastionHarness) execCommand(cmd run.Command) (<-chan execResult, *lockedBuffer) {
 	ch := make(chan execResult, 1)
 	stdout, stderr := &lockedBuffer{}, &lockedBuffer{}
 	go func() {
-		res, err := h.b.Exec(context.Background(), run.Command{Argv: argv}, run.Output{Stdout: stdout, Stderr: stderr})
+		res, err := h.b.Exec(context.Background(), cmd, run.Output{Stdout: stdout, Stderr: stderr})
 		ch <- execResult{res, err, stdout.String(), stderr.String()}
 	}()
 	return ch, stdout
@@ -261,6 +265,25 @@ func TestBastionRunsCommandsOverOneConnection(t *testing.T) {
 	}
 	if h.dials != 1 {
 		t.Errorf("dialled %d times; want one connection for every command", h.dials)
+	}
+}
+
+func TestBastionRunsAScriptBesideItsFiles(t *testing.T) {
+	requireServe(t)
+	h := newBastionHarness(t)
+	h.start()
+	files := map[string][]byte{"check.sh": []byte("ls\ncat ids.txt\n"), "ids.txt": []byte("a\nb\n")}
+	ch, _ := h.execCommand(run.Command{Tool: run.ToolScript, Argv: []string{"bash", "check.sh"}, Files: files})
+	if r := wait(t, ch); r.err != nil || r.result.ExitCode != 0 || r.stdout != "check.sh\nids.txt\na\nb\n" {
+		t.Errorf("script = %+v", r)
+	}
+}
+
+func TestBastionResolvesAScriptBeforeItStarts(t *testing.T) {
+	b := NewBastion(BastionConfig{Dir: t.TempDir()})
+	got, err := b.Resolve(context.Background(), run.Step{Tool: run.ToolScript, File: "check.sh"}, run.Command{})
+	if err != nil || got != (run.Resolved{}) {
+		t.Errorf("Resolve = %+v, %v; want a script to need no target", got, err)
 	}
 }
 
@@ -524,9 +547,10 @@ func TestBastionWarnsWhenTimeIsShortOrAStepIsLong(t *testing.T) {
 		wantHas string
 	}{
 		{"plenty of time", BastionUp, 30 * time.Minute, []run.Command{get}, ""},
-		{"under five minutes", BastionUp, 4*time.Minute + 30*time.Second, []run.Command{get}, "stops for good in 4 minutes"},
-		{"a long step", BastionUp, 30 * time.Minute, []run.Command{get, rollout}, "kubectl rollout status can run long, and the bastion stops for good in 30 minutes"},
-		{"a long step, no bastion up", BastionDown, 0, []run.Command{rollout}, "an hour after it starts"},
+		{"under five minutes", BastionUp, 4*time.Minute + 30*time.Second, []run.Command{get}, "stops in 4 minutes"},
+		{"a long step near the end", BastionUp, 12 * time.Minute, []run.Command{get, rollout}, "kubectl rollout status can run long; the bastion stops in 12 minutes"},
+		{"a long step with time to spare", BastionUp, 30 * time.Minute, []run.Command{get, rollout}, ""},
+		{"a long step, no bastion up", BastionDown, 0, []run.Command{rollout}, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

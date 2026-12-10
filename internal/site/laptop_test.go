@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -31,6 +34,26 @@ func TestLaptopExecReportsTheExitCode(t *testing.T) {
 	}
 	if _, err := NewLaptop(nil).Exec(context.Background(), run.Command{Argv: []string{"/no/such/tool"}}, run.Output{Stdout: &out, Stderr: &out}); err == nil {
 		t.Error("a missing tool ran")
+	}
+}
+
+func TestLaptopRunsAScriptBesideItsFilesInANewDirectory(t *testing.T) {
+	files := map[string][]byte{"check.sh": []byte("pwd\nls\ncat ids.txt\n"), "ids.txt": []byte("a\nb\n")}
+	var stdout, stderr bytes.Buffer
+	cmd := run.Command{Tool: run.ToolScript, Argv: []string{"bash", "check.sh"}, Files: files}
+	got, err := NewLaptop(nil).Exec(context.Background(), cmd, run.Output{Stdout: &stdout, Stderr: &stderr})
+	if err != nil || got.ExitCode != 0 {
+		t.Fatalf("Exec = %+v, %v; stderr %q", got, err, stderr.String())
+	}
+	dir, rest, _ := strings.Cut(stdout.String(), "\n")
+	if rest != "check.sh\nids.txt\na\nb\n" {
+		t.Errorf("stdout = %q; want the files beside the script", stdout.String())
+	}
+	if !strings.Contains(filepath.Base(dir), "hopper-script-") {
+		t.Errorf("ran in %s; want a new directory", dir)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the script's directory is left behind: %v", err)
 	}
 }
 
@@ -124,6 +147,20 @@ func TestPCIResolveRefusesNeverRows(t *testing.T) {
 	staging.Args = run.Args{"get", "secrets"}
 	if _, err := laptop.Resolve(context.Background(), staging, run.Command{}); err != nil {
 		t.Errorf("get secrets on the laptop: %v", err)
+	}
+}
+
+func TestLaptopResolvesAScriptWithoutReadingItsConfigs(t *testing.T) {
+	laptop := NewLaptop(nil)
+	laptop.loadResolver = func() (run.Resolver, error) {
+		return run.Resolver{}, errors.New("kubeconfig: yaml: line 3: bad indentation")
+	}
+	got, err := laptop.Resolve(context.Background(), run.Step{Tool: run.ToolScript, File: "check.sh"}, run.Command{})
+	if err != nil || got != (run.Resolved{}) {
+		t.Errorf("script = %+v, %v; want it resolved with nothing to read", got, err)
+	}
+	if _, err := laptop.Resolve(context.Background(), awsStep("staging"), run.Command{}); err == nil {
+		t.Error("an aws step resolved with an unreadable config")
 	}
 }
 

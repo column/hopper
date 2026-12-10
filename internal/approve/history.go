@@ -99,20 +99,23 @@ func (s *Service) pastRun(a approval, entries []runlog.Entry) RunStatus {
 		TaskID:    a.TaskID,
 		DecidedAt: a.At,
 		Site:      a.Run.Site,
-		Reason:    a.Run.Reason,
-		Evidence:  a.Run.Evidence,
-		Expected:  a.Run.Expected,
+		Summary:   a.Run.Overview(),
 		Digest:    a.Digest,
 	}
 	for i, step := range a.Run.Steps {
-		ss := StepStatus{Step: i + 1, Tool: step.Tool, Capture: step.Capture, State: StepState(store.RunSkipped), Summary: "not run"}
-		if i < len(commands) {
-			ss.Action, ss.Argv = commands[i].Action.String(), commands[i].Argv
+		ss := newStepStatus(i, step, StepState(store.RunSkipped))
+		ss.Summary = "not run"
+		e, logged := logged[i+1]
+		if logged {
+			ss.Resolved = decodeResolved(e.Target)
 		}
-		if e, ok := logged[i+1]; ok {
+		if i < len(commands) {
+			ss.describe(commands[i])
+		}
+		if logged {
 			ss.RunID, ss.State, ss.Argv, ss.ExitCode, ss.Summary = e.RunID, StepState(e.State), e.Argv, e.ExitCode, e.Summary
 			ss.StartedAt, ss.EndedAt, ss.Reported = e.StartedAt, e.EndedAt, e.ReportedVersion == e.Version
-			ss.Resolved, ss.Decision = decodeResolved(e.Target), e.Decision
+			ss.Decision = e.Decision
 			if e.StdoutPath != "" {
 				ss.OutputDir = s.runDir(a.RequestID)
 			}

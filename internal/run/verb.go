@@ -7,18 +7,25 @@ import (
 )
 
 // Action is what a step does, read from its arguments: an aws service and
-// operation, or a kubectl verb and the resource kinds it names. The approval
+// operation, a kubectl verb and the resource kinds it names, or an http
+// method and resource. The approval
 // card shows it and grants match on it.
 type Action struct {
 	Service   string   `json:"service,omitempty"`
 	Operation string   `json:"operation,omitempty"`
 	Verb      string   `json:"verb,omitempty"`
 	Kinds     []string `json:"kinds,omitempty"`
+	// Resource is an http step's internalappsproxy resource; Verb is its
+	// method.
+	Resource string `json:"resource,omitempty"`
 }
 
 func (a Action) String() string {
 	if a.Service != "" {
 		return a.Service + " " + a.Operation
+	}
+	if a.Resource != "" {
+		return a.Verb + " " + a.Resource
 	}
 	if len(a.Kinds) == 0 {
 		return a.Verb

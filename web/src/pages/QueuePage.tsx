@@ -9,7 +9,6 @@ import { Header } from "~/components/layout/Header";
 import { nextWaiting, openCards, orderTasks } from "~/components/queue/order";
 import { QueueList } from "~/components/queue/QueueList";
 import { ErrorText } from "~/components/requests/common";
-import { BastionCard } from "~/components/status/Bastion";
 import { offHome, TailnetNotice } from "~/components/status/Tailnet";
 import { TaskPane } from "~/components/task/TaskPane";
 import { useTerminal } from "~/components/terminal/useTerminal";
@@ -32,7 +31,7 @@ export function QueuePage() {
   const { taskId } = useParams();
   const navigate = useNavigate();
   const now = useNow();
-  const { tailnet, bastion } = useLive();
+  const { tailnet } = useLive();
   const view = useView();
   const detail = useTask(taskId);
   const send = useAnswer();
@@ -93,7 +92,6 @@ export function QueuePage() {
     <div className="flex h-svh flex-col bg-background">
       <Header now={now} />
       <TailnetNotice view={tailnet} />
-      {bastion && <BastionCard status={bastion} now={now} />}
       <ResizablePanelGroup
         orientation="horizontal"
         className="min-h-0 flex-1"

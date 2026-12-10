@@ -351,20 +351,20 @@ func TestRunRaise(t *testing.T) {
 	if err := c.Call(ctx, "task.create", map[string]string{"title": "t", "dir": t.TempDir()}, &created); err != nil {
 		t.Fatalf("task.create: %v", err)
 	}
-	step := map[string]any{"tool": "kubectl", "target": map[string]string{"context": "eks-staging"}, "args": []string{"get", "pods"}}
-	params := func(reason string, args ...string) map[string]any {
+	step := map[string]any{"title": "List the pods", "tool": "kubectl", "target": map[string]string{"context": "eks-staging"}, "args": []string{"get", "pods"}}
+	params := func(summary string, args ...string) map[string]any {
 		s := maps.Clone(step)
 		if args != nil {
 			s["args"] = args
 		}
-		return map[string]any{"session_id": created.Session.ID, "site": "laptop", "reason": reason, "evidence": "e", "steps": []any{s}}
+		return map[string]any{"session_id": created.Session.ID, "site": "laptop", "summary": summary, "steps": []any{s}}
 	}
 
 	for _, tt := range []struct {
 		params map[string]any
 		want   string
 	}{
-		{params(strings.Repeat("x", 301)), "reason is 301 characters; the limit is 300"},
+		{params(strings.Repeat("x", 241)), "summary is 241 characters; the limit is 240"},
 		{params("r", "get", "pods", "-n", "prod"), `step 1: argument 3 "-n" sets -n (--namespace)`},
 		{map[string]any{"site": "laptop"}, "missing session_id"},
 	} {

@@ -1,11 +1,14 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
+import { Kbd } from "@/components/ui/kbd";
 import { cn } from "@/lib/utils";
-import { type BastionStatus, bastionAction, enterPIN } from "~/api/client";
+import { type BastionStatus, bastionAction, enterPIN, type RunStatus } from "~/api/client";
+import { useLive } from "~/api/live";
 import { useRunList } from "~/api/queries";
+import { BarRow } from "~/components/action/bar";
 import { Action } from "~/components/requests/common";
 import { useKeys } from "~/lib/keys";
-import { BAD, BANNER, BANNER_ACTIONS, MUTED, WARN } from "./classes";
+import { BAD, MUTED, WARN } from "./classes";
 
 const shortOnTime = 5;
 
@@ -35,20 +38,24 @@ function useAction() {
   return { busy, error, act };
 }
 
-// BastionClock sits in the header while hopper holds a bastion: minutes left
-// in its hour, and a way to stop it early.
+// tasksRunning counts the tasks with a step running on the bastion.
+function tasksRunning(runs: RunStatus[]): number {
+  return new Set(runs.filter((r) => r.site === "bastion" && r.steps.some((s) => s.state === "running")).map((r) => r.task_id)).size;
+}
+
+// BastionClock is the header's status of the bastion, while hopper holds
+// one: minutes left in its hour, and how many tasks run on it. It has no
+// actions; each task asks for what it needs in its own bar.
 export function BastionClock({ status, now }: { status: BastionStatus; now: number }) {
-  const { busy, error, act } = useAction();
+  const runs = useRunList().data ?? [];
   switch (status.state) {
     case "up": {
       const left = minutesLeft(status, now);
+      const running = tasksRunning(runs);
       return (
-        <span className={cn("tabular-nums", left !== null && left < shortOnTime && WARN)} title={error || undefined}>
-          bastion {left === null ? "up" : `${left}m`}
-          {status.running > 0 && ` · ${status.running} running`}
-          <button type="button" className="ml-2 cursor-pointer underline underline-offset-3 hover:text-foreground" disabled={busy} onClick={() => void act("stop")}>
-            stop
-          </button>
+        <span className={cn("tabular-nums", left !== null && left < shortOnTime && WARN)}>
+          bastion up{left !== null && ` · ${left}m left`}
+          {running > 0 && ` · ${plural(running, "task", "tasks")} running`}
         </span>
       );
     }
@@ -59,79 +66,109 @@ export function BastionClock({ status, now }: { status: BastionStatus; now: numb
     case "stopping":
       return <span>bastion stopping</span>;
     default:
-      return null;
+      return status.problem ? <span className={BAD} title={status.problem}>bastion failed</span> : null;
   }
 }
 
-interface CardProps {
+export interface BastionNeed {
   status: BastionStatus;
-  now: number;
+  // Approved steps of the task's runs waiting for the bastion, the same in
+  // other tasks, and the task's runs hopper cannot show until it has read
+  // the bastion's targets.
+  steps: number;
+  elsewhere: number;
+  unresolved: number;
 }
 
-// BastionCard asks Ben to start the bastion when an approved step waits for
-// it, or a bastion run cannot be shown until hopper has read its targets;
-// and to reconnect when the connection drops. One PIN and one touch.
-export function BastionCard({ status, now }: CardProps) {
+// useBastionNeed is what the task needs of the bastion before its runs can
+// be shown or run, or null if nothing.
+export function useBastionNeed(taskId: string): BastionNeed | null {
+  const { bastion } = useLive();
+  const all = (useRunList().data ?? []).filter((r) => r.site === "bastion");
+  if (!bastion || bastion.state === "up" || bastion.state === "stopping") return null;
+  // A step still running when the connection dropped waits on the reconnect,
+  // through its PIN and touch.
+  const reconnecting = bastion.state === "lost" || bastion.state === "starting";
+  const waiting = (runs: RunStatus[]) =>
+    runs.reduce((n, r) => n + r.steps.filter((s) => s.state === "approved" || (reconnecting && s.state === "running")).length, 0);
+  const runs = all.filter((r) => r.task_id === taskId);
+  const steps = waiting(runs);
+  const unresolved = bastion.knows_targets ? 0 : runs.filter((r) => r.next > 0 && r.problem).length;
+  if (steps === 0 && unresolved === 0) return null;
+  return { status: bastion, steps, elsewhere: waiting(all) - steps, unresolved };
+}
+
+// TaskBastion is the task's ask of the bastion, in its bar: start it,
+// reconnect it, or answer its PIN or touch.
+export function TaskBastion({ need }: { need: BastionNeed }) {
   const { busy, error, act } = useAction();
-  const runs = useRunList().data ?? [];
-  const unresolved = status.knows_targets ? 0 : runs.filter((r) => r.site === "bastion" && r.next > 0 && r.problem).length;
-  const lost = status.state === "lost";
-  const offer = (status.state === "down" || lost) && (status.queued > 0 || unresolved > 0 || (lost && status.running > 0));
+  const { status, steps, elsewhere, unresolved } = need;
+  const these = steps > 0 ? `these ${plural(steps, "step", "steps")}` : "this run";
+  const offer = status.state === "down" || status.state === "lost";
+  const [pinFocus, setPinFocus] = useState(0);
 
   useKeys((e) => {
     if (offer && !busy && e.key === "b") {
       void act("start");
       return true;
     }
+    if (status.pin_prompt && e.key === "p") {
+      setPinFocus((n) => n + 1);
+      return true;
+    }
     return false;
   });
 
   if (status.state === "starting") {
+    if (status.pin_prompt) {
+      return (
+        <div className="mb-3 grid gap-2">
+          <p className="flex items-center gap-2 text-[13px]">
+            Enter your YubiKey PIN: the bastion for {these} is waiting on it
+            <Kbd title="Puts the cursor in the PIN field">p</Kbd>
+          </p>
+          <PINField prompt={status.pin_prompt} focus={pinFocus} />
+        </div>
+      );
+    }
+    const touch = /touch|user presence/i.test(status.message ?? "");
     return (
-      <div className={BANNER}>
-        <span>Starting the bastion</span>
-        {status.pin_prompt ? <PINField prompt={status.pin_prompt} /> : <span className={MUTED}>waiting for ssh</span>}
-        {status.message && <span className={cn(MUTED, "font-mono text-[12px]")}>{status.message}</span>}
-      </div>
+      <p className="mb-3 text-[13px]">
+        {touch ? `Touch your YubiKey: the bastion for ${these} is waiting on it` : <span className={MUTED}>Starting the bastion for {these}</span>}
+        {!touch && status.message && <span className={cn(MUTED, "ml-2 font-mono text-[12px]")}>{status.message}</span>}
+      </p>
     );
   }
-  if (status.state === "up") {
-    const left = minutesLeft(status, now);
-    if (left === null || left >= shortOnTime) return null;
-    return (
-      <div className={cn(BANNER, WARN)}>
-        <span>Bastion stops in {plural(left, "minute", "minutes")}; running commands are cut off</span>
-      </div>
-    );
-  }
-  if (!offer) {
-    const note = status.problem || status.message;
-    return note ? <div className={cn(BANNER, status.problem && BAD)}>Bastion: {note}</div> : null;
-  }
-
-  const why: string[] = [];
-  if (lost) why.push(status.running > 0 ? `connection dropped, ${status.running} running` : "connection dropped");
-  if (status.queued > 0) why.push(`${plural(status.queued, "approved step waits", "approved steps wait")}`);
-  if (unresolved > 0) why.push(`${plural(unresolved, "run needs", "runs need")} its targets`);
+  if (!offer) return null;
+  const lost = status.state === "lost";
+  const why = lost
+    ? `Reconnect the bastion: ${these} ${steps === 1 ? "is" : "are"} waiting on it`
+    : steps > 0
+      ? `Start a bastion: needed to run ${these}; it stops on its own once idle, or after an hour`
+      : `Start a bastion: hopper reads its accounts and clusters to show ${unresolved === 1 ? "this run" : "these runs"}`;
   return (
-    <div className={BANNER}>
-      <span>
-        {lost ? "Reconnect the bastion" : "Start the bastion"}
-        <span className={MUTED}> · {why.join(" · ")}</span>
-      </span>
-      {status.problem && <span className={BAD}>{status.problem}</span>}
-      <span className={BANNER_ACTIONS}>
-        <Action keyLabel="b" label={lost ? "Reconnect" : "Start"} primary disabled={busy} onClick={() => void act("start")} />
-        {status.queued > 0 && !lost && <Action label="Fail the waiting steps" disabled={busy} onClick={() => void act("decline")} />}
-      </span>
-      {error && <span className={BAD}>{error}</span>}
+    <div className="mb-3 grid gap-2">
+      <BarRow button={<Action keyLabel="b" label={lost ? "Reconnect" : "Start bastion"} primary disabled={busy} onClick={() => void act("start")} />}>
+        <span className="text-foreground">{why}</span>
+      </BarRow>
+      {!lost && steps > 0 && (
+        <BarRow button={<Action label="Don't start" disabled={busy} onClick={() => void act("decline")} />}>
+          {elsewhere > 0
+            ? `Fail every approved step waiting on it: these, and ${plural(elsewhere, "step", "steps")} of other tasks`
+            : "Fail the approved steps waiting on it"}
+        </BarRow>
+      )}
+      {status.problem && <p className={cn("text-[13px]", BAD)}>{status.problem}</p>}
+      {error && <p className={cn("text-[13px]", BAD)}>{error}</p>}
     </div>
   );
 }
 
 // PINField hands ssh the YubiKey PIN. It is sent once and not kept.
-function PINField({ prompt }: { prompt: string }) {
+function PINField({ prompt, focus }: { prompt: string; focus: number }) {
   const [pin, setPIN] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => input.current?.focus(), [focus]);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const send = async (value: string) => {
@@ -148,15 +185,18 @@ function PINField({ prompt }: { prompt: string }) {
   };
   return (
     <form
-      className="inline-flex items-center gap-2"
+      className="flex items-center gap-2"
       onSubmit={(e) => {
         e.preventDefault();
         if (pin !== "") void send(pin);
       }}
     >
-      <label htmlFor="bastion-pin">{prompt}</label>
       <Input
+        ref={input}
         id="bastion-pin"
+        aria-label={prompt}
+        title={prompt}
+        placeholder="YubiKey PIN"
         inputSize="sm"
         className="w-48"
         type="password"
@@ -169,8 +209,8 @@ function PINField({ prompt }: { prompt: string }) {
           if (e.key === "Escape") void send("");
         }}
       />
-      <span className={MUTED}>then touch the key</span>
-      {error && <span className={BAD}>{error}</span>}
+      <span className={cn(MUTED, "text-[13px]")}>⏎ sends it; then touch the key</span>
+      {error && <span className={cn(BAD, "text-[13px]")}>{error}</span>}
     </form>
   );
 }

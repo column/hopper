@@ -98,11 +98,9 @@ type RunStatus struct {
 	// need, and what hopper is waiting for to reach it.
 	Waiting string `json:"waiting,omitempty"`
 	// Switch is the tailnet switch this run waits for, if Ben must confirm it.
-	Switch   *PendingSwitch `json:"switch,omitempty"`
-	Reason   string         `json:"reason"`
-	Evidence string         `json:"evidence"`
-	Expected string         `json:"expected,omitempty"`
-	Digest   string         `json:"digest,omitempty"`
+	Switch  *PendingSwitch `json:"switch,omitempty"`
+	Summary string         `json:"summary"`
+	Digest  string         `json:"digest,omitempty"`
 	// Problem is why this laptop cannot run it, such as a profile missing
 	// from its AWS config. Such a run can only be denied.
 	Problem string `json:"problem,omitempty"`
@@ -115,23 +113,33 @@ type RunStatus struct {
 }
 
 type StepStatus struct {
-	Step      int               `json:"step"`
-	RunID     string            `json:"run_id"`
-	Tool      run.Tool          `json:"tool"`
-	Action    string            `json:"action,omitempty"`
-	Argv      []string          `json:"argv,omitempty"`
-	Resolved  *run.Resolved     `json:"resolved,omitempty"`
-	Capture   map[string]string `json:"capture,omitempty"`
-	State     StepState         `json:"state"`
-	ExitCode  *int              `json:"exit_code,omitempty"`
-	StartedAt time.Time         `json:"started_at,omitzero"`
-	EndedAt   time.Time         `json:"ended_at,omitzero"`
-	Summary   string            `json:"summary,omitempty"`
-	OutputDir string            `json:"output_dir,omitempty"`
+	Step     int               `json:"step"`
+	Title    string            `json:"title,omitempty"`
+	RunID    string            `json:"run_id"`
+	Tool     run.Tool          `json:"tool"`
+	Action   string            `json:"action,omitempty"`
+	Argv     []string          `json:"argv,omitempty"`
+	Resolved *run.Resolved     `json:"resolved,omitempty"`
+	Capture  map[string]string `json:"capture,omitempty"`
+	// Uses are the names this step reads from earlier steps' captures.
+	Uses      []string  `json:"uses,omitempty"`
+	State     StepState `json:"state"`
+	ExitCode  *int      `json:"exit_code,omitempty"`
+	StartedAt time.Time `json:"started_at,omitzero"`
+	EndedAt   time.Time `json:"ended_at,omitzero"`
+	Summary   string    `json:"summary,omitempty"`
+	OutputDir string    `json:"output_dir,omitempty"`
 	// Reported is whether the daemon has this step's latest state.
 	Reported bool `json:"reported"`
-	// Decision is how the step was decided: approved, denied or allowlisted.
+	// Decision is how the step was decided: approved, denied, omitted or
+	// allowlisted.
 	Decision string `json:"decision,omitempty"`
+	// Script and HTTP show a script step in full and an http step's call.
+	Script *run.ScriptView `json:"script,omitempty"`
+	HTTP   *run.HTTPView   `json:"http,omitempty"`
+	// NeverGrantable is a step no grant can cover, so Ben approves it each
+	// time.
+	NeverGrantable bool `json:"never_grantable,omitempty"`
 }
 
 type Service struct {
@@ -300,13 +308,14 @@ func (s *Service) Get(ctx context.Context, id string) (RunStatus, error) {
 	return s.status(ctx, s.held[id])
 }
 
-// Approve runs the next step awaiting a decision and, unless stepOnly, every
-// step after it. digest is the one the caller showed Ben; the run is composed
-// and resolved again here and refused if it no longer matches.
+// Approve decides every step left: it runs the steps Ben selected and leaves
+// out the rest, which never run. No selection selects them all. digest is
+// the one the caller showed Ben; the run is composed and resolved again here
+// and refused if it no longer matches.
 func (s *Service) Approve(
 	ctx context.Context,
 	id, digest string,
-	stepOnly bool,
+	selected []int,
 ) (RunStatus, error) {
 	if err := s.holdOrRefresh(ctx, id); err != nil {
 		return RunStatus{}, err
@@ -330,26 +339,30 @@ func (s *Service) Approve(
 	if digest != st.Digest {
 		return RunStatus{}, fmt.Errorf("%w (given %.12s, now %.12s)", ErrDigestMismatch, digest, st.Digest)
 	}
-	last := len(st.Steps)
-	if stepOnly {
-		last = st.Next
+	chosen, err := selection(v.Run, st, selected)
+	if err != nil {
+		return RunStatus{}, err
 	}
-	if err := s.checkReady(ctx, v, st, last); err != nil {
+	if err := s.checkReady(ctx, v, st, chosen); err != nil {
 		return RunStatus{}, err
 	}
 	var (
 		decisions []approval
 		entries   []runlog.Entry
 	)
-	for step := st.Next; step <= last; step++ {
-		d := s.decision(v, st, step, Approved, "")
+	for step := st.Next; step <= len(st.Steps); step++ {
+		decision := Omitted
+		if chosen[step] {
+			decision = Approved
+		}
+		d := s.decision(v, st, step, decision, "")
 		decisions = append(decisions, d)
 		entries = append(entries, decisionEntry(v, st, d))
 	}
 	if err := s.record(ctx, decisions, entries); err != nil {
 		return RunStatus{}, err
 	}
-	slog.Info("run approved", "request", id, "from_step", st.Next, "to_step", last, "digest", st.Digest)
+	slog.Info("run approved", "request", id, "steps", slices.Sorted(maps.Keys(chosen)), "from_step", st.Next, "digest", st.Digest)
 	s.changed()
 	if err := s.refreshPinned(ctx, id); err != nil {
 		return RunStatus{}, err
@@ -417,6 +430,54 @@ func (s *Service) Deny(
 	return s.status(ctx, s.held[id])
 }
 
+// selection is the steps Ben chose to run: all those left if he chose none.
+// It refuses a step already decided, and a chosen step that uses a value
+// only a step left out would capture.
+func selection(r run.Request, st RunStatus, selected []int) (map[int]bool, error) {
+	chosen := map[int]bool{}
+	if selected != nil && len(selected) == 0 {
+		return nil, refused("select at least one step to run, or deny the run")
+	}
+	if selected == nil {
+		for step := st.Next; step <= len(st.Steps); step++ {
+			chosen[step] = true
+		}
+		return chosen, nil
+	}
+	for _, step := range selected {
+		if step < st.Next || step > len(st.Steps) {
+			return nil, refused("step %d is not one awaiting approval; steps %d to %d are", step, st.Next, len(st.Steps))
+		}
+		chosen[step] = true
+	}
+	lost := map[string]int{}
+	for i, step := range r.Steps {
+		n := i + 1
+		for _, name := range step.Uses() {
+			if from, ok := lost[name]; ok && chosen[n] {
+				return nil, refused("step %d uses {{%s}}, which step %d captures, so step %d cannot be left out", n, name, from, from)
+			}
+		}
+		for name := range step.Capture {
+			if leftOut(st, chosen, n) {
+				lost[name] = n
+			} else {
+				delete(lost, name)
+			}
+		}
+	}
+	return chosen, nil
+}
+
+// leftOut is whether step n does not run: Ben leaves it out now, or did
+// before.
+func leftOut(st RunStatus, chosen map[int]bool, n int) bool {
+	if n >= st.Next {
+		return !chosen[n]
+	}
+	return st.Steps[n-1].State == StepState(store.RunOmitted)
+}
+
 // refreshPinned pins a run Ben has just decided. s.mu is held.
 func (s *Service) refreshPinned(ctx context.Context, id string) error {
 	decided, err := s.approvals(ctx, id)
@@ -447,8 +508,11 @@ func decisionEntry(
 		State:     store.RunApproved,
 		Decision:  string(d.Decision),
 	}
-	if d.Decision == Denied {
+	switch d.Decision {
+	case Denied:
 		e.State, e.EndedAt, e.Summary = store.RunDenied, d.At, d.Reason
+	case Omitted:
+		e.State, e.EndedAt, e.Summary = store.RunOmitted, d.At, omittedNote
 	}
 	return e
 }
@@ -493,16 +557,16 @@ func (s *Service) holdOrRefresh(ctx context.Context, id string) error {
 }
 
 // checkReady refuses an approval the site cannot take. A site on the
-// laptop's tailnets checks only for steps that need a tailnet, since the
-// rest run whatever state Tailscale is in.
+// laptop's tailnets checks only for chosen steps that need a tailnet, since
+// the rest run whatever state Tailscale is in.
 func (s *Service) checkReady(
 	ctx context.Context,
 	v workflow.RunView,
 	st RunStatus,
-	last int,
+	chosen map[int]bool,
 ) error {
 	on := s.sites[st.Site]
-	if on.Tailnet() != "" && !s.needTailnet(on, v, st, last) {
+	if on.Tailnet() != "" && !s.needTailnet(on, v, st, chosen) {
 		return nil
 	}
 	ready, err := on.Ready(ctx)
@@ -519,7 +583,7 @@ func (s *Service) needTailnet(
 	on site.Site,
 	v workflow.RunView,
 	st RunStatus,
-	last int,
+	chosen map[int]bool,
 ) bool {
 	resolved := make([]run.Resolved, len(st.Steps))
 	for i, ss := range st.Steps {
@@ -528,7 +592,12 @@ func (s *Service) needTailnet(
 		}
 	}
 	needs := stepTailnets(on, v.Run.Steps, resolved)
-	return slices.ContainsFunc(needs[st.Next-1:last], func(n tailnet.Name) bool { return n != "" })
+	for i, need := range needs {
+		if chosen[i+1] && need != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // status composes and resolves the run now and merges in this laptop's
@@ -548,9 +617,7 @@ func (s *Service) status(ctx context.Context, v workflow.RunView) (RunStatus, er
 		SessionID: v.SessionID,
 		CreatedAt: v.CreatedAt,
 		Site:      v.Run.Site,
-		Reason:    v.Run.Reason,
-		Evidence:  v.Run.Evidence,
-		Expected:  v.Run.Expected,
+		Summary:   v.Run.Overview(),
 		Waiting:   s.switcher.reason(v.ID),
 		Switch:    s.switcher.pendingFor(v.ID),
 	}
@@ -563,15 +630,15 @@ func (s *Service) status(ctx context.Context, v workflow.RunView) (RunStatus, er
 		st.Digest = Digest(v.Run, commands, resolved)
 	}
 	for i, step := range v.Run.Steps {
-		ss := StepStatus{Step: i + 1, Tool: step.Tool, Capture: step.Capture, State: StepAwaiting}
+		ss := newStepStatus(i, step, StepAwaiting)
 		if i < len(v.Steps) {
 			ss.RunID = v.Steps[i].ID
 		}
-		if i < len(commands) {
-			ss.Action, ss.Argv = commands[i].Action.String(), commands[i].Argv
-		}
-		if i < len(resolved) {
+		if i < len(resolved) && resolved[i] != (run.Resolved{}) {
 			ss.Resolved = &resolved[i]
+		}
+		if i < len(commands) {
+			ss.describe(commands[i])
 		}
 		e, ran := logged[i+1]
 		stoppedBy := firstUnsucceeded(st.Steps)
@@ -598,6 +665,27 @@ func (s *Service) status(ctx context.Context, v workflow.RunView) (RunStatus, er
 		st.Warning = s.sites[v.Run.Site].Warning(commands[st.Next-1:])
 	}
 	return st, nil
+}
+
+func newStepStatus(i int, step run.Step, state StepState) StepStatus {
+	return StepStatus{
+		Step:           i + 1,
+		Title:          step.Title,
+		Tool:           step.Tool,
+		Capture:        step.Capture,
+		Uses:           step.Uses(),
+		NeverGrantable: !step.Tool.Grantable(),
+		State:          state,
+	}
+}
+
+// describe fills in what the card shows of the composed command. Resolved
+// must be set first, for an http step's URL.
+func (ss *StepStatus) describe(cmd run.Command) {
+	ss.Action, ss.Argv, ss.Script = cmd.Action.String(), cmd.Argv, cmd.ScriptView()
+	if ss.Resolved != nil {
+		ss.HTTP = cmd.HTTPView(*ss.Resolved)
+	}
 }
 
 // fillCaptured shows the next step's arguments with the values earlier steps
@@ -642,11 +730,11 @@ func (s *Service) compose(ctx context.Context, v workflow.RunView) ([]run.Comman
 	return commands, resolved, ""
 }
 
-// firstUnsucceeded is the first step that ended any way but succeeded,
-// which stops the steps after it.
+// firstUnsucceeded is the first step that ended any way but succeeded or
+// left out, which stops the steps after it.
 func firstUnsucceeded(steps []StepStatus) *StepStatus {
 	for i, ss := range steps {
-		if ss.State != StepSucceeded && store.RunState(ss.State).Final() {
+		if state := store.RunState(ss.State); state.Final() && !state.Passed() {
 			return &steps[i]
 		}
 	}
@@ -654,11 +742,11 @@ func firstUnsucceeded(steps []StepStatus) *StepStatus {
 }
 
 // nextDecision is the first step with no decision, provided every step
-// before it ran and succeeded.
+// before it succeeded or was left out.
 func nextDecision(steps []StepStatus) int {
 	for _, ss := range steps {
 		switch ss.State {
-		case StepSucceeded:
+		case StepSucceeded, StepState(store.RunOmitted):
 		case StepAwaiting:
 			return ss.Step
 		default:

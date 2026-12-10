@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 
 	"go.yaml.in/yaml/v3"
 
@@ -26,21 +25,42 @@ type Tool string
 const (
 	ToolAWS     Tool = "aws"
 	ToolKubectl Tool = "kubectl"
+	ToolScript  Tool = "script"
+	ToolHTTP    Tool = "http"
 )
 
+// Grantable is whether a grant can ever cover a step of this tool. A script
+// is shown in full and approved every time.
+func (t Tool) Grantable() bool { return t != ToolScript }
+
 type Request struct {
-	Site     Site   `json:"site" yaml:"site"`
-	Reason   string `json:"reason" yaml:"reason"`
-	Evidence string `json:"evidence" yaml:"evidence"`
-	Expected string `json:"expected,omitempty" yaml:"expected"`
-	Steps    []Step `json:"steps" yaml:"steps"`
+	Site Site `json:"site" yaml:"site"`
+	// Summary is what the run does and why, in a few lines; it heads the card.
+	Summary string `json:"summary" yaml:"summary"`
+	// Reason is the summary of a run raised before runs had one. It is read,
+	// never written: a run file cannot set it.
+	Reason string `json:"reason,omitempty" yaml:"-"`
+	// Files are attached for script steps. In a run file each is a path,
+	// relative to the file; ReadFile reads them in.
+	Files []Attachment `json:"files,omitempty" yaml:"files"`
+	Steps []Step       `json:"steps" yaml:"steps"`
 }
 
 type Step struct {
+	// Title says what the step does, in a few words, over its command.
+	Title   string            `json:"title,omitempty" yaml:"title"`
 	Tool    Tool              `json:"tool" yaml:"tool"`
 	Target  Target            `json:"target" yaml:"target"`
 	Args    Args              `json:"args" yaml:"args"`
 	Capture map[string]string `json:"capture,omitempty" yaml:"capture"`
+	// File is the attached file a script step runs with bash.
+	File string `json:"file,omitempty" yaml:"file"`
+	// Method, Resource, Path and Body are an http step's call to
+	// internalappsproxy.
+	Method   string `json:"method,omitempty" yaml:"method"`
+	Resource string `json:"resource,omitempty" yaml:"resource"`
+	Path     string `json:"path,omitempty" yaml:"path"`
+	Body     Body   `json:"body,omitempty" yaml:"body"`
 }
 
 type Target struct {
@@ -95,10 +115,9 @@ func Parse(data []byte) (*Request, error) {
 	return &r, nil
 }
 
-var textFields = []string{"reason", "evidence", "expected"}
-
-// refuseCutText catches an unquoted " #" in a text field, which YAML reads as
-// the start of a comment, so the card would show the text cut short.
+// refuseCutText catches an unquoted " #" in the summary or a step's title,
+// which YAML reads as the start of a comment, so the card would show the
+// text cut short.
 func refuseCutText(data []byte) error {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
@@ -107,17 +126,40 @@ func refuseCutText(data []byte) error {
 	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
 		return nil
 	}
-	fields := doc.Content[0].Content
-	for i := 0; i+1 < len(fields); i += 2 {
-		key, value := fields[i], fields[i+1]
-		if !slices.Contains(textFields, key.Value) {
-			continue
+	root := doc.Content[0]
+	if err := checkCut(root, "summary"); err != nil {
+		return err
+	}
+	steps := mappingValue(root, "steps")
+	if steps == nil || steps.Kind != yaml.SequenceNode {
+		return nil
+	}
+	for _, step := range steps.Content {
+		if err := checkCut(step, "title"); err != nil {
+			return err
 		}
-		if value.Style == 0 && value.LineComment != "" {
-			return validate.Errorf(
-				"line %d: %s stops at %q because YAML reads \" #\" as a comment; quote the whole value, or put the comment on its own line",
-				value.Line, key.Value, value.Value,
-			)
+	}
+	return nil
+}
+
+func checkCut(node *yaml.Node, field string) error {
+	value := mappingValue(node, field)
+	if value == nil || value.Style != 0 || value.LineComment == "" {
+		return nil
+	}
+	return validate.Errorf(
+		"line %d: %s stops at %q because YAML reads \" #\" as a comment; quote the whole value, or put the comment on its own line",
+		value.Line, field, value.Value,
+	)
+}
+
+func mappingValue(node *yaml.Node, key string) *yaml.Node {
+	if node.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if node.Content[i].Value == key {
+			return node.Content[i+1]
 		}
 	}
 	return nil

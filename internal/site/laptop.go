@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"syscall"
 	"time"
@@ -59,6 +60,9 @@ func (l *Laptop) Resolve(
 	step run.Step,
 	cmd run.Command,
 ) (run.Resolved, error) {
+	if step.Tool == run.ToolScript {
+		return run.Resolved{}, nil
+	}
 	if l.pci {
 		if v := step.Classify(cmd); v.Class == pci.Never {
 			return run.Resolved{}, validate.Errorf("the pci site never runs this, never table row %s: %s", v.Row, v.Reason)
@@ -109,22 +113,32 @@ func isPCI(step run.Step, r run.Resolved) bool {
 }
 
 func (l *Laptop) Ready(ctx context.Context) (Status, error) {
-	st := Status{Tailnet: l.tailnet}
-	current, err := l.tailscale.Current(ctx)
+	return tailnetReady(ctx, l.tailscale, l.name, l.tailnet), nil
+}
+
+// tailnetReady is whether the laptop is on the tailnet a site needs.
+func tailnetReady(
+	ctx context.Context,
+	ts TailnetReader,
+	name run.Site,
+	need tailnet.Name,
+) Status {
+	st := Status{Tailnet: need}
+	current, err := ts.Current(ctx)
 	if err != nil {
 		st.Detail = fmt.Sprintf("read the tailnet: %s", err)
-		return st, nil
+		return st
 	}
 	st.Current = current.Tailnet
 	switch {
-	case current.Tailnet != l.tailnet:
-		st.Detail = fmt.Sprintf("the laptop is on %s; %s needs %s", current.Tailnet, l.name, l.tailnet)
+	case current.Tailnet != need:
+		st.Detail = fmt.Sprintf("the laptop is on %s; %s needs %s", current.Tailnet, name, need)
 	case !current.Running():
 		st.Detail = "Tailscale is " + current.State
 	default:
 		st.Ready = true
 	}
-	return st, nil
+	return st
 }
 
 func (l *Laptop) Await(context.Context) error { return nil }
@@ -133,7 +147,7 @@ func (l *Laptop) Warning([]run.Command) string { return "" }
 
 // Exec runs the argument list directly, with no shell, in its own process
 // group so a Ctrl-C meant for hopper up does not reach it. Cancelling ctx
-// kills the group.
+// kills the group. A script runs in a new directory holding its files.
 func (l *Laptop) Exec(
 	ctx context.Context,
 	cmd run.Command,
@@ -143,6 +157,14 @@ func (l *Laptop) Exec(
 		return run.ExecResult{}, errors.New("exec: empty argument list")
 	}
 	c := exec.CommandContext(ctx, cmd.Argv[0], cmd.Argv[1:]...)
+	if cmd.Tool == run.ToolScript {
+		dir, err := run.StageFiles(cmd.Files)
+		if err != nil {
+			return run.ExecResult{}, err
+		}
+		defer os.RemoveAll(dir)
+		c.Dir = dir
+	}
 	c.Stdout, c.Stderr = out.Stdout, out.Stderr
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	c.Cancel = func() error { return syscall.Kill(-c.Process.Pid, syscall.SIGKILL) }

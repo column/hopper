@@ -55,7 +55,7 @@ func (r *Request) ComposeStep(i int, captured map[string]string) (Command, error
 		}
 	}
 	s.Args = args
-	cmd, err := s.compose(r.Site)
+	cmd, err := s.compose(r.Site, r.fileMap())
 	if err != nil {
 		return Command{}, stepError(i, err)
 	}

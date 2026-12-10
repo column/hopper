@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -21,14 +21,18 @@ import (
 
 var runCmd = &cobra.Command{
 	Use:   "run -f <run.yaml>",
-	Short: "Ask Ben to run aws or kubectl commands for you, then end your turn",
-	Long: `Ask Ben to run commands. The run is a YAML file of steps, each a tool, a
-target and an argument list; see the hopper skill for the format. hopper turns
-each step into an exact argument list with no shell, and refuses any argument
-that sets the target itself, such as --profile, --region, --context or -n.
+	Short: "Ask Ben to run aws, kubectl, script or http steps for you, then end your turn",
+	Long: `Ask Ben to run commands. The run is a YAML file of steps; see the hopper
+skill for the format. An aws or kubectl step is a tool, a target and an
+argument list: hopper turns it into an exact argument list with no shell, and
+refuses any argument that sets the target itself, such as --profile, --region,
+--context or -n. A script step runs an attached file with bash, shown to Ben
+in full and never covered by a grant. An http step (site proxy) is a POST,
+PUT, PATCH or DELETE to internalappsproxy that the laptop makes as Ben.
 
 Limits: reason 300 characters, evidence 600, expected 160; 1 to 10 steps; 100
-arguments a step, 4096 bytes each.
+arguments a step, 4096 bytes each; 5 attached files, 256 KB in total; an http
+body of 64 KB.
 
 --dry-run prints the argument lists and raises nothing. On the laptop,
 --resolve also shows the account, role and cluster each step lands on.
@@ -50,12 +54,11 @@ arrives as your next message.`,
 		if resolve && !dryRun {
 			return errors.New("--resolve works with --dry-run; the laptop resolves every run it is asked to approve")
 		}
-		data, err := os.ReadFile(file)
+		r, err := run.ReadFile(file)
 		if err != nil {
-			return fmt.Errorf("read run file: %w", err)
+			return err
 		}
-		r, err := run.Parse(data)
-		if err != nil {
+		if err := r.Validate(); err != nil {
 			return err
 		}
 		commands, err := r.Compose()
@@ -125,19 +128,16 @@ func printDryRun(
 			resolver = site.NewLaptop(tailnet.New())
 		case run.SitePCI:
 			resolver = site.NewPCI(tailnet.New())
+		case run.SiteProxy:
+			resolver = site.NewProxy(proxyURL(), tailnet.New())
 		default:
-			return fmt.Errorf("site %s resolves against that site's own config, which hopper cannot read yet; only laptop and pci runs resolve here", r.Site)
+			return fmt.Errorf("site %s resolves against that site's own config, which hopper cannot read yet; only laptop, pci and proxy runs resolve here", r.Site)
 		}
 	}
-	fmt.Printf("Run on %s: %s\n", r.Site, r.Reason)
-	fmt.Printf("Evidence: %s\n", r.Evidence)
-	if r.Expected != "" {
-		fmt.Printf("Expected: %s\n", r.Expected)
-	}
+	fmt.Printf("Run on %s: %s\n", r.Site, r.Overview())
 	for i, step := range r.Steps {
 		c := commands[i]
-		fmt.Printf("\nStep %d: %s %s, %s\n", i+1, step.Tool, c.Action, describeTarget(step.Target, c))
-		fmt.Printf("  %s\n", run.FormatArgv(c.Argv))
+		printStep(i, step, c)
 		for _, name := range slices.Sorted(maps.Keys(step.Capture)) {
 			fmt.Printf("  captures {{%s}} from %q\n", name, step.Capture[name])
 		}
@@ -152,6 +152,31 @@ func printDryRun(
 	}
 	fmt.Println("\nDry run: nothing was raised.")
 	return nil
+}
+
+func printStep(i int, step run.Step, c run.Command) {
+	fmt.Printf("\nStep %d: %s\n", i+1, step.Title)
+	switch c.Tool {
+	case run.ToolScript:
+		fmt.Printf("  script %s, never covered by a grant\n", run.FormatArgv(c.Argv))
+		v := c.ScriptView()
+		for _, f := range v.Files {
+			fmt.Printf("  file %s, %d bytes\n", f.Name, f.Size)
+		}
+		fmt.Printf("  --- %s ---\n%s", v.File, v.Text)
+		if !strings.HasSuffix(v.Text, "\n") {
+			fmt.Println()
+		}
+		fmt.Printf("  --- end of %s ---\n", v.File)
+	case run.ToolHTTP:
+		fmt.Printf("  http %s %s\n", c.HTTP.Method, c.HTTP.ProxyPath())
+		if c.HTTP.Body != "" {
+			fmt.Printf("  body: %s\n", c.HTTP.Body)
+		}
+	default:
+		fmt.Printf("  %s %s, %s\n", step.Tool, c.Action, describeTarget(step.Target, c))
+		fmt.Printf("  %s\n", run.FormatArgv(c.Argv))
+	}
 }
 
 func describeTarget(t run.Target, c run.Command) string {
@@ -169,6 +194,12 @@ func describeTarget(t run.Target, c run.Command) string {
 }
 
 func describeResolved(tool run.Tool, r run.Resolved) string {
+	switch tool {
+	case run.ToolScript:
+		return "runs in a new directory holding the attached files"
+	case run.ToolHTTP:
+		return "resolves to " + r.URL
+	}
 	if tool == run.ToolAWS {
 		return fmt.Sprintf("resolves to account %s (%s), role %s, region %s", r.AccountID, r.AccountName, r.Role, r.Region)
 	}

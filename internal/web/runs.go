@@ -23,7 +23,7 @@ const (
 type Runs interface {
 	List(ctx context.Context) ([]approve.RunStatus, error)
 	Get(ctx context.Context, id string) (approve.RunStatus, error)
-	Approve(ctx context.Context, id, digest string, stepOnly bool) (approve.RunStatus, error)
+	Approve(ctx context.Context, id, digest string, steps []int) (approve.RunStatus, error)
 	Deny(ctx context.Context, id, reason string) (approve.RunStatus, error)
 	StepOutput(ctx context.Context, id string, step int) (approve.StepOutput, error)
 	History(ctx context.Context, taskID string) ([]approve.RunStatus, error)
@@ -41,17 +41,21 @@ func (s *Server) getRun(w http.ResponseWriter, r *http.Request) {
 }
 
 // approveRun takes the digest of the run as the caller showed it, so what
-// runs is what Ben saw.
+// runs is what Ben saw, and the steps he chose to run.
 func (s *Server) approveRun(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Digest string `json:"digest"`
-		Step   bool   `json:"step"`
+		Steps  []int  `json:"steps"`
 	}
 	if !decodeRequest(w, r, &body) {
 		return
 	}
+	if body.Steps == nil {
+		writeError(w, http.StatusBadRequest, api.CodeInvalidParams, "steps is required: the steps Ben selected to run")
+		return
+	}
 	s.serveRun(w, r, func(ctx context.Context) (any, error) {
-		return s.runs.Approve(ctx, r.PathValue("id"), body.Digest, body.Step)
+		return s.runs.Approve(ctx, r.PathValue("id"), body.Digest, body.Steps)
 	})
 }
 

@@ -10,10 +10,10 @@ import (
 )
 
 const designExample = `site: bastion                    # laptop | bastion | pci | proxy
-reason: Roll the staging nodegroup to the patched AMI
-evidence: Nodegroup is on ami-0abc; two nodes cordoned; PDBs allow one at a time
+summary: Roll the staging nodegroup to the patched AMI
 steps:
-  - tool: kubectl                # aws | kubectl | helm | terraform | columnctl | gh | http | script
+  - title: Hold the API to one pod down
+    tool: kubectl                # aws | kubectl | helm | terraform | columnctl | gh | http | script
     target: {context: eks-staging, namespace: karpenter}
     args: [create, pdb, tmp-roll, --selector, app=api, --max-unavailable, "1"]
   - tool: aws
@@ -50,8 +50,7 @@ func TestParseAndComposeTheDesignExample(t *testing.T) {
 
 func TestParseKeepsArgumentsAsWritten(t *testing.T) {
 	r, err := Parse([]byte(`site: laptop
-reason: r
-evidence: e
+summary: r
 steps:
   - tool: kubectl
     target: {context: eks-prod}
@@ -82,8 +81,7 @@ steps:
 func TestParseAllowsCommentsThatCutNothing(t *testing.T) {
 	r, err := Parse([]byte(`site: laptop  # where it runs
 # chat #9, #28
-reason: "Three commands (chat #9, #28)"  # from RUNS.md
-evidence: 'seen in log #4123'
+summary: "Three commands (chat #9, #28)"  # from RUNS.md
 steps:
   - tool: aws  # read only
     target: {profile: staging, region: us-west-2}
@@ -92,8 +90,8 @@ steps:
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	if r.Reason != "Three commands (chat #9, #28)" || r.Evidence != "seen in log #4123" {
-		t.Errorf("reason %q, evidence %q", r.Reason, r.Evidence)
+	if r.Summary != "Three commands (chat #9, #28)" {
+		t.Errorf("summary %q", r.Summary)
 	}
 }
 
@@ -113,9 +111,10 @@ func TestParseRefuses(t *testing.T) {
 		{"a map in args", "steps:\n  - args: [get, {a: b}]\n", "each argument must be a single string"},
 		{"an alias in args", "steps:\n  - args: [&a get, *a]\n", "each argument must be a single string"},
 		{"not YAML", "site: [laptop\n", "read run file"},
-		{"a comment cutting the reason", "site: laptop\nreason: Three commands (chat #9, #28)\n", `line 2: reason stops at "Three commands (chat"`},
-		{"a comment cutting the evidence", "evidence: seen in log #4123\n", `evidence stops at "seen in log"`},
-		{"a comment cutting the expected result", "expected: CPU limit is 1200 # after patch\n", `expected stops at "CPU limit is 1200"`},
+		{"a comment cutting the summary", "site: laptop\nsummary: Three commands (chat #9, #28)\n", `line 2: summary stops at "Three commands (chat"`},
+		{"a comment cutting a step's title", "steps:\n  - title: Scale to 3 # then 1\n", `line 2: title stops at "Scale to 3"`},
+		{"a reason, which runs no longer have", "site: laptop\nreason: r\n", "field reason not found"},
+		{"evidence, which runs no longer have", "site: laptop\nevidence: e\n", "field evidence not found"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -135,10 +134,9 @@ func TestParseRefuses(t *testing.T) {
 
 func validRequest() Request {
 	return Request{
-		Site:     SiteLaptop,
-		Reason:   "List the staging clusters",
-		Evidence: "Read only",
-		Steps:    []Step{{Tool: ToolAWS, Target: staging, Args: Args{"eks", "list-clusters"}}},
+		Site:    SiteLaptop,
+		Summary: "List the staging clusters",
+		Steps:   []Step{{Title: "List the clusters", Tool: ToolAWS, Target: staging, Args: Args{"eks", "list-clusters"}}},
 	}
 }
 
@@ -151,17 +149,17 @@ func TestValidateNamesTheLimit(t *testing.T) {
 	}{
 		{"no site", func(r *Request) { r.Site = "" }, "site is required"},
 		{"an unknown site", func(r *Request) { r.Site = "prod" }, `site "prod" does not exist`},
-		{"no reason", func(r *Request) { r.Reason = " " }, "reason is required"},
-		{"a long reason", func(r *Request) { r.Reason = strings.Repeat("é", ReasonLimit+1) }, "reason is 301 characters; the limit is 300"},
-		{"no evidence", func(r *Request) { r.Evidence = "" }, "evidence is required"},
-		{"long evidence", func(r *Request) { r.Evidence = strings.Repeat("x", EvidenceLimit+1) }, "evidence is 601 characters; the limit is 600"},
-		{"a long expected result", func(r *Request) { r.Expected = strings.Repeat("x", ExpectedLimit+1) }, "expected is 161 characters; the limit is 160"},
-		{"an escape sequence in the reason", func(r *Request) { r.Reason = "ok\x1b[2Jfake" }, "reason contains a control character"},
-		{"a carriage return in the evidence", func(r *Request) { r.Evidence = "a\rb" }, "evidence contains a control character"},
+		{"no summary", func(r *Request) { r.Summary = " " }, "summary is required"},
+		{"only a reason, as runs raised before summaries had", func(r *Request) { r.Summary, r.Reason = "", "r" }, "summary is required"},
+		{"a long summary", func(r *Request) { r.Summary = strings.Repeat("é", SummaryLimit+1) }, "summary is 241 characters; the limit is 240"},
+		{"an escape sequence in the summary", func(r *Request) { r.Summary = "ok\x1b[2Jfake" }, "summary contains a control character"},
+		{"a step with no title", func(r *Request) { r.Steps[0].Title = "" }, "step 1: title is required"},
+		{"a long title", func(r *Request) { r.Steps[0].Title = strings.Repeat("x", TitleLimit+1) }, "step 1: title is 61 characters; the limit is 60"},
+		{"a title on two lines", func(r *Request) { r.Steps[0].Title = "one\ntwo" }, "step 1: title must be one line"},
 		{"no steps", func(r *Request) { r.Steps = nil }, "a run needs at least 1 step"},
 		{"too many steps", func(r *Request) { r.Steps = slices.Repeat([]Step{step}, MaxSteps+1) }, "11 steps; the limit is 10"},
 		{"a bad second step", func(r *Request) {
-			r.Steps = append(r.Steps, Step{Tool: ToolKubectl, Target: eksProd, Args: Args{"get", "pods", "--context=eks-prod"}})
+			r.Steps = append(r.Steps, Step{Title: "List pods", Tool: ToolKubectl, Target: eksProd, Args: Args{"get", "pods", "--context=eks-prod"}})
 		}, `step 2: argument 3 "--context=eks-prod" sets --context`},
 	}
 	for _, tt := range tests {
@@ -184,10 +182,8 @@ func TestValidateNamesTheLimit(t *testing.T) {
 
 func TestValidateAcceptsTheLimits(t *testing.T) {
 	r := validRequest()
-	r.Reason = strings.Repeat("é", ReasonLimit)
-	r.Evidence = strings.Repeat("x", EvidenceLimit)
-	r.Expected = strings.Repeat("x", ExpectedLimit)
-	r.Evidence = "line one\n\tline two"
+	r.Summary = strings.Repeat("é", SummaryLimit-20) + "\n\tline two"
+	r.Steps[0].Title = strings.Repeat("é", TitleLimit)
 	r.Steps = slices.Repeat(r.Steps, MaxSteps)
 	if err := r.Validate(); err != nil {
 		t.Errorf("validate: %v", err)
@@ -213,7 +209,7 @@ func TestValidateCaptures(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			r := validRequest()
 			r.Steps = tt.steps
-			err := r.Validate()
+			_, err := r.Compose()
 			if tt.want == "" {
 				if err != nil {
 					t.Errorf("validate: %v", err)

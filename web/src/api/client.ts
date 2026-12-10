@@ -137,18 +137,37 @@ export interface Resolved {
   cluster?: string;
   server?: string;
   namespace?: string;
+  // Where an http step's call goes.
+  url?: string;
 }
 
-export type StepState = "awaiting approval" | "approved" | "running" | "succeeded" | "failed" | "denied" | "skipped" | "unknown";
+// ScriptView is a script step in full: the file bash runs, its text, and
+// every file it runs beside.
+export interface ScriptView {
+  file: string;
+  text: string;
+  files: { name: string; size: number }[];
+}
+
+export interface HTTPView {
+  method: string;
+  url: string;
+  body?: string;
+}
+
+export type StepState = "awaiting approval" | "approved" | "running" | "succeeded" | "failed" | "denied" | "skipped" | "omitted" | "unknown";
 
 export interface StepStatus {
   step: number;
+  title?: string;
   run_id: string;
   tool: string;
   action?: string;
   argv?: string[];
   resolved?: Resolved;
   capture?: Record<string, string>;
+  // The names this step reads from earlier steps' captures.
+  uses?: string[];
   state: StepState;
   exit_code?: number;
   started_at?: string;
@@ -156,6 +175,10 @@ export interface StepStatus {
   summary?: string;
   output_dir?: string;
   reported: boolean;
+  script?: ScriptView;
+  http?: HTTPView;
+  // No grant can cover this step, so Ben approves it every time.
+  never_grantable?: boolean;
 }
 
 // RunStatus is a run as this laptop composed and resolved it.
@@ -166,9 +189,8 @@ export interface RunStatus {
   created_at: string;
   decided_at?: string;
   site: string;
-  reason: string;
-  evidence: string;
-  expected?: string;
+  // The agent's short account of what the run does and why.
+  summary: string;
   digest?: string;
   problem?: string;
   // What Ben should know before approving the steps left.
@@ -182,7 +204,7 @@ export interface RunStatus {
 }
 
 export function finalState(s: StepState): boolean {
-  return s === "succeeded" || s === "failed" || s === "denied" || s === "skipped" || s === "unknown";
+  return s === "succeeded" || s === "failed" || s === "denied" || s === "skipped" || s === "omitted" || s === "unknown";
 }
 
 export type Answer = { option: number } | { text: string };
@@ -237,14 +259,6 @@ export interface BastionStatus {
   message?: string;
   problem?: string;
   pin_prompt?: string;
-}
-
-// RunSummary is the part of a laptop run the page reads so far.
-export interface RunSummary {
-  id: string;
-  site: string;
-  next: number;
-  problem?: string;
 }
 
 export class ApiError extends Error {
@@ -318,8 +332,8 @@ export function enterPIN(pin: string): Promise<BastionStatus> {
   return call<BastionStatus>("/api/bastion/pin", { method: "POST", body: JSON.stringify({ pin }) });
 }
 
-export function listRuns(signal?: AbortSignal): Promise<RunSummary[]> {
-  return call<RunSummary[]>("/api/runs", { signal });
+export function listRuns(signal?: AbortSignal): Promise<RunStatus[]> {
+  return call<RunStatus[]>("/api/runs", { signal });
 }
 
 export function getRun(id: string, signal?: AbortSignal): Promise<RunStatus> {
@@ -330,12 +344,13 @@ export function getTaskRuns(taskId: string, signal?: AbortSignal): Promise<RunSt
   return call<RunStatus[]>(`/api/tasks/${encodeURIComponent(taskId)}/runs`, { signal });
 }
 
-// approveRun sends the digest of the run as the page showed it; hopper up
-// refuses it if the run would now compose or resolve to anything else.
-export function approveRun(id: string, digest: string, step: boolean): Promise<RunStatus> {
+// approveRun sends the digest of the run as the page showed it, and the steps
+// Ben selected; the rest never run. hopper up refuses it if the run would now
+// compose or resolve to anything else.
+export function approveRun(id: string, digest: string, steps: number[]): Promise<RunStatus> {
   return call<RunStatus>(`/api/runs/${encodeURIComponent(id)}/approve`, {
     method: "POST",
-    body: JSON.stringify({ digest, step }),
+    body: JSON.stringify({ digest, steps }),
   });
 }
 

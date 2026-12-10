@@ -41,8 +41,11 @@ type Input struct {
 	CreatedAt    time.Time
 	Sessions     []Session
 	OpenRequests []Request
-	BriefTodo    []string
-	Waits        []Wait
+	// Asks are what hopper up reports Ben must do at the laptop for a run,
+	// which are not requests.
+	Asks      []Request
+	BriefTodo []string
+	Waits     []Wait
 	// AgentReview, set while the reviewer agent has the task, says whose
 	// move it is.
 	AgentReview string
@@ -68,9 +71,9 @@ const (
 // The rules are DESIGN.md's "State (the reducer)" table, in order. Snoozes
 // (1) are not built yet.
 func Reduce(in Input) Verdict {
-	if len(in.OpenRequests) > 0 {
-		oldest := slices.MinFunc(in.OpenRequests, func(a, b Request) int { return a.CreatedAt.Compare(b.CreatedAt) })
-		return Verdict{NeedsYou, countMore(oldest.Title, len(in.OpenRequests)), oldest.CreatedAt}
+	if asks := append(slices.Clone(in.OpenRequests), in.Asks...); len(asks) > 0 {
+		oldest := slices.MinFunc(asks, func(a, b Request) int { return a.CreatedAt.Compare(b.CreatedAt) })
+		return Verdict{NeedsYou, countMore(oldest.Title, len(asks)), oldest.CreatedAt}
 	}
 	running := slices.DeleteFunc(slices.Clone(in.Sessions), func(s Session) bool { return !s.Running })
 	if len(running) > 0 {
