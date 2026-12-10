@@ -47,6 +47,14 @@ func (tx Tx) ListRequests(ctx context.Context, filter RequestFilter) ([]Request,
 	return listRequests(ctx, tx.tx, filter)
 }
 
+func (tx Tx) ListMessages(ctx context.Context, filter MessageFilter) ([]Message, error) {
+	return listMessages(ctx, tx.tx, filter)
+}
+
+func (tx Tx) ListSessions(ctx context.Context, filter SessionFilter) ([]Session, error) {
+	return listSessions(ctx, tx.tx, filter)
+}
+
 // HasMessage reports whether the task has ever had a message of kind for role.
 func (tx Tx) HasMessage(
 	ctx context.Context,

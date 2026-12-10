@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 
@@ -40,7 +41,7 @@ func (s *Service) startReview(ctx context.Context, sess *store.Session) (bool, e
 		return false, err
 	}
 	tk := s.ticketFor(ctx, *t)
-	started, skip := false, false
+	started, skip, busy := false, false, ""
 	// The diff snapshot runs git, so it is taken before the write whenever the
 	// work may go to Ben; the write decides, and settle drops an unused one.
 	var diff *diffSnapshot
@@ -50,6 +51,9 @@ func (s *Service) startReview(ctx context.Context, sess *store.Session) (bool, e
 	err = s.store.InTx(ctx, func(tx store.Tx) error {
 		current, err := tx.GetTask(ctx, t.ID)
 		if err != nil || current.Stage != store.StageCoding {
+			return err
+		}
+		if busy, err = coderBusy(ctx, tx, t.ID); err != nil || busy != "" {
 			return err
 		}
 		// Read with the write, so a skip saved a moment ago is not lost.
@@ -78,6 +82,10 @@ func (s *Service) startReview(ctx context.Context, sess *store.Session) (bool, e
 		})
 	})
 	diff.settle(err)
+	if busy != "" {
+		slog.Info("the coder is not idle; the review starts when its next turn ends", "task", t.ID, "busy", busy)
+		return true, err
+	}
 	if err != nil || !started {
 		return started, err
 	}
@@ -88,6 +96,33 @@ func (s *Service) startReview(ctx context.Context, sess *store.Session) (bool, e
 	slog.Info("the coder finished; starting the agent review", "task", t.ID)
 	s.WakeStarts()
 	return true, nil
+}
+
+// coderBusy says why the task's coder is not idle with nothing queued: a turn
+// running, or a message waiting for it. A hand-off to the reviewer then
+// would review a tree the coder is about to change, so it waits for the turn
+// end that follows. A message no session confirmed does not count: it waits
+// for a replacement session, as deliverNext lets it.
+func coderBusy(ctx context.Context, tx store.Tx, taskID string) (string, error) {
+	sessions, err := tx.ListSessions(ctx, store.SessionFilter{TaskID: taskID})
+	if err != nil {
+		return "", err
+	}
+	for _, sess := range sessions {
+		if sess.Role == store.SessionRoleMain && sess.TurnState == store.TurnRunning {
+			return fmt.Sprintf("%s is in turn %d", sess.ID, sess.Turn), nil
+		}
+	}
+	pending, err := tx.ListMessages(ctx, store.MessageFilter{TaskID: taskID, Role: store.SessionRoleMain, State: store.MessagePending})
+	if err != nil {
+		return "", err
+	}
+	for _, m := range pending {
+		if m.Attempts < maxSendAttempts {
+			return fmt.Sprintf("%s message %s is queued for it", m.Kind, m.ID), nil
+		}
+	}
+	return "", nil
 }
 
 // held reports whether the task has a wait or an open request that holds it

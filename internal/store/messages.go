@@ -111,7 +111,11 @@ func (s *Store) GetMessage(ctx context.Context, id string) (*Message, error) {
 
 // ListMessages returns messages oldest first, the order they are delivered in.
 func (s *Store) ListMessages(ctx context.Context, filter MessageFilter) ([]Message, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	return listMessages(ctx, s.db, filter)
+}
+
+func listMessages(ctx context.Context, q querier, filter MessageFilter) ([]Message, error) {
+	rows, err := q.QueryContext(ctx, `
 SELECT `+messageColumns+`
 FROM message
 WHERE

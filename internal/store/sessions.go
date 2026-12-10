@@ -99,7 +99,11 @@ func (s *Store) GetSession(ctx context.Context, id string) (*Session, error) {
 }
 
 func (s *Store) ListSessions(ctx context.Context, filter SessionFilter) ([]Session, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	return listSessions(ctx, s.db, filter)
+}
+
+func listSessions(ctx context.Context, q querier, filter SessionFilter) ([]Session, error) {
+	rows, err := q.QueryContext(ctx, `
 SELECT `+sessionColumns+`
 FROM session
 WHERE

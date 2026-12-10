@@ -34,7 +34,7 @@ func (s *Service) loopNext(ctx context.Context, sess *store.Session) (bool, erro
 		return true, err
 	}
 	tk := s.ticketFor(ctx, *t)
-	capped := false
+	capped, busy := false, ""
 	err = s.store.InTx(ctx, func(tx store.Tx) error {
 		l, err := tx.GetLoop(ctx, sess.TaskID)
 		if err != nil {
@@ -42,6 +42,9 @@ func (s *Service) loopNext(ctx context.Context, sess *store.Session) (bool, erro
 		}
 		if l.Phase != store.LoopPhaseAgent || l.WaitingOn != store.WaitingOnCoder {
 			return nil
+		}
+		if busy, err = coderBusy(ctx, tx, sess.TaskID); err != nil || busy != "" {
+			return err
 		}
 		if rounds := l.Round - 1; rounds >= s.cfg.Review.MaxRounds+l.Extended {
 			events, err := tx.CurrentLoopEvents(ctx, sess.TaskID)
@@ -55,6 +58,9 @@ func (s *Service) loopNext(ctx context.Context, sess *store.Session) (bool, erro
 	})
 	if err != nil {
 		return true, err
+	}
+	if busy != "" {
+		slog.Info("the coder is not idle; the work goes back for re-review when its next turn ends", "task", sess.TaskID, "busy", busy)
 	}
 	if capped {
 		slog.Info("the agent review reached its last round; asked Ben", "task", sess.TaskID, "rounds", l.Round-1)

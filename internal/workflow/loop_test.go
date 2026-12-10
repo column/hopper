@@ -764,3 +764,99 @@ func TestSwitchingTheReviewerMidReviewDoesNotSendTheWorkToBen(t *testing.T) {
 		t.Errorf("loop = %+v, want the agent review going on", l)
 	}
 }
+
+// A message queued for the coder as its turn ends is delivered first; the
+// review starts only once the turn that follows ends with nothing queued.
+func TestTheReviewWaitsForTheCoderToBeIdleWithNothingQueued(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.change(h.inWorktree())
+	h.ready(h.sess.ID)
+	h.startTurn(h.sess.ID)
+	h.setTurn(h.sess.ID, store.TurnIdle)
+	h.queue(store.SessionRoleMain, "one more thing")
+	if err := h.flow.AfterTurnEnd(h.ctx, h.sess.ID); err != nil {
+		t.Fatal(err)
+	}
+	if stage := h.stage(); stage != store.StageCoding || len(h.pending(store.SessionRoleReview)) != 0 {
+		t.Fatalf("stage %s with %d reviewer messages; want coding and none while a message waits", stage, len(h.pending(store.SessionRoleReview)))
+	}
+
+	// The message is sent and starts the next turn before this turn's steps
+	// run again: a turn is running, so still no review.
+	if err := h.deliver(); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.sent) != 1 || !strings.HasSuffix(h.sent[0], "one more thing") {
+		t.Fatalf("sent %q, want the queued message", h.sent)
+	}
+	h.startTurn(h.sess.ID)
+	if err := h.flow.AfterTurnEnd(h.ctx, h.sess.ID); err != nil {
+		t.Fatal(err)
+	}
+	if stage := h.stage(); stage != store.StageCoding {
+		t.Fatalf("stage %s while the coder's turn runs, want coding", stage)
+	}
+
+	h.setTurn(h.sess.ID, store.TurnIdle)
+	if err := h.flow.AfterTurnEnd(h.ctx, h.sess.ID); err != nil {
+		t.Fatal(err)
+	}
+	if stage := h.stage(); stage != store.StageReview {
+		t.Errorf("stage %s after an idle turn end, want review", stage)
+	}
+	if p := h.pending(store.SessionRoleReview); len(p) != 1 || p[0].Kind != MessageReviewKickoff {
+		t.Errorf("reviewer messages %+v, want the kickoff", p)
+	}
+}
+
+// A message queued after deliverNext looked, but before the hand-off is
+// written, still holds the review.
+func TestAMessageQueuedDuringTheHandOffHoldsTheReview(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.change(h.inWorktree())
+	h.ready(h.sess.ID)
+	h.queue(store.SessionRoleMain, "Ben says wait")
+	sess, err := h.store.GetSession(h.ctx, h.sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handled, err := h.flow.startReview(h.ctx, sess)
+	if err != nil || !handled {
+		t.Fatalf("startReview = %t, %v; want handled with nothing done", handled, err)
+	}
+	if stage := h.stage(); stage != store.StageCoding || len(h.open()) != 0 {
+		t.Errorf("stage %s, open %+v; want coding with nothing raised", stage, h.open())
+	}
+}
+
+// The hand-back to the reviewer after a round waits the same way.
+func TestTheReReviewWaitsForTheCoderToBeIdle(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	rev := h.inAgentReview()
+	h.feedback(rev, "Rename x to y.")
+	if _, err := h.flow.Ready(h.ctx, h.sess.ID, "Renamed it."); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.deliver(); err != nil {
+		t.Fatal(err)
+	}
+	h.startTurn(h.sess.ID)
+	h.setTurn(h.sess.ID, store.TurnIdle)
+	h.startTurn(h.sess.ID)
+	if err := h.flow.AfterTurnEnd(h.ctx, h.sess.ID); err != nil {
+		t.Fatal(err)
+	}
+	if l := h.loop(); l.WaitingOn != store.WaitingOnCoder || len(h.pending(store.SessionRoleReview)) != 0 {
+		t.Fatalf("loop %+v with reviewer messages; want it with the coder while its turn runs", l)
+	}
+	h.setTurn(h.sess.ID, store.TurnIdle)
+	if err := h.flow.AfterTurnEnd(h.ctx, h.sess.ID); err != nil {
+		t.Fatal(err)
+	}
+	if l := h.loop(); l.WaitingOn != store.WaitingOnReviewer {
+		t.Errorf("loop %+v, want it back with the reviewer", l)
+	}
+}
