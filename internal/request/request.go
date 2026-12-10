@@ -65,6 +65,8 @@ func Decode(typ store.RequestType, payload json.RawMessage) (Shape, error) {
 		shape = &Error{}
 	case store.RequestProblem:
 		shape = &Problem{}
+	case store.RequestRunGrant:
+		shape = &Grant{}
 	default:
 		return nil, fmt.Errorf("unknown request type %q", typ)
 	}
@@ -84,8 +86,11 @@ func ValidateAnswer(shape Shape, a Answer) error {
 	if v, ok := shape.(answerValidator); ok {
 		return v.validateAnswer(a)
 	}
-	if _, isRun := shape.(*Run); isRun {
+	switch shape.(type) {
+	case *Run:
 		return validate.Errorf("a run is approved or denied on the laptop, which composes the exact commands; it cannot be answered here")
+	case *Grant:
+		return validate.Errorf("a grant is approved or denied on the laptop, which keeps it; it cannot be answered here")
 	}
 	if _, isError := shape.(*Error); isError && a.Text != "" {
 		return validate.Errorf("the daemon acts on an error's options; answer with an option number")

@@ -90,12 +90,16 @@ type BastionConfig struct {
 	Dir string
 	// Changed is called with the new status whenever it changes.
 	Changed func(BastionStatus)
+	// Granted reports whether a grant on the bastion is in force, which
+	// keeps it up while idle (D-17). It must not call back into the bastion.
+	Granted func() bool
 }
 
 // Bastion runs commands on Ben's bastion over one long-lived `columnctl
 // bastion attach` (D-2). Starting it costs one PIN and one touch; after that
 // every approved step runs over the same connection. It is stopped after
-// BastionIdleLimit with nothing queued or running (D-17).
+// BastionIdleLimit with nothing queued or running and no grant in force
+// (D-17).
 type Bastion struct {
 	dir         string
 	attachArgv  []string
@@ -105,6 +109,7 @@ type Bastion struct {
 	now         func() time.Time
 	idleLimit   time.Duration
 	changed     func(BastionStatus)
+	granted     func() bool
 	tasks       sync.WaitGroup
 
 	mu    sync.Mutex
@@ -135,6 +140,7 @@ func NewBastion(cfg BastionConfig) *Bastion {
 		now:        time.Now,
 		idleLimit:  BastionIdleLimit,
 		changed:    cfg.Changed,
+		granted:    cfg.Granted,
 		state:      BastionDown,
 		wake:       make(chan struct{}),
 	}
@@ -659,14 +665,15 @@ func (b *Bastion) Run(ctx context.Context) error {
 }
 
 // Poll forgets a lost bastion whose hour is over, and stops one that has had
-// nothing queued or running for idleLimit.
+// nothing queued or running for idleLimit and no grant in force.
 func (b *Bastion) Poll(ctx context.Context) {
+	granted := b.granted != nil && b.granted()
 	b.mu.Lock()
 	expired := b.endIfExpiredLocked()
 	if expired {
 		b.changeLocked()
 	}
-	idle := (b.state == BastionUp || b.state == BastionLost) &&
+	idle := (b.state == BastionUp || b.state == BastionLost) && !granted &&
 		b.queued == 0 && b.running == 0 && b.now().Sub(b.lastActive) >= b.idleLimit
 	b.mu.Unlock()
 	if expired {

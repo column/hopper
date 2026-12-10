@@ -15,6 +15,7 @@ const (
 	RequestQuestion  RequestType = "question"
 	RequestReview    RequestType = "review"
 	RequestRun       RequestType = "run"
+	RequestRunGrant     RequestType = "run_grant"
 	RequestReviewers RequestType = "reviewers"
 	RequestMerge     RequestType = "merge"
 	RequestClose     RequestType = "close"

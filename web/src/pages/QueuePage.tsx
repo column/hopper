@@ -11,6 +11,7 @@ import { QuickTaskForm } from "~/chat/QuickTaskForm";
 import { nextWaiting, openCards, orderTasks } from "~/components/queue/order";
 import { QueueList } from "~/components/queue/QueueList";
 import { ErrorText } from "~/components/requests/common";
+import { GrantsStrip } from "~/components/status/Grants";
 import { offHome, TailnetNotice } from "~/components/status/Tailnet";
 import { UpdateNotice } from "~/components/status/Update";
 import { TaskPane } from "~/components/task/TaskPane";
@@ -134,6 +135,7 @@ export function QueuePage({ review = false }: { review?: boolean }) {
       <Header now={now} />
       <UpdateNotice />
       <TailnetNotice view={tailnet} />
+      <GrantsStrip now={now} />
       <ResizablePanelGroup
         orientation="horizontal"
         className="min-h-0 flex-1"

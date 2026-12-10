@@ -64,9 +64,12 @@ type Run struct {
 	ExitCode  *int            `json:"exit_code,omitempty"`
 	Summary   string          `json:"summary,omitempty"`
 	OutputRef string          `json:"output_ref,omitempty"`
+	// RunGrantID is the grant that approved the step, if one did.
+	RunGrantID string `json:"run_grant_id,omitempty"`
 }
 
-const runColumns = `id, request_id, step, site, tool, target, argv, state, started_at, ended_at, exit_code, summary, output_ref`
+const runColumns = `id, request_id, step, site, tool, target, argv, state, started_at, ended_at, exit_code, summary, output_ref,
+run_grant_id`
 
 func (s *Store) GetRun(ctx context.Context, id string) (*Run, error) {
 	row := s.db.QueryRowContext(ctx, `
@@ -283,9 +286,9 @@ func insertRun(
 	}
 	_, err = q.ExecContext(ctx, `
 INSERT INTO run (`+runColumns+`)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.ID, r.RequestID, r.Step, r.Site, r.Tool, string(r.Target), string(argv), r.State,
-		formatTime(r.StartedAt), formatTime(r.EndedAt), exitCode, r.Summary, r.OutputRef,
+		formatTime(r.StartedAt), formatTime(r.EndedAt), exitCode, r.Summary, r.OutputRef, r.RunGrantID,
 	)
 	if err != nil {
 		return fmt.Errorf("insert run step %d: %w", r.Step, err)
@@ -317,8 +320,9 @@ SET
     ended_at = ?,
     exit_code = ?,
     summary = ?,
-    output_ref = ?
-WHERE id = ?`, r.State, formatTime(r.StartedAt), formatTime(r.EndedAt), exitCode, r.Summary, r.OutputRef, r.ID)
+    output_ref = ?,
+    run_grant_id = ?
+WHERE id = ?`, r.State, formatTime(r.StartedAt), formatTime(r.EndedAt), exitCode, r.Summary, r.OutputRef, r.RunGrantID, r.ID)
 	if err != nil {
 		return fmt.Errorf("update run %s: %w", r.ID, err)
 	}
@@ -339,7 +343,7 @@ func scanRun(row rowScanner) (*Run, error) {
 	)
 	err := row.Scan(
 		&r.ID, &r.RequestID, &r.Step, &r.Site, &r.Tool, &target, &argv, &r.State,
-		&startedAt, &endedAt, &exitCode, &r.Summary, &r.OutputRef,
+		&startedAt, &endedAt, &exitCode, &r.Summary, &r.OutputRef, &r.RunGrantID,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, err

@@ -52,6 +52,10 @@ type fakeSite struct {
 	// await, when set, is the site not being up yet.
 	await   chan error
 	warning string
+	// drift, when set, makes every resolve of a kubectl step land on a
+	// different server, as if the kubeconfig changed between reads.
+	drift    bool
+	resolves int
 }
 
 func (f *fakeSite) Name() run.Site { return f.name }
@@ -74,7 +78,12 @@ func (f *fakeSite) Resolve(
 	if step.Tool == run.ToolAWS {
 		return run.Resolved{AccountID: f.account, AccountName: step.Target.Profile, Role: "ReadOnly", Region: step.Target.Region}, nil
 	}
-	return run.Resolved{Context: step.Target.Context, Cluster: step.Target.Context, Server: "https://" + step.Target.Context + "." + f.suffix, Namespace: "default"}, nil
+	server := "https://" + step.Target.Context + "." + f.suffix
+	if f.drift {
+		f.resolves++
+		server += fmt.Sprintf(":%d", 6443+f.resolves)
+	}
+	return run.Resolved{Context: step.Target.Context, Cluster: step.Target.Context, Server: server, Namespace: "default"}, nil
 }
 
 func (f *fakeSite) Ready(context.Context) (site.Status, error) {
@@ -246,14 +255,56 @@ func (f *fakeTailscale) switched() []tailnet.Name {
 }
 
 type fakeDaemon struct {
-	mu   sync.Mutex
-	runs []workflow.RunView
+	mu        sync.Mutex
+	runs      []workflow.RunView
+	grants    []workflow.GrantView
+	decisions map[string]workflow.GrantDecision
+	decideErr error
+	// decideBlocks holds a request's delivery until its channel closes, as an
+	// agent that is mid-turn does.
+	decideBlocks map[string]chan struct{}
+	decideCalls  map[string]int
 }
 
 func (d *fakeDaemon) UnfinishedRuns(context.Context) ([]workflow.RunView, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return slices.Clone(d.runs), nil
+}
+
+func (d *fakeDaemon) OpenGrants(context.Context) ([]workflow.GrantView, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var open []workflow.GrantView
+	for _, g := range d.grants {
+		if _, decided := d.decisions[g.ID]; !decided {
+			open = append(open, g)
+		}
+	}
+	return open, nil
+}
+
+func (d *fakeDaemon) DecideGrant(_ context.Context, requestID string, decision workflow.GrantDecision) error {
+	d.mu.Lock()
+	if d.decideCalls == nil {
+		d.decideCalls = map[string]int{}
+	}
+	d.decideCalls[requestID]++
+	block := d.decideBlocks[requestID]
+	d.mu.Unlock()
+	if block != nil {
+		<-block
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.decideErr != nil {
+		return d.decideErr
+	}
+	if d.decisions == nil {
+		d.decisions = map[string]workflow.GrantDecision{}
+	}
+	d.decisions[requestID] = decision
+	return nil
 }
 
 type harness struct {
@@ -270,6 +321,8 @@ type harness struct {
 	dir    string
 	stop   context.CancelFunc
 	done   chan struct{}
+	// clock is the time a grant test moves, if it uses one.
+	clock *fakeClock
 }
 
 func newHarness(t *testing.T, script ...scripted) *harness {
@@ -761,7 +814,7 @@ func TestRecoverMarksACrashedStepUnknownAndNeverRunsAgain(t *testing.T) {
 			decisions = append(decisions, approval{RequestID: v.ID, TaskID: "t-1", Site: "laptop", Step: i + 1, RunID: v.Steps[i].ID, Digest: "d", Decision: Approved, Run: v.Run, At: time.Now()})
 			entries = append(entries, runlog.Entry{RunID: v.Steps[i].ID, RequestID: v.ID, TaskID: "t-1", Step: i + 1, Site: "laptop", Digest: "d", State: state, Summary: "partial"})
 		}
-		if err := h.svc.record(h.ctx, decisions, entries); err != nil {
+		if err := h.svc.record(h.ctx, decisions, entries, nil); err != nil {
 			t.Fatal(err)
 		}
 	}

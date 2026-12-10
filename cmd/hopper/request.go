@@ -49,8 +49,12 @@ func printRequest(r workflow.RequestView) {
 		fmt.Printf("  answer: %s\n", r.Answer)
 		return
 	}
-	if r.Type == store.RequestRun {
+	switch r.Type {
+	case store.RequestRun:
 		fmt.Println("  a run is approved or denied on the laptop")
+		return
+	case store.RequestRunGrant:
+		fmt.Println("  a grant is approved or denied on the laptop")
 		return
 	}
 	for i, choice := range r.Choices {

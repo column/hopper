@@ -92,7 +92,11 @@ func runStepLine(st store.Run) string {
 	if !st.StartedAt.IsZero() && !st.EndedAt.IsZero() {
 		line += "  " + st.EndedAt.Sub(st.StartedAt).Round(time.Millisecond).String()
 	}
-	return line + "  " + strings.Join(st.Argv, " ")
+	line += "  " + strings.Join(st.Argv, " ")
+	if st.RunGrantID != "" {
+		line += "  (under " + st.RunGrantID + ")"
+	}
+	return line
 }
 
 func parseSince(raw string, now time.Time) (time.Time, error) {

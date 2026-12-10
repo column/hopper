@@ -1,5 +1,6 @@
 import type { Answer, PRView, Request } from "~/api/client";
 import { CardText } from "./common";
+import { Grant } from "./Grant";
 import { Close, Merge, Reviewers } from "./PRCards";
 import { ErrorCard } from "./Error";
 import { ProblemNotice } from "./ProblemNotice";
@@ -41,6 +42,8 @@ export function RequestCard({ request, active, onAnswer, onExecuting, onOpen, on
       return <ProblemNotice request={request} active={active} submit={submit} />;
     case "run":
       return <Run request={request} active={active} onExecuting={onExecuting} onOpen={onOpen} onDecided={onDecided} onApproved={onApproved} />;
+    case "run_grant":
+      return <Grant request={request} active={active} onDecided={onDecided} />;
     default:
       return <CardText>{request.title}</CardText>;
   }

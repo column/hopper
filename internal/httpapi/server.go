@@ -99,6 +99,8 @@ func (srv *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/parents", serveJSON(srv.listParents))
 	mux.HandleFunc("POST /v1/parents", serveJSON(srv.trackParent))
 	mux.HandleFunc("DELETE /v1/parents/{id}", serveJSON(srv.untrackParent))
+	mux.HandleFunc("GET /v1/grants/open", serveJSON(srv.openGrants))
+	mux.HandleFunc("POST /v1/grants/{id}/decision", serveJSON(srv.grantDecision))
 	mux.HandleFunc("GET /v1/events", srv.events)
 	mux.HandleFunc("GET /v1/term/{session}", srv.term)
 	mux.HandleFunc("GET /v1/tasks/{id}/ports/{port}", srv.boxPort)

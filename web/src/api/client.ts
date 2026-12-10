@@ -2,7 +2,7 @@ import type { Anchor } from "~/review/anchors";
 
 export type State = "needs you" | "working" | "waiting";
 
-export type RequestType = "question" | "review" | "run" | "reviewers" | "merge" | "close" | "error" | "problem";
+export type RequestType = "question" | "review" | "run" | "run_grant" | "reviewers" | "merge" | "close" | "error" | "problem";
 
 export interface Request {
   id: string;
@@ -349,6 +349,8 @@ export interface StepStatus {
   // The summary looked like a card number or a credential, so the agent was
   // told only that it was withheld.
   withheld?: boolean;
+  // The grant that approved the step, if one did.
+  run_grant_id?: string;
 }
 
 // RunStatus is a run as this laptop composed and resolved it.
@@ -672,6 +674,76 @@ export function approveRun(id: string, digest: string, steps: number[]): Promise
   });
 }
 
+export interface GrantScope {
+  site: string;
+  tool: string;
+  account?: string;
+  context?: string;
+  namespace?: string;
+  verbs: string[];
+  kinds?: string[];
+  selectors?: boolean;
+}
+
+export interface GrantAsked {
+  scope: GrantScope;
+  duration: string;
+  max_runs?: number;
+  reason: string;
+}
+
+// GrantRequest is a grant an agent asked for. words is its scope in plain
+// words; a request with a problem can only be denied.
+export interface GrantRequest {
+  id: string;
+  task_id: string;
+  created_at: string;
+  asked: GrantAsked;
+  words: string;
+  // The asked duration in minutes, as hopper up reads it.
+  minutes?: number;
+  digest?: string;
+  problem?: string;
+}
+
+// Grant is a grant in force on this laptop.
+export interface Grant {
+  id: string;
+  request_id: string;
+  task_id: string;
+  asked: GrantAsked;
+  expires_at: string;
+  max_runs: number;
+  used: number;
+  words: string;
+}
+
+export interface GrantsView {
+  requests: GrantRequest[];
+  live: Grant[];
+}
+
+export function getGrants(signal?: AbortSignal): Promise<GrantsView> {
+  return call<GrantsView>("/api/grants", { signal });
+}
+
+// approveGrant approves a grant as the card showed it, for a duration and
+// run cap that may only be lower than asked.
+export function approveGrant(id: string, digest: string, duration: string, maxRuns: number): Promise<Grant> {
+  return call<Grant>(`/api/grants/requests/${encodeURIComponent(id)}/approve`, {
+    method: "POST",
+    body: JSON.stringify({ digest, duration, max_runs: maxRuns }),
+  });
+}
+
+export function denyGrant(id: string, reason: string): Promise<void> {
+  return call<void>(`/api/grants/requests/${encodeURIComponent(id)}/deny`, { method: "POST", body: JSON.stringify({ reason }) });
+}
+
+export function revokeGrant(id: string): Promise<Grant> {
+  return call<Grant>(`/api/grants/${encodeURIComponent(id)}/revoke`, { method: "POST" });
+}
+
 export function denyRun(id: string, reason: string): Promise<RunStatus> {
   return call<RunStatus>(`/api/runs/${encodeURIComponent(id)}/deny`, {
     method: "POST",
@@ -733,6 +805,7 @@ export interface StreamHandlers {
   bastion: (b: BastionStatus) => void;
   runs: () => void;
   tailnet: (t: TailnetView) => void;
+  runGrants: () => void;
   update: (u: PageUpdate) => void;
 }
 
@@ -786,6 +859,7 @@ export function subscribe(h: StreamHandlers): () => void {
     s.addEventListener("change", (e) => h.change(JSON.parse((e as MessageEvent).data)));
     s.addEventListener("bastion", (e) => h.bastion(JSON.parse((e as MessageEvent).data)));
     s.addEventListener("runs", h.runs);
+    s.addEventListener("run_grants", h.runGrants);
     s.addEventListener("tailnet", (e) => h.tailnet(JSON.parse((e as MessageEvent).data)));
     s.addEventListener("update", (e) => h.update(JSON.parse((e as MessageEvent).data)));
   };

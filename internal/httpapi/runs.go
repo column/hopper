@@ -23,7 +23,7 @@ func (srv *Server) runApproval(ctx context.Context, r *http.Request) (any, error
 	if rep.State != "" && rep.State != store.RunApproved {
 		return nil, validate.Errorf("an approval is for a step that has not started; report it as output or a result")
 	}
-	return srv.flow.ReportRunStep(ctx, r.PathValue("id"), workflow.StepReport{State: store.RunApproved, Summary: rep.Summary})
+	return srv.flow.ReportRunStep(ctx, r.PathValue("id"), workflow.StepReport{State: store.RunApproved, Summary: rep.Summary, RunGrantID: rep.RunGrantID})
 }
 
 // runOutput is the laptop saying a step is running, with its output so far.

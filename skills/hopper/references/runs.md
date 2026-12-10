@@ -24,7 +24,7 @@ hopper run --dry-run -f run.yaml   # prints the exact argument lists; raises not
 hopper run -f run.yaml             # raises it; then end your turn
 ```
 
-hopper validates the file and its error names the step, argument and rule; fix it and try again. For a quick read, `hopper run --wait 5m -f run.yaml` waits for the result.
+hopper validates the file and its error names the step, argument and rule; fix it and try again. For a quick read, or a run inside a live grant, `hopper run --wait 5m -f run.yaml` waits for the result.
 
 - **`site`**: `laptop` (Ben's laptop), `bastion` (admin roles; waits for Ben to start the bastion), `pci` (the PCI account and `eks-pci-*` clusters; PCI targets must use it) or `proxy` (an internalappsproxy write as Ben). A profile can mean a different role per site: `staging` is read-only on the laptop and admin on the bastion.
 - **`summary`** (two or three short lines) heads Ben's card: what it does, why it is safe, what success looks like. Each step's **`title`** says in plain words what it does.

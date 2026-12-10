@@ -213,10 +213,10 @@ func rowOf(v workflow.TaskView) Row {
 	return Row{TaskView: v, Actions: actions}
 }
 
-// A run is approved on the laptop, which composes its commands; the daemon
-// refuses to answer one.
+// A run is approved on the laptop, which composes its commands, and a grant
+// on the laptop, which keeps it; the daemon refuses to answer either.
 func answerable(r workflow.RequestView) bool {
-	return r.Type != store.RequestRun
+	return r.Type != store.RequestRun && r.Type != store.RequestRunGrant
 }
 
 func (srv *Server) answer(ctx context.Context, r *http.Request) (any, error) {
