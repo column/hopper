@@ -23,6 +23,9 @@ const (
 	// NoteNudged is a Linear comment the agent was told to read in its
 	// ticket. It is kept so a comment is acted on once, however it is read.
 	NoteNudged NoteState = "nudged"
+	// NoteInfo is shown to Ben and asks nothing of him, such as a bot's
+	// review that found nothing.
+	NoteInfo NoteState = "info"
 )
 
 const (

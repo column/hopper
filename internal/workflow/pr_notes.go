@@ -33,7 +33,8 @@ const (
 	noteBodyLimit = 4000
 )
 
-// commentNotes are a note for each comment on the PR.
+// commentNotes are a note for each comment on the PR. A quiet comment's note
+// is for information and joins no card.
 func commentNotes(now pr.Status) []store.Note {
 	notes := make([]store.Note, 0, len(now.Comments))
 	for _, c := range now.Comments {
@@ -41,7 +42,11 @@ func commentNotes(now pr.Status) []store.Note {
 		if c.Path != "" {
 			body = c.Path + ": " + body
 		}
-		notes = append(notes, store.Note{Source: store.NotePRComments, ExternalID: c.ID, Author: c.Author, Body: clip(body, noteBodyLimit), URL: c.URL})
+		n := store.Note{Source: store.NotePRComments, ExternalID: c.ID, Author: c.Author, Body: clip(body, noteBodyLimit), URL: c.URL}
+		if c.Quiet {
+			n.State = store.NoteInfo
+		}
+		notes = append(notes, n)
 	}
 	return notes
 }

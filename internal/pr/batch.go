@@ -369,7 +369,10 @@ func (n *prNode) comments(author string) []Comment {
 		if who == "" || who == author || strings.TrimSpace(c.Body) == "" || c.DatabaseID == 0 {
 			return
 		}
-		out = append(out, Comment{ID: kind + ":" + strconv.FormatInt(c.DatabaseID, 10), Author: who, Body: c.Body, URL: c.URL, Path: c.Path, At: at})
+		cm, ok := triage(Comment{ID: kind + ":" + strconv.FormatInt(c.DatabaseID, 10), Author: who, Body: c.Body, URL: c.URL, Path: c.Path, At: at})
+		if ok {
+			out = append(out, cm)
+		}
 	}
 	for _, c := range n.Comments.Nodes {
 		add("comment", c, c.CreatedAt)
@@ -384,6 +387,9 @@ func (n *prNode) comments(author string) []Comment {
 			continue
 		}
 		review := r.commentNode
+		if codexReceipt(review.Body) {
+			review.Body = ""
+		}
 		if more := r.Comments.TotalCount - len(r.Comments.Nodes); more > 0 {
 			tail := "1 more line comment"
 			if more > 1 {

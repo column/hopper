@@ -128,7 +128,8 @@ type Check struct {
 }
 
 // Comment is a PR conversation comment, a review's body or a review
-// comment on a line. ID is unique on GitHub, prefixed by which it is.
+// comment on a line. ID is unique on GitHub, prefixed by which it is. Bots'
+// chatter is left out (see triage).
 type Comment struct {
 	ID     string    `json:"id"`
 	Author string    `json:"author"`
@@ -136,6 +137,9 @@ type Comment struct {
 	URL    string    `json:"url,omitempty"`
 	Path   string    `json:"path,omitempty"`
 	At     time.Time `json:"at"`
+	// Quiet is a comment Ben sees as a note that asks nothing of him, such
+	// as a bot's review that found nothing.
+	Quiet bool `json:"quiet,omitempty"`
 }
 
 // Review is a submitted review: APPROVED, CHANGES_REQUESTED, COMMENTED or

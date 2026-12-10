@@ -168,7 +168,7 @@ export interface Note {
   author?: string;
   body: string;
   url?: string;
-  state: "new" | "sent" | "dismissed" | "nudged" | "rerun";
+  state: "new" | "sent" | "dismissed" | "nudged" | "rerun" | "info";
   created_at: string;
 }
 

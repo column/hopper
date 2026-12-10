@@ -99,6 +99,27 @@ func TestPRCommentsAreNotesOnOneCard(t *testing.T) {
 	}
 }
 
+// TestQuietCommentIsANoteWithoutACard: a bot's review that found nothing is
+// an info note and raises no card; a real comment after it raises one that
+// shows only the real comment.
+func TestQuietCommentIsANoteWithoutACard(t *testing.T) {
+	t.Parallel()
+	r := newPRRig(t, "reviewers: skip")
+	quiet := prComment("comment:1", pr.CodexAuthor, pr.CodexNoFindings)
+	quiet.Quiet = true
+	r.apply(openPR(func(s *pr.Status) { s.Comments = []pr.Comment{quiet} }))
+	if open := r.open(); len(open) != 0 {
+		t.Errorf("a quiet comment raised %+v", open)
+	}
+	if got := r.notes(store.NotePRComments); !slices.Equal(got, []string{"comment:1 info"}) {
+		t.Errorf("notes = %v, want the quiet comment as info", got)
+	}
+	r.apply(openPR(func(s *pr.Status) { s.Comments = []pr.Comment{quiet, prComment("comment:2", "alice", "Nit.")} }))
+	if q := payloadOf[request.Question](t, r.only(store.RequestQuestion)); q.Text != "alice commented on PR #7" || len(q.Notes) != 1 {
+		t.Errorf("question = %+v, want alice's comment alone", q)
+	}
+}
+
 func TestLeavingPRCommentsDismissesThem(t *testing.T) {
 	t.Parallel()
 	r := newPRRig(t, "reviewers: skip")

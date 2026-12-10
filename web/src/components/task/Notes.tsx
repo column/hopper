@@ -3,11 +3,14 @@ import { cn } from "@/lib/utils";
 import type { Note } from "~/api/client";
 import { age } from "~/lib/time";
 
-const nudgedTitle = "The agent was told to read this in its ticket";
+const quietTitle: Partial<Record<Note["state"], string>> = {
+  nudged: "The agent was told to read this in its ticket",
+  info: "For your information; nothing to do",
+};
 
 // Notes are what reached the task from outside, newest first (the daemon lists
-// them oldest first). A nudged note is greyed: the agent reads it in its
-// ticket, so Ben need not act on it.
+// them oldest first). A nudged or info note is greyed: the agent reads it in
+// its ticket, or it asks nothing, so Ben need not act on it.
 export function Notes({ notes, now }: { notes: Note[]; now: number }) {
   if (notes.length === 0) return null;
   const newest = [...notes].reverse();
@@ -16,7 +19,7 @@ export function Notes({ notes, now }: { notes: Note[]; now: number }) {
       <h3 className="mb-1.5 text-[12px] text-muted-foreground">Notes</h3>
       <ul className="grid gap-3">
         {newest.map((n) => (
-          <li key={n.id} title={n.state === "nudged" ? nudgedTitle : undefined} className={cn("text-[13px]", n.state === "nudged" && "text-muted-foreground")}>
+          <li key={n.id} title={quietTitle[n.state]} className={cn("text-[13px]", quietTitle[n.state] && "text-muted-foreground")}>
             <p className="text-[12px] text-muted-foreground">
               {n.url ? (
                 <a href={n.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 underline-offset-2 hover:text-foreground hover:underline">

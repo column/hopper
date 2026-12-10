@@ -12,7 +12,8 @@ import (
 
 // noteCard records notes for the task and puts the new ones before Ben: on
 // the task's open question with the action, which they join, or on a new one.
-// build makes the question for all the notes it shows.
+// build makes the question for all the notes it shows. A note recorded in
+// another state than new, such as info, joins no card.
 func noteCard(
 	ctx context.Context,
 	tx store.Tx,
@@ -28,7 +29,7 @@ func noteCard(
 		if err != nil {
 			return err
 		}
-		if isNew {
+		if isNew && note.State == store.NoteNew {
 			created = append(created, *note)
 		}
 	}

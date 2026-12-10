@@ -87,7 +87,8 @@ func openPRTask(t *testing.T, extra ...fakeagent.Rule) (*daemon, string) {
 }
 
 // TestPRNotes: comments on the PR, from people and bots, become notes on one
-// pr_comments question, and a later comment joins it. Sending them queues
+// pr_comments question, and a later comment joins it. Linear's linkback is
+// dropped, and Codex's review with no findings is an info note on no card. Sending them queues
 // one message listing every comment. Failing checks become notes on a
 // ci_failed question that offers a rerun on the laptop when it can do one,
 // and the rerun is a run for the laptop with the exact gh and depot argument
@@ -102,12 +103,15 @@ func TestPRNotes(t *testing.T) {
 		p.Comments = []fakegh.Comment{
 			{ID: 601, Author: "alice", Body: "Can this reuse the cursor?", At: at},
 			{ID: 602, Author: "hopper-box", Body: "The author's own comment is not a note.", At: at},
+			{ID: 604, Author: "linear-code", Body: "<!-- linear-linkback -->\n<details><summary>ENG-1</summary></details>", At: at},
+			{ID: 605, Author: "chatgpt-codex-connector", At: at, Body: "<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 " +
+				`{"code_review":{"has_any_findings":false,"status":"completed"},"security_review":{"has_any_findings":null,"status":null}}` + " -->"},
 		}
 		p.Reviews = append(p.Reviews, fakegh.Review{ID: 501, Author: "dependabot[bot]", State: "COMMENTED", At: at.Add(time.Second),
 			Comments: []fakegh.Comment{{ID: 701, Author: "dependabot[bot]", Body: "Off by one here.", Path: "internal/pr/next.go", At: at.Add(time.Second)}}})
 	})
-	d.waitFor("two pr_comments notes", func() bool {
-		return slices.Equal(d.notes(task, "pr_comments"), []string{"comment:601 new", "review_comment:701 new"})
+	d.waitFor("two pr_comments notes, and Codex's clean review as info", func() bool {
+		return slices.Equal(d.notes(task, "pr_comments"), []string{"comment:601 new", "comment:605 info", "review_comment:701 new"})
 	})
 	card := d.prCardOf(task, "question", "pr_comments")
 	if card.Payload.Text != "alice and dependabot[bot] commented on PR #1" {
@@ -136,7 +140,7 @@ func TestPRNotes(t *testing.T) {
 			t.Errorf("the message misses %q:\n%s", body, sent)
 		}
 	}
-	if got := d.notes(task, "pr_comments"); !slices.Equal(got, []string{"comment:601 sent", "comment:603 sent", "review_comment:701 sent"}) {
+	if got := d.notes(task, "pr_comments"); !slices.Equal(got, []string{"comment:601 sent", "comment:603 sent", "comment:605 info", "review_comment:701 sent"}) {
 		t.Errorf("pr_comments notes = %v", got)
 	}
 
