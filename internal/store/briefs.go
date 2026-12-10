@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -193,4 +194,70 @@ func appendBriefEvent(
 	}
 	_, err = appendEvent(ctx, q, now, Event{TaskID: b.TaskID, Type: eventType, Payload: payload})
 	return err
+}
+
+// BriefChange is what has happened to a task since its brief was last
+// written.
+type BriefChange struct {
+	// WrittenAt is when the brief was last written, zero when never.
+	WrittenAt time.Time
+	// Changed is whether an event of one of the given types came after.
+	Changed bool
+}
+
+// ChangeSinceBrief looks for an event of one of types after the task's
+// brief was last written. A brief never written has nothing after it. A
+// request the daemon raised is not a change: it is made from the brief, or
+// from an event that is one.
+func (s *Store) ChangeSinceBrief(
+	ctx context.Context,
+	taskID string,
+	types ...EventType,
+) (BriefChange, error) {
+	var (
+		seq int64
+		at  string
+	)
+	err := s.db.QueryRowContext(ctx, `
+SELECT seq, at
+FROM event
+WHERE
+    task_id = ?
+    AND type = ?
+ORDER BY seq DESC
+LIMIT 1`, taskID, EventBriefUpdated).Scan(&seq, &at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return BriefChange{}, nil
+	}
+	if err != nil {
+		return BriefChange{}, fmt.Errorf("find when the brief for task %s was written: %w", taskID, err)
+	}
+	var change BriefChange
+	if change.WrittenAt, err = parseTime(at); err != nil {
+		return BriefChange{}, fmt.Errorf("brief for task %s written at: %w", taskID, err)
+	}
+	if len(types) == 0 {
+		return change, nil
+	}
+	args := []any{taskID, seq}
+	for _, t := range types {
+		args = append(args, t)
+	}
+	err = s.db.QueryRowContext(ctx, `
+SELECT EXISTS (
+    SELECT 1
+    FROM event
+    WHERE
+        task_id = ?
+        AND seq > ?
+        AND type IN (?`+strings.Repeat(", ?", len(types)-1)+`)
+        AND NOT (
+            type = ?
+            AND json_extract(payload, '$.raised_by') = ?
+        )
+)`, append(args, EventRequestRaised, RaisedByDaemon)...).Scan(&change.Changed)
+	if err != nil {
+		return BriefChange{}, fmt.Errorf("look for changes to task %s since its brief: %w", taskID, err)
+	}
+	return change, nil
 }

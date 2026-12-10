@@ -14,6 +14,7 @@ import (
 	"github.com/column/hopper/internal/brief"
 	"github.com/column/hopper/internal/config"
 	"github.com/column/hopper/internal/gh"
+	"github.com/column/hopper/internal/git"
 	"github.com/column/hopper/internal/linear"
 	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/run"
@@ -91,6 +92,8 @@ type Service struct {
 	now           func() time.Time
 	docsDir       string
 	stopSession   func(ctx context.Context, sessionID, reason string) error
+	// worktreeChanged reports whether a checkout changed at or after a time.
+	worktreeChanged func(ctx context.Context, dir string, since time.Time) (bool, error)
 
 	deliveryWake chan struct{}
 	startWake    chan struct{}
@@ -142,41 +145,42 @@ type Service struct {
 
 func New(d Deps) *Service {
 	s := &Service{
-		store:          d.Store,
-		send:           d.Send,
-		startSession:   d.StartSession,
-		startReviewer:  d.StartReviewer,
-		reviewerStarts: map[string]int{},
-		replacing:      map[string]int{},
-		closing:        map[string]int{},
-		adoptSession:   d.AdoptSession,
-		stopSession:    d.StopSession,
-		restart:        d.ReplaceSession,
-		linear:         d.Linear,
-		httpPort:       d.HTTPPort,
-		critPort:       d.CritPort,
-		lookupIP:       net.DefaultResolver.LookupIPAddr,
-		localAddrs:     net.InterfaceAddrs,
-		gh:             d.GH,
-		ghRead:         d.GHRead,
-		stopSessions:   d.StopSessions,
-		idlePolls:      map[string]int{},
-		github:         map[string]githubProblem{},
-		cfg:            d.Config,
-		docsDir:        d.DocsDir,
-		now:            d.Now,
-		deliveryWake:   make(chan struct{}, 1),
-		startWake:      make(chan struct{}, 1),
-		startEvery:     startPoll,
-		outboxWake:     make(chan struct{}, 1),
-		ingestWake:     make(chan struct{}, 1),
-		answering:      map[string]bool{},
-		sending:        map[string]sending{},
-		waiters:        map[string]chan string{},
-		handed:         map[string]time.Time{},
-		lastStart:      map[string]time.Time{},
-		spareWake:      make(chan struct{}, 1),
-		spareRetry:     map[string]spareRetry{},
+		store:           d.Store,
+		send:            d.Send,
+		startSession:    d.StartSession,
+		startReviewer:   d.StartReviewer,
+		reviewerStarts:  map[string]int{},
+		replacing:       map[string]int{},
+		closing:         map[string]int{},
+		adoptSession:    d.AdoptSession,
+		stopSession:     d.StopSession,
+		restart:         d.ReplaceSession,
+		linear:          d.Linear,
+		httpPort:        d.HTTPPort,
+		critPort:        d.CritPort,
+		lookupIP:        net.DefaultResolver.LookupIPAddr,
+		localAddrs:      net.InterfaceAddrs,
+		worktreeChanged: git.ChangedSince,
+		gh:              d.GH,
+		ghRead:          d.GHRead,
+		stopSessions:    d.StopSessions,
+		idlePolls:       map[string]int{},
+		github:          map[string]githubProblem{},
+		cfg:             d.Config,
+		docsDir:         d.DocsDir,
+		now:             d.Now,
+		deliveryWake:    make(chan struct{}, 1),
+		startWake:       make(chan struct{}, 1),
+		startEvery:      startPoll,
+		outboxWake:      make(chan struct{}, 1),
+		ingestWake:      make(chan struct{}, 1),
+		answering:       map[string]bool{},
+		sending:         map[string]sending{},
+		waiters:         map[string]chan string{},
+		handed:          map[string]time.Time{},
+		lastStart:       map[string]time.Time{},
+		spareWake:       make(chan struct{}, 1),
+		spareRetry:      map[string]spareRetry{},
 	}
 	if s.cfg.Concurrency == 0 {
 		s.cfg = config.Default()

@@ -148,6 +148,9 @@ func TestTurnEndIsBlockedOnceWithoutABriefThenMarkedStale(t *testing.T) {
 	}
 
 	h.startTurn(h.sess.ID)
+	if _, err := h.flow.Ask(h.ctx, h.sess.ID, request.Question{Text: "Tabs or spaces?", Options: []string{"Tabs", "Spaces"}}); err != nil {
+		t.Fatalf("ask: %v", err)
+	}
 	block = h.beforeTurnEnd()
 	want := `hopper brief set --goal 'the goal' --status 'it'\''s going' --todo 'c' --done 'a' --done 'b'`
 	if !strings.Contains(block, want) {

@@ -3,11 +3,13 @@ package git
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/column/hopper/internal/testkit/gitorigin"
 )
@@ -255,5 +257,67 @@ func TestPatchID(t *testing.T) {
 	}
 	if got := id(); got == uncommitted {
 		t.Error("a changed file kept the patch ID")
+	}
+}
+
+// TestChangedSince: a checkout changed since a time when a changed or
+// untracked file was modified after it, a tracked file was deleted from a
+// directory modified after it, or HEAD moved after it.
+func TestChangedSince(t *testing.T) {
+	ctx := context.Background()
+	o := gitorigin.New(t)
+	since := time.Now().Add(time.Hour)
+	check := func(when string, want bool) {
+		t.Helper()
+		got, err := ChangedSince(ctx, o.Clone, since)
+		if err != nil || got != want {
+			t.Errorf("%s: ChangedSince = %v, %v; want %v", when, got, err, want)
+		}
+	}
+	touch := func(path string, at time.Time) {
+		t.Helper()
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("a fresh clone", false)
+
+	path := filepath.Join(o.Clone, "new dir", "new.txt")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check("an untracked file written before", false)
+	touch(path, since.Add(time.Second))
+	check("an untracked file written after", true)
+	touch(path, since.Add(-time.Hour))
+
+	tracked := strings.TrimSpace(o.Git(o.Clone, "ls-files"))
+	tracked, _, _ = strings.Cut(tracked, "\n")
+	if err := os.Remove(filepath.Join(o.Clone, tracked)); err != nil {
+		t.Fatal(err)
+	}
+	touch(filepath.Dir(filepath.Join(o.Clone, tracked)), since.Add(-time.Hour))
+	check("a file deleted before", false)
+	touch(filepath.Dir(filepath.Join(o.Clone, tracked)), since.Add(time.Second))
+	check("a file deleted after", true)
+	touch(filepath.Dir(filepath.Join(o.Clone, tracked)), since.Add(-time.Hour))
+
+	o.Git(o.Clone, "checkout", "-q", "--", tracked)
+	touch(filepath.Dir(filepath.Join(o.Clone, tracked)), since.Add(-time.Hour))
+	touch(path, since.Add(-time.Hour))
+	check("the deleted file restored", false)
+	commit := exec.Command("git", "commit", "-q", "--allow-empty", "-m", "empty")
+	commit.Dir = o.Clone
+	commit.Env = append(os.Environ(), fmt.Sprintf("GIT_COMMITTER_DATE=@%d +0000", since.Add(time.Minute).Unix()))
+	if out, err := commit.CombinedOutput(); err != nil {
+		t.Fatalf("git commit: %s: %v", out, err)
+	}
+	check("a commit after", true)
+
+	if _, err := ChangedSince(ctx, t.TempDir(), since); err == nil {
+		t.Error("ChangedSince outside a repo is not an error")
 	}
 }

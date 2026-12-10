@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -267,4 +268,49 @@ func ValidBranch(ctx context.Context, name string) error {
 	}
 	_, err := Run(ctx, "", "check-ref-format", "--branch", name)
 	return err
+}
+
+// ChangedSince reports whether the checkout at dir changed at or after since:
+// HEAD moved (a commit, rebase, reset or checkout), or a changed or untracked
+// file, or the directory of a deleted one, was modified.
+func ChangedSince(ctx context.Context, dir string, since time.Time) (bool, error) {
+	moved, err := Output(ctx, dir, "log", "-g", "-1", "--date=unix", "--format=%gd", "HEAD")
+	if err != nil {
+		return false, err
+	}
+	if at, ok := strings.CutPrefix(moved, "HEAD@{"); ok {
+		secs, err := strconv.ParseInt(strings.TrimSuffix(at, "}"), 10, 64)
+		if err != nil {
+			return false, fmt.Errorf("read HEAD's reflog time %q: %w", moved, err)
+		}
+		if !time.Unix(secs, 0).Before(since.Truncate(time.Second)) {
+			return true, nil
+		}
+	}
+	status, err := Run(ctx, dir, "status", "--porcelain", "-z", "--untracked-files=all")
+	if err != nil {
+		return false, err
+	}
+	entries := strings.Split(string(status), "\x00")
+	for i := 0; i < len(entries); i++ {
+		e := entries[i]
+		if len(e) < 4 {
+			continue
+		}
+		if e[0] == 'R' || e[0] == 'C' {
+			i++ // the entry after a rename or copy is its source
+		}
+		path := filepath.Join(dir, e[3:])
+		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			info, err = os.Lstat(filepath.Dir(path))
+		}
+		if err != nil {
+			return false, fmt.Errorf("stat %s: %w", path, err)
+		}
+		if !info.ModTime().Before(since) {
+			return true, nil
+		}
+	}
+	return false, nil
 }

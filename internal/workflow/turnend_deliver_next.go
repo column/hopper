@@ -13,6 +13,17 @@ import (
 // unrecorded: a short turn can end before that send returns, and nothing
 // would revisit this turn after.
 func (s *Service) deliverNext(ctx context.Context, sess *store.Session) (bool, error) {
+	next, err := s.nextMessage(ctx, sess)
+	if err != nil || !next {
+		return false, err
+	}
+	s.wakeOutbox()
+	return true, nil
+}
+
+// nextMessage reports whether a message waits to be sent to sess once its
+// turn ends, so its next turn starts at once.
+func (s *Service) nextMessage(ctx context.Context, sess *store.Session) (bool, error) {
 	pending, err := s.store.ListMessages(ctx, store.MessageFilter{
 		TaskID: sess.TaskID,
 		Role:   sess.Role,
@@ -25,11 +36,7 @@ func (s *Service) deliverNext(ctx context.Context, sess *store.Session) (bool, e
 		if s.startedTurn(m.ID, sess) {
 			continue
 		}
-		if m.Attempts >= maxSendAttempts {
-			return false, nil
-		}
-		s.wakeOutbox()
-		return true, nil
+		return m.Attempts < maxSendAttempts, nil
 	}
 	return false, nil
 }
