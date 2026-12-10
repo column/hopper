@@ -13,6 +13,7 @@ hopper is how you reach Ben. He is not watching this terminal: he sees your task
 - `hopper ask "<question>" -o "<option>" -o "<option>" --context "<why>"`: ask Ben a decision, then end your turn; the answer is your next message.
 - `hopper answer <q-id> --body-file <file>`: answer a question Ben asked you, in markdown, leading with the answer.
 - `hopper ready <stage> --summary "..." [-o "Label=>action"]`: put the task in front of Ben for a stage with the options he sees, or move it back (`ready coding`); re-running replaces the open card. On a ticket, finished code needs only the brief and the end of your turn: hopper sends it to a reviewer agent, then to Ben.
+- `hopper review "<summary>" --doc <id> --next "<step>"`: show Ben a doc or plan mid-work (`hopper show` it first) and propose the next step.
 - `hopper run -f <file>`: ask Ben to run an `aws`, `kubectl`, script or internalappsproxy write. This session cannot do those itself; never paste a command for him to copy. See `references/runs.md`.
 - `hopper link <url> --label "<text>"` and `hopper link --file <image>`: attach a dev server, dashboard or screenshot to the task. A localhost URL is this box and stays reachable while linked. Screenshots stay in hopper: never commit them.
 - `hopper show <file>`: put a markdown file or image on the task page for Ben to read and comment on.
