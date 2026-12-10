@@ -259,15 +259,16 @@ function TermView({ sessionId, shell, active, focusToken, onFocus, onStatus }: V
         setUpload({ state: "failed", text: `upload failed: ${e instanceof Error ? e.message : String(e)}` });
       }
     };
-    const el = host.current!;
+    // A drop anywhere on the page goes to the terminal shown: Ben drags from
+    // another app, and the page's own guard keeps the file from replacing it.
     const hasFiles = (e: DragEvent) => e.dataTransfer?.types.includes("Files") ?? false;
     const dragOver = (e: DragEvent) => {
-      if (!hasFiles(e)) return;
+      if (!activeRef.current || !hasFiles(e)) return;
       e.preventDefault();
       e.dataTransfer!.dropEffect = "copy";
     };
     const drop = (e: DragEvent) => {
-      if (!hasFiles(e)) return;
+      if (!activeRef.current || !hasFiles(e)) return;
       e.preventDefault();
       const images = imagesIn([...e.dataTransfer!.items]);
       if (images.length === 0) {
@@ -283,8 +284,23 @@ function TermView({ sessionId, shell, active, focusToken, onFocus, onStatus }: V
       e.stopImmediatePropagation();
       void sendImages(images);
     };
-    el.addEventListener("dragover", dragOver);
-    el.addEventListener("drop", drop);
+    // Leaving the window, to take or find a screenshot, blurs the terminal;
+    // coming back puts the cursor in it again if it had it.
+    let hadFocus = false;
+    const windowBlur = () => {
+      hadFocus = document.activeElement === term.textarea;
+    };
+    const windowFocus = () => {
+      if (!hadFocus || !activeRef.current) return;
+      hadFocus = false;
+      term.textarea?.blur();
+      term.focus();
+    };
+    window.addEventListener("dragover", dragOver);
+    window.addEventListener("drop", drop);
+    window.addEventListener("blur", windowBlur);
+    window.addEventListener("focus", windowFocus);
+    const el = host.current!;
     el.addEventListener("paste", paste, { capture: true });
     const textarea = term.textarea;
     const focus = () => callbacks.current.onFocus(true);
@@ -296,8 +312,10 @@ function TermView({ sessionId, shell, active, focusToken, onFocus, onStatus }: V
 
     return () => {
       observer.disconnect();
-      el.removeEventListener("dragover", dragOver);
-      el.removeEventListener("drop", drop);
+      window.removeEventListener("dragover", dragOver);
+      window.removeEventListener("drop", drop);
+      window.removeEventListener("blur", windowBlur);
+      window.removeEventListener("focus", windowFocus);
       el.removeEventListener("paste", paste, { capture: true });
       textarea?.removeEventListener("focus", focus);
       textarea?.removeEventListener("blur", blur);
