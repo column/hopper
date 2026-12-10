@@ -52,7 +52,18 @@ function useSeen(): [ReadonlySet<string>, (id: string) => void] {
 // rendered answer on the right. With no questions yet it is only the ask box,
 // and reports its height so the pane can shrink to it. It stays mounted while
 // another tab shows, so a question being written is kept.
-export function AskTab({ taskId, active, onEmptyHeight }: { taskId: string; active: boolean; onEmptyHeight?: (px: number) => void }) {
+export function AskTab({
+  taskId,
+  active,
+  focusToken,
+  onEmptyHeight,
+}: {
+  taskId: string;
+  active: boolean;
+  // focusToken changes when Ben clicks the tab or presses q: the box takes the cursor.
+  focusToken: number;
+  onEmptyHeight?: (px: number) => void;
+}) {
   const detail = useTask(taskId).data;
   const list = useMemo(() => newestFirst(detail?.task.id === taskId ? (detail.questions ?? []) : []), [detail, taskId]);
   const [pickedId, setPickedId] = useState<string | null>(null);
@@ -92,7 +103,7 @@ export function AskTab({ taskId, active, onEmptyHeight }: { taskId: string; acti
   return (
     <div ref={root} className={cn("flex min-h-0 border-t", empty ? "shrink-0" : "flex-1")} hidden={!active}>
       <div className={cn("flex shrink-0 flex-col", empty ? "w-full" : "w-[340px] min-w-[260px] border-r")}>
-        <AskBox taskId={taskId} first={empty} onSent={(text) => setSent({ before: new Set(list.map((q) => q.id)), text })} />
+        <AskBox taskId={taskId} first={empty} focus={active ? focusToken : null} onSent={(text) => setSent({ before: new Set(list.map((q) => q.id)), text })} />
         <QuestionList list={list} current={current} seen={seen} onPick={setPickedId} />
       </div>
       {!empty && (
@@ -179,7 +190,7 @@ function QuestionView({ q }: { q: TaskQuestion }) {
     <article className="grid max-w-[820px] gap-3">
       <div>
         <p className="mb-1 text-[11px] text-muted-foreground">
-          You asked · {age(q.asked_at, now)} · {q.id}
+          You asked · {age(q.asked_at, now)}
         </p>
         <p className="text-[14px] font-medium whitespace-pre-wrap [overflow-wrap:anywhere]">{q.text}</p>
       </div>
@@ -203,8 +214,13 @@ function QuestionView({ q }: { q: TaskQuestion }) {
 }
 
 // AskBox is where Ben writes a question; first is before his first one.
-function AskBox({ taskId, first, onSent }: { taskId: string; first: boolean; onSent: (text: string) => void }) {
+// A new focus value while the tab shows puts the cursor in the box.
+function AskBox({ taskId, first, focus, onSent }: { taskId: string; first: boolean; focus: number | null; onSent: (text: string) => void }) {
   const client = useQueryClient();
+  const box = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (focus) box.current?.focus();
+  }, [focus]);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
@@ -240,8 +256,9 @@ function AskBox({ taskId, first, onSent }: { taskId: string; first: boolean; onS
         autoGrow
         rows={1}
         maxLength={questionLimit}
+        ref={box}
         value={text}
-        disabled={sending}
+        readOnly={sending}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
           const action = askKey({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing });
@@ -252,7 +269,7 @@ function AskBox({ taskId, first, onSent }: { taskId: string; first: boolean; onS
         }}
       />
       <p className="mt-1 text-[11px] text-muted-foreground">
-        {first ? "⏎ asks · ⇧⏎ new line · the agent answers here and carries on with its work" : "⏎ asks · ⇧⏎ new line · j/k in the list moves"}
+        {first ? "⏎ asks · ⇧⏎ new line · q jumps here · the agent answers here and carries on with its work" : "⏎ asks · ⇧⏎ new line · q jumps here · j/k moves"}
       </p>
       {error && <ErrorText>{error}</ErrorText>}
     </div>

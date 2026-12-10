@@ -3,6 +3,7 @@ import { type ITheme, Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
+import { useFallbackKeys } from "~/lib/keys";
 import type { OutputTarget } from "~/components/requests/Run";
 import { AskTab } from "~/components/terminal/AskTab";
 import { connectTerm, type TermStatus } from "~/components/terminal/connection";
@@ -50,6 +51,15 @@ export function TerminalPane({ tabs, tab, taskId, output, onTab, onOutput, aside
     setOpened((o) => (o.has(current.id) ? o : new Set(o).add(current.id)));
   }, [current.id]);
 
+  // q opens the Ask tab with the cursor in its box, from anywhere on the page.
+  useFallbackKeys((e) => {
+    const ask = tabs.find((t) => t.kind === "ask");
+    if (e.key !== "q" || !ask) return false;
+    onTab(ask.id);
+    setFocusToken((n) => n + 1);
+    return true;
+  });
+
   const status = statuses[current.id];
   const pane = useRef<HTMLElement>(null);
   const nav = useRef<HTMLElement>(null);
@@ -95,7 +105,7 @@ export function TerminalPane({ tabs, tab, taskId, output, onTab, onOutput, aside
             onStatus={(st) => setStatuses((all) => ({ ...all, [t.id]: st }))}
           />
         ))}
-      {tabs.some((t) => t.kind === "ask") && <AskTab taskId={taskId} active={current.kind === "ask"} onEmptyHeight={compact} />}
+      {tabs.some((t) => t.kind === "ask") && <AskTab taskId={taskId} active={current.kind === "ask"} focusToken={focusToken} onEmptyHeight={compact} />}
       {current.kind === "runs" && <RunsTab taskId={taskId} output={output} onOutput={onOutput} />}
       {current.kind === "none" && <p className="m-auto text-[13px] text-muted-foreground">{current.note}</p>}
       {(focused || status?.state === "closed") && (
