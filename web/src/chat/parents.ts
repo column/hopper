@@ -32,3 +32,11 @@ export function promotion(title: string, p: Parent): Promotion {
 export function chatTitle(row: Row): string {
   return row.title === newChatTitle ? "" : row.title;
 }
+
+// fileBlocked says why the new-task form can't file yet, or "" when it can.
+export function fileBlocked(title: string, parent: string, parentsError?: string): string {
+  if (parentsError) return `Can't load the parents to file under: ${parentsError}`;
+  if (parent === "") return "No tracked parent to file under. Track one: hopper parent track ENG-123";
+  if (title.trim() === "") return "Write a title first";
+  return "";
+}

@@ -6,7 +6,7 @@ import { createQuickTask, type Row } from "~/api/client";
 import { keys, useParents } from "~/api/queries";
 import { Action, Actions, ErrorText } from "~/components/requests/common";
 import { Field, ParentSelect, submitKeys } from "./fields";
-import { firstParent, textLimit, titleLimit, tracked } from "./parents";
+import { fileBlocked, firstParent, textLimit, titleLimit, tracked } from "./parents";
 
 interface Props {
   // The task selected when Ben opened the form; its parent is the default.
@@ -19,17 +19,23 @@ interface Props {
 // task, in one call.
 export function QuickTaskForm({ selected, onFiled, onCancel }: Props) {
   const client = useQueryClient();
-  const parents = tracked(useParents().data ?? []);
+  const parentsQuery = useParents();
+  const parents = tracked(parentsQuery.data ?? []);
   const [title, setTitle] = useState("");
   const [text, setText] = useState("");
   const [parentId, setParentId] = useState("");
   const [repo, setRepo] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
+  const [tried, setTried] = useState(false);
   const parent = parentId || firstParent(parents, selected);
-  const ready = title.trim() !== "" && parent !== "" && !sending;
+  const blocked = parentsQuery.isPending ? "" : fileBlocked(title, parent, parentsQuery.error?.message);
+  const ready = !parentsQuery.isPending && blocked === "" && !sending;
+  // why shows once Ben has a title or tried to file; an empty form needs no telling.
+  const why = blocked && (tried || title.trim() !== "") ? blocked : "";
 
   const submit = async () => {
+    setTried(true);
     if (!ready) return;
     setSending(true);
     setError("");
@@ -65,6 +71,7 @@ export function QuickTaskForm({ selected, onFiled, onCancel }: Props) {
           <Action keyLabel="esc" label="Cancel" disabled={sending} onClick={onCancel} />
         </Actions>
         <p className="-mt-2 text-[12px] text-muted-foreground">⌘⏎ files it from the details box</p>
+        {why && <ErrorText className="mt-0">{why}</ErrorText>}
         {error && <ErrorText className="mt-0">{error}</ErrorText>}
       </div>
     </div>
