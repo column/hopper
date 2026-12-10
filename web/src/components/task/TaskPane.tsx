@@ -1,8 +1,8 @@
-import { useState } from "react";
-import { useDefaultLayout } from "react-resizable-panels";
+import { useEffect, useRef, useState } from "react";
+import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { cn } from "@/lib/utils";
-import type { Answer, Request, Review, Role, Row, Session, TaskDetail, TaskQuestion } from "~/api/client";
+import type { Answer, Request, Review, Role, Row, Session, TaskDetail } from "~/api/client";
 import { ChatActions } from "~/chat/ChatActions";
 import { BarTarget } from "~/components/action/bar";
 import { TypeIcon } from "~/components/icons";
@@ -38,8 +38,15 @@ interface Props {
   onActivate: (requestId: string) => void;
   onAnswer: (request: Request, a: Answer) => Promise<void>;
   onDecided: (request: Request) => void;
+  // onClosing is Ben confirming the task's close, before it leaves the queue.
+  onClosing: () => void;
 }
 
+// TERMINALS_SIZE keeps the bottom's height from before an empty Ask tab
+// shrank it, across tasks and reloads, so it can grow back to it. A height at
+// the minimum is not kept: the panel passes through it as it shrinks.
+const TERMINALS_SIZE = "hopper-terminals-size";
+const TERMINALS_MIN = 160;
 const HANDLE = "after:w-2 hover:bg-ring focus-visible:ring-0 focus-visible:bg-ring aria-[orientation=horizontal]:after:h-2";
 // The terminal tabs that are an agent, and the role each holds.
 const agentRole: Record<string, Role | undefined> = { coder: "main", reviewer: "review" };
@@ -73,9 +80,12 @@ function newest(sessions: Session[], role: Session["role"]): Session | undefined
 }
 
 // termTabs are the bottom of the task: Ben's questions to its coder, first and
-// shown by default, its two agents, attached live, a shell in its worktree,
-// and the output of the commands Ben approved for it.
-function termTabs(sessions: Session[], questions: TaskQuestion[]): TermTab[] {
+// shown by default, its agents, attached live, a shell in its worktree, and
+// the output of the commands Ben approved for it. A task that never had a
+// reviewer has no reviewer tab.
+function termTabs(detail: TaskDetail | null): TermTab[] {
+  const sessions = detail?.sessions ?? [];
+  const questions = detail?.questions ?? [];
   const coder = newest(sessions, "main");
   const reviewer = newest(sessions, "review");
   const attach = (id: string, label: string, s: Session | undefined, shell: boolean): TermTab =>
@@ -83,7 +93,7 @@ function termTabs(sessions: Session[], questions: TaskQuestion[]): TermTab[] {
   return [
     { id: "ask", label: waitingCount(questions) > 0 ? `Ask · ${waitingCount(questions)} waiting` : "Ask", kind: "ask" },
     attach("coder", "Code agent", coder, false),
-    attach("reviewer", "Review agent", reviewer, false),
+    ...(reviewer || detail?.had_reviewer ? [attach("reviewer", "Review agent", reviewer, false)] : []),
     coder ? attach("shell", "Shell", coder, true) : { id: "shell", label: "Shell", kind: "none", note: "The shell opens in the code agent's worktree, once it runs" },
     { id: "runs", label: "Approved commands", kind: "runs" },
   ];
@@ -96,8 +106,29 @@ export function TaskPane(props: Props) {
   const loaded = detail?.task.id === row.id ? detail : null;
   const rows = useDefaultLayout({ id: "hopper-task-rows", storage: localStorage });
   const cols = useDefaultLayout({ id: "hopper-brief-split", storage: localStorage });
+  const tabs = termTabs(loaded);
+  // An Ask tab with no questions yet shrinks the bottom to the tabs and its
+  // box, and gives the space back once there is one or another tab shows.
+  const terminals = usePanelRef();
+  const [compactHeight, setCompactHeight] = useState(0);
+  const shown = tabs.find((t) => t.id === term.tab) ?? tabs[0];
+  const compact = loaded !== null && shown.kind === "ask" && (loaded.questions ?? []).length === 0 && compactHeight > 0;
+  // The compact bottom is not kept as the layout: the next task or reload
+  // starts from the height Ben chose.
+  const compactNow = useRef(compact);
+  compactNow.current = compact;
+  useEffect(() => {
+    const panel = terminals.current;
+    if (!panel) return;
+    if (compact && !panel.isCollapsed()) panel.collapse();
+    if (!compact && panel.isCollapsed()) panel.resize(localStorage.getItem(TERMINALS_SIZE) ?? "38%");
+  }, [compact, compactHeight]);
   return (
-    <ResizablePanelGroup orientation="vertical" defaultLayout={rows.defaultLayout} onLayoutChanged={rows.onLayoutChanged}>
+    <ResizablePanelGroup orientation="vertical" defaultLayout={rows.defaultLayout}
+      onLayoutChanged={(layout) => {
+        if (!compactNow.current && !terminals.current?.isCollapsed()) rows.onLayoutChanged(layout);
+      }}
+    >
       <ResizablePanel id="top" defaultSize="62%" minSize="240px" className="flex min-h-0">
         <ResizablePanelGroup orientation="horizontal" defaultLayout={cols.defaultLayout} onLayoutChanged={cols.onLayoutChanged}>
           <ResizablePanel id="brief" defaultSize="57%" minSize="280px" className="flex min-h-0 flex-col">
@@ -110,10 +141,22 @@ export function TaskPane(props: Props) {
         </ResizablePanelGroup>
       </ResizablePanel>
       <ResizableHandle className={HANDLE} />
-      <ResizablePanel id="terminals" defaultSize="38%" minSize="160px" className="flex min-h-0 flex-col">
+      <ResizablePanel
+        id="terminals"
+        panelRef={terminals}
+        defaultSize="38%"
+        minSize={`${TERMINALS_MIN}px`}
+        collapsible
+        collapsedSize={`${compactHeight}px`}
+        onResize={(size) => {
+          if (size.inPixels > TERMINALS_MIN + 1 && !terminals.current?.isCollapsed()) localStorage.setItem(TERMINALS_SIZE, `${size.asPercentage}%`);
+        }}
+        className="flex min-h-0 flex-col"
+      >
         <TerminalPane
           key={row.id}
-          tabs={termTabs(loaded?.sessions ?? [], loaded?.questions ?? [])}
+          tabs={tabs}
+          onCompactHeight={setCompactHeight}
           tab={term.tab}
           taskId={row.id}
           output={term.output}
@@ -147,7 +190,10 @@ function BriefColumn({ row, docId, error, now, cards, loaded }: Props & { loaded
   return (
     <div className="no-scrollbar h-full overflow-y-auto px-6 pt-5 pb-8">
       <h2 className="text-[20px] leading-[1.2] font-medium tracking-[-0.022em] text-blue-800 [overflow-wrap:anywhere] dark:text-white">{row.title}</h2>
-      <StageChip row={row} now={now} className="mt-2" />
+      <div className="mt-2 flex min-w-0 items-center gap-2">
+        {row.ticket && <span className="shrink-0 text-[13px] text-muted-foreground tabular-nums">{row.ticket}</span>}
+        <StageChip row={row} now={now} className="min-w-0" />
+      </div>
       {error && <ErrorText>{error}</ErrorText>}
       {loaded && (
         <div className="mt-4">
@@ -164,7 +210,7 @@ function BriefColumn({ row, docId, error, now, cards, loaded }: Props & { loaded
 
 // ActionColumn is what the task asks of Ben: its open cards, with the active
 // card's actions pinned at the bottom, each saying what it does.
-function ActionColumn({ row, detail, now, cards, activeId, notice, term, onActivate, onAnswer, onDecided }: Props) {
+function ActionColumn({ row, detail, now, cards, activeId, notice, term, onActivate, onAnswer, onDecided, onClosing }: Props) {
   const [bar, setBar] = useState<HTMLElement | null>(null);
   const active = cards.find((r) => r.id === activeId) ?? cards[0];
   const skippable = cards.length === 0 && row.actions.includes("skip-review");
@@ -213,6 +259,7 @@ function ActionColumn({ row, detail, now, cards, activeId, notice, term, onActiv
                   detail={detail?.task.id === row.id ? detail : null}
                   shown={closeShown}
                   yieldD={active?.type === "run"}
+                  onClosing={onClosing}
                 />
               </div>
             )}

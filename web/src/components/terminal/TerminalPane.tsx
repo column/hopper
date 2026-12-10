@@ -31,11 +31,14 @@ interface PaneProps {
   onOutput: (target: OutputTarget) => void;
   // aside sits at the right of the tabs, for the tab shown.
   aside?: (tab: TermTab) => ReactNode;
+  // onCompactHeight is the pane's height when it shows only the tabs and an
+  // ask box with no questions yet.
+  onCompactHeight?: (px: number) => void;
 }
 
 // TerminalPane is the bottom of the task: questions to its coder, its agents'
 // terminals, a shell, and run output. A terminal stays connected once opened, until the task changes.
-export function TerminalPane({ tabs, tab, taskId, output, onTab, onOutput, aside }: PaneProps) {
+export function TerminalPane({ tabs, tab, taskId, output, onTab, onOutput, aside, onCompactHeight }: PaneProps) {
   const current = tabs.find((t) => t.id === tab) ?? tabs[0];
   const [opened, setOpened] = useState<Set<string>>(() => new Set([current.id]));
   const [focused, setFocused] = useState(false);
@@ -48,9 +51,16 @@ export function TerminalPane({ tabs, tab, taskId, output, onTab, onOutput, aside
   }, [current.id]);
 
   const status = statuses[current.id];
+  const pane = useRef<HTMLElement>(null);
+  const nav = useRef<HTMLElement>(null);
+  const compact = (askHeight: number) => {
+    if (!pane.current || !nav.current) return;
+    const style = getComputedStyle(pane.current);
+    onCompactHeight?.(parseFloat(style.paddingTop) + nav.current.offsetHeight + askHeight + parseFloat(style.paddingBottom));
+  };
   return (
-    <section className={cn("flex h-full min-h-0 flex-col px-3 pt-2 pb-2", focused && "shadow-[inset_0_2px_0_var(--color-ring)]")}>
-      <nav className="flex flex-wrap items-center gap-1 pb-2">
+    <section ref={pane} className={cn("flex h-full min-h-0 flex-col px-3 pt-2 pb-2", focused && "shadow-[inset_0_2px_0_var(--color-ring)]")}>
+      <nav ref={nav} className="flex flex-wrap items-center gap-1 pb-2">
         {tabs.map((t) => (
           <button
             key={t.id}
@@ -85,7 +95,7 @@ export function TerminalPane({ tabs, tab, taskId, output, onTab, onOutput, aside
             onStatus={(st) => setStatuses((all) => ({ ...all, [t.id]: st }))}
           />
         ))}
-      {tabs.some((t) => t.kind === "ask") && <AskTab taskId={taskId} active={current.kind === "ask"} />}
+      {tabs.some((t) => t.kind === "ask") && <AskTab taskId={taskId} active={current.kind === "ask"} onEmptyHeight={compact} />}
       {current.kind === "runs" && <RunsTab taskId={taskId} output={output} onOutput={onOutput} />}
       {current.kind === "none" && <p className="m-auto text-[13px] text-muted-foreground">{current.note}</p>}
       {(focused || status?.state === "closed") && (

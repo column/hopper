@@ -3,7 +3,7 @@ import { useState } from "react";
 import { createChat, type Row } from "~/api/client";
 import { keys } from "~/api/queries";
 import { Action, ErrorText } from "~/components/requests/common";
-import { useKeys } from "~/lib/keys";
+import { useFallbackKeys } from "~/lib/keys";
 
 interface Props {
   onChat: (row: Row) => void;
@@ -11,7 +11,8 @@ interface Props {
 }
 
 // QueueActions starts a chat, which takes the warm spare when one is ready,
-// or opens the quick-task form.
+// or opens the quick-task form. Its c and n are fallbacks: a card or pane that
+// uses the same key keeps it.
 export function QueueActions({ onChat, onNewTask }: Props) {
   const client = useQueryClient();
   const [starting, setStarting] = useState(false);
@@ -32,7 +33,7 @@ export function QueueActions({ onChat, onNewTask }: Props) {
     }
   };
 
-  useKeys((e) => {
+  useFallbackKeys((e) => {
     if (e.key === "c") {
       void chat();
       return true;

@@ -62,6 +62,8 @@ type TaskDetail struct {
 	// the ones a role can be switched to.
 	Agents    []workflow.AgentView `json:"agents"`
 	Harnesses []string             `json:"harnesses"`
+	// HadReviewer says the task has had a reviewer session, live or ended.
+	HadReviewer bool `json:"had_reviewer"`
 	// CritPort is the box port of the task's open Crit review, or 0.
 	CritPort int `json:"crit_port,omitempty"`
 }
@@ -128,6 +130,11 @@ func (srv *Server) taskDetail(ctx context.Context, r *http.Request) (any, error)
 	if sessions == nil {
 		sessions = []store.Session{}
 	}
+	all, err := srv.store.ListSessions(ctx, store.SessionFilter{TaskID: t.ID, IncludeEnded: true})
+	if err != nil {
+		return nil, err
+	}
+	hadReviewer := slices.ContainsFunc(all, func(s store.Session) bool { return s.Role == store.SessionRoleReview })
 	links, err := srv.flow.Links(ctx, *t)
 	if err != nil {
 		return nil, err
@@ -175,7 +182,7 @@ func (srv *Server) taskDetail(ctx context.Context, r *http.Request) (any, error)
 		Seq: seq, Task: row, Brief: b, Sessions: sessions, Links: links, Notes: notes, Docs: docs, Threads: threads, PR: p, Waits: waits,
 		Questions:  questions,
 		CloseState: closeState, CloseRemoves: closeRemoves, CloseBlocked: closeBlocked, Agents: agents, Harnesses: srv.flow.Harnesses(),
-		CritPort: srv.flow.CritPort(t.ID),
+		CritPort: srv.flow.CritPort(t.ID), HadReviewer: hadReviewer,
 	}, nil
 }
 

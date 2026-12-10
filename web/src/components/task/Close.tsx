@@ -4,7 +4,7 @@ import { closeChat, closeTask, getUnpushed, type Row, type TaskDetail } from "~/
 import { keys } from "~/api/queries";
 import { BarRow } from "~/components/action/bar";
 import { Action, ErrorText } from "~/components/requests/common";
-import { useKeys } from "~/lib/keys";
+import { useKeys, useModalKeys } from "~/lib/keys";
 import { closeAsk, closeBlocked, closeChoices, type CloseChoice, unpushedWarning } from "./closing";
 
 interface Props {
@@ -14,6 +14,8 @@ interface Props {
   shown: boolean;
   // yieldD leaves d to the active card, a run's Deny.
   yieldD: boolean;
+  // onClosing is called as the close is sent.
+  onClosing?: () => void;
 }
 
 type Step = "idle" | "asking" | "blocked";
@@ -22,7 +24,7 @@ type Step = "idle" | "asking" | "blocked";
 // keeps the worktree, esc backs out. A task that cannot close says why. With
 // unpushed work in the worktree the confirm names it, Enter closes and
 // deletes it as tape does, and d does nothing.
-export function Close({ row, detail, shown, yieldD }: Props) {
+export function Close({ row, detail, shown, yieldD, onClosing }: Props) {
   const client = useQueryClient();
   const [step, setStep] = useState<Step>("idle");
   const [sending, setSending] = useState(false);
@@ -53,6 +55,7 @@ export function Close({ row, detail, shown, yieldD }: Props) {
   const close = async (c: CloseChoice) => {
     setSending(true);
     setError("");
+    onClosing?.();
     try {
       const opts = { keep_worktree: c.keep, discard: c.discard };
       await (chat ? closeChat(row.id, opts) : closeTask(row.id, opts));
@@ -73,12 +76,15 @@ export function Close({ row, detail, shown, yieldD }: Props) {
   });
 
   useKeys((e) => {
+    if (sending || step !== "idle" || e.key !== "d" || yieldD) return false;
+    open();
+    return true;
+  });
+
+  // While it asks, the confirm has the keyboard: no other key acts on the
+  // task behind it.
+  useModalKeys((e) => {
     if (sending) return false;
-    if (step === "idle") {
-      if (e.key !== "d" || yieldD) return false;
-      open();
-      return true;
-    }
     if (e.key === "Escape") {
       setConfirmed(false);
       setStep("idle");

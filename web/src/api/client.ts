@@ -134,6 +134,8 @@ export interface TaskDetail {
   questions?: TaskQuestion[];
   agents?: Agent[];
   harnesses?: string[];
+  // had_reviewer says the task has had a reviewer session, live or ended.
+  had_reviewer?: boolean;
   // crit_port is the box port of the task's open Crit review.
   crit_port?: number;
 }

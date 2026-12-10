@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useDefaultLayout } from "react-resizable-panels";
 import { useNavigate, useParams } from "react-router";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
@@ -47,6 +47,8 @@ export function QueuePage({ review = false }: { review?: boolean }) {
   const [composing, setComposing] = useState(false);
 
   const tasks = useMemo(() => orderTasks(view.data?.rows ?? []), [view.data]);
+  const lastIndex = useRef(0);
+  const closedNext = useRef<string | null>(null);
   const row = tasks.find((t) => t.id === taskId) ?? null;
   const cards = row ? openCards(row, sent) : [];
   const select = (id: string) => {
@@ -58,13 +60,25 @@ export function QueuePage({ review = false }: { review?: boolean }) {
   // selection moving on by itself leaves a draft alone.
   const pick = (id: string) => {
     setComposing(false);
+    closedNext.current = null;
     select(id);
   };
 
-  // The first task is selected until Ben picks one, and again if the
-  // selected task leaves the list.
+  // The first task is selected until Ben picks one. When the selected task
+  // leaves the list, its neighbour takes its place: for one Ben closed, the
+  // row below it when he closed it, else the one above, since the list can
+  // reorder while it closes; otherwise the row now where it was.
+  const index = tasks.findIndex((t) => t.id === taskId);
+  if (index >= 0) lastIndex.current = index;
+  const closing = (id: string) => {
+    const at = tasks.findIndex((t) => t.id === id);
+    closedNext.current = at < 0 ? null : (tasks[at + 1] ?? tasks[at - 1])?.id ?? null;
+  };
   useEffect(() => {
-    if (view.data && !row && tasks.length > 0) select(tasks[0].id);
+    if (!view.data || row || tasks.length === 0) return;
+    const next = tasks.find((t) => t.id === closedNext.current) ?? tasks[Math.min(lastIndex.current, tasks.length - 1)];
+    closedNext.current = null;
+    select(next.id);
   }, [view.data, row, tasks]);
 
   const markSent = (id: string, isSent: boolean) =>
@@ -140,6 +154,7 @@ export function QueuePage({ review = false }: { review?: boolean }) {
               onActivate={setActiveId}
               onAnswer={onAnswer}
               onDecided={moveOn}
+              onClosing={() => closing(row.id)}
             />
           )}
         </ResizablePanel>

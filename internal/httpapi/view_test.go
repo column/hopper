@@ -370,3 +370,34 @@ func TestReviewSkippableMatchesSkipReview(t *testing.T) {
 		})
 	}
 }
+
+func TestTaskDetailSaysWhetherTheTaskHadAReviewer(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t, Config{Dev: true})
+	tk, _ := h.task("reviewed")
+	var detail TaskDetail
+	h.getJSON("/v1/tasks/"+tk.ID, &detail)
+	if detail.HadReviewer {
+		t.Error("had_reviewer is true for a task with only a coder")
+	}
+
+	rev, err := h.store.CreateSession(ctx, store.Session{TaskID: tk.ID, Role: store.SessionRoleReview, Harness: "fake"})
+	if err != nil {
+		t.Fatalf("create reviewer: %v", err)
+	}
+	h.getJSON("/v1/tasks/"+tk.ID, &detail)
+	if !detail.HadReviewer {
+		t.Error("had_reviewer is false with a live reviewer")
+	}
+
+	if _, err := h.store.UpdateSession(ctx, rev.ID, store.EventSessionEnded, func(s *store.Session) error {
+		s.EndedAt = time.Now()
+		return nil
+	}); err != nil {
+		t.Fatalf("end reviewer: %v", err)
+	}
+	h.getJSON("/v1/tasks/"+tk.ID, &detail)
+	if !detail.HadReviewer || len(detail.Sessions) != 1 {
+		t.Errorf("had_reviewer = %v with sessions %+v, want true and only the coder live", detail.HadReviewer, detail.Sessions)
+	}
+}

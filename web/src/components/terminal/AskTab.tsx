@@ -49,9 +49,10 @@ function useSeen(): [ReadonlySet<string>, (id: string) => void] {
 
 // AskTab is Ben's questions to the task's coder: the ask box and the
 // questions, newest first, on the left, and the selected question with its
-// rendered answer on the right. It stays mounted while another tab shows, so
-// a question being written is kept.
-export function AskTab({ taskId, active }: { taskId: string; active: boolean }) {
+// rendered answer on the right. With no questions yet it is only the ask box,
+// and reports its height so the pane can shrink to it. It stays mounted while
+// another tab shows, so a question being written is kept.
+export function AskTab({ taskId, active, onEmptyHeight }: { taskId: string; active: boolean; onEmptyHeight?: (px: number) => void }) {
   const detail = useTask(taskId).data;
   const list = useMemo(() => newestFirst(detail?.task.id === taskId ? (detail.questions ?? []) : []), [detail, taskId]);
   const [pickedId, setPickedId] = useState<string | null>(null);
@@ -76,19 +77,29 @@ export function AskTab({ taskId, active }: { taskId: string; active: boolean }) 
     if (active && current?.state === "answered") markSeen(current.id);
   }, [active, current?.id, current?.state]);
 
+  const empty = list.length === 0;
+  const root = useRef<HTMLDivElement>(null);
+  const report = useRef(onEmptyHeight);
+  report.current = onEmptyHeight;
+  useEffect(() => {
+    const el = root.current;
+    if (!el || !empty || !active) return;
+    const observer = new ResizeObserver(() => report.current?.(el.offsetHeight));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [empty, active]);
+
   return (
-    <div className="flex min-h-0 flex-1 border-t" hidden={!active}>
-      <div className="flex w-[340px] min-w-[260px] shrink-0 flex-col border-r">
-        <AskBox taskId={taskId} onSent={(text) => setSent({ before: new Set(list.map((q) => q.id)), text })} />
+    <div ref={root} className={cn("flex min-h-0 border-t", empty ? "shrink-0" : "flex-1")} hidden={!active}>
+      <div className={cn("flex shrink-0 flex-col", empty ? "w-full" : "w-[340px] min-w-[260px] border-r")}>
+        <AskBox taskId={taskId} first={empty} onSent={(text) => setSent({ before: new Set(list.map((q) => q.id)), text })} />
         <QuestionList list={list} current={current} seen={seen} onPick={setPickedId} />
       </div>
-      <div className="no-scrollbar min-w-0 flex-1 overflow-y-auto px-5 py-3">
-        {current ? (
-          <QuestionView key={current.id} q={current} />
-        ) : (
-          <p className="pt-6 text-center text-[13px] text-muted-foreground">Ask the task's agent a question. It answers here, and carries on with its work.</p>
-        )}
-      </div>
+      {!empty && (
+        <div className="no-scrollbar min-w-0 flex-1 overflow-y-auto px-5 py-3">
+          {current && <QuestionView key={current.id} q={current} />}
+        </div>
+      )}
     </div>
   );
 }
@@ -191,7 +202,8 @@ function QuestionView({ q }: { q: TaskQuestion }) {
   );
 }
 
-function AskBox({ taskId, onSent }: { taskId: string; onSent: (text: string) => void }) {
+// AskBox is where Ben writes a question; first is before his first one.
+function AskBox({ taskId, first, onSent }: { taskId: string; first: boolean; onSent: (text: string) => void }) {
   const client = useQueryClient();
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -221,7 +233,7 @@ function AskBox({ taskId, onSent }: { taskId: string; onSent: (text: string) => 
   };
 
   return (
-    <div className="shrink-0 border-b px-3 pt-2.5 pb-2">
+    <div className={cn("shrink-0 px-3 pt-2.5 pb-2", !first && "border-b")}>
       <Textarea
         aria-label="Ask the agent"
         placeholder="Ask the agent a question"
@@ -239,7 +251,9 @@ function AskBox({ taskId, onSent }: { taskId: string; onSent: (text: string) => 
           else e.currentTarget.blur();
         }}
       />
-      <p className="mt-1 text-[11px] text-muted-foreground">⏎ asks · ⇧⏎ new line · j/k in the list moves</p>
+      <p className="mt-1 text-[11px] text-muted-foreground">
+        {first ? "⏎ asks · ⇧⏎ new line · the agent answers here and carries on with its work" : "⏎ asks · ⇧⏎ new line · j/k in the list moves"}
+      </p>
       {error && <ErrorText>{error}</ErrorText>}
     </div>
   );

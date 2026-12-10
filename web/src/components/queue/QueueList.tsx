@@ -40,7 +40,14 @@ export function QueueList({ tasks, selectedId, sent, now, onSelect }: Props) {
     return false;
   });
 
-  if (tasks.length === 0) return <p className="p-4 text-[13px] text-muted-foreground">No tasks</p>;
+  if (tasks.length === 0) {
+    return (
+      <div className="grid gap-1.5 p-4 text-[13px] text-muted-foreground">
+        <p>Nothing yet: n files a task, c starts a chat</p>
+        <p className="text-[12px] text-muted-foreground/70">j/k moves through the queue</p>
+      </div>
+    );
+  }
   const item = (task: Row) => {
     const muted = task.state === "waiting";
     const card = openCards(task, sent)[0];
@@ -57,14 +64,17 @@ export function QueueList({ tasks, selectedId, sent, now, onSelect }: Props) {
           selected && "bg-gray-100 hover:bg-gray-100 dark:bg-white/[0.07] dark:hover:bg-white/[0.07]",
         )}
       >
-        <div className="flex items-center gap-3">
-          <span className="flex min-w-0 flex-1 items-center gap-1.5">
-            {task.kind === "chat" && <MessageCircle aria-label="Chat" className="size-3.5 shrink-0 text-muted-foreground" />}
-            <span className="truncate">{task.title}</span>
+        <div className="flex items-start gap-3">
+          <span className="flex min-w-0 flex-1 items-start gap-1.5">
+            {task.kind === "chat" && <MessageCircle aria-label="Chat" className="mt-[3px] size-3.5 shrink-0 text-muted-foreground" />}
+            <span className="line-clamp-2 break-words">{task.title}</span>
           </span>
-          <span className="shrink-0 text-[12px] text-muted-foreground tabular-nums">{age(card?.created_at ?? task.since, now)}</span>
+          <span className="shrink-0 pt-px text-[12px] text-muted-foreground tabular-nums">{age(card?.created_at ?? task.since, now)}</span>
         </div>
-        <StageChip row={task} now={now} className="justify-self-start" />
+        <div className="flex min-w-0 items-center gap-2">
+          {task.ticket && <span className="shrink-0 text-[12px] text-muted-foreground tabular-nums">{task.ticket}</span>}
+          <StageChip row={task} now={now} className="min-w-0" />
+        </div>
       </li>
     );
   };
