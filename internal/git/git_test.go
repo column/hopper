@@ -81,6 +81,26 @@ func TestFetch(t *testing.T) {
 	}
 }
 
+func TestOnOriginHead(t *testing.T) {
+	ctx := context.Background()
+	o := gitorigin.New(t)
+	landed := o.Commit("main", "landed", map[string]string{"a.txt": "a\n"})
+	got, err := OnOriginHead(ctx, o.Clone, landed[:7])
+	if err != nil || got != landed {
+		t.Fatalf("OnOriginHead(%s) = %s, %v; want %s", landed[:7], got, err, landed)
+	}
+
+	aside := o.Commit("aside", "not landed", map[string]string{"b.txt": "b\n"})
+	if _, err := OnOriginHead(ctx, o.Clone, aside); !errors.Is(err, ErrNotOnOriginHead) {
+		t.Errorf("a commit only on a branch: %v, want ErrNotOnOriginHead", err)
+	}
+	for _, rev := range []string{"0123456789abcdef0123456789abcdef01234567", "--all"} {
+		if _, err := OnOriginHead(ctx, o.Clone, rev); err == nil || errors.Is(err, ErrNotOnOriginHead) {
+			t.Errorf("OnOriginHead(%s) = %v, want an error that it is not a commit", rev, err)
+		}
+	}
+}
+
 func TestValidBranch(t *testing.T) {
 	ctx := context.Background()
 	for name, ok := range map[string]bool{

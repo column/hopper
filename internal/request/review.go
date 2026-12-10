@@ -55,6 +55,9 @@ type Review struct {
 	Items      []Item     `json:"items,omitempty"`
 	Round      int        `json:"round,omitempty"`
 	Checkpoint Checkpoint `json:"checkpoint,omitempty"`
+	// Lands is set on a before_pr card of a repo that lands on main, where
+	// approving lands the work rather than opening a PR.
+	Lands bool `json:"lands,omitempty"`
 }
 
 func (r *Review) Validate() error {

@@ -149,7 +149,7 @@ func (s *Service) unpushed(ctx context.Context, t store.Task) (string, error) {
 	if !ok {
 		return "", nil
 	}
-	u, err := worktree.FindUnpushed(ctx, wt)
+	u, err := worktree.FindUnpushed(ctx, wt, t.LandedSHA)
 	if err != nil {
 		return "", fmt.Errorf("check %s for unpushed work before closing: %w", t.ID, err)
 	}

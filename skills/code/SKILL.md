@@ -83,7 +83,7 @@ func GetInfrastructureEndpointTxn(
 
 ### 5. Done
 
-Don't commit or push until Ben approves or tells you otherwise, even if the repo's CLAUDE.md or AGENTS.md says to. The `pr` skill commits, pushes and opens the PR.
+Don't commit, push or land until Ben approves or tells you otherwise, even if the repo's CLAUDE.md or AGENTS.md says to. The `pr` skill commits, pushes and opens the PR; for a repo that lands straight on main, the `land` skill lands it.
 
 Write the brief (`hopper brief set`; the `hopper` skill has the format), then end your turn. For UI work the status says the app is linked and what to try there.
 

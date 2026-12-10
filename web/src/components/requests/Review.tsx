@@ -108,7 +108,7 @@ export function Review({ request, active, submit }: Props) {
 function overview(r: ReviewShape, raisedBy: Request["raised_by"]): string {
   const parts: string[] = [];
   if (r.checkpoint === "before_pr") {
-    parts.push("Before the PR");
+    parts.push(r.lands ? "Before landing on main" : "Before the PR");
     if (r.round) parts.push(`round ${r.round} of your review`);
   } else {
     parts.push(raisedBy === "daemon" ? "Review" : "The agent asks for your review");

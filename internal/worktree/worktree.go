@@ -262,8 +262,10 @@ func plural(n int, what string) string {
 
 // FindUnpushed reports what Remove would lose. A worktree or branch already
 // gone has nothing left to lose. With Branch empty, as for a chat's detached
-// worktree, only the worktree is looked at.
-func FindUnpushed(ctx context.Context, w Worktree) (Unpushed, error) {
+// worktree, only the worktree is looked at. landed, when set, is a commit the
+// work was squashed into on a remote: a head with its tree is landed, not
+// unpushed.
+func FindUnpushed(ctx context.Context, w Worktree, landed string) (Unpushed, error) {
 	check := w.check
 	if w.Branch == "" {
 		check = w.checkPaths
@@ -296,6 +298,12 @@ func FindUnpushed(ctx context.Context, w Worktree) (Unpushed, error) {
 		}
 		if ok {
 			heads = append(heads, "refs/heads/"+w.Branch)
+		}
+	}
+	if landed != "" {
+		var err error
+		if heads, err = withoutLanded(ctx, dir, heads, landed); err != nil {
+			return Unpushed{}, err
 		}
 	}
 	if len(heads) == 0 {
@@ -331,6 +339,25 @@ func countFiles(dir string) (int, error) {
 		return 0, fmt.Errorf("look for files left in %s: %w", dir, err)
 	}
 	return n, nil
+}
+
+// withoutLanded drops the heads whose tree is landed's.
+func withoutLanded(ctx context.Context, dir string, heads []string, landed string) ([]string, error) {
+	tree, err := git.Output(ctx, dir, "rev-parse", "--verify", "--end-of-options", landed+"^{tree}")
+	if err != nil {
+		return nil, fmt.Errorf("read the tree of landed commit %s: %w", landed, err)
+	}
+	var kept []string
+	for _, h := range heads {
+		got, err := git.Output(ctx, dir, "rev-parse", "--verify", "--end-of-options", h+"^{tree}")
+		if err != nil {
+			return nil, fmt.Errorf("read the tree of %s: %w", h, err)
+		}
+		if got != tree {
+			kept = append(kept, h)
+		}
+	}
+	return kept, nil
 }
 
 func removeDir(ctx context.Context, w Worktree) error {

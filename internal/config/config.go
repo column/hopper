@@ -34,6 +34,15 @@ const (
 	ReviewersSkip Reviewers = "skip"
 )
 
+// Land is how a repo's approved work reaches its main branch: through a PR,
+// or landed on main by the coder with the repo's land command.
+type Land string
+
+const (
+	LandPR   Land = "pr"
+	LandMain Land = "main"
+)
+
 const (
 	HarnessClaude = "claude"
 	HarnessCodex  = "codex"
@@ -62,6 +71,11 @@ type Repo struct {
 	Vendor    bool
 	Reviewers Reviewers
 	Reviewbot bool
+	Land      Land
+	// LandCommand and DeployCommand are run by the coder of a land: main
+	// repo; {title} in LandCommand is the ticket's ID and title.
+	LandCommand   string
+	DeployCommand string
 }
 
 type Agents struct {
@@ -219,11 +233,14 @@ type file struct {
 }
 
 type repoFile struct {
-	Path      string `yaml:"path"`
-	GitHub    string `yaml:"github"`
-	Vendor    bool   `yaml:"vendor"`
-	Reviewers string `yaml:"reviewers"`
-	Reviewbot bool   `yaml:"reviewbot"`
+	Path          string `yaml:"path"`
+	GitHub        string `yaml:"github"`
+	Vendor        bool   `yaml:"vendor"`
+	Reviewers     string `yaml:"reviewers"`
+	Reviewbot     bool   `yaml:"reviewbot"`
+	Land          string `yaml:"land"`
+	LandCommand   string `yaml:"land_command"`
+	DeployCommand string `yaml:"deploy_command"`
 }
 
 type agentFile struct {
@@ -333,13 +350,28 @@ func fromFile(f file, home string) (Config, error) {
 			reviewers = ReviewersAsk
 		}
 		check(reviewers == ReviewersAsk || reviewers == ReviewersSkip, key+".reviewers", "must be ask or skip, got %q", r.Reviewers)
+		land := Land(r.Land)
+		if land == "" {
+			land = LandPR
+		}
+		check(land == LandPR || land == LandMain, key+".land", "must be pr or main, got %q", r.Land)
+		landCommand, deployCommand := strings.TrimSpace(r.LandCommand), strings.TrimSpace(r.DeployCommand)
+		if land == LandMain {
+			check(landCommand != "", key+".land_command", "must be set with land: main")
+		} else {
+			check(landCommand == "", key+".land_command", "is only used with land: main")
+			check(deployCommand == "", key+".deploy_command", "is only used with land: main")
+		}
 		cfg.repos[name] = Repo{
-			Name:      name,
-			Path:      expandHome(r.Path, home),
-			GitHub:    r.GitHub,
-			Vendor:    r.Vendor,
-			Reviewers: reviewers,
-			Reviewbot: r.Reviewbot,
+			Name:          name,
+			Path:          expandHome(r.Path, home),
+			GitHub:        r.GitHub,
+			Vendor:        r.Vendor,
+			Reviewers:     reviewers,
+			Reviewbot:     r.Reviewbot,
+			Land:          land,
+			LandCommand:   landCommand,
+			DeployCommand: deployCommand,
 		}
 	}
 	if cfg.DefaultRepo != "" {

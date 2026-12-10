@@ -326,12 +326,26 @@ func TestASessionWhoseMessagesGoUnconfirmedIsReplaced(t *testing.T) {
 	}
 }
 
+func TestACoderLandingOnMainIsReplaced(t *testing.T) {
+	r := newSuperviseRig(t)
+	landing, landed := r.task(store.StageLanding), r.task(store.StageLanded)
+	r.die(r.session(landing.ID, "n-1").ID, time.Hour)
+	r.die(r.session(landed.ID, "n-2").ID, time.Hour)
+	starts := len(r.runner.started)
+
+	r.supervise()
+
+	if got := len(r.runner.started) - starts; got != 2 {
+		t.Errorf("%d replacements, want the coders of the landing and the landed task", got)
+	}
+}
+
 func TestRolesThatNeedNoReplacementAreLeft(t *testing.T) {
 	r := newSuperviseRig(t)
 	queued := r.task(store.StageQueued)
 	r.die(r.session(queued.ID, "n-1").ID, time.Hour)
-	landing := r.task(store.StageLanding)
-	r.die(r.session(landing.ID, "n-2").ID, time.Hour)
+	closed := r.task(store.StageClosed)
+	r.die(r.session(closed.ID, "n-2").ID, time.Hour)
 	r.task(store.StageCoding)
 	neverLaunched := r.task(store.StageCoding)
 	unlaunched, err := r.st.CreateSession(r.ctx, store.Session{TaskID: neverLaunched.ID, Harness: "claude"})
@@ -346,7 +360,7 @@ func TestRolesThatNeedNoReplacementAreLeft(t *testing.T) {
 	r.supervise()
 
 	if len(r.runner.started) != starts {
-		t.Errorf("started %+v: queued, landing, never launched and live tasks need no replacement", r.runner.started[starts:])
+		t.Errorf("started %+v: queued, closed, never launched and live tasks need no replacement", r.runner.started[starts:])
 	}
 }
 
@@ -613,7 +627,7 @@ func TestAReplacementIsDroppedWhenTheTaskMovesOnDuringTheStagger(t *testing.T) {
 	r.svc.sleep = func(context.Context, time.Duration) error {
 		for _, id := range []string{first.ID, second.ID} {
 			if _, err := r.st.UpdateTask(r.ctx, id, func(t *store.Task) error {
-				t.Stage = store.StageLanding
+				t.Stage = store.StageClosed
 				return nil
 			}); err != nil {
 				r.t.Fatal(err)

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/column/hopper/internal/config"
 	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/store"
 )
@@ -99,6 +100,18 @@ func reviewerFailedSummary(err error) string {
 
 func openPRMessage(tk Ticket) string {
 	return fmt.Sprintf("Ben approved the diff for %s.", tk.name())
+}
+
+func landMessage(tk Ticket, repo config.Repo) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Land %s on main: Ben approved the diff, and %s lands with no pull request. Use the `land` skill.\n\nLand command: `%s`",
+		tk.name(), repo.Name, strings.ReplaceAll(repo.LandCommand, "{title}", tk.name()))
+	if repo.DeployCommand == "" {
+		b.WriteString("\nNo deploy command.")
+	} else {
+		fmt.Fprintf(&b, "\nDeploy command: `%s`", repo.DeployCommand)
+	}
+	return b.String()
 }
 
 func openPRAgainMessage(tk Ticket) string {

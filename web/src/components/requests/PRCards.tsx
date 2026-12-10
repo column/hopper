@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Kbd } from "@/components/ui/kbd";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import type { CloseCard, MergeCard, PRLink, Request, ReviewersCard } from "~/api/client";
+import type { CloseCard, LandedCommit, MergeCard, PRLink, Request, ReviewersCard } from "~/api/client";
 import { BarRow, InBar } from "~/components/action/bar";
 import { useKeys } from "~/lib/keys";
 import { Markdown } from "~/review/Blocks";
@@ -202,7 +202,24 @@ export function Merge({ request, active, submit }: Props) {
   );
 }
 
-// Close ends the task once its PR is merged, with a Linear comment Ben can edit.
+function LandedTitle({ landed }: { landed: LandedCommit }) {
+  if (!landed.url) return <CardText>Commit {landed.sha}</CardText>;
+  return (
+    <CardText>
+      <a className="hover:underline" href={landed.url} target="_blank" rel="noreferrer">
+        Commit {shortSHA(landed.sha)} on main
+      </a>
+    </CardText>
+  );
+}
+
+function closedBy(c: CloseCard): string {
+  if (c.landed) return `Landed ${shortSHA(c.landed.sha)} on main${c.landed.deployed ? " and deployed" : ""}`;
+  return `PR #${c.pr?.number} merged`;
+}
+
+// Close ends the task once its PR is merged, or its work landed on main, with
+// a Linear comment Ben can edit.
 export function Close({ request, active, submit }: Props) {
   const c = request.payload as CloseCard;
   const [comment, setComment] = useState(c.comment ?? "");
@@ -232,9 +249,10 @@ export function Close({ request, active, submit }: Props) {
   return (
     <div>
       <Overview>
-        PR #{c.pr.number} merged{c.ticket && <> · {c.ticket}</>}
+        {closedBy(c)}
+        {c.ticket && <> · {c.ticket}</>}
       </Overview>
-      <PRTitle pr={c.pr} />
+      {c.landed ? <LandedTitle landed={c.landed} /> : c.pr && <PRTitle pr={c.pr} />}
       {c.ticket && (
         <ItemBox title={`Comment for ${c.ticket}`}>
           {editing ? (

@@ -20,6 +20,10 @@ const Timeout = 5 * time.Minute
 // ErrNoOriginHead is returned when origin has no default branch to base on.
 var ErrNoOriginHead = errors.New("origin has no HEAD")
 
+// ErrNotOnOriginHead is returned for a commit origin's default branch does
+// not have.
+var ErrNotOnOriginHead = errors.New("not on origin's default branch")
+
 // Run runs git in dir and returns its standard output. A failure is
 // "git <subcmd>: <output>: <err>".
 func Run(ctx context.Context, dir string, args ...string) ([]byte, error) {
@@ -81,6 +85,34 @@ func OriginHead(ctx context.Context, dir string) (string, error) {
 		}
 	}
 	return Output(ctx, dir, "rev-parse", "--verify", ref+"^{commit}")
+}
+
+// OnOriginHead fetches origin and returns the full ID of the commit rev
+// names, once origin's default branch has it.
+func OnOriginHead(ctx context.Context, dir, rev string) (string, error) {
+	if strings.HasPrefix(rev, "-") {
+		return "", fmt.Errorf("%q is not a commit", rev)
+	}
+	if err := Fetch(ctx, dir); err != nil {
+		return "", err
+	}
+	sha, err := Output(ctx, dir, "rev-parse", "--verify", "--end-of-options", rev+"^{commit}")
+	if err != nil {
+		return "", fmt.Errorf("%s is not a commit in %s after a fetch: %w", rev, dir, err)
+	}
+	head, err := OriginHead(ctx, dir)
+	if err != nil {
+		return "", err
+	}
+	_, err = Run(ctx, dir, "merge-base", "--is-ancestor", sha, head)
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return "", fmt.Errorf("%s: %w", sha, ErrNotOnOriginHead)
+	}
+	if err != nil {
+		return "", err
+	}
+	return sha, nil
 }
 
 // HasChanges reports whether the checkout at dir differs from origin's

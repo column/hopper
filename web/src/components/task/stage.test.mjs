@@ -71,3 +71,11 @@ test("the status leaves out what an open PR's chip says", () => {
   assert.equal(statusBesideChip(`PR open: ${p.url}.`, undefined), `PR open: ${p.url}.`);
   assert.equal(statusBesideChip(`PR open: ${p.url}.`, pr({ state: "merged" })), `PR open: ${p.url}.`);
 });
+
+test("a repo that lands on main shows the landed commit, then the deploy", () => {
+  assert.equal(label(row({ stage: "landing" })), "Landing");
+  const landed = stageChip(row({ stage: "landed", landed_sha: "0123456789abcdef0123456789abcdef01234567" }), now);
+  assert.deepEqual(landed, { label: "Landed 0123456", tone: "good" });
+  assert.equal(label(row({ stage: "landed", landed_sha: "0123456789abcdef", deployed_at: "2026-12-09T11:00:00Z" })), "Deployed");
+  assert.equal(label(row({ stage: "closed", closed_at: "2026-12-09T11:30:00Z", landed_sha: "0123456789abcdef" })), "Landed 0123456");
+});

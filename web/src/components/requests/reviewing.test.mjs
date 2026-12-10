@@ -15,6 +15,7 @@ test("a next step addressed to Ben is his", () => {
 
 test("approve says what happens", () => {
   assert.deepEqual(approval({ checkpoint: "before_pr", next: "Ben: merge" }).label, "Open the PR");
+  assert.deepEqual(approval({ checkpoint: "before_pr", lands: true }).label, "Land on main");
   assert.equal(approval({ next: "Add the index" }).does, "The agent goes on to: Add the index");
   const forBen = approval({ next: "Ben: Move ENG-1 to Done in Linear" });
   assert.equal(forBen.does, "The agent carries on with its brief");

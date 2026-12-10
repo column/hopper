@@ -13,9 +13,18 @@ default_repo: column
 
 # vendor: run `go mod vendor` in each new worktree.
 # reviewers: ask for PR reviewers with a card (ask) or not (skip).
+# land: pr (the default) opens a PR once Ben approves the work; main has the
+# coder land it on main with land_command ({title} is "<ticket>: <title>"),
+# then run deploy_command, if there is one, with no PR.
 repos:
   column:  {path: ~/column,  github: column/column,  vendor: true, reviewers: ask, reviewbot: true}
-  hopper:  {path: ~/hopper,  github: column/hopper,  reviewers: skip}
+  hopper:
+    path: ~/hopper
+    github: column/hopper
+    reviewers: skip
+    land: main
+    land_command: WAIT=1 make land TITLE="{title}"
+    deploy_command: make deploy-local
   tape:    {path: ~/tape,    github: column/tape,    reviewers: skip}
   trellis: {path: ~/trellis, github: column/trellis}
   rhino:   {path: ~/rhino,   github: column/rhino}

@@ -3,6 +3,7 @@
 export interface ReviewLike {
   next?: string;
   checkpoint?: string;
+  lands?: boolean;
 }
 
 // A next step addressed to Ben ("Ben: move ENG-1 to Done") is his to do;
@@ -30,6 +31,9 @@ export function approval(r: ReviewLike, drafts = 0): Choice {
 }
 
 function approvalOnly(r: ReviewLike): Choice {
+  if (r.checkpoint === "before_pr" && r.lands) {
+    return { label: "Land on main", does: "Approve the diff: the coder lands it on main with no PR, then deploys it if the repo deploys" };
+  }
   if (r.checkpoint === "before_pr") {
     return { label: "Open the PR", does: "Approve the diff: the coder commits, pushes and opens the pull request" };
   }

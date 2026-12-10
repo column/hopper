@@ -2,6 +2,7 @@ package request
 
 import (
 	"fmt"
+	"regexp"
 	"time"
 
 	"github.com/column/hopper/internal/validate"
@@ -19,11 +20,14 @@ const (
 
 var closeChoices = []string{"Close", "Keep open"}
 
-// Close is raised once the PR has merged. Closing stops the task's sessions,
-// removes its worktree and local branch, posts Comment on the ticket and
-// moves it to CloseState.
+// Close is raised once the PR has merged, or for a repo that lands on main
+// once the work has landed and, when the repo deploys, been deployed: then
+// Landed is set and PR is not. Closing stops the task's sessions, removes its
+// worktree and local branch, posts Comment on the ticket and moves it to
+// CloseState.
 type Close struct {
-	PR         PR        `json:"pr"`
+	PR         PR        `json:"pr,omitzero"`
+	Landed     *Landed   `json:"landed,omitempty"`
 	Ticket     string    `json:"ticket,omitempty"`
 	MergedAt   time.Time `json:"merged_at,omitzero"`
 	Comment    string    `json:"comment,omitempty"`
@@ -31,8 +35,32 @@ type Close struct {
 	Key        string    `json:"key"`
 }
 
+// Landed is the commit the task landed as on main; URL is its page on
+// GitHub, if the repo is there.
+type Landed struct {
+	SHA      string `json:"sha"`
+	URL      string `json:"url,omitempty"`
+	Deployed bool   `json:"deployed,omitempty"`
+}
+
+var fullSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+func (l Landed) validate() error {
+	if !fullSHA.MatchString(l.SHA) {
+		return validate.Errorf("landed commit %q is not a full commit ID", l.SHA)
+	}
+	return validate.OptionalText("landed commit URL", l.URL, itemURLLimit)
+}
+
 func (c *Close) Validate() error {
-	if err := c.PR.validate(); err != nil {
+	if c.Landed != nil {
+		if c.PR != (PR{}) {
+			return validate.Errorf("a close card is for a merged PR or a landed commit, not both")
+		}
+		if err := c.Landed.validate(); err != nil {
+			return err
+		}
+	} else if err := c.PR.validate(); err != nil {
 		return err
 	}
 	if err := validate.OptionalText("comment", c.Comment, closeCommentLimit); err != nil {
@@ -42,10 +70,17 @@ func (c *Close) Validate() error {
 }
 
 func (c *Close) Title() string {
-	if c.Ticket == "" {
-		return fmt.Sprintf("Close the task: PR #%d merged", c.PR.Number)
+	what := fmt.Sprintf("PR #%d merged", c.PR.Number)
+	if l := c.Landed; l != nil {
+		what = "landed " + l.SHA[:7] + " on main"
+		if l.Deployed {
+			what += " and deployed"
+		}
 	}
-	return fmt.Sprintf("Close %s: PR #%d merged", c.Ticket, c.PR.Number)
+	if c.Ticket == "" {
+		return "Close the task: " + what
+	}
+	return fmt.Sprintf("Close %s: %s", c.Ticket, what)
 }
 
 func (c *Close) Choices() []string { return closeChoices }

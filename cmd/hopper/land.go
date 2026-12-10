@@ -1,0 +1,67 @@
+package main
+
+import (
+	"fmt"
+
+	"github.com/spf13/cobra"
+
+	"github.com/column/hopper/internal/store"
+)
+
+var landedCmd = &cobra.Command{
+	Use:   "landed <commit>",
+	Short: "Tell hopper your task's work landed on main as <commit>",
+	Long: `For a repo that lands on main rather than through a pull request: tell
+hopper the land command put your work on main as <commit>, the commit ID it
+printed. hopper fetches origin and checks that its default branch has the
+commit, then moves the task to stage landed. For a repo with no deploy
+command that is the last step, and Ben gets the card that closes the task.
+The land skill says when to run it.`,
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		t, err := callLand(cmd, "landed", "task.landed", map[string]any{"commit": args[0]})
+		if err != nil {
+			return err
+		}
+		fmt.Printf("%s landed on main as %s.\n", t.ID, t.LandedSHA)
+		return nil
+	},
+}
+
+var deployedCmd = &cobra.Command{
+	Use:   "deployed",
+	Short: "Tell hopper you deployed your task's landed work",
+	Long: `For a repo that lands on main and has a deploy command: tell hopper the
+deploy command succeeded after hopper landed. Ben gets the card that closes
+the task.`,
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		t, err := callLand(cmd, "deployed", "task.deployed", map[string]any{})
+		if err != nil {
+			return err
+		}
+		fmt.Printf("%s is deployed at %s.\n", t.ID, t.LandedSHA)
+		return nil
+	},
+}
+
+func callLand(cmd *cobra.Command, command, method string, params map[string]any) (*store.Task, error) {
+	sessionID, err := agentSession(command)
+	if err != nil {
+		return nil, err
+	}
+	c, err := daemonClient()
+	if err != nil {
+		return nil, err
+	}
+	params["session_id"] = sessionID
+	var t store.Task
+	if err := c.Call(cmd.Context(), method, params, &t); err != nil {
+		return nil, err
+	}
+	return &t, nil
+}
+
+func init() {
+	rootCmd.AddCommand(landedCmd, deployedCmd)
+}

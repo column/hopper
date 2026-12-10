@@ -63,7 +63,7 @@ func (s *Service) policy(cp Checkpoint) (config.Checkpoint, error) {
 func (s *Service) checkpointAct(cp Checkpoint, taskID string) (checkpointStep, error) {
 	switch cp {
 	case request.CheckpointBeforePR:
-		return s.openPR(taskID), nil
+		return s.approveWork(taskID), nil
 	}
 	return nil, fmt.Errorf("no act for checkpoint %q", cp)
 }
@@ -91,9 +91,14 @@ func (s *Service) toBen(
 	if err != nil {
 		return err
 	}
+	t, err := tx.GetTask(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	_, review.Lands = s.landRepo(*t)
 	return s.checkpoint(ctx, tx, taskID, request.CheckpointBeforePR, func(ctx context.Context, tx store.Tx) error {
 		return raiseBeforePR(ctx, tx, taskID, coder, review, diff)
-	}, s.openPR(taskID))
+	}, s.approveWork(taskID))
 }
 
 // raiseBeforePR raises Ben's review card for round n of his review, where n

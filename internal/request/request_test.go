@@ -138,6 +138,7 @@ func TestNextIsForBen(t *testing.T) {
 
 func TestPRCards(t *testing.T) {
 	pr := PR{Number: 7, URL: "https://github.com/column/hopper/pull/7", Title: "Do it"}
+	landed := Landed{SHA: "0123456789abcdef0123456789abcdef01234567", URL: "https://github.com/column/hopper/commit/0123456789abcdef0123456789abcdef01234567"}
 	shapes := []struct {
 		name  string
 		shape Shape
@@ -151,6 +152,10 @@ func TestPRCards(t *testing.T) {
 		{"merge with a long summary", &Merge{PR: pr, Summary: strings.Repeat("x", 301), Key: "k"}, "summary is 301 characters; the limit is 300"},
 		{"close", &Close{PR: pr, Ticket: "ENG-1", Comment: "Merged.", Key: "k"}, ""},
 		{"close with a long comment", &Close{PR: pr, Comment: strings.Repeat("x", 801), Key: "k"}, "comment is 801 characters; the limit is 800"},
+		{"close a landed commit", &Close{Landed: &landed, Ticket: "ENG-1", Key: "k"}, ""},
+		{"close a landed commit and a PR", &Close{PR: pr, Landed: &landed, Key: "k"}, "not both"},
+		{"close a short commit ID", &Close{Landed: &Landed{SHA: "abc1234"}, Key: "k"}, `"abc1234" is not a full commit ID`},
+		{"close with neither", &Close{Key: "k"}, "PR number 0"},
 	}
 	for _, tt := range shapes {
 		err := tt.shape.Validate()
@@ -191,6 +196,16 @@ func TestPRCards(t *testing.T) {
 		err := ValidateAnswer(tt.shape, tt.a)
 		if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
 			t.Errorf("%s: ValidateAnswer = %v, want %q", tt.name, err, tt.want)
+		}
+	}
+	titles := map[string]*Close{
+		"Close ENG-1: PR #7 merged":                           {PR: pr, Ticket: "ENG-1"},
+		"Close ENG-1: landed 0123456 on main":                 {Landed: &landed, Ticket: "ENG-1"},
+		"Close the task: landed 0123456 on main and deployed": {Landed: &Landed{SHA: landed.SHA, Deployed: true}},
+	}
+	for want, c := range titles {
+		if got := c.Title(); got != want {
+			t.Errorf("Title() = %q, want %q", got, want)
 		}
 	}
 	if got := closeCard.CommentFor(Answer{Option: 1}); got != "Merged in #7." {

@@ -5,7 +5,7 @@ endif
 HOST ?= devbox-bdoyle
 LDFLAGS := -X main.version=$(VERSION)
 
-.PHONY: build build-all test vet install web deploy proof land
+.PHONY: build build-all test vet install web deploy deploy-local proof land
 
 # The page is built into internal/web/dist/page and embedded in the binary.
 # Without npm (the devbox) hopper builds without it: the daemon does not need
@@ -56,6 +56,21 @@ deploy:
 	python3 deploy/with-lock.py "$(HOME)/.cache/hopper-deploy.lock" \
 		sh -c 'go install -ldflags "$(LDFLAGS)" ./cmd/hopper && deploy/deploy.sh $(HOST)'
 
+# Installs this checkout on the devbox it runs on, as make deploy's box half
+# does: what a coder on the box runs after landing a hopper change. It builds
+# without the page, which only the laptop's hopper up serves, and leaves the
+# laptop's hopper as it is until the next make deploy there.
+deploy-local: export FORCE := $(FORCE)
+deploy-local:
+	@[ "$$(uname -s)" = Linux ] || { echo "deploy-local runs on the devbox; on the laptop, run make deploy"; exit 1; }
+	scripts/deploy-check.sh
+	@owner=$$(sed -n 's/^HOPPER_OWNER=//p' "$(HOME)/.config/hopper/daemon.env" 2>/dev/null); \
+	[ -n "$$owner" ] || { echo "no HOPPER_OWNER in ~/.config/hopper/daemon.env: run make deploy from the laptop once"; exit 1; }; \
+	stage=$$(mktemp -d); \
+	CGO_ENABLED=0 go build -ldflags "$(LDFLAGS)" -o "$$stage/hopper" ./cmd/hopper && \
+	cp deploy/install.sh deploy/hopper.service deploy/devbox/agent-instructions.md \
+		deploy/devbox/aws-config deploy/devbox/kubeconfig deploy/devbox/access.yaml "$$stage/" && \
+	sh "$$stage/install.sh" "$$owner"; rc=$$?; rm -rf "$$stage"; exit $$rc
 
 # Lands this branch on main as one squash: make land TITLE="ENG-123: What it does"
 # WAIT=1 waits for CI on it. AGENTS.md has the rules.

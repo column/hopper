@@ -182,7 +182,7 @@ func TestRemoveClearsADirectoryLeftWithNoGit(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(w.Dir, "hook.log"), []byte("x\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if u, err := FindUnpushed(ctx, w); err != nil || u.Changes == 0 {
+	if u, err := FindUnpushed(ctx, w, ""); err != nil || u.Changes == 0 {
 		t.Errorf("files left with no .git = %+v, %v; want them counted as changes", u, err)
 	}
 	if err := Remove(ctx, w); err != nil {
@@ -230,13 +230,13 @@ func TestFindUnpushedInADetachedWorktree(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(w.Dir, "new.txt"), []byte("x\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	u, err := FindUnpushed(ctx, w)
+	u, err := FindUnpushed(ctx, w, "")
 	if err != nil || u != (Unpushed{Changes: 1}) {
 		t.Fatalf("uncommitted = %+v, %v", u, err)
 	}
 	o.Git(w.Dir, "add", "-A")
 	o.Git(w.Dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "work")
-	u, err = FindUnpushed(ctx, w)
+	u, err = FindUnpushed(ctx, w, "")
 	if err != nil || u != (Unpushed{Commits: 1}) || u.String("") != "1 commit not on any remote" {
 		t.Fatalf("committed = %+v %q, %v", u, u.String(""), err)
 	}
@@ -448,6 +448,52 @@ func TestCreateDetachedAtOriginHeadThenBranchInPlace(t *testing.T) {
 	}
 }
 
+func TestFindUnpushedCountsABranchSquashedOnMainAsLanded(t *testing.T) {
+	ctx := context.Background()
+	o := gitorigin.New(t)
+	w := newWorktree(t, o, "eng-1-land-it")
+	if err := Create(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	commit := func(name string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(w.Dir, name), []byte("x\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		o.Git(w.Dir, "add", "-A")
+		o.Git(w.Dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", name)
+	}
+	commit("a.txt")
+	commit("b.txt")
+	base := o.Git(w.Dir, "rev-parse", "origin/main")
+	squash := o.Git(w.Dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit-tree", "HEAD^{tree}", "-p", base, "-m", "ENG-1: land it")
+	o.Git(w.Dir, "push", "-q", "origin", squash+":refs/heads/main")
+
+	find := func(landed string) Unpushed {
+		t.Helper()
+		u, err := FindUnpushed(ctx, w, landed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	if u := find(""); u != (Unpushed{Commits: 2}) {
+		t.Errorf("without the landed commit: %+v, want the branch's 2 commits", u)
+	}
+	if u := find(squash); u.Any() {
+		t.Errorf("landed as %s: %+v, want nothing unpushed", squash, u)
+	}
+	o.Git(w.Dir, "checkout", "-q", "--detach", squash)
+	if u := find(squash); u.Any() {
+		t.Errorf("detached at the landed commit: %+v", u)
+	}
+	o.Git(w.Dir, "checkout", "-q", "eng-1-land-it")
+	commit("c.txt")
+	if u := find(squash); u != (Unpushed{Commits: 3}) {
+		t.Errorf("a commit after the land: %+v, want the branch's 3 commits", u)
+	}
+}
+
 func TestRemoveADetachedWorktree(t *testing.T) {
 	ctx := context.Background()
 	o := gitorigin.New(t)
@@ -478,7 +524,7 @@ func TestFindUnpushedSeesChangesAndCommitsNoRemoteHas(t *testing.T) {
 	}
 	find := func() Unpushed {
 		t.Helper()
-		u, err := FindUnpushed(ctx, w)
+		u, err := FindUnpushed(ctx, w, "")
 		if err != nil {
 			t.Fatal(err)
 		}

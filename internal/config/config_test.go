@@ -48,7 +48,7 @@ func TestParseTheDesignExample(t *testing.T) {
 		t.Errorf("repos: %v", got)
 	}
 	column, _ := cfg.Repo("column")
-	want := Repo{Name: "column", Path: "/home/ben/column", GitHub: "column/column", Vendor: true, Reviewers: ReviewersAsk, Reviewbot: true}
+	want := Repo{Name: "column", Path: "/home/ben/column", GitHub: "column/column", Vendor: true, Reviewers: ReviewersAsk, Reviewbot: true, Land: LandPR}
 	if column != want {
 		t.Errorf("column: got %+v, want %+v", column, want)
 	}
@@ -160,6 +160,10 @@ func TestErrorsNameTheKey(t *testing.T) {
 		{"a repo name that is a path", "repos:\n  ../x: {path: /x}\n", "repos.../x: a repo name is"},
 		{"a default repo that is not configured", "default_repo: nope\n", `default_repo: "nope" is not in repos`},
 		{"an unknown reviewers value", "repos:\n  x: {path: /x, reviewers: always}\n", "repos.x.reviewers: must be ask or skip"},
+		{"an unknown land value", "repos:\n  x: {path: /x, land: push}\n", `repos.x.land: must be pr or main, got "push"`},
+		{"land main without a command", "repos:\n  x: {path: /x, land: main}\n", "repos.x.land_command: must be set with land: main"},
+		{"a land command on a pr repo", "repos:\n  x: {path: /x, land_command: make land}\n", "repos.x.land_command: is only used with land: main"},
+		{"a deploy command on a pr repo", "repos:\n  x: {path: /x, deploy_command: make deploy}\n", "repos.x.deploy_command: is only used with land: main"},
 		{"an unknown harness", "agents: {coder: {harness: gemini}}\n", `agents.coder.harness: "gemini" is not a harness`},
 		{"a harness with no command", "harness:\n  codex: {command: []}\n", "harness.codex.command: must name a program"},
 		{"a bad duration", "linear: {poll: soon}\n", "soon"},
@@ -203,6 +207,27 @@ func TestGitHubApp(t *testing.T) {
 	cfg, err = parse([]byte("github: {app_id: 7, app_key: /k.pem, app_org: other}\n"), home)
 	if err != nil || cfg.GitHub.App.Org != "other" {
 		t.Errorf("app_org: %+v, %v", cfg.GitHub.App, err)
+	}
+}
+
+func TestARepoLandsOnMainWithItsCommands(t *testing.T) {
+	cfg, err := parse([]byte(`repos:
+  hopper: {path: ~/hopper, land: main, land_command: 'WAIT=1 make land TITLE="{title}"', deploy_command: make deploy-local}
+  tape: {path: ~/tape, land: main, land_command: make land}
+  column: {path: ~/column}
+`), home)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	hopper, _ := cfg.Repo("hopper")
+	if hopper.Land != LandMain || hopper.LandCommand != `WAIT=1 make land TITLE="{title}"` || hopper.DeployCommand != "make deploy-local" {
+		t.Errorf("hopper: %+v", hopper)
+	}
+	if tape, _ := cfg.Repo("tape"); tape.Land != LandMain || tape.DeployCommand != "" {
+		t.Errorf("tape, with no deploy command: %+v", tape)
+	}
+	if column, _ := cfg.Repo("column"); column.Land != LandPR || column.LandCommand != "" {
+		t.Errorf("column takes the default, pr: %+v", column)
 	}
 }
 

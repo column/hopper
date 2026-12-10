@@ -1,0 +1,223 @@
+package workflow
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"regexp"
+	"strings"
+
+	"github.com/column/hopper/internal/config"
+	"github.com/column/hopper/internal/git"
+	"github.com/column/hopper/internal/request"
+	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/validate"
+)
+
+const MessageLand store.MessageKind = "land"
+
+var commitID = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
+
+// landRepo is the task's repo when it lands on main rather than through a PR.
+func (s *Service) landRepo(t store.Task) (config.Repo, bool) {
+	repo, ok := s.cfg.Repo(cmp.Or(t.Repo, s.cfg.DefaultRepo))
+	return repo, ok && repo.Land == config.LandMain
+}
+
+// approveWork is before_pr's act: the coder is sent to open the PR, or for a
+// repo that lands on main, to land the work.
+func (s *Service) approveWork(taskID string) checkpointStep {
+	return func(ctx context.Context, tx store.Tx) error {
+		t, err := tx.GetTask(ctx, taskID)
+		if err != nil {
+			return err
+		}
+		if repo, ok := s.landRepo(*t); ok {
+			return s.land(taskID, repo)(ctx, tx)
+		}
+		return s.openPR(taskID)(ctx, tx)
+	}
+}
+
+// land moves the task to stage landing and sends the coder to the land skill
+// with the repo's commands.
+func (s *Service) land(taskID string, repo config.Repo) checkpointStep {
+	return func(ctx context.Context, tx store.Tx) error {
+		return leaveBenReview(ctx, tx, taskID, store.StageLanding, func() error {
+			t, err := tx.GetTask(ctx, taskID)
+			if err != nil {
+				return err
+			}
+			return s.Queue(ctx, tx, store.Message{
+				TaskID: taskID, Role: store.SessionRoleMain, Kind: MessageLand, Body: landMessage(s.ticketFor(ctx, *t), repo),
+			})
+		})
+	}
+}
+
+// Landed records that the coder landed the task's work on main as commit
+// rev, once origin's default branch has it. Without a deploy command that
+// ends the work, and Ben's close card is raised; with one, Deployed does,
+// and until then a fix landed after is recorded in its place.
+func (s *Service) Landed(ctx context.Context, sessionID, rev string) (*store.Task, error) {
+	rev = strings.ToLower(strings.TrimSpace(rev))
+	if !commitID.MatchString(rev) {
+		return nil, validate.Errorf("%q is not a commit ID; give the one the land command printed", rev)
+	}
+	t, repo, err := s.landingTask(ctx, sessionID, "landed")
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case t.Stage == store.StageLanded && strings.HasPrefix(t.LandedSHA, rev):
+		return t, nil
+	case !relandable(*t, repo):
+		return nil, validate.Errorf("%s is in stage %s; hopper landed is for a task in stage landing, "+
+			"or landed and not yet deployed", t.ID, t.Stage)
+	case t.Worktree == "":
+		return nil, validate.Errorf("%s has no worktree to check the commit in", t.ID)
+	}
+	sha, err := git.OnOriginHead(ctx, t.Worktree, rev)
+	if errors.Is(err, git.ErrNotOnOriginHead) {
+		return nil, validate.Errorf("%s is not on origin's default branch; land it first", rev)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("check %s is on origin: %w", rev, err)
+	}
+	closeCard, err := s.landedCloseCard(ctx, *t, repo, sha, repo.DeployCommand == "")
+	if err != nil {
+		return nil, err
+	}
+	var landed *store.Task
+	err = s.store.InTx(ctx, func(tx store.Tx) error {
+		cur, err := tx.GetTask(ctx, t.ID)
+		if err != nil {
+			return err
+		}
+		if !relandable(*cur, repo) {
+			return validate.Errorf("%s moved on meanwhile", t.ID)
+		}
+		if landed, err = tx.UpdateTask(ctx, t.ID, func(t *store.Task) error {
+			t.Stage = store.StageLanded
+			t.LandedSHA = sha
+			return nil
+		}); err != nil {
+			return err
+		}
+		if repo.DeployCommand != "" {
+			return nil
+		}
+		return closeCard(ctx, tx)
+	})
+	if err != nil {
+		return nil, err
+	}
+	slog.Info("task landed on main", "task", t.ID, "sha", sha, "deploys", repo.DeployCommand != "")
+	return landed, nil
+}
+
+// relandable is a task that may record a landed commit: one landing, or one
+// that landed and is to be deployed but is not yet, whose coder landed a fix.
+func relandable(t store.Task, repo config.Repo) bool {
+	return t.Stage == store.StageLanding || t.Stage == store.StageLanded && repo.DeployCommand != "" && t.DeployedAt.IsZero()
+}
+
+// Deployed records that the coder ran the repo's deploy command after
+// landing, which ends the work: Ben's close card is raised.
+func (s *Service) Deployed(ctx context.Context, sessionID string) (*store.Task, error) {
+	t, repo, err := s.landingTask(ctx, sessionID, "deployed")
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case repo.DeployCommand == "":
+		return nil, validate.Errorf("repo %s has no deploy command; hopper landed was the last step", repo.Name)
+	case t.Stage != store.StageLanded:
+		return nil, validate.Errorf("%s is in stage %s; run hopper landed first", t.ID, t.Stage)
+	case !t.DeployedAt.IsZero():
+		return t, nil
+	}
+	closeCard, err := s.landedCloseCard(ctx, *t, repo, t.LandedSHA, true)
+	if err != nil {
+		return nil, err
+	}
+	var deployed *store.Task
+	err = s.store.InTx(ctx, func(tx store.Tx) error {
+		cur, err := tx.GetTask(ctx, t.ID)
+		if err != nil {
+			return err
+		}
+		if cur.Stage != store.StageLanded || !cur.DeployedAt.IsZero() {
+			return validate.Errorf("%s moved on meanwhile", t.ID)
+		}
+		now := s.now()
+		if deployed, err = tx.UpdateTask(ctx, t.ID, func(t *store.Task) error {
+			t.DeployedAt = now
+			return nil
+		}); err != nil {
+			return err
+		}
+		return closeCard(ctx, tx)
+	})
+	if err != nil {
+		return nil, err
+	}
+	slog.Info("task deployed", "task", t.ID, "sha", t.LandedSHA)
+	return deployed, nil
+}
+
+// landingTask is the task of the coder session id, whose repo lands on main.
+func (s *Service) landingTask(ctx context.Context, sessionID, verb string) (*store.Task, config.Repo, error) {
+	sess, err := s.liveSession(ctx, sessionID)
+	if err != nil {
+		return nil, config.Repo{}, err
+	}
+	if sess.Role != store.SessionRoleMain {
+		return nil, config.Repo{}, validate.Errorf("only the coder runs hopper %s", verb)
+	}
+	t, err := s.store.GetTask(ctx, sess.TaskID)
+	if err != nil {
+		return nil, config.Repo{}, err
+	}
+	repo, ok := s.landRepo(*t)
+	if !ok {
+		return nil, config.Repo{}, validate.Errorf("%s's repo opens PRs; it does not land on main", t.ID)
+	}
+	return t, repo, nil
+}
+
+// landedCloseCard is the close card for work landed as sha, read before the
+// transaction that raises it.
+func (s *Service) landedCloseCard(ctx context.Context, t store.Task, repo config.Repo, sha string, deployed bool) (checkpointStep, error) {
+	b, err := s.briefOrEmpty(ctx, t.ID)
+	if err != nil {
+		return nil, err
+	}
+	landed := request.Landed{SHA: sha, Deployed: deployed && repo.DeployCommand != ""}
+	if repo.GitHub != "" {
+		landed.URL = "https://github.com/" + repo.GitHub + "/commit/" + sha
+	}
+	card := request.Close{Landed: &landed, Ticket: t.Ticket, Key: "close:landed:" + sha,
+		Comment: landedComment(landed, b), CloseState: s.cfg.Linear.CloseState}
+	return raiseCard(t.ID, store.RequestClose, &card), nil
+}
+
+func landedComment(l request.Landed, b *store.Brief) string {
+	var c strings.Builder
+	fmt.Fprintf(&c, "Landed on main in %s.", cmp.Or(l.URL, l.SHA))
+	if l.Deployed {
+		c.WriteString(" Deployed.")
+	}
+	if status := strings.TrimSpace(b.Status); status != "" {
+		c.WriteString("\n\n" + status)
+	}
+	if len(b.Done) > 0 {
+		c.WriteString("\n\nDone:")
+		for _, d := range b.Done {
+			c.WriteString("\n- " + d)
+		}
+	}
+	return request.CommentWithin(c.String())
+}

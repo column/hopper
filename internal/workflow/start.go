@@ -384,7 +384,7 @@ func (s *Service) dropClosedStartWorktree(ctx context.Context, taskID string, w 
 	if err != nil || t.Stage != store.StageClosed {
 		return
 	}
-	u, err := worktree.FindUnpushed(ctx, w)
+	u, err := worktree.FindUnpushed(ctx, w, "")
 	if err != nil || u.Any() {
 		slog.Warn("a task closed while it started leaves its worktree", "task", taskID, "dir", w.Dir, "unpushed", u.String(w.Branch), "err", err)
 		return

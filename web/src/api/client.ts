@@ -38,6 +38,10 @@ export interface Row {
   // opening_since is when the task moved to the pr stage, while its PR is not
   // open yet.
   opening_since?: string;
+  // A task whose repo lands on main: the commit it landed as, and when it
+  // was deployed.
+  landed_sha?: string;
+  deployed_at?: string;
 }
 
 // PRView is the task's PR as the GitHub watcher last read it, and what the
@@ -271,6 +275,8 @@ export interface Review {
   round?: number;
   // Set on a card the daemon raised at a point in the flow, and acts on.
   checkpoint?: "before_pr";
+  // Set on a before_pr card of a repo that lands on main with no PR.
+  lands?: boolean;
 }
 
 export interface Resolved {
@@ -392,8 +398,19 @@ export interface ProblemCard {
   key: string;
 }
 
+// LandedCommit is the commit a task landed as on main, for a repo that lands
+// with no PR.
+export interface LandedCommit {
+  sha: string;
+  url?: string;
+  deployed?: boolean;
+}
+
+// CloseCard is about a merged PR, or for a repo that lands on main, a landed
+// commit; it has one or the other.
 export interface CloseCard {
-  pr: PRLink;
+  pr?: PRLink;
+  landed?: LandedCommit;
   ticket?: string;
   merged_at?: string;
   comment?: string;

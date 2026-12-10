@@ -20,7 +20,7 @@ func read(t *testing.T, name string) string {
 }
 
 func TestEverySkillIsEmbeddedUnderItsName(t *testing.T) {
-	for _, name := range []string{"hopper", "code", "review", "review-loop", "pr"} {
+	for _, name := range []string{"hopper", "code", "review", "review-loop", "pr", "land"} {
 		if body := read(t, name); !strings.HasPrefix(body, "--- name: "+name+" description: ") {
 			t.Errorf("%s: frontmatter = %.80q", name, body)
 		}
@@ -43,7 +43,7 @@ func TestTheSkillsStateTheLimitsTheDaemonEnforces(t *testing.T) {
 }
 
 func TestNoSkillReachesForToolsHopperReplaced(t *testing.T) {
-	for _, name := range []string{"hopper", "code", "review", "review-loop", "pr"} {
+	for _, name := range []string{"hopper", "code", "review", "review-loop", "pr", "land"} {
 		body := read(t, name)
 		for _, gone := range []string{"tape ", "linear-cli", "gh run rerun", "gh workflow run"} {
 			if strings.Contains(body, gone) {
@@ -88,5 +88,18 @@ func TestTheSkillsKeepChoresOffBen(t *testing.T) {
 		if strings.Contains(pr, chore) {
 			t.Errorf("pr still says %q", chore)
 		}
+	}
+}
+
+func TestTheLandSkillTellsHopperAndNeverOpensAPR(t *testing.T) {
+	body := read(t, "land")
+	for _, want := range []string{"hopper landed <commit>", "hopper deployed", "git rebase origin/main", "git checkout --detach origin/main",
+		"hopper ask", "Do not open a pull request", "rewrite the brief first"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("land skill does not say %q", want)
+		}
+	}
+	if strings.Contains(body, "gh pr create") {
+		t.Error("land skill opens a PR")
 	}
 }

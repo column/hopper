@@ -3,7 +3,7 @@ import type { PRView, Row } from "../../api/client";
 export type ChipTone = "plain" | "good" | "warn" | "bad";
 
 // Chip is where a task is in its life: its stage, and for a PR, what the PR
-// waits on. href opens the PR.
+// waits on. href opens the PR or the landed commit.
 export interface Chip {
   label: string;
   tone: ChipTone;
@@ -22,6 +22,7 @@ export function stageChip(row: Row, now: number): Chip | null {
   if (row.kind === "chat") return null;
   const pr = row.pr;
   if (pr?.state === "merged") return { label: `Merged #${pr.number}`, tone: "good", href: pr.url };
+  if (row.landed_sha) return { label: row.deployed_at ? "Deployed" : `Landed ${row.landed_sha.slice(0, 7)}`, tone: "good" };
   if (row.closed_at || row.stage === "closed") return { label: "Closed", tone: "plain" };
   switch (row.stage) {
     case "queued":
