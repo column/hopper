@@ -5,4 +5,5 @@ export const router = createBrowserRouter([
   { path: "/", element: <QueuePage /> },
   { path: "/tasks/:taskId", element: <QueuePage /> },
   { path: "/tasks/:taskId/docs/:docId", element: <QueuePage /> },
+  { path: "/tasks/:taskId/review", element: <QueuePage review /> },
 ]);

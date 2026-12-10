@@ -74,7 +74,8 @@ func (s *Service) DraftComment(ctx context.Context, d Draft) (*store.Comment, er
 }
 
 // checkAnchor makes sure a new thread's anchor fits its doc: lines of a
-// markdown doc, a file and side of a diff, nothing on an image.
+// markdown doc, lines on a side of a file in a diff (or a whole file, or the
+// whole diff, as Crit's file and review comments are), nothing on an image.
 func checkAnchor(doc *store.Doc, a store.Anchor) error {
 	lines := func() error {
 		if a.From < 1 || a.To < a.From {
@@ -89,6 +90,9 @@ func checkAnchor(doc *store.Doc, a store.Anchor) error {
 		}
 		return lines()
 	case store.DocDiff:
+		if a.From == 0 && a.To == 0 && a.Side == "" {
+			return nil
+		}
 		if a.File == "" || (a.Side != "old" && a.Side != "new") {
 			return validate.Errorf("a comment on the diff %s names a file and a side, old or new", doc.ID)
 		}

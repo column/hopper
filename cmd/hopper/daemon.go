@@ -18,6 +18,7 @@ import (
 
 	"github.com/column/hopper/internal/api"
 	"github.com/column/hopper/internal/config"
+	"github.com/column/hopper/internal/crit"
 	"github.com/column/hopper/internal/gh"
 	"github.com/column/hopper/internal/ghwatch"
 	"github.com/column/hopper/internal/harness"
@@ -238,7 +239,11 @@ func runDaemon(
 	}
 	runner := session.NewTmuxRunner(tm, home, hopperBin).WithCommands(sessionCfg.commands).WithRepos(repos)
 	var sessions *session.Service
-	flow := workflow.New(workflow.Deps{
+	var flow *workflow.Service
+	critics := crit.New(func(ctx context.Context, taskID, cardID string, comments []crit.Comment) error {
+		return flow.FinishReview(ctx, taskID, cardID, reviewComments(comments))
+	})
+	flow = workflow.New(workflow.Deps{
 		Store: st,
 		Send: func(ctx context.Context, id, msg string) (int, error) {
 			return sessions.Send(ctx, id, msg)
@@ -266,6 +271,7 @@ func runDaemon(
 		HTTPPort: portOf(httpAddr),
 		DocsDir:  filepath.Join(home, "docs"),
 		Config:   cfg,
+		CritPort: critics.Port,
 	})
 	sessions = session.NewService(st, runner, flow).WithSupervision(flow, cfg.Supervisor)
 
@@ -277,6 +283,7 @@ func runDaemon(
 		"session recorder": sessions.Run,
 		"run deliveries":   flow.RunDeliveries,
 		"outbox":           flow.RunOutbox,
+		"crit reviews":     critics.Run,
 	}
 	loops["task starts"] = flow.RunStarts
 	loops["spare chat"] = flow.RunSpare
@@ -287,7 +294,7 @@ func runDaemon(
 		slog.Warn("LINEAR_API_KEY is not set: tracked parents are not read and tickets are not moved")
 	}
 	if httpAddr != "" {
-		serveHTTP, err := listenHTTP(st, flow, tm, httpAddr, httpCfg)
+		serveHTTP, err := listenHTTP(st, flow, tm, critics, httpAddr, httpCfg)
 		if err != nil {
 			return err
 		}
@@ -325,6 +332,7 @@ func listenHTTP(
 	st *store.Store,
 	flow *workflow.Service,
 	tm *tmux.Tmux,
+	critics httpapi.Critic,
 	addr string,
 	cfg httpapi.Config,
 ) (func(context.Context) error, error) {
@@ -332,12 +340,21 @@ func listenHTTP(
 	if err != nil {
 		return nil, err
 	}
+	srv.WithCrit(critics)
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, fmt.Errorf("listen on %s: %w", addr, err)
 	}
 	slog.Info("http api listening", "addr", ln.Addr().String(), "dev", cfg.Dev, "owner", cfg.Owner)
 	return func(ctx context.Context) error { return srv.Serve(ctx, ln) }, nil
+}
+
+func reviewComments(comments []crit.Comment) []workflow.ReviewComment {
+	out := make([]workflow.ReviewComment, 0, len(comments))
+	for _, c := range comments {
+		out = append(out, workflow.ReviewComment{File: c.Path, Side: c.Side, From: c.StartLine, To: c.EndLine, Quote: c.Quote, Body: c.Body})
+	}
+	return out
 }
 
 func init() {

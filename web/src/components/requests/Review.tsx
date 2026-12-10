@@ -44,8 +44,8 @@ export function Review({ request, active, submit }: Props) {
       setRedirecting(true);
       return true;
     }
-    if (e.key === "v" && diff) {
-      navigate(`/tasks/${encodeURIComponent(request.task_id)}/docs/${encodeURIComponent(diff)}`);
+    if (e.key === "v") {
+      navigate(`/tasks/${encodeURIComponent(request.task_id)}/review`);
       return true;
     }
     if (e.key === "s" && drafts > 0) {
@@ -72,9 +72,9 @@ export function Review({ request, active, submit }: Props) {
           ))}
         </ol>
       )}
-      {diff && !r.items?.some((it) => it.doc_id === diff) && (
+      {!r.items?.some((it) => it.doc_id === diff) && (
         <p className="mt-2 text-[12px] text-muted-foreground">
-          <Kbd>v</Kbd> opens the diff
+          <Kbd>v</Kbd> reviews the diff in Crit
         </p>
       )}
       {active && (
@@ -117,8 +117,9 @@ function overview(r: ReviewShape, raisedBy: Request["raised_by"]): string {
   return parts.join(" · ");
 }
 
-// Item is one thing to look at. A doc opens in the middle pane; the card says
-// how many threads it has.
+// Item is one thing to look at. The diff opens in Crit, right of the queue,
+// with its raw file a link away; another doc opens in the middle pane. The card
+// says how many threads it has.
 function Item({ item, taskId, threads, diffKey }: { item: ReviewItem; taskId: string; threads: Thread[]; diffKey: boolean }) {
   const { docId } = useParams();
   const title = item.title || item.url || item.kind;
@@ -131,7 +132,7 @@ function Item({ item, taskId, threads, diffKey }: { item: ReviewItem; taskId: st
         <span className="font-mono text-[12px] text-muted-foreground">{item.kind}</span>
         {item.doc_id ? (
           <Link
-            to={`/tasks/${encodeURIComponent(taskId)}/docs/${encodeURIComponent(item.doc_id)}`}
+            to={diffKey ? `/tasks/${encodeURIComponent(taskId)}/review` : `/tasks/${encodeURIComponent(taskId)}/docs/${encodeURIComponent(item.doc_id)}`}
             className="min-w-0 font-medium text-blue-600 hover:underline [overflow-wrap:anywhere] dark:text-blue-300"
           >
             {title}
@@ -144,6 +145,16 @@ function Item({ item, taskId, threads, diffKey }: { item: ReviewItem; taskId: st
           <strong className="min-w-0 font-medium [overflow-wrap:anywhere]">{title}</strong>
         )}
         {diffKey && <Kbd className="shrink-0">v</Kbd>}
+        {diffKey && item.doc_id && (
+          <a
+            className="shrink-0 text-[12px] text-muted-foreground hover:underline"
+            href={`/api/docs/${encodeURIComponent(item.doc_id)}/raw`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Raw
+          </a>
+        )}
         {on.length > 0 && (
           <span className="ml-auto text-[12px] whitespace-nowrap text-muted-foreground">
             {on.length === 1 ? "1 thread" : `${on.length} threads`}

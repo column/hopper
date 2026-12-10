@@ -45,6 +45,7 @@ type Server struct {
 	auth          *auth
 	heartbeat     time.Duration
 	termKeepAlive time.Duration
+	crit          Critic
 }
 
 func New(
@@ -96,6 +97,7 @@ func (srv *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/events", srv.events)
 	mux.HandleFunc("GET /v1/term/{session}", srv.term)
 	mux.HandleFunc("GET /v1/tasks/{id}/ports/{port}", srv.boxPort)
+	mux.HandleFunc("POST /v1/tasks/{id}/crit", serveJSON(srv.openCrit))
 	return srv.auth.wrap(mux)
 }
 
@@ -197,6 +199,8 @@ func httpStatus(code api.ErrorCode) int {
 		return http.StatusForbidden
 	case codeUnreachable:
 		return http.StatusBadGateway
+	case codeNoCrit:
+		return http.StatusServiceUnavailable
 	default:
 		return http.StatusInternalServerError
 	}

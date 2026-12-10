@@ -69,6 +69,12 @@ func place(doc *store.Doc, a store.Anchor) string {
 	}
 	switch doc.Kind {
 	case store.DocDiff:
+		if a.From == 0 && a.File == "" {
+			return "the whole diff"
+		}
+		if a.From == 0 {
+			return a.File + ", the whole file"
+		}
 		side := "new"
 		if a.Side == "old" {
 			side = "old"

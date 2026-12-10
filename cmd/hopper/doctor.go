@@ -98,6 +98,10 @@ func printResults(results []doctor.Result) error {
 			fmt.Fprintf(w, "FAIL\t%s\t%v\n", r.Name, r.Err)
 			continue
 		}
+		if r.Warning != "" {
+			fmt.Fprintf(w, "warn\t%s\t%s\n", r.Name, r.Warning)
+			continue
+		}
 		fmt.Fprintf(w, "ok\t%s\t%s\n", r.Name, r.Detail)
 	}
 	if err := w.Flush(); err != nil {

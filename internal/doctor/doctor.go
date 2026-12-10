@@ -41,7 +41,12 @@ type Result struct {
 	Name   string
 	Detail string
 	Err    error
+	// Warning is a problem that leaves the box usable; the check passes.
+	Warning string
 }
+
+// warning marks a check's error as one the box can run with.
+type warning struct{ error }
 
 type Doctor struct {
 	cfg          Config
@@ -85,6 +90,7 @@ func (d *Doctor) Run(ctx context.Context) []Result {
 		{"claude login", d.checkClaudeLogin},
 		{"claude setup", d.checkClaudeSetup},
 		{"codex login", d.checkCodexLogin},
+		{"crit", d.checkCrit},
 		{"tailscale", d.checkTailscale},
 		{"tailnet firewall", d.checkFirewall},
 		{"daemon", daemon.with(d.checkDaemon)},
@@ -97,6 +103,10 @@ func (d *Doctor) Run(ctx context.Context) []Result {
 	results := make([]Result, 0, len(checks))
 	for _, c := range checks {
 		detail, err := c.run(ctx)
+		if w := (warning{}); errors.As(err, &w) {
+			results = append(results, Result{Name: c.name, Detail: detail, Warning: w.Error()})
+			continue
+		}
 		results = append(results, Result{Name: c.name, Detail: detail, Err: err})
 	}
 	return results
@@ -124,6 +134,16 @@ func (d *Doctor) checkTmux(ctx context.Context) (string, error) {
 func (d *Doctor) checkGit(ctx context.Context) (string, error) {
 	out, err := d.command(ctx, "git", "--version")
 	return firstLine(out), err
+}
+
+// checkCrit finds Crit, which serves Ben's reviews on the box's loopback.
+// Without it only the review view is lost, so it warns.
+func (d *Doctor) checkCrit(ctx context.Context) (string, error) {
+	out, err := d.command(ctx, "crit", "--version")
+	if err != nil {
+		return "", warning{fmt.Errorf("crit is not installed, so the review view cannot open (see deploy/devbox): %w", err)}
+	}
+	return firstLine(out), nil
 }
 
 func (d *Doctor) checkGH(ctx context.Context) (string, error) {

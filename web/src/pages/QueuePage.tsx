@@ -14,6 +14,7 @@ import { ErrorText } from "~/components/requests/common";
 import { offHome, TailnetNotice } from "~/components/status/Tailnet";
 import { TaskPane } from "~/components/task/TaskPane";
 import { useTerminal } from "~/components/terminal/useTerminal";
+import { CritView } from "~/review/CritView";
 
 const ageTick = 30_000;
 const PANE = "flex min-h-0 flex-col";
@@ -29,7 +30,8 @@ function useNow(): number {
 }
 
 // QueuePage is the whole page: the queue, and the selected task beside it.
-export function QueuePage() {
+// In review, Crit takes everything right of the queue.
+export function QueuePage({ review = false }: { review?: boolean }) {
   const { taskId, docId } = useParams();
   const navigate = useNavigate();
   const now = useNow();
@@ -122,7 +124,8 @@ export function QueuePage() {
         <ResizableHandle className={HANDLE} />
         <ResizablePanel id="task" defaultSize="78%" minSize="480px" className={PANE}>
           {composing && <QuickTaskForm selected={row} onFiled={(r) => pick(r.id)} onCancel={() => setComposing(false)} />}
-          {row && !composing && (
+          {row && !composing && review && <CritView key={row.id} row={row} detail={detail.data ?? null} />}
+          {row && !composing && !review && (
             <TaskPane
               key={row.id}
               row={row}

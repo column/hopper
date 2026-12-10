@@ -190,8 +190,9 @@ func prText(pr string) string {
 }
 
 // CheckBoxPort is nil when the laptop may reach port on this machine for the
-// task: one of its agents linked a localhost URL on that port, the link is
-// still there, and the task is open. hopper's own port never is.
+// task: one of its agents linked a localhost URL on that port and the link is
+// still there, or it is the task's open Crit review, and the task is open.
+// hopper's own port never is.
 func (s *Service) CheckBoxPort(ctx context.Context, taskID string, port int) error {
 	if port < 1 || port > 65535 {
 		return validate.Errorf("port %d is not a TCP port", port)
@@ -205,6 +206,9 @@ func (s *Service) CheckBoxPort(ctx context.Context, taskID string, port int) err
 	}
 	if t.Stage == store.StageClosed || !t.ClosedAt.IsZero() {
 		return validate.Errorf("task %s is closed", t.ID)
+	}
+	if s.CritPort(t.ID) == port {
+		return nil
 	}
 	events, err := s.store.LinkEvents(ctx, t.ID)
 	if err != nil {

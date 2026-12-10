@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/column/hopper/internal/client"
 )
 
 type fakeBoxes struct {
@@ -68,4 +70,38 @@ func sameItems(a, b []string) bool {
 	slices.Sort(a)
 	slices.Sort(b)
 	return slices.Equal(a, b)
+}
+
+// TestOpeningCritFramesTheBoxsReviewOnALaptopPort: the daemon starts crit
+// on the box's loopback, and the page gets a localhost URL forwarded to it,
+// never the page's own 127.0.0.1 origin.
+func TestOpeningCritFramesTheBoxsReviewOnALaptopPort(t *testing.T) {
+	h := newHarness(t)
+	write := map[string]string{"Origin": h.origin()}
+	h.reply = client.Reply{Status: http.StatusOK, Body: []byte(`{"port":41000,"session":"s1","card":"r-1"}`)}
+	resp, body := h.do(call{method: "POST", path: "/api/tasks/t-1/crit", cookie: h.cookie, header: write})
+	if resp.StatusCode != http.StatusOK || body != `{"card":"r-1","url":"http://localhost:51000/"}`+"\n" {
+		t.Errorf("open crit: %d %s", resp.StatusCode, body)
+	}
+	if !slices.Equal(h.boxes.opened, []string{"t-1:41000"}) || h.calls[0] != (relayCall{"POST", "/v1/tasks/t-1/crit", ""}) {
+		t.Errorf("opened %q after %+v", h.boxes.opened, h.calls)
+	}
+	if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "frame-src http://localhost:*;") {
+		t.Errorf("the page cannot frame crit: %q", csp)
+	}
+
+	if resp, _ := h.do(call{method: "POST", path: "/api/tasks/t-1/crit", header: write}); resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("without the page's cookie: %d, want 401", resp.StatusCode)
+	}
+	h.reply = client.Reply{Status: http.StatusServiceUnavailable, Body: []byte(`{"code":"crit_not_installed","message":"crit is not installed on the box"}`)}
+	resp, body = h.do(call{method: "POST", path: "/api/tasks/t-1/crit", cookie: h.cookie, header: write})
+	if resp.StatusCode != http.StatusServiceUnavailable || !strings.Contains(body, "not installed") {
+		t.Errorf("no crit on the box: %d %s", resp.StatusCode, body)
+	}
+	h.reply = client.Reply{Status: http.StatusOK, Body: []byte(`{"port":41000,"card":"r-1"}`)}
+	h.boxes.err = errors.New("the tunnel refused")
+	resp, body = h.do(call{method: "POST", path: "/api/tasks/t-1/crit", cookie: h.cookie, header: write})
+	if resp.StatusCode != http.StatusBadGateway || !strings.Contains(body, "could not forward crit's box:41000: the tunnel refused") {
+		t.Errorf("a refused forward: %d %s", resp.StatusCode, body)
+	}
 }

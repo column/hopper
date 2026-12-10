@@ -41,7 +41,7 @@ const (
 // xterm.js sets its colors and cell sizes with <style> elements and style
 // attributes, so styles may be inline; scripts may not.
 const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; " +
-	"font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+	"font-src 'self'; frame-src http://localhost:*; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 type RelayFunc func(ctx context.Context, method, path string, body []byte) (client.Reply, error)
 
@@ -140,6 +140,7 @@ func (s *Server) Handler() http.Handler {
 	}))
 	apiMux.HandleFunc("POST /api/tasks/{id}/comments/send", s.sendComments)
 	apiMux.HandleFunc("GET /api/tasks/{id}/open", s.openLink)
+	apiMux.HandleFunc("POST /api/tasks/{id}/crit", s.openCrit)
 	apiMux.HandleFunc("GET /api/events", s.events)
 	apiMux.HandleFunc("GET /api/runs", s.listRuns)
 	apiMux.HandleFunc("GET /api/runs/{id}", s.getRun)
@@ -163,6 +164,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /{$}", s.index)
 	mux.HandleFunc("GET /tasks/{id}", s.index)
 	mux.HandleFunc("GET /tasks/{id}/docs/{doc}", s.index)
+	mux.HandleFunc("GET /tasks/{id}/review", s.index)
 	mux.Handle("GET /assets/", http.FileServerFS(s.assets))
 	return securityHeaders(s.guard.wrap(mux))
 }

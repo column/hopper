@@ -83,9 +83,9 @@ func TestDialTermCarriesTheDaemonsRefusal(t *testing.T) {
 	}
 }
 
-func TestLinkedBoxPortsAreAnOpenTasksLocalhostLinks(t *testing.T) {
+func TestLinkedBoxPortsAreAnOpenTasksLocalhostLinksAndCrit(t *testing.T) {
 	details := map[string]string{
-		"/v1/tasks/t-open":   `{"task":{"stage":"coding"},"links":[{"url":"https://github.com/x/pull/1"},{"box_port":3000},{"box_port":5173}]}`,
+		"/v1/tasks/t-open":   `{"task":{"stage":"coding"},"links":[{"url":"https://github.com/x/pull/1"},{"box_port":3000},{"box_port":5173}],"crit_port":41000}`,
 		"/v1/tasks/t-closed": `{"task":{"stage":"closed","closed_at":"2026-12-09T00:00:00Z"},"links":[{"box_port":3000}]}`,
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -100,7 +100,7 @@ func TestLinkedBoxPortsAreAnOpenTasksLocalhostLinks(t *testing.T) {
 	t.Cleanup(srv.Close)
 	d := NewDaemon(Config{URL: srv.URL, Token: "tok"})
 	ctx := context.Background()
-	for id, want := range map[string][]int{"t-open": {3000, 5173}, "t-closed": nil, "t-gone": nil} {
+	for id, want := range map[string][]int{"t-open": {3000, 5173, 41000}, "t-closed": nil, "t-gone": nil} {
 		got, err := d.LinkedBoxPorts(ctx, id)
 		if err != nil || !slices.Equal(got, want) {
 			t.Errorf("%s: %v, %v; want %v", id, got, err, want)

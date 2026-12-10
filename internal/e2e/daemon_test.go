@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/column/hopper/internal/testkit/fakeagent"
+	"github.com/column/hopper/internal/testkit/fakecrit"
 	"github.com/column/hopper/internal/testkit/fakegh"
 	"github.com/column/hopper/internal/testkit/gitorigin"
 	"github.com/column/hopper/internal/testkit/tmuxtest"
@@ -79,6 +80,11 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	if err := fakegh.Build(dir); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	// crit on a scratch daemon's PATH is the fake, which needs FAKECRIT_DIR.
+	if _, err := fakecrit.Build(dir); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

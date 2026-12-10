@@ -289,6 +289,7 @@ func (d *Daemon) LinkedBoxPorts(ctx context.Context, taskID string) ([]int, erro
 		Links []struct {
 			BoxPort int `json:"box_port"`
 		} `json:"links"`
+		CritPort int `json:"crit_port"`
 	}
 	if err := json.Unmarshal(reply.Body, &detail); err != nil {
 		return nil, fmt.Errorf("decode %s: %w", path, err)
@@ -301,6 +302,9 @@ func (d *Daemon) LinkedBoxPorts(ctx context.Context, taskID string) ([]int, erro
 		if l.BoxPort != 0 {
 			ports = append(ports, l.BoxPort)
 		}
+	}
+	if detail.CritPort != 0 {
+		ports = append(ports, detail.CritPort)
 	}
 	return ports, nil
 }

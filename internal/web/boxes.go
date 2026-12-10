@@ -2,12 +2,14 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 
 	"github.com/column/hopper/internal/task"
 )
@@ -53,4 +55,41 @@ func laptopURL(raw string, port int) string {
 	}
 	u.Host = net.JoinHostPort(host, strconv.Itoa(port))
 	return u.String()
+}
+
+// critTimeout outlasts the daemon waiting for crit to load a large diff.
+const critTimeout = 3 * time.Minute
+
+// openCrit has the daemon serve the task's review in Crit on the box, and
+// forwards a laptop port to it for the page to frame.
+func (s *Server) openCrit(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), critTimeout)
+	defer cancel()
+	id := r.PathValue("id")
+	reply, err := s.relay(ctx, http.MethodPost, "/v1/tasks/"+url.PathEscape(id)+"/crit", nil)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, codeUnavailable, err.Error())
+		return
+	}
+	if reply.Status != http.StatusOK {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(reply.Status)
+		_, _ = w.Write(reply.Body)
+		return
+	}
+	var review struct {
+		Port int    `json:"port"`
+		Card string `json:"card"`
+	}
+	if err := json.Unmarshal(reply.Body, &review); err != nil || review.Port == 0 {
+		writeError(w, http.StatusBadGateway, codeUnavailable, fmt.Sprintf("the daemon's crit review is unreadable: %s", reply.Body))
+		return
+	}
+	local, err := s.boxes.Open(ctx, id, review.Port)
+	if err != nil {
+		slog.Warn("forward a crit review", "task", id, "box_port", review.Port, "err", err)
+		writeError(w, http.StatusBadGateway, codeUnavailable, fmt.Sprintf("hopper could not forward crit's box:%d: %v", review.Port, err))
+		return
+	}
+	writeJSON(w, map[string]string{"url": laptopURL("http://localhost/", local), "card": review.Card})
 }

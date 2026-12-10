@@ -33,6 +33,7 @@ func healthyBox() *box {
 			"claude --version":             "2.1.341 (Claude Code)\n",
 			"claude auth status":           `{"loggedIn": true, "authMethod": "claude.ai", "email": "ben@example.com"}`,
 			"codex --version":              "codex-cli 0.172.0\n",
+			"crit --version":               "crit 0.24.0\n",
 			"codex login status":           "Logged in using ChatGPT\n",
 			"systemctl is-active nftables": "active\n",
 			"systemctl --user show hopper --property=UnitFileState,ActiveState,MainPID":        "MainPID=4242\nActiveState=active\nUnitFileState=enabled\n",
@@ -97,6 +98,20 @@ func TestHealthyBoxPasses(t *testing.T) {
 	for _, r := range results {
 		if w, ok := want[r.Name]; ok && r.Detail != w {
 			t.Errorf("%s detail = %q, want %q", r.Name, r.Detail, w)
+		}
+	}
+}
+
+func TestAMissingCritOnlyWarns(t *testing.T) {
+	b := healthyBox()
+	delete(b.outputs, "crit --version")
+	results := b.doctor(t).Run(context.Background())
+	if got := failures(results); len(got) > 0 {
+		t.Fatalf("failed: %v", got)
+	}
+	for _, r := range results {
+		if r.Name == "crit" && !strings.Contains(r.Warning, "crit is not installed") {
+			t.Errorf("crit: %+v, want a warning", r)
 		}
 	}
 }

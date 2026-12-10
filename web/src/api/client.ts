@@ -130,6 +130,8 @@ export interface TaskDetail {
   questions?: TaskQuestion[];
   agents?: Agent[];
   harnesses?: string[];
+  // crit_port is the box port of the task's open Crit review.
+  crit_port?: number;
 }
 
 // TaskQuestion is one of Ben's questions to the task's coder, asked from the
@@ -538,6 +540,17 @@ export function resolveThread(id: string): Promise<Comment> {
 
 export function deleteComment(id: string): Promise<unknown> {
   return call(`/api/comments/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+// CritReview is the task's review in Crit: url is the laptop's forward to
+// crit on the box, for the open review card.
+export interface CritReview {
+  url: string;
+  card: string;
+}
+
+export function openCrit(taskId: string): Promise<CritReview> {
+  return call<CritReview>(`/api/tasks/${encodeURIComponent(taskId)}/crit`, { method: "POST" });
 }
 
 // getDocRaw reads a doc's file as text.

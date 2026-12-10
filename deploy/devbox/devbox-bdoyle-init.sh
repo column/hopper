@@ -30,6 +30,12 @@ KUBECTL_SHA256=eeddea383a302f9a633a292af1d886054c7cf152fb407f827f12bfe286dc46d6
 GOLANGCI_VERSION=v2.15.0
 MIGRATE_VERSION=v4.18.2
 ZED_VERSION=v1.2.1
+# Crit serves Ben's reviews on loopback, reached only through hopper's tunnel.
+# v0.24.0 built from source with its deps bumped past their advisories
+# (x/net, x/image, gorilla/websocket), checked 2026-12-09.
+CRIT_COMMIT=f28f95bea6aa3a37e1a05ca0293a35a474ce93a3
+CRIT_BUMPS="golang.org/x/net@v0.62.0 golang.org/x/image@v0.45.0 github.com/gorilla/websocket@v1.5.4-0.20240701034025-d67f41855da4"
+CRIT_SHA256=0cf1a245bb5dfa3ccf52cc4624e39b8540b3f7af00f81507d68718c403a4717f
 
 fetch() {
   local url=$1 sha=$2 out=$3
@@ -188,6 +194,11 @@ done
 as_user "go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${GOLANGCI_VERSION}"
 as_user "go install github.com/authzed/zed/cmd/zed@${ZED_VERSION}"
 as_user "go install -tags mysql github.com/golang-migrate/migrate/v4/cmd/migrate@${MIGRATE_VERSION}"
+as_user "set -e; src=\$(mktemp -d); git clone -q https://github.com/tomasz-tomczyk/crit.git \$src; cd \$src; git checkout -q ${CRIT_COMMIT}
+  export GOFLAGS=-mod=mod CGO_ENABLED=0; go get ${CRIT_BUMPS}; go mod tidy
+  go build -trimpath -ldflags '-s -w -X main.version=0.24.0+hopper -X main.commit=${CRIT_COMMIT:0:7} -X main.date=2026-11-20' -o \$HOME/go/bin/crit ./cmd/crit
+  cd /; rm -rf \$src"
+echo "$CRIT_SHA256  $DEVHOME/go/bin/crit" | sha256sum -c -
 
 # --- Claude Code (home volume, auto-update off via DISABLE_AUTOUPDATER) ---
 as_user "curl -fsSL https://claude.ai/install.sh | bash -s ${CLAUDE_VERSION}"

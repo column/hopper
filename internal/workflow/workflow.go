@@ -61,6 +61,9 @@ type Deps struct {
 	StopSessions StopFunc
 	// Config is the daemon's config; the zero value means config.Default.
 	Config config.Config
+	// CritPort is the port of the task's open Crit review on this machine,
+	// or 0; the laptop may reach it as it reaches a linked port.
+	CritPort func(taskID string) int
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
 }
@@ -74,6 +77,7 @@ type Service struct {
 	restart       ReplaceFunc
 	linear        *linear.Client
 	httpPort      int
+	critPort      func(taskID string) int
 	lookupIP      func(ctx context.Context, host string) ([]net.IPAddr, error)
 	localAddrs    func() ([]net.Addr, error)
 	gh            gh.Runner
@@ -139,6 +143,7 @@ func New(d Deps) *Service {
 		restart:        d.ReplaceSession,
 		linear:         d.Linear,
 		httpPort:       d.HTTPPort,
+		critPort:       d.CritPort,
 		lookupIP:       net.DefaultResolver.LookupIPAddr,
 		localAddrs:     net.InterfaceAddrs,
 		gh:             d.GH,
