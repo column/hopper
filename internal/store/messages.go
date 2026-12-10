@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -106,9 +107,10 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, messageValues(&m)...)
 	return &m, nil
 }
 
-// DropPending marks the task's pending messages for role failed with why,
-// so nothing delivers them, and returns how many it dropped.
-func (tx Tx) DropPending(ctx context.Context, taskID string, role SessionRole, why string) (int, error) {
+// DropPending marks the task's pending messages for role, of kinds if any are
+// given, failed with why, so nothing delivers them, and returns how many it
+// dropped.
+func (tx Tx) DropPending(ctx context.Context, taskID string, role SessionRole, why string, kinds ...MessageKind) (int, error) {
 	rows, err := tx.tx.QueryContext(ctx, `
 SELECT `+messageColumns+`
 FROM message
@@ -127,7 +129,9 @@ ORDER BY created_at, rowid`, taskID, role, MessagePending)
 			rows.Close()
 			return 0, err
 		}
-		pending = append(pending, m)
+		if len(kinds) == 0 || slices.Contains(kinds, m.Kind) {
+			pending = append(pending, m)
+		}
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return 0, fmt.Errorf("read pending messages for %s: %w", taskID, err)

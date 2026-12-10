@@ -12,6 +12,7 @@ import { nextWaiting, openCards, orderTasks } from "~/components/queue/order";
 import { QueueList } from "~/components/queue/QueueList";
 import { ErrorText } from "~/components/requests/common";
 import { offHome, TailnetNotice } from "~/components/status/Tailnet";
+import { UpdateNotice } from "~/components/status/Update";
 import { TaskPane } from "~/components/task/TaskPane";
 import { useTerminal } from "~/components/terminal/useTerminal";
 import { CritView } from "~/review/CritView";
@@ -131,6 +132,7 @@ export function QueuePage({ review = false }: { review?: boolean }) {
   return (
     <div className="flex h-svh flex-col bg-background">
       <Header now={now} />
+      <UpdateNotice />
       <TailnetNotice view={tailnet} />
       <ResizablePanelGroup
         orientation="horizontal"

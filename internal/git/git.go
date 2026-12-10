@@ -178,8 +178,16 @@ func DiffFromBase(ctx context.Context, dir string) ([]byte, error) {
 // sits on, and different once the change is. No change is "".
 func PatchID(ctx context.Context, dir string) (string, error) {
 	diff, err := DiffFromBase(ctx, dir)
-	if err != nil || len(diff) == 0 {
+	if err != nil {
 		return "", err
+	}
+	return PatchIDOf(ctx, dir, diff)
+}
+
+// PatchIDOf is `git patch-id --stable` of a diff DiffFromBase gave.
+func PatchIDOf(ctx context.Context, dir string, diff []byte) (string, error) {
+	if len(diff) == 0 {
+		return "", nil
 	}
 	out, err := runInput(ctx, dir, nil, diff, "patch-id", "--stable")
 	if err != nil {

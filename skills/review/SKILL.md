@@ -16,7 +16,7 @@ hopper started this session to review a coder agent's work on one ticket. Its me
 
 **Do not edit any file, stage, commit, push or change the worktree in any way.** The coder is working in it. Write your feedback file outside the worktree, for example under `$TMPDIR`.
 
-Do not run `hopper brief set` (the brief is the coder's) or `hopper review`; your verdict is how Ben hears from you.
+Do not run `hopper brief set` (the brief is the coder's), `hopper ready` or `hopper review`; your verdict is how Ben hears from you.
 
 ## Steps
 

@@ -23,11 +23,14 @@ import (
 const maxDiffBytes = 4 << 20
 
 // diffSnapshot is a task's diff written to its docs directory, waiting for
-// the doc row that lists it. A snapshot no row came to use is removed.
+// the doc row that lists it. A snapshot no row came to use is removed. patch
+// is the whole diff's patch ID, which a grant on the card names; a daemon with
+// no docs directory takes only that.
 type diffSnapshot struct {
 	id    string
 	path  string
 	title string
+	patch string
 	used  bool
 }
 
@@ -44,9 +47,6 @@ func (s *Service) takeDiff(ctx context.Context, taskID string) *diffSnapshot {
 }
 
 func (s *Service) snapshotDiff(ctx context.Context, taskID string) (*diffSnapshot, error) {
-	if s.docsDir == "" {
-		return nil, nil
-	}
 	t, err := s.store.GetTask(ctx, taskID)
 	if err != nil {
 		return nil, err
@@ -61,6 +61,13 @@ func (s *Service) snapshotDiff(ctx context.Context, taskID string) (*diffSnapsho
 	if len(diff) == 0 {
 		return nil, nil
 	}
+	patch, err := git.PatchIDOf(ctx, t.Worktree, diff)
+	if err != nil {
+		return nil, err
+	}
+	if s.docsDir == "" {
+		return &diffSnapshot{patch: patch}, nil
+	}
 	diff, title := trimDiff(diff, maxDiffBytes)
 	dir := filepath.Join(s.docsDir, taskID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -71,12 +78,12 @@ func (s *Service) snapshotDiff(ctx context.Context, taskID string) (*diffSnapsho
 	if err := writeFileAtomic(path, diff); err != nil {
 		return nil, err
 	}
-	return &diffSnapshot{id: id, path: path, title: title}, nil
+	return &diffSnapshot{id: id, path: path, title: title, patch: patch}, nil
 }
 
 // settle removes the snapshot's file unless a doc row that committed uses it.
 func (d *diffSnapshot) settle(err error) {
-	if d == nil || (d.used && err == nil) {
+	if d == nil || d.path == "" || (d.used && err == nil) {
 		return
 	}
 	if rmErr := os.Remove(d.path); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {

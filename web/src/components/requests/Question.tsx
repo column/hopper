@@ -5,10 +5,8 @@ import { useKeys } from "~/lib/keys";
 import { Text } from "~/review/Blocks";
 import { githubMarkdown } from "~/review/github";
 import { takesText } from "./answering";
-import { Action, BarActions, CardText, Status, type Submit, TextBox, useSend } from "./common";
+import { Action, BarActions, CardText, optionClass, Status, type Submit, TextBox, useSend } from "./common";
 
-// A long option wraps inside its button rather than running off the bar.
-const optionClass = "h-auto min-h-8 max-w-full py-1.5 text-left whitespace-normal [overflow-wrap:anywhere]";
 
 interface Props {
   request: Request;

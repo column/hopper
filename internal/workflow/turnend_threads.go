@@ -133,7 +133,7 @@ func (s *Service) nextRound(ctx context.Context, sess *store.Session) (bool, err
 		review.Options = s.defaultOptions(*t, request.StageBen)
 		return s.checkpoint(ctx, tx, sess.TaskID, request.CheckpointBeforePR, func(ctx context.Context, tx store.Tx) error {
 			return raiseBeforePR(ctx, tx, sess.TaskID, sess.ID, review, diff)
-		}, s.approveWork(sess.TaskID))
+		}, s.autoApprove(sess.TaskID, diff))
 	})
 	diff.settle(err)
 	if err == nil && reviewStarts {

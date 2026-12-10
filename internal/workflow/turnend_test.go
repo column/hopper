@@ -150,7 +150,7 @@ func TestAsksInProse(t *testing.T) {
 }
 
 // TestATurnEndingOnAProseQuestionIsKeptGoingOnce: the coder's turn that ends
-// asking Ben in prose is held once with a pointer to hopper ask; a
+// asking Ben in prose is held once with a pointer to hopper ask or ready; a
 // turn that raised something for Ben, the next try, and a turn that asks
 // nothing all end.
 func TestATurnEndingOnAProseQuestionIsKeptGoingOnce(t *testing.T) {

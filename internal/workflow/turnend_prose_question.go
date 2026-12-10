@@ -8,7 +8,7 @@ import (
 )
 
 // proseQuestion keeps the coder's turn going once when its last message asks
-// Ben something in prose and it raised no question or review card that turn: he
+// Ben something in prose and it raised no ask or ready card that turn: he
 // reads hopper's cards, not the terminal. A chat's agent is answered in the
 // chat.
 func (s *Service) proseQuestion(ctx context.Context, sess *store.Session, said func() (string, error)) (string, error) {

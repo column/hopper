@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 
@@ -153,6 +154,20 @@ func prCommentsMessage(p *store.PR, comments []store.Note) string {
 
 func rebaseMessage(number int) string {
 	return fmt.Sprintf("PR #%d now has merge conflicts with its base branch.", number)
+}
+
+// benChose is the event of Ben choosing o on the coder's card for stage.
+func benChose(o request.Option, stage request.ReadyStage) string {
+	return fmt.Sprintf("Ben chose %q (%s) on your %s card.", o.Label, o.Action, cmp.Or(stage, request.StageBen))
+}
+
+// withChoice puts Ben's choice, if any, after body, which keeps the head
+// agents know the message by.
+func withChoice(body, chose string) string {
+	if chose == "" {
+		return body
+	}
+	return body + "\n\n" + chose
 }
 
 func benRedirect(tk Ticket, text string, repo config.Repo) string {

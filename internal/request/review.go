@@ -63,6 +63,9 @@ type Review struct {
 	// A card with no options offers Approve and Send comments.
 	Stage   ReadyStage `json:"stage,omitempty"`
 	Options []Option   `json:"options,omitempty"`
+	// Patch is the patch ID of the diff the card shows: what Ben's answer
+	// grants.
+	Patch string `json:"patch,omitempty"`
 }
 
 // ReadyStage is a stage an agent says its task is ready for.
@@ -200,6 +203,8 @@ func (r *Review) FromDaemonOnly() string {
 		return "round"
 	case r.Checkpoint != "":
 		return "checkpoint"
+	case r.Patch != "":
+		return "patch"
 	}
 	return ""
 }

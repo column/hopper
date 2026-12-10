@@ -10,8 +10,9 @@ import (
 )
 
 var reviewCmd = &cobra.Command{
-	Use:   `review "<summary>"`,
-	Short: "Hand work back to Ben for review, then end your turn",
+	Use: `review "<summary>"`,
+	// hopper ready replaces it; kept for agents started before.
+	Short:  "Hand work back to Ben for review, then end your turn",
 	Long: `Hand work back to Ben for review. The summary is at most 400 characters and
 --next, the step you propose to take next, at most 160. End your turn after
 raising it: Ben's approval, reply or comments arrive as your next message.

@@ -289,6 +289,10 @@ export interface Review {
   checkpoint?: "before_pr";
   // Set on a before_pr card of a repo that lands on main with no PR.
   lands?: boolean;
+  // stage and options are set on a card the agent raised with hopper ready:
+  // the stage the task is ready for, and the choices Ben sees.
+  stage?: "coding" | "review" | "ben" | "merge" | "close";
+  options?: { label: string; action: string }[];
 }
 
 export interface Resolved {
@@ -729,6 +733,15 @@ export interface StreamHandlers {
   bastion: (b: BastionStatus) => void;
   runs: () => void;
   tailnet: (t: TailnetView) => void;
+  update: (u: PageUpdate) => void;
+}
+
+// PageUpdate is a daemon build this hopper up has not caught up with: about
+// to update itself, or, with error, unable to. Empty once it has caught up.
+export interface PageUpdate {
+  version?: string;
+  commit?: string;
+  error?: string;
 }
 
 const firstRetry = 1000;
@@ -774,6 +787,7 @@ export function subscribe(h: StreamHandlers): () => void {
     s.addEventListener("bastion", (e) => h.bastion(JSON.parse((e as MessageEvent).data)));
     s.addEventListener("runs", h.runs);
     s.addEventListener("tailnet", (e) => h.tailnet(JSON.parse((e as MessageEvent).data)));
+    s.addEventListener("update", (e) => h.update(JSON.parse((e as MessageEvent).data)));
   };
   connect();
   return () => {

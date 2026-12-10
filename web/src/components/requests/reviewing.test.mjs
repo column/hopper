@@ -1,7 +1,7 @@
 // Run with `npm test`, which compiles reviewing.ts first.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { approval, commentsChoice, diffDoc, draftCount, forBenText, nextIsForBen, redirect } from "../../../.test-out/components/requests/reviewing.js";
+import { approval, commentsChoice, diffDoc, draftCount, forBenText, nextIsForBen, readyOptions, redirect, stageTitle } from "../../../.test-out/components/requests/reviewing.js";
 
 test("a next step addressed to Ben is his", () => {
   for (const next of ["Ben: Move ENG-39152 to Done in Linear with the summary given", "ben, merge it", "For Ben: run it", "Ben — check"]) {
@@ -52,4 +52,34 @@ test("d opens the card's diff, else the task's newest", () => {
   assert.equal(diffDoc([{ kind: "diff", doc_id: "d-1" }], docs), "d-1");
   assert.equal(diffDoc([{ kind: "doc", doc_id: "m-1" }], docs), "d-2");
   assert.equal(diffDoc([], [docs[2]]), null);
+});
+
+test("a ready card's buttons are the agent's options", () => {
+  const card = {
+    stage: "ben",
+    options: [
+      { label: "Approve → land on main", action: "land" },
+      { label: "Send comments", action: "comments" },
+      { label: "Split it in two", action: "split" },
+    ],
+  };
+  const none = readyOptions(card, 0);
+  assert.deepEqual(
+    none.map((o) => [o.option, o.label, o.action]),
+    [
+      [1, "Approve → land on main", "land"],
+      [3, "Split it in two", "split"],
+    ],
+  );
+  assert.match(none[0].does, /^Approve the diff: the coder lands it on main/);
+  assert.equal(none[1].does, "The agent gets your choice");
+  const two = readyOptions(card, 2);
+  assert.deepEqual(two.map((o) => o.option), [1, 2, 3]);
+  assert.match(two[1].does, /^The coder gets your 2 comments/);
+  assert.match(two[0].does, /Your 2 drafts stay unsent$/);
+  assert.match(readyOptions({ options: [{ label: "Approve → open PR", action: "pr" }] }, 0)[0].does, /opens the pull request$/);
+  assert.deepEqual(readyOptions({}, 3), []);
+  assert.equal(stageTitle("merge"), "Ready to merge");
+  assert.equal(stageTitle(undefined), null);
+  assert.equal(redirect({ stage: "ben", checkpoint: "before_pr" }).label, "Write a note");
 });

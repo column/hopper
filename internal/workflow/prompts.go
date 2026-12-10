@@ -35,7 +35,7 @@ func chatPromoted(ticket string) string {
 
 // proseQuestionAsked is the reason a Stop hook gives when the turn's last
 // message asks Ben something that hopper never showed him.
-const proseQuestionAsked = "You asked Ben something: raise it with `hopper ask`, or decide it yourself."
+const proseQuestionAsked = "You asked Ben something: raise it with `hopper ask` or `hopper ready` with options, or decide it yourself."
 
 const noBriefSummary = "The turn ended with nothing asked, and the task has no brief yet."
 

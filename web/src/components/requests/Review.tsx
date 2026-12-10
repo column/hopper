@@ -8,8 +8,8 @@ import { BarRow, InBar } from "~/components/action/bar";
 import { AppLinks } from "~/components/task/Links";
 import { useKeys } from "~/lib/keys";
 import { Markdown } from "~/review/Blocks";
-import { Action, BarActions, Status, type Submit, TextBox, useSend } from "./common";
-import { approval, commentsChoice, diffDoc, draftCount, forBenText, nextIsForBen, redirect } from "./reviewing";
+import { Action, BarActions, optionClass, Status, type Submit, TextBox, useSend } from "./common";
+import { approval, commentsChoice, diffDoc, draftCount, forBenText, nextIsForBen, readyOptions, redirect, stageTitle } from "./reviewing";
 
 interface Props {
   request: Request;
@@ -34,10 +34,23 @@ export function Review({ request, active, submit }: Props) {
   const yes = approval(r, drafts);
   const no = redirect(r, detail?.task.settings?.agent_review ?? true);
   const comments = commentsChoice(r, drafts);
+  // An agent's ready card offers its own options, numbered; an older card
+  // approves or sends comments.
+  const options = readyOptions(r, drafts);
+  const offered = (r.options?.length ?? 0) > 0;
 
   useKeys((e) => {
     if (!active || sending || redirecting) return false;
-    if (e.key === "a") {
+    if (offered) {
+      // a and s keep approving and sending comments, as on older cards.
+      const chosen = options.find(
+        (o) => String(o.option) === e.key || (e.key === "a" && (o.action === "land" || o.action === "pr")) || (e.key === "s" && o.action === "comments"),
+      );
+      if (chosen) {
+        void send({ option: chosen.option });
+        return true;
+      }
+    } else if (e.key === "a") {
       approve();
       return true;
     }
@@ -49,7 +62,7 @@ export function Review({ request, active, submit }: Props) {
       navigate(`/tasks/${encodeURIComponent(request.task_id)}/review`);
       return true;
     }
-    if (e.key === "s" && drafts > 0) {
+    if (e.key === "s" && drafts > 0 && !offered) {
       sendComments();
       return true;
     }
@@ -82,7 +95,7 @@ export function Review({ request, active, submit }: Props) {
         <InBar>
           {redirecting && !sending ? (
             <TextBox
-              label={r.checkpoint === "before_pr" ? "What should change before the PR? Your note goes to the coder" : "Your note for the agent: what to do instead"}
+              label={r.stage === "ben" ? "Your note for the coder: what to change, or go ahead" : r.checkpoint === "before_pr" ? "What should change before the PR? Your note goes to the coder" : "Your note for the agent: what to do instead"}
               onCancel={() => setRedirecting(false)}
               onSend={(text) => {
                 setRedirecting(false);
@@ -91,10 +104,30 @@ export function Review({ request, active, submit }: Props) {
             />
           ) : (
             <BarActions>
-              {drafts > 0 && (
+              {offered &&
+                options.map((o, i) => (
+                  <BarRow
+                    key={o.option}
+                    button={
+                      <Action
+                        keyLabel={String(o.option)}
+                        label={o.label}
+                        primary={o.action === "comments" || (drafts === 0 && i === 0)}
+                        disabled={sending}
+                        className={optionClass}
+                        onClick={() => void send({ option: o.option })}
+                      />
+                    }
+                  >
+                    {o.does}
+                  </BarRow>
+                ))}
+              {!offered && drafts > 0 && (
                 <BarRow button={<Action keyLabel="s" label={comments.label} primary disabled={sending} onClick={sendComments} />}>{comments.does}</BarRow>
               )}
-              <BarRow button={<Action keyLabel="a" label={yes.label} primary={drafts === 0} disabled={sending} onClick={approve} />}>{yes.does}</BarRow>
+              {!offered && (
+                <BarRow button={<Action keyLabel="a" label={yes.label} primary={drafts === 0} disabled={sending} onClick={approve} />}>{yes.does}</BarRow>
+              )}
               <BarRow button={<Action keyLabel="r" label={no.label} disabled={sending} onClick={() => setRedirecting(true)} />}>{no.does}</BarRow>
             </BarActions>
           )}
@@ -107,7 +140,11 @@ export function Review({ request, active, submit }: Props) {
 
 function overview(r: ReviewShape, raisedBy: Request["raised_by"]): string {
   const parts: string[] = [];
-  if (r.checkpoint === "before_pr") {
+  const staged = stageTitle(r.stage);
+  if (staged) {
+    parts.push(staged);
+    if (r.round) parts.push(`round ${r.round} of your review`);
+  } else if (r.checkpoint === "before_pr") {
     parts.push(r.lands ? "Before landing on main" : "Before the PR");
     if (r.round) parts.push(`round ${r.round} of your review`);
   } else {

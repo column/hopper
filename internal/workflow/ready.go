@@ -1,0 +1,314 @@
+package workflow
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+
+	"github.com/column/hopper/internal/git"
+	"github.com/column/hopper/internal/request"
+	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/validate"
+)
+
+// ReadyCall is the coder saying its task is ready for Stage, with the
+// summary and options Ben sees on the card.
+type ReadyCall struct {
+	SessionID string
+	Stage     request.ReadyStage
+	Summary   string
+	Options   []request.Option
+}
+
+// ReadyFor moves the coder's task to the stage it says it is ready for, and
+// returns the card that raised for Ben, if any. The card replaces the task's
+// open ready card. coding puts the task back in the coder's hands and lifts
+// Ben's approval; review starts the agent review; ben raises Ben's card on the
+// diff; merge and close raise the cards that merge the PR and close the task,
+// which only Ben answers.
+func (s *Service) ReadyFor(ctx context.Context, c ReadyCall) (string, error) {
+	c.Summary = strings.TrimSpace(c.Summary)
+	t, sess, err := s.readyTask(ctx, c)
+	if err != nil {
+		return "", err
+	}
+	var diff *diffSnapshot
+	var card request.Shape
+	var cardType store.RequestType
+	switch c.Stage {
+	case request.StageReview:
+		changed, err := git.HasChanges(ctx, t.Worktree)
+		if err != nil {
+			return "", fmt.Errorf("read %s's worktree: %w", t.ID, err)
+		}
+		if !changed {
+			return "", validate.Errorf("%s has no changes for a reviewer to review", t.ID)
+		}
+	case request.StageBen:
+		if diff, err = s.snapshotDiff(ctx, t.ID); err != nil {
+			return "", fmt.Errorf("snapshot %s's diff: %w", t.ID, err)
+		}
+	case request.StageMerge:
+		cardType = store.RequestMerge
+		if card, err = s.readyMergeCard(ctx, *t, c.Summary); err != nil {
+			return "", err
+		}
+	case request.StageClose:
+		cardType = store.RequestClose
+		if card, err = s.readyCloseCard(ctx, *t, c.Summary); err != nil {
+			return "", err
+		}
+	}
+	// A reviewer at work on the loop this call replaces is stopped first, so
+	// nothing it sends lands on the next one.
+	if l, err := s.store.GetLoop(ctx, t.ID); err == nil && l.Phase == store.LoopPhaseAgent &&
+		c.Stage != request.StageMerge && c.Stage != request.StageClose {
+		s.stopReviewers(ctx, t.ID, "the coder ran hopper ready "+string(c.Stage))
+	}
+	var id string
+	err = s.store.InTx(ctx, func(tx store.Tx) error {
+		cur, err := tx.GetTask(ctx, t.ID)
+		if err != nil {
+			return err
+		}
+		if cur.Stage != t.Stage {
+			return validate.Errorf("%s moved to stage %s meanwhile; try again", t.ID, cur.Stage)
+		}
+		if err := cancelReadyCards(ctx, tx, t.ID); err != nil {
+			return err
+		}
+		l, err := tx.GetLoop(ctx, t.ID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		if l != nil && l.Phase == store.LoopPhaseAgent {
+			if _, err := tx.DropPending(ctx, t.ID, store.SessionRoleReview, "the coder replaced the agent review"); err != nil {
+				return err
+			}
+			if _, err := tx.DropPending(ctx, t.ID, store.SessionRoleMain, "the coder replaced the agent review", MessageLoopFeedback); err != nil {
+				return err
+			}
+		}
+		switch c.Stage {
+		case request.StageCoding:
+			if err := toStage(ctx, tx, t.ID, store.StageCoding); err != nil {
+				return err
+			}
+			if err := cancelLoopQuestions(ctx, tx, t.ID); err != nil {
+				return err
+			}
+			if err := tx.ResetLoop(ctx, t.ID); err != nil {
+				return err
+			}
+			if err := setApproval(t.ID, "", "")(ctx, tx); err != nil {
+				return err
+			}
+		case request.StageReview:
+			if err := toStage(ctx, tx, t.ID, store.StageReview); err != nil {
+				return err
+			}
+			if err := s.startAgentReview(ctx, tx, t.ID, s.ticketFor(ctx, *t)); err != nil {
+				return err
+			}
+		case request.StageBen:
+			if err := cancelLoopQuestions(ctx, tx, t.ID); err != nil {
+				return err
+			}
+			if err := tx.ResetLoop(ctx, t.ID); err != nil {
+				return err
+			}
+			if err := tx.SaveLoop(ctx, &store.Loop{TaskID: t.ID, Round: 1, Phase: store.LoopPhaseBen, WaitingOn: store.WaitingOnBen}); err != nil {
+				return err
+			}
+			if err := toStage(ctx, tx, t.ID, store.StageReview); err != nil {
+				return err
+			}
+			_, lands := s.landRepo(*t)
+			review := request.Review{Summary: c.Summary, Stage: request.StageBen, Options: c.Options, Lands: lands}
+			if len(review.Options) == 0 {
+				review.Options = s.defaultOptions(*t, request.StageBen)
+			}
+			if id, err = raiseBenCard(ctx, tx, t.ID, sess.ID, review, diff); err != nil {
+				return err
+			}
+		case request.StageMerge, request.StageClose:
+			if id, err = createCard(ctx, tx, t.ID, cardType, card); err != nil {
+				return err
+			}
+		}
+		return tx.RecordReady(ctx, t.ID, store.Ready{Stage: string(c.Stage), Summary: c.Summary, RequestID: id})
+	})
+	diff.settle(err)
+	if err != nil {
+		return "", err
+	}
+	if c.Stage == request.StageReview {
+		s.WakeStarts()
+	}
+	slog.Info("the coder said its task is ready", "task", t.ID, "stage", c.Stage, "request", id)
+	return id, nil
+}
+
+// readyTask is the task of the coder calling ready, checked against what the
+// call asks.
+func (s *Service) readyTask(ctx context.Context, c ReadyCall) (*store.Task, *store.Session, error) {
+	sess, err := s.liveSession(ctx, c.SessionID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if sess.Role != store.SessionRoleMain {
+		return nil, nil, validate.Errorf("only the coder runs hopper ready")
+	}
+	t, err := s.store.GetTask(ctx, sess.TaskID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if t.Kind != store.TaskKindTask {
+		return nil, nil, validate.Errorf("%s is a %s; hopper ready is for tasks", t.ID, t.Kind)
+	}
+	switch c.Stage {
+	case request.StageCoding, request.StageReview, request.StageBen, request.StageMerge, request.StageClose:
+	default:
+		return nil, nil, validate.Errorf("unknown stage %q; use coding, review, ben, merge or close", c.Stage)
+	}
+	if c.Stage != request.StageCoding && c.Stage != request.StageReview && c.Summary == "" {
+		return nil, nil, validate.Errorf("hopper ready %s needs a --summary for Ben's card", c.Stage)
+	}
+	if len(c.Options) > 0 && c.Stage != request.StageBen {
+		return nil, nil, validate.Errorf("options are for hopper ready ben; %s has no card of yours to choose on", c.Stage)
+	}
+	_, lands := s.landRepo(*t)
+	for _, o := range c.Options {
+		switch {
+		case o.Action == request.DoMerge || o.Action == request.DoClose:
+			return nil, nil, validate.Errorf("option %q: %s is Ben's on its own card; use hopper ready %s", o.Label, o.Action, o.Action)
+		case o.Action == request.DoLand && !lands:
+			return nil, nil, validate.Errorf("option %q: %s's repo opens PRs; it does not land on main", o.Label, t.ID)
+		}
+	}
+	if err := (&request.Review{Summary: "x", Stage: c.Stage, Options: c.Options}).Validate(); err != nil {
+		return nil, nil, err
+	}
+	if c.Summary != "" {
+		if err := (&request.Review{Summary: c.Summary}).Validate(); err != nil {
+			return nil, nil, err
+		}
+	}
+	if from := readyFrom[c.Stage]; !slices.Contains(from, t.Stage) {
+		return nil, nil, validate.Errorf("%s is in stage %s; hopper ready %s is for a task in stage %s", t.ID, t.Stage, c.Stage, joinStages(from))
+	}
+	if (c.Stage == request.StageReview || c.Stage == request.StageBen) && t.Worktree == "" {
+		return nil, nil, validate.Errorf("%s has no worktree", t.ID)
+	}
+	return t, sess, nil
+}
+
+// readyFrom is the task stages each ready stage may be called from. Changes
+// to a PR are pushed to it in stage pr; landed work is fixed by landing again.
+var readyFrom = map[request.ReadyStage][]store.Stage{
+	request.StageCoding: {store.StageCoding, store.StageReview, store.StageLanding},
+	request.StageReview: {store.StageCoding, store.StageReview},
+	request.StageBen:    {store.StageCoding, store.StageReview},
+	request.StageMerge:  {store.StagePR},
+	request.StageClose:  {store.StagePR, store.StageLanded},
+}
+
+func joinStages(stages []store.Stage) string {
+	names := make([]string, len(stages))
+	for i, st := range stages {
+		names[i] = string(st)
+	}
+	if len(names) == 1 {
+		return names[0]
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " or " + names[len(names)-1]
+}
+
+// readyMergeCard is the merge card for the task's open PR, with the coder's
+// summary.
+func (s *Service) readyMergeCard(ctx context.Context, t store.Task, summary string) (request.Shape, error) {
+	p, err := s.store.GetPR(ctx, t.ID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, err
+	}
+	if p == nil || p.State != store.PROpen {
+		return nil, validate.Errorf("%s has no open PR to merge", t.ID)
+	}
+	card := request.Merge{PR: request.PR{Number: p.Number, URL: p.URL}, CI: p.CI, Approvals: []string{}, Head: p.HeadSHA,
+		Key: "merge:" + p.HeadSHA, Summary: request.MergeSummaryWithin(summary)}
+	return &card, nil
+}
+
+// readyCloseCard is the close card for work that merged or landed, with the
+// coder's summary on the ticket's comment. A task with no work is Ben's to
+// close by hand.
+func (s *Service) readyCloseCard(ctx context.Context, t store.Task, summary string) (request.Shape, error) {
+	if repo, ok := s.landRepo(t); ok && t.Stage == store.StageLanded {
+		if repo.DeployCommand != "" && t.DeployedAt.IsZero() {
+			return nil, validate.Errorf("%s landed and is not deployed; deploy it and run hopper deployed", t.ID)
+		}
+		landed := request.Landed{SHA: t.LandedSHA, Deployed: repo.DeployCommand != ""}
+		if repo.GitHub != "" {
+			landed.URL = "https://github.com/" + repo.GitHub + "/commit/" + t.LandedSHA
+		}
+		return &request.Close{Landed: &landed, Ticket: t.Ticket, Key: "close:landed:" + t.LandedSHA, CloseState: s.cfg.Linear.CloseState,
+			Comment: request.CommentWithin(fmt.Sprintf("Landed on main in %s.\n\n%s", cmp.Or(landed.URL, landed.SHA), summary))}, nil
+	}
+	p, err := s.store.GetPR(ctx, t.ID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, err
+	}
+	if p != nil && p.State == store.PRMerged {
+		return &request.Close{PR: request.PR{Number: p.Number, URL: p.URL}, Ticket: t.Ticket, Key: fmt.Sprintf("close:%d", p.Number),
+			Comment: request.CommentWithin(fmt.Sprintf("Merged in %s.\n\n%s", p.URL, summary)), CloseState: s.cfg.Linear.CloseState}, nil
+	}
+	return nil, validate.Errorf("%s has nothing merged or landed; Ben closes a task with no work by hand", t.ID)
+}
+
+// readyCards are the cards a coder's ready call raises, which the next call
+// replaces: Ben's review of the diff, and the merge and close cards.
+func isReadyCard(r store.Request) bool {
+	switch r.Type {
+	case store.RequestMerge, store.RequestClose:
+		return true
+	case store.RequestReview:
+		var rv request.Review
+		return json.Unmarshal(r.Payload, &rv) == nil && (rv.Stage != "" || rv.Checkpoint == request.CheckpointBeforePR)
+	}
+	return false
+}
+
+// cancelReadyCards cancels the task's open ready cards: a new ready call
+// replaces them.
+func cancelReadyCards(ctx context.Context, tx store.Tx, taskID string) error {
+	open, err := tx.ListRequests(ctx, store.RequestFilter{TaskID: taskID})
+	if err != nil {
+		return err
+	}
+	for _, r := range open {
+		if !isReadyCard(r) {
+			continue
+		}
+		if _, err := tx.UpdateRequest(ctx, r.ID, store.EventRequestCancelled, func(r *store.Request) error {
+			r.State = store.RequestCancelled
+			return nil
+		}); err != nil {
+			return err
+		}
+		slog.Info("a ready card was replaced", "task", taskID, "request", r.ID, "type", r.Type)
+	}
+	return nil
+}
+
+func toStage(ctx context.Context, tx store.Tx, taskID string, stage store.Stage) error {
+	_, err := tx.UpdateTask(ctx, taskID, func(t *store.Task) error {
+		t.Stage = stage
+		return nil
+	})
+	return err
+}
