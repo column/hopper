@@ -25,7 +25,7 @@ Complete each step in order.
 ### 1. Understand the task
 
 - `hopper ticket` prints the ticket with its comments. Read the description, every comment and the related tickets it names.
-- Read Linear only with `hopper ticket`, never a raw Linear CLI or API call. Do not post with `hopper comment`: your verdict is how anyone hears from you.
+- Do not post with `hopper comment`: your verdict is how anyone hears from you.
 - Work out the expected behaviour and the acceptance criteria.
 
 ### 2. Understand the changes

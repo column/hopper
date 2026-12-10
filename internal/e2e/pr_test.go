@@ -148,7 +148,7 @@ func todoToMerged(t *testing.T, coder fakeagent.Dialect) {
 		agents = "agents:\n  coder: {harness: codex}\n"
 	}
 	d := startDaemonWith(t, setup{
-		rules:  append([]fakeagent.Rule{openPR("Ben reviewed the diff for ")}, beforePRRules()...),
+		rules:  append([]fakeagent.Rule{openPR("Ben approved the diff for ")}, beforePRRules()...),
 		config: prConfig(worktrees, origin.Clone, agents),
 		args:   []string{"--linear-url", linear.URL()},
 		env:    []string{"LINEAR_API_KEY=lin_api_fake"},

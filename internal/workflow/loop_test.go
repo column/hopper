@@ -145,7 +145,7 @@ func TestFeedbackGoesToTheCoderAndEndsTheRound(t *testing.T) {
 		t.Errorf("loop = %+v, want round 2 waiting on the coder", l)
 	}
 	pending := h.pending(store.SessionRoleMain)
-	if len(pending) != 1 || pending[0].Kind != MessageLoopFeedback || !strings.HasPrefix(pending[0].Body, "The reviewer's feedback on round 1:\n\nRename x to y.\n") {
+	if len(pending) != 1 || pending[0].Kind != MessageLoopFeedback || pending[0].Body != "The reviewer's feedback on round 1:\n\nRename x to y." {
 		t.Errorf("messages for the coder = %+v", pending)
 	}
 	_, err = h.flow.Feedback(h.ctx, rev.ID, "and another thing")
@@ -176,8 +176,8 @@ func TestTheCodersTurnEndSendsTheWorkBackForReReview(t *testing.T) {
 	}
 	pending := h.pending(store.SessionRoleReview)
 	if len(pending) != 1 || pending[0].Kind != MessageLoopRereview ||
-		!strings.HasPrefix(pending[0].Body, "The coder has answered your round 1 feedback. Their note:\n\nRenamed it.\n") ||
-		!strings.Contains(pending[0].Body, "Lean toward approval") {
+		!strings.HasPrefix(pending[0].Body, "The coder has answered your round 1 feedback") ||
+		!strings.HasSuffix(pending[0].Body, "Their note:\n\nRenamed it.") {
 		t.Errorf("messages for the reviewer = %+v", pending)
 	}
 	if open := h.open(); len(open) != 0 {
@@ -263,7 +263,7 @@ func TestTheLastRoundAsksBenThenOneMoreRoundGoesOn(t *testing.T) {
 	if l := h.loop(); l.Extended != 1 || l.WaitingOn != store.WaitingOnReviewer || l.Round != 3 {
 		t.Errorf("loop = %+v, want round 3 with the reviewer and one round past the cap", l)
 	}
-	if pending := h.pending(store.SessionRoleReview); len(pending) != 1 || !strings.Contains(pending[0].Body, "This is round 3 of 3") {
+	if pending := h.pending(store.SessionRoleReview); len(pending) != 1 || !strings.Contains(pending[0].Body, "round 3 of 3") {
 		t.Errorf("messages for the reviewer = %+v", pending)
 	}
 

@@ -396,8 +396,7 @@ func TestTheCoderGetsOneKickoffThroughAFailedStart(t *testing.T) {
 		t.Fatalf("messages = %+v, want one kickoff for the coder", msgs)
 	}
 	body := msgs[0].Body
-	if !strings.HasPrefix(body, "Implement ENG-1: Fix the thing\n") || !strings.Contains(body, "Use the `code` skill.") ||
-		!strings.Contains(body, "`hopper ticket`") {
+	if !strings.HasPrefix(body, "Implement ENG-1: Fix the thing\n") || !strings.Contains(body, "Use the `code` skill.") {
 		t.Errorf("kickoff = %q", body)
 	}
 }

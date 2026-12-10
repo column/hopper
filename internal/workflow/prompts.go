@@ -30,7 +30,7 @@ func reviewRedirected(id, text string) string {
 }
 
 func chatPromoted(ticket string) string {
-	return fmt.Sprintf("This chat is now %s, on its own branch. Use the `code` skill to carry on with it as that ticket.", ticket)
+	return fmt.Sprintf("This chat is now %s, on its own branch.", ticket)
 }
 
 const noBriefSummary = "The turn ended with nothing asked, and the task has no brief yet."
@@ -60,13 +60,8 @@ func briefMissing(current brief.Fields) string {
 	flags("todo", current.Todo, "<a step still to do>")
 	flags("done", current.Done, "<something finished>")
 
-	return fmt.Sprintf(`Do not end your turn yet: rewrite the task brief first. The brief is all a fresh session gets to pick this task up. Run this, with every value rewritten for where things stand now:
-
-%s
-
-%s Leave out history and hedging. Limits: %s. Repeat --todo and --done once per item. Then end your turn.`,
-		cmd.String(), brief.HowToWrite, brief.Limits(),
-	)
+	return "Do not end your turn yet: rewrite the task brief for where things stand now, for Ben coming to it cold. " +
+		"Edit this and run it:\n\n" + cmd.String()
 }
 
 func shellQuote(s string) string {
@@ -118,7 +113,7 @@ func runHeadline(v RunView) string {
 		return fmt.Sprintf("Ben stopped your run %s before step %d. His reason: %s", v.ID, stopped.Step, stopped.Summary)
 	case store.RunUnknown:
 		return fmt.Sprintf("Your run %s was interrupted during step %d, so whether that step took effect is unknown. "+
-			"hopper never runs it again by itself: check the real state before you propose it again.", v.ID, stopped.Step)
+			"hopper never runs it again by itself.", v.ID, stopped.Step)
 	case store.RunSkipped:
 		return fmt.Sprintf("Your run %s stopped before step %d, which did not run: %s", v.ID, stopped.Step, stopped.Summary)
 	default:
@@ -149,7 +144,7 @@ func runFooter(v RunView) string {
 	if ref == "" {
 		return text
 	}
-	return fmt.Sprintf("The full output is on Ben's laptop in %s, which you cannot read; if you need more of it, raise a run that narrows the output (a --query, a selector, -o jsonpath). %s", ref, text)
+	return fmt.Sprintf("The full output is on Ben's laptop in %s, out of your reach. %s", ref, text)
 }
 
 func lastStarted(steps []store.Run) int {

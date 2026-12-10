@@ -24,22 +24,17 @@ const replyCommand = `hopper thread reply <id> "<text>"`
 // commentsMessage carries a batch of Ben's comments from round of his review
 // of the diff to the coder.
 func commentsMessage(round int, threads []threadText) string {
-	intro := fmt.Sprintf("Ben reviewed your work (round %d) and left comments.", round)
-	outro := "Make the changes, reply to every thread, then end your turn: hopper takes the work back to Ben. Do not commit or push."
-	return commentsText(intro, outro, threads)
+	return commentsText(fmt.Sprintf("Ben reviewed your work (round %d) and left comments:", round), threads)
 }
 
 // reviewComments carries Ben's comments on a review an agent raised.
 func reviewComments(id string, threads []threadText) string {
-	intro := fmt.Sprintf("Ben commented on your review %s.", id)
-	outro := "Reply to every thread, then carry on. Raise `hopper review` again when the work is ready for him."
-	return commentsText(intro, outro, threads)
+	return commentsText(fmt.Sprintf("Ben commented on your review %s:", id), threads)
 }
 
-func commentsText(intro, outro string, threads []threadText) string {
+func commentsText(intro string, threads []threadText) string {
 	var b strings.Builder
-	b.WriteString(intro + " Reply to each thread with `" + replyCommand + "` (at most 2000 characters), " +
-		"saying what you changed or why you did not.\n")
+	b.WriteString(intro + "\n")
 	for _, t := range threads {
 		b.WriteString("\n")
 		if t.Reply {
@@ -57,8 +52,7 @@ func commentsText(intro, outro string, threads []threadText) string {
 		}
 		b.WriteString(t.Body + "\n")
 	}
-	b.WriteString("\n" + outro)
-	return b.String()
+	return strings.TrimRight(b.String(), "\n")
 }
 
 // place says where a thread is, the way the coder finds it.

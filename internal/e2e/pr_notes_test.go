@@ -74,7 +74,7 @@ func openPRTask(t *testing.T, extra ...fakeagent.Rule) (*daemon, string) {
 	t.Helper()
 	origin := gitorigin.New(t)
 	worktrees := filepath.Join(t.TempDir(), "worktrees")
-	rules := append(append([]fakeagent.Rule{openPR("Ben reviewed the diff for ")}, extra...), beforePRRules()...)
+	rules := append(append([]fakeagent.Rule{openPR("Ben approved the diff for ")}, extra...), beforePRRules()...)
 	d := startDaemonWith(t, setup{rules: rules, config: prConfig(worktrees, origin.Clone, "")})
 	task := d.queueTask("e2e: pr notes")
 	before, _ := d.card(task, 1)

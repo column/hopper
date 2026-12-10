@@ -90,7 +90,7 @@ func TestBenApprovesAndTheCoderOpensThePR(t *testing.T) {
 		t.Errorf("stage = %s, want pr", got)
 	}
 	pending := h.pending(store.SessionRoleMain)
-	if len(pending) != 1 || pending[0].Kind != MessageOpenPR || !strings.Contains(pending[0].Body, "Use the `pr` skill") {
+	if len(pending) != 1 || pending[0].Kind != MessageOpenPR || !strings.Contains(pending[0].Body, "Ben approved the diff for") {
 		t.Fatalf("pending = %+v, want the pr message", pending)
 	}
 	if got, _ := h.store.GetRequest(h.ctx, card.ID); got.State != store.RequestAnswered {

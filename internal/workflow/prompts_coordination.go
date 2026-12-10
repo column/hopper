@@ -16,7 +16,7 @@ const (
 // nudgeText never carries a comment: a comment is a prompt for whoever reads
 // it, and the agent reads it in the ticket, where its author is shown.
 func nudgeText(ticket string) string {
-	return fmt.Sprintf("There is a new comment on %s; read the ticket's comments (hopper ticket) and act if it changes your work.", ticket)
+	return fmt.Sprintf("There is a new comment on %s.", ticket)
 }
 
 func commentCardText(ticket string, notes []store.Note) string {

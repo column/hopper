@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 )
 
-// InstallClaudeSkills copies every <name>/SKILL.md in skills to
-// <root>/.claude/skills/<name>/SKILL.md, replacing what an earlier hopper wrote.
+// InstallClaudeSkills copies every skill's files in skills to
+// <root>/.claude/skills/<name>/, replacing what an earlier hopper wrote.
 func InstallClaudeSkills(root string, skills fs.FS) error {
 	return InstallSkills(filepath.Join(root, ".claude", "skills"), skills)
 }
@@ -22,10 +22,17 @@ func CodexSkillsDir() (string, error) {
 	return filepath.Join(home, ".agents", "skills"), nil
 }
 
-// InstallSkills copies every <name>/SKILL.md in skills to dir/<name>/SKILL.md,
-// replacing what an earlier hopper wrote. Other skills in dir are left alone.
+// InstallSkills copies every file of every skill in skills to dir/<name>/,
+// replacing what an earlier hopper wrote: SKILL.md and its references. Other
+// skills in dir are left alone.
 func InstallSkills(dir string, skills fs.FS) error {
-	paths, err := fs.Glob(skills, "*/SKILL.md")
+	var paths []string
+	err := fs.WalkDir(skills, ".", func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			paths = append(paths, path)
+		}
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("list skills: %w", err)
 	}

@@ -309,7 +309,7 @@ func TestCIFailedSendsTheChecksToTheCoder(t *testing.T) {
 		t.Fatal(err)
 	}
 	if i := slices.IndexFunc(msgs, func(m store.Message) bool { return m.Kind == MessageCIFailed }); i < 0 ||
-		!strings.Contains(msgs[i].Body, "CI failed on PR #7 (https://github.com/column/hopper/pull/7):\n- build\n- lint\n") {
+		!strings.Contains(msgs[i].Body, "CI failed on PR #7 (https://github.com/column/hopper/pull/7):\n- build\n- lint") {
 		t.Errorf("messages = %+v", msgs)
 	}
 	r.apply(openPR(failing))

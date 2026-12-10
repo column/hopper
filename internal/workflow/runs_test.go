@@ -213,7 +213,7 @@ func TestAnInterruptedStepIsUnknownAndTheAgentIsToldToCheck(t *testing.T) {
 	msg := strings.Join(h.sent, "\n")
 	for _, want := range []string{
 		"Your run " + raised.ID + " was interrupted during step 1",
-		"check the real state before you propose it again",
+		"hopper never runs it again by itself",
 		"unknown after 1m0s, no exit code",
 	} {
 		if !strings.Contains(msg, want) {

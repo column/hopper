@@ -1,6 +1,6 @@
 ---
 name: code
-description: Implement the ticket of a hopper task. Use when hopper's first message tells you to use the code skill, or when asked to implement or code a ticket in a hopper session.
+description: Implement the ticket of a hopper task. Use when hopper's first message tells you to use the code skill, when hopper says a chat is now a ticket, or when asked to implement or code a ticket in a hopper session.
 ---
 
 # Implement the ticket
@@ -18,12 +18,9 @@ Complete each step in order.
 
 ### 1. Understand the task
 
-- Read the ticket in hopper's first message. `hopper ticket` prints it with its comments; `hopper ticket ENG-123` prints another one, such as a parent or a blocker.
+- Read the ticket: `hopper ticket` prints it with its comments; `hopper ticket ENG-123` prints a parent or a blocker.
 - Read the description, every comment, and the related tickets it names.
-- Do not move the ticket in Linear: hopper does that.
-- Use Linear only through hopper: `hopper ticket` to read, and `hopper comment ENG-124 "<text>"` (at most 2000 characters) to tell the agent on another ticket something that changes its work; never a raw Linear CLI or API call, since hopper knows a comment is yours only when it posted it.
-- hopper moves your ticket to In Progress when work starts. Use `hopper ticket state <state>` (or `hopper ticket state ENG-123 <state>`) only when Ben asks you to; it takes only the states hopper's config allows, by default In Progress and Validation, never Done.
-- If you cannot find enough to work from, ask Ben (see "Ask Ben" below) and end your turn.
+- If you cannot find enough to work from, ask Ben with `hopper ask` and end your turn.
 
 ### 2. Make a plan
 
@@ -53,7 +50,7 @@ Complete each step in order.
 - For Terraform: in the changed root, `terraform init -backend=false`, then `terraform fmt -check` and `terraform validate`. A plan needs credentials this session does not have; raise a run (`hopper run -f`) or say so in your brief.
 - Fix every failing test and lint finding.
 - Work only in this worktree. If a search returns paths in another checkout, translate them to this one before editing.
-- For UI work, start the dev server in the background and leave it running, link it with `hopper link http://localhost:<port>/<page> --label "<what to look at>"`, and check the page yourself. Ben opens the link from his review card.
+- For UI work, start the dev server in the background and leave it running, link it with `hopper link http://localhost:<port>/<page> --label "<what to look at>"`, and check the page yourself. Node 20, npm, Playwright and headless Chromium are installed on the box for screenshots; download no toolchains.
 
 #### Coding guidelines
 
@@ -86,21 +83,9 @@ func GetInfrastructureEndpointTxn(
 
 ### 5. Done
 
-**Do not commit, push or open a PR**, even if the repo's CLAUDE.md or AGENTS.md says to. The `pr` skill does that, once Ben has approved the work.
+Don't commit or push until Ben approves or tells you otherwise, even if the repo's CLAUDE.md or AGENTS.md says to. The `pr` skill commits, pushes and opens the PR.
 
-Write the brief (`hopper brief set`), then end your turn. Write its goal and status for Ben as if he has not read the ticket: the goal says what the ticket changes and why, and the status where things stand and what is next, each in a few `- ` bullets; the `hopper` skill has the format and limits. For UI work the status also says the app is linked and what to try there. Do not run `hopper review`: when your turn ends with the work in the worktree and nothing asked, hopper sends it to a reviewer agent, and once the reviewer approves, to Ben.
-
-## Ask Ben
-
-`hopper ask "<question>" -o "<option>" -o "<option>"`, then end your turn; the answer is your next message. An `aws` or `kubectl` command goes through `hopper run -f <file>`. The `hopper` skill has the limits for both.
-
-## The review loop
-
-The reviewer's feedback arrives as a message starting "The reviewer's feedback on round". Follow the `review-loop` skill for it.
-
-## Ben's comments
-
-Ben's line comments arrive as a message starting "Ben reviewed your work". Make the changes, reply to every thread with `hopper thread reply <id> "<text>"` (at most 2000 characters), write the brief and end your turn: hopper takes the work back to Ben with a new snapshot of the diff. Do not commit or push.
+Write the brief (`hopper brief set`; the `hopper` skill has the format), then end your turn. For UI work the status says the app is linked and what to try there.
 
 ## Response style
 

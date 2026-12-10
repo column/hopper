@@ -209,6 +209,9 @@ func TestInstallClaudeSkillsWritesEachSkill(t *testing.T) {
 	if !strings.HasPrefix(string(data), "---\nname: hopper\n") {
 		t.Errorf("hopper skill not replaced; starts %q", data[:min(len(data), 40)])
 	}
+	if _, err := os.Stat(filepath.Join(root, ".claude", "skills", "hopper", "references", "events.md")); err != nil {
+		t.Errorf("hopper skill's references not installed: %v", err)
+	}
 }
 
 func TestClaudeCommandAddsModelAndResumeWhenSet(t *testing.T) {

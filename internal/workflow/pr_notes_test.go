@@ -318,7 +318,7 @@ func TestRebaseOnce(t *testing.T) {
 	r.setTurn(sess, store.TurnIdle)
 	r.apply(conflict(head))
 	msgs := r.pending(MessageRebase)
-	if len(msgs) != 1 || !strings.Contains(msgs[0].Body, "git push --force-with-lease") {
+	if len(msgs) != 1 || !strings.Contains(msgs[0].Body, "merge conflicts") {
 		t.Fatalf("rebase messages = %+v, want one", msgs)
 	}
 	if heads, err := r.store.RebasedHeads(r.ctx, r.task.ID); err != nil || !heads[head] {

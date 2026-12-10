@@ -98,7 +98,6 @@ func TestBenSendsCommentsAndTheCoderAnswersEveryThread(t *testing.T) {
 		"Thread " + onDiff.ID + " on feature.txt, line 1 of the new file:\n> x\nWhy x?",
 		"Thread " + onDoc.ID + ` on "plan.md" (doc `,
 		"lines 3-4:\n> Step one.\n> Step two.\nSwap these.",
-		`hopper thread reply <id> "<text>"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("message lacks %q:\n%s", want, body)

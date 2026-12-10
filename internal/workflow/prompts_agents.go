@@ -7,8 +7,7 @@ import (
 	"github.com/column/hopper/internal/store"
 )
 
-const interruptedText = "You were interrupted: your session stopped mid-turn and hopper restarted it. " +
-	"Check the brief (`hopper brief show`) and carry on."
+const interruptedText = "You were interrupted: your session stopped mid-turn and hopper restarted it."
 
 // handoff is the first message of a session that starts fresh in a role: the
 // task and its brief, since it cannot read the conversation before it.
@@ -22,9 +21,9 @@ func handoff(t store.Task, b *store.Brief, role store.SessionRole, interrupted b
 	if interrupted {
 		out.WriteString("The session before you stopped mid-turn. ")
 	}
-	out.WriteString("You cannot read its conversation; start from the brief.\n")
+	out.WriteString("You cannot read its conversation.\n")
 	if b.UpdatedAt.IsZero() {
-		out.WriteString("\nThe task has no brief yet. Read the ticket and the worktree's changes, then start.")
+		out.WriteString("\nThe task has no brief yet.")
 		return out.String()
 	}
 	fmt.Fprintf(&out, "\nGoal: %s\nStatus: %s\n", b.Goal, b.Status)
@@ -39,7 +38,6 @@ func handoff(t store.Task, b *store.Brief, role store.SessionRole, interrupted b
 	}
 	list("Done", b.Done)
 	list("Todo", b.Todo)
-	out.WriteString("\nCheck the worktree (git status, git log) against the brief, then carry on with the next step.")
 	return out.String()
 }
 

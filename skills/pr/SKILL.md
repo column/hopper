@@ -1,6 +1,6 @@
 ---
 name: pr
-description: Commit, push and open the pull request for a hopper task's ticket. Use when hopper or Ben tells you to use the pr skill.
+description: Commit, push and open the pull request for a hopper task's ticket, and keep it green. Use when hopper says Ben approved the diff or your branch has no open pull request, when CI failed, when the PR has merge conflicts, when Ben sent you comments on PR, or when Ben tells you to use the pr skill.
 ---
 
 # Create the pull request
@@ -19,8 +19,7 @@ Complete each step in order.
 ### 1. Understand the changes
 
 - Read the diff (`git status --short`, `git diff`) to see what changed.
-- `hopper ticket` prints the ticket for context. Use Linear only through hopper (`hopper ticket` to read, `hopper comment` to post), never a raw Linear CLI or API call.
-- hopper moves your ticket to In Progress when work starts. Use `hopper ticket state <state>` (or `hopper ticket state ENG-123 <state>`) only when Ben asks you to; it takes only the states hopper's config allows, by default In Progress and Validation, never Done.
+- `hopper ticket` prints the ticket for context.
 - Rerun the tests and linters for the exact current diff before staging. Do not rely on earlier runs: the worktree may have changed since.
 
 ### 2. Commit
@@ -82,12 +81,21 @@ Over five, cut and count again. Do the same on every later `gh pr edit`.
 
 ### 5. CI
 
-hopper watches the pull request and its checks for you. Do not rerun CI from this session: a rerun is something Ben does from his laptop.
+hopper watches the pull request and its checks, and tells you when CI fails, with the failing checks and their links. Read the logs (`gh pr checks <pr>`, `gh run view --log-failed`).
 
-- **Caused by your change and small** (a broken assertion, a lint finding, a missing generated file): fix it and push.
-- **Anything else** (a flake, an infra failure, something unrelated or unclear): ask Ben with `hopper ask`, with the failing check and its link, and end your turn.
+- **A real failure:** fix it and push.
+- **An obvious flake** (a timeout or infra error in code you did not touch): rerun it once. This box cannot rerun workflows, so raise a `laptop` run that reruns the failed jobs (the `hopper` skill's `references/runs.md`).
+- **Stuck or unsure** (it fails again, or the cause is unclear): ask Ben with `hopper ask`, with the check and its link, and end your turn.
 
-### 6. Done
+### 6. Merge conflicts
+
+When the PR has merge conflicts with its base branch, fetch the base (`gh pr view --json baseRefName`) and rebase onto it, keeping the intent of both sides. Rerun the checks for the conflicted files, then `git push --force-with-lease`. If a conflict needs a decision you can't make confidently, such as both sides changing behavior in incompatible ways, run `git rebase --abort`, do not push, and ask Ben.
+
+### 7. PR comments
+
+For each comment Ben sends you from the PR: change the code and push, or answer it on GitHub with `gh`.
+
+### 8. Done
 
 Rewrite the brief with the PR's URL, then end your turn.
 

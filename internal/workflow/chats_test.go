@@ -383,8 +383,7 @@ func TestPromoteFilesInProgressAndBranchesInPlace(t *testing.T) {
 		t.Errorf("the chat row is still there: %v", err)
 	}
 	pending, err := r.store.ListMessages(r.ctx, store.MessageFilter{TaskID: chat.ID, State: store.MessagePending})
-	if err != nil || len(pending) != 1 || pending[0].Kind != MessagePromoted || !strings.Contains(pending[0].Body, "ENG-2") ||
-		!strings.Contains(pending[0].Body, "`code` skill") {
+	if err != nil || len(pending) != 1 || pending[0].Kind != MessagePromoted || !strings.Contains(pending[0].Body, "This chat is now ENG-2") {
 		t.Errorf("pending = %+v, %v", pending, err)
 	}
 	if b, err := r.store.GetBrief(r.ctx, chat.ID); err != nil || b.Goal != written.Goal || b.Status != written.Status ||

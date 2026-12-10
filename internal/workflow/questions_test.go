@@ -53,7 +53,7 @@ func TestAQuestionIsQueuedForTheCoderAndAnsweredInMarkdown(t *testing.T) {
 	if len(m) != 1 || m[0].Role != store.SessionRoleMain || m[0].Kind != MessageQuestion {
 		t.Fatalf("messages = %+v, want one question for the coder", m)
 	}
-	for _, want := range []string{"Ben asks (question " + q.ID + ")", "Why is the cache keyed by tenant?", "hopper answer " + q.ID + " --body-file"} {
+	for _, want := range []string{"Ben asks (question " + q.ID + ")", "Why is the cache keyed by tenant?"} {
 		if !strings.Contains(m[0].Body, want) {
 			t.Errorf("message does not say %q:\n%s", want, m[0].Body)
 		}
@@ -141,7 +141,7 @@ func TestAnUnansweredQuestionKeepsTheCodersTurnGoingOnce(t *testing.T) {
 	}
 
 	block := h.turnEnds()
-	for _, want := range []string{"answer Ben's question", q.ID + ": Which region is the bucket in?", "hopper answer <question> --body-file"} {
+	for _, want := range []string{"answer Ben's question", q.ID + ": Which region is the bucket in?", "hopper answer <id> --body-file"} {
 		if !strings.Contains(block, want) {
 			t.Errorf("reminder does not say %q:\n%s", want, block)
 		}

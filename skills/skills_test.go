@@ -29,8 +29,6 @@ func TestEverySkillIsEmbeddedUnderItsName(t *testing.T) {
 
 func TestTheSkillsStateTheLimitsTheDaemonEnforces(t *testing.T) {
 	limits := map[string][]int{
-		"code":        {workflow.CommentLimit, workflow.ThreadLimit},
-		"hopper":      {workflow.CommentLimit, workflow.ThreadLimit, workflow.MaxShownDocs, workflow.AnswerLimit},
 		"review":      {workflow.FeedbackLimit, workflow.ApprovalLimit},
 		"review-loop": {workflow.FeedbackLimit, workflow.ApprovalLimit, workflow.ReadyNoteLimit},
 	}
@@ -55,13 +53,11 @@ func TestNoSkillReachesForToolsHopperReplaced(t *testing.T) {
 	}
 }
 
-func TestEverySkillUsesLinearThroughHopper(t *testing.T) {
-	for _, name := range []string{"hopper", "code", "review", "review-loop", "pr"} {
-		body := read(t, name)
-		for _, want := range []string{"hopper ticket", "hopper comment", "never a raw Linear CLI"} {
-			if !strings.Contains(body, want) {
-				t.Errorf("%s does not say %q", name, want)
-			}
+func TestTheHopperSkillSaysLinearGoesThroughHopper(t *testing.T) {
+	body := read(t, "hopper")
+	for _, want := range []string{"hopper ticket", "hopper comment", "never a raw Linear CLI"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("hopper skill does not say %q", want)
 		}
 	}
 }

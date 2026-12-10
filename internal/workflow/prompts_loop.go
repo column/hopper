@@ -11,8 +11,8 @@ import (
 const verdictCommands = `  hopper review-loop feedback -f <file>    blocking issues, at most 8000 characters
   hopper review-loop approve "<summary>"   ready for Ben, at most 400 characters`
 
-// coderKickoff is the coder's first message. Every line after the first
-// leaves out what the ticket does not have.
+// coderKickoff is the coder's first message, the one that assigns the work.
+// Every line after the first leaves out what the ticket does not have.
 func coderKickoff(tk Ticket) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Implement %s\n", tk.name())
@@ -23,61 +23,31 @@ func coderKickoff(tk Ticket) string {
 		b.WriteString("\n" + text + "\n")
 	}
 	b.WriteString("\nUse the `code` skill.")
-	if tk.ID != "" {
-		b.WriteString(" `hopper ticket` prints the ticket with its comments.")
-	}
-	b.WriteString(" When the work is done and tested, end your turn: hopper sends it to a reviewer agent, then to Ben. " +
-		"Do not commit or push until the `pr` skill tells you to.")
 	return b.String()
 }
 
 func reviewerKickoff(tk Ticket) string {
-	return fmt.Sprintf(`Review %s
-
-The coder has finished a first pass in this worktree. Use the `+"`review`"+` skill: read the diff and change nothing. Then give one verdict and end your turn:
-
-%s`, tk.name(), verdictCommands)
+	return fmt.Sprintf("Review %s\n\nUse the `review` skill.", tk.name())
 }
 
 func loopFeedback(round int, feedback string) string {
-	return fmt.Sprintf(`The reviewer's feedback on round %d:
-
-%s
-
-Use the `+"`review-loop`"+` skill: fix what you agree with, and say why for anything you leave. Then run `+
-		"`hopper review-loop ready \"<what changed>\"`"+` and end your turn; hopper sends the work back for re-review. Do not commit or push.`,
-		round, feedback)
+	return fmt.Sprintf("The reviewer's feedback on round %d:\n\n%s", round, feedback)
 }
 
-// loopRereview asks the reviewer to look again. Later rounds push harder
-// toward approval: raising the bar each round is how loops get stuck.
 func loopRereview(round, maxRounds int, note string) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "The coder has answered your round %d feedback", round-1)
+	text := fmt.Sprintf("The coder has answered your round %d feedback (round %d of %d).", round-1, round, maxRounds)
 	if note = strings.TrimSpace(note); note != "" {
-		fmt.Fprintf(&b, ". Their note:\n\n%s\n\n", note)
-	} else {
-		b.WriteString(".\n\n")
+		text += " Their note:\n\n" + note
 	}
-	b.WriteString("Use the `review-loop` skill: re-read the diff, look at what changed since your last round, and give one verdict, then end your turn:\n\n")
-	b.WriteString(verdictCommands)
-	b.WriteString("\n\nLean toward approval. If the coder fixed your blocking issues, approve, even if you now notice smaller ones.")
-	if round >= 3 {
-		fmt.Fprintf(&b, " This is round %d of %d: raise only what must block the merge.", round, maxRounds)
-	}
-	return b.String()
+	return text
 }
 
 func verdictMissing(round int) string {
-	return fmt.Sprintf(`Do not end your turn yet: give your verdict on round %d. Run one of these, then end your turn:
-
-%s`, round, verdictCommands)
+	return fmt.Sprintf("Do not end your turn yet: give your verdict on round %d. Run one of these:\n\n%s", round, verdictCommands)
 }
 
 func reviewerNudge(round int) string {
-	return fmt.Sprintf(`Ben asks for your verdict on round %d. Use the `+"`review-loop`"+` skill, give one verdict, then end your turn:
-
-%s`, round, verdictCommands)
+	return fmt.Sprintf("Ben asks for your verdict on round %d.", round)
 }
 
 func loopCapQuestion(tk Ticket, rounds int, lastFeedback string) request.Question {
@@ -128,11 +98,11 @@ func reviewerFailedSummary(err error) string {
 }
 
 func openPRMessage(tk Ticket) string {
-	return fmt.Sprintf("Ben reviewed the diff for %s and approved it. Use the `pr` skill to commit, push and open the pull request.", tk.name())
+	return fmt.Sprintf("Ben approved the diff for %s.", tk.name())
 }
 
 func openPRAgainMessage(tk Ticket) string {
-	return fmt.Sprintf("Your branch for %s has no open pull request. Use the `pr` skill to commit, push and open it.", tk.name())
+	return fmt.Sprintf("Your branch for %s has no open pull request.", tk.name())
 }
 
 func ciFailedMessage(p store.PR, checks []store.Note) string {
@@ -144,7 +114,6 @@ func ciFailedMessage(p store.PR, checks []store.Note) string {
 			fmt.Fprintf(&b, ": %s", c.URL)
 		}
 	}
-	fmt.Fprintf(&b, "\n\nRead the failures with `gh pr checks %d` and the run logs, fix them, push, and end your turn.", p.Number)
 	return b.String()
 }
 
@@ -166,18 +135,11 @@ func prCommentsMessage(p *store.PR, comments []store.Note) string {
 		}
 		fmt.Fprintf(&b, ":\n%s", strings.TrimSpace(c.Body))
 	}
-	b.WriteString("\n\nAct on each: change the code and push, or answer it on GitHub with `gh`. Then end your turn.")
 	return b.String()
 }
 
-// rebaseMessage is tape's rebase prompt.
 func rebaseMessage(number int) string {
-	return fmt.Sprintf("PR #%d now has merge conflicts with its base branch. "+
-		"Fetch the latest base branch (`gh pr view --json baseRefName`) and rebase this branch onto it, "+
-		"resolving the conflicts while keeping the intent of our changes. "+
-		"Re-run the checks relevant to the conflicted files, then force push with `git push --force-with-lease`. "+
-		"If a conflict needs a decision you can't make confidently, such as both sides changing behavior in "+
-		"incompatible ways, run `git rebase --abort`, do not push, and explain the decision needed in your final message.", number)
+	return fmt.Sprintf("PR #%d now has merge conflicts with its base branch.", number)
 }
 
 func benRedirect(text string) string {

@@ -17,7 +17,7 @@ import (
 func beforePRRules() []fakeagent.Rule {
 	brief := fakeagent.Step{Hopper: []string{"brief", "set", "--goal", "Rename x", "--status", "Renamed x to y", "--todo", "Open the PR"}}
 	rules := []fakeagent.Rule{
-		{When: "Ben reviewed the diff for ", Steps: []fakeagent.Step{brief}},
+		{When: "Ben approved the diff for ", Steps: []fakeagent.Step{brief}},
 		{When: "Ben reviewed the diff and wants changes", Steps: []fakeagent.Step{
 			{Write: &fakeagent.Write{Path: "redirect.txt", Text: "z\n"}},
 			brief,
