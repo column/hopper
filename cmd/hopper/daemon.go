@@ -227,6 +227,9 @@ func runDaemon(
 	if err != nil {
 		return fmt.Errorf("find hopper binary: %w", err)
 	}
+	if err := tmux.EnsureTmpDir(); err != nil {
+		return err
+	}
 	tm := tmux.New(sessionCfg.tmuxServer)
 	var repos []string
 	for _, name := range cfg.RepoNames() {

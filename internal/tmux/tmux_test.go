@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -175,5 +176,24 @@ func TestSocketPathFollowsTMUXTMPDIR(t *testing.T) {
 	t.Setenv("TMUX_TMPDIR", "")
 	if got, want := New("hopper").SocketPath(), fmt.Sprintf("/tmp/tmux-%d/hopper", os.Getuid()); got != want {
 		t.Errorf("SocketPath() = %q, want %q", got, want)
+	}
+}
+
+func TestAMissingTMUXTMPDIRIsCreatedSoTheSocketIsWhereSocketPathSays(t *testing.T) {
+	base, err := os.MkdirTemp("/tmp", "hx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
+	t.Setenv("TMUX_TMPDIR", filepath.Join(base, "t"))
+	if err := EnsureTmpDir(); err != nil {
+		t.Fatal(err)
+	}
+	tm := newTestTmux(t)
+	if err := tm.NewSession(context.Background(), Session{Name: "s-cat", Dir: t.TempDir(), Command: []string{"cat"}}); err != nil {
+		t.Fatalf("new session: %v", err)
+	}
+	if _, err := os.Stat(tm.SocketPath()); err != nil {
+		t.Errorf("no socket at %s: %v", tm.SocketPath(), err)
 	}
 }

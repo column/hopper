@@ -53,6 +53,20 @@ func (t *Tmux) SocketPath() string {
 	return filepath.Join(dir, fmt.Sprintf("tmux-%d", os.Getuid()), t.socket)
 }
 
+// EnsureTmpDir creates TMUX_TMPDIR when it is set and missing. tmux does
+// not create it: it puts its socket under /tmp instead, away from the one
+// SocketPath names.
+func EnsureTmpDir() error {
+	dir := os.Getenv("TMUX_TMPDIR")
+	if dir == "" {
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create TMUX_TMPDIR %s: %w", dir, err)
+	}
+	return nil
+}
+
 func (t *Tmux) NewSession(ctx context.Context, s Session) error {
 	args := []string{"new-session", "-d", "-s", s.Name, "-c", s.Dir, "-x", "200", "-y", "50"}
 	for _, k := range slices.Sorted(maps.Keys(s.Env)) {
