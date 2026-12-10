@@ -493,7 +493,7 @@ func TestClosingAChatByHandWaitsForItsRunsAndEndsPromotion(t *testing.T) {
 	if why, err := r.flow.CloseBlocked(r.ctx, *r.task(chat.ID)); err != nil || !strings.Contains(why, raised.ID) {
 		t.Errorf("close blocked = %q, %v; want the run", why, err)
 	}
-	if _, err := r.flow.CloseChat(r.ctx, chat.ID); !errors.Is(err, validate.ErrInvalid) {
+	if _, err := r.flow.CloseChat(r.ctx, chat.ID, WorktreeChoice{}); !errors.Is(err, validate.ErrInvalid) {
 		t.Fatalf("closing a chat with a run not finished: %v", err)
 	}
 	if got := r.task(chat.ID); !got.ClosedAt.IsZero() || slices.Contains(r.stopped(), chat.ID) {
@@ -508,7 +508,7 @@ func TestClosingAChatByHandWaitsForItsRunsAndEndsPromotion(t *testing.T) {
 	}
 
 	r.stopErr = errors.New("tmux did not answer")
-	if _, err := r.flow.CloseChat(r.ctx, chat.ID); err == nil {
+	if _, err := r.flow.CloseChat(r.ctx, chat.ID, WorktreeChoice{}); err == nil {
 		t.Fatal("the close reported success though the session did not stop")
 	}
 	if _, err := r.flow.Promote(r.ctx, Promotion{TaskID: chat.ID, Title: "x", Parent: "ENG-1"}); !errors.Is(err, validate.ErrInvalid) {
@@ -519,7 +519,7 @@ func TestClosingAChatByHandWaitsForItsRunsAndEndsPromotion(t *testing.T) {
 	}
 
 	r.stopErr = nil
-	closed, err := r.flow.CloseChat(r.ctx, chat.ID)
+	closed, err := r.flow.CloseChat(r.ctx, chat.ID, WorktreeChoice{})
 	if err == nil {
 		t.Fatalf("closing a closed chat again: %+v", closed)
 	}
@@ -529,6 +529,81 @@ func TestClosingAChatByHandWaitsForItsRunsAndEndsPromotion(t *testing.T) {
 	}
 	if _, err := os.Stat(chat.Worktree); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the worktree is still there: %v", err)
+	}
+}
+
+func TestClosingAChatWithUnpushedWorkKeepsOrDiscardsIt(t *testing.T) {
+	t.Parallel()
+	for _, choice := range []WorktreeChoice{{KeepWorktree: true}, {Discard: true}} {
+		t.Run(choiceName(choice), func(t *testing.T) {
+			r := newChatRig(t, "default_repo: hopper\n")
+			chat, err := r.flow.NewChat(r.ctx, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.liveSession(chat.ID)
+			if err := os.WriteFile(filepath.Join(chat.Worktree, "work.txt"), []byte("x\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := r.flow.Unpushed(r.ctx, chat.ID); err != nil || got != "1 uncommitted change" {
+				t.Errorf("unpushed = %q, %v", got, err)
+			}
+			_, err = r.flow.CloseChat(r.ctx, chat.ID, WorktreeChoice{})
+			if !errors.Is(err, validate.ErrInvalid) || !strings.Contains(err.Error(), "1 uncommitted change") ||
+				!strings.Contains(err.Error(), "--discard") || !strings.Contains(err.Error(), "--keep-worktree") {
+				t.Fatalf("close = %v, want a refusal naming the work, --discard and --keep-worktree", err)
+			}
+			if got := r.task(chat.ID); !got.ClosedAt.IsZero() || slices.Contains(r.stopped(), chat.ID) {
+				t.Fatalf("a refused close closed the chat: %+v, stopped %v", got, r.stopped())
+			}
+
+			closed, err := r.flow.CloseChat(r.ctx, chat.ID, choice)
+			if err != nil || closed.ClosedAt.IsZero() || !slices.Contains(r.stopped(), chat.ID) {
+				t.Fatalf("close = %+v, %v, stopped %v", closed, err, r.stopped())
+			}
+			r.pollSpare()
+			if _, err := r.store.GetChat(r.ctx, chat.ID); !errors.Is(err, store.ErrNotFound) {
+				t.Errorf("the chat row is still there: %v", err)
+			}
+			_, statErr := os.Stat(filepath.Join(chat.Worktree, "work.txt"))
+			if choice.KeepWorktree && statErr != nil {
+				t.Errorf("keeping the worktree lost the work: %v", statErr)
+			}
+			if choice.Discard && !errors.Is(statErr, os.ErrNotExist) {
+				t.Errorf("discarding left the worktree: %v", statErr)
+			}
+		})
+	}
+}
+
+func TestAChatClosedKeepingItsWorktreeKeepsItWhenTheSpareLoopFinishesTheClose(t *testing.T) {
+	t.Parallel()
+	r := newChatRig(t, "default_repo: hopper\n")
+	chat, err := r.flow.NewChat(r.ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.liveSession(chat.ID)
+	if err := os.WriteFile(filepath.Join(chat.Worktree, "work.txt"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.stopErr = errors.New("tmux did not answer")
+	if _, err := r.flow.CloseChat(r.ctx, chat.ID, WorktreeChoice{KeepWorktree: true}); err == nil {
+		t.Fatal("the close reported success though the session did not stop")
+	}
+	if c, err := r.store.GetChat(r.ctx, chat.ID); err != nil || !c.KeepWorktree {
+		t.Fatalf("chat row = %+v, %v; want it kept, marked keep_worktree", c, err)
+	}
+	r.stopErr = nil
+	r.pollSpare()
+	if _, err := r.store.GetChat(r.ctx, chat.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("the chat row is still there: %v", err)
+	}
+	if !slices.Contains(r.stopped(), chat.ID) {
+		t.Errorf("the session was not stopped: %v", r.stopped())
+	}
+	if _, err := os.Stat(filepath.Join(chat.Worktree, "work.txt")); err != nil {
+		t.Errorf("the spare loop removed a kept worktree: %v", err)
 	}
 }
 

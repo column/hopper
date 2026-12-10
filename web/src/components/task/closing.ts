@@ -1,21 +1,74 @@
-// unpushedWarning says why only keeping the worktree is offered, or "" when
-// closing may remove it.
+// unpushedWarning names the work closing would delete with the worktree, or
+// "" when there is none.
 export function unpushedWarning(unpushed: string): string {
-  return unpushed ? `This worktree has ${unpushed}. Closing would delete it, so only Keep worktree is offered; or push it first.` : "";
+  return unpushed ? `This worktree has ${unpushed}. Close and delete loses it; Keep worktree leaves it on disk.` : "";
 }
 
-// closeDoes says what closing the task by hand does.
-export function closeDoes(ticket: string | undefined, closeState: string | undefined, removes: boolean): string {
+// closeDoes says what closing the task by hand does; "discard" removes a
+// worktree with unpushed work.
+export function closeDoes(ticket: string | undefined, closeState: string | undefined, removes: boolean | "discard"): string {
   const parts = ["Stop the sessions", "cancel its open cards"];
-  if (removes) parts.push("remove the worktree and local branch");
+  if (removes === "discard") parts.push("delete the worktree and local branch with the unpushed work");
+  else if (removes) parts.push("remove the worktree and local branch");
   if (ticket && closeState) parts.push(`move ${ticket} to ${closeState} unless it is done`);
   return parts.join(", ").replace(/, ([^,]*)$/, " and $1");
 }
 
-// closeAsk is the confirm step's question; keepOnly is when only keeping the
-// worktree is offered.
-export function closeAsk(title: string, keepOnly = false): string {
-  return keepOnly ? `Close ${title}? w keeps the worktree, Esc to cancel` : `Close ${title}? d or ⏎ to confirm, Esc to cancel`;
+// closeAsk is the confirm step's question; discards is when ⏎ would delete
+// unpushed work.
+export function closeAsk(title: string, discards = false): string {
+  return discards
+    ? `Close ${title}? ⏎ deletes the worktree and its work, w keeps it, Esc to cancel`
+    : `Close ${title}? d or ⏎ to confirm, Esc to cancel`;
+}
+
+export interface CloseChoice {
+  key: "⏎" | "w";
+  label: string;
+  primary: boolean;
+  keep: boolean;
+  discard: boolean;
+  does: string;
+}
+
+// closeChoices are the confirm step's buttons besides Cancel. A row whose
+// worktree goes offers Keep worktree beside the close; with unpushed work, or
+// when the check for it failed, the close is Close and delete and discards it.
+export function closeChoices(
+  row: { kind: string; ticket?: string },
+  closeState: string | undefined,
+  removes: boolean,
+  atRisk: boolean,
+): CloseChoice[] {
+  const chat = row.kind === "chat";
+  const does = (removes: boolean | "discard") => {
+    if (!chat) return closeDoes(row.ticket, closeState, removes);
+    if (removes === "discard") return "Stop its session and delete its worktree with the unpushed work";
+    return removes ? "Stop its session and remove its worktree" : "Stop its session";
+  };
+  const close: CloseChoice = {
+    key: "⏎",
+    label: chat ? "Close chat" : "Close task",
+    primary: true,
+    keep: false,
+    discard: false,
+    does: does(removes),
+  };
+  if (!removes) return [close];
+  if (atRisk) {
+    close.label = "Close and delete";
+    close.discard = true;
+    close.does = does("discard");
+  }
+  const keep: CloseChoice = {
+    key: "w",
+    label: "Keep worktree",
+    primary: false,
+    keep: true,
+    discard: false,
+    does: `${does(false)}; ${chat ? "the worktree stays" : "the worktree and branch stay"}`,
+  };
+  return [close, keep];
 }
 
 // closeBlocked is why d cannot close the row, or "" when it can. The task's

@@ -484,14 +484,21 @@ export function getUnpushed(taskId: string, signal?: AbortSignal): Promise<{ unp
   return call<{ unpushed: string }>(`/api/tasks/${encodeURIComponent(taskId)}/unpushed`, { signal });
 }
 
+// CloseOpts says what closing does with a worktree that holds unpushed work:
+// keep it on disk, or discard it with the worktree.
+export interface CloseOpts {
+  keep_worktree?: boolean;
+  discard?: boolean;
+}
+
 // closeTask closes a task with no open PR, as its close card would.
-export function closeTask(taskId: string, opts: { keep_worktree?: boolean }): Promise<unknown> {
+export function closeTask(taskId: string, opts: CloseOpts): Promise<unknown> {
   return call<unknown>(`/api/tasks/${encodeURIComponent(taskId)}/actions/close`, { method: "POST", body: JSON.stringify(opts) });
 }
 
 // closeChat ends a chat: its session stops and its worktree goes.
-export function closeChat(chatId: string): Promise<unknown> {
-  return call<unknown>(`/api/chats/${encodeURIComponent(chatId)}/close`, { method: "POST" });
+export function closeChat(chatId: string, opts: CloseOpts): Promise<unknown> {
+  return call<unknown>(`/api/chats/${encodeURIComponent(chatId)}/close`, { method: "POST", body: JSON.stringify(opts) });
 }
 
 // createChat starts a chat, claiming the warm spare when one is ready.

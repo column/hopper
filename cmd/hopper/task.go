@@ -113,16 +113,21 @@ It stops the task's sessions, cancels its open requests, removes the worktree
 and local branch hopper made for it (not a --dir task's directory), and moves
 its ticket to linear.close_state (default Validation) unless the ticket is
 done, cancelled or already there. A task whose PR is open is refused: merge it
-from its card, or close the PR on GitHub first.`,
+from its card, or close the PR on GitHub first.
+
+A worktree with uncommitted changes or commits on no remote is refused unless
+you pass --discard, which deletes that work with the worktree, or
+--keep-worktree.`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		keep, _ := cmd.Flags().GetBool("keep-worktree")
+		discard, _ := cmd.Flags().GetBool("discard")
 		noLinear, _ := cmd.Flags().GetBool("no-linear")
 		c, err := daemonClient()
 		if err != nil {
 			return err
 		}
-		params := map[string]any{"id": args[0], "keep_worktree": keep, "no_linear": noLinear}
+		params := map[string]any{"id": args[0], "keep_worktree": keep, "discard": discard, "no_linear": noLinear}
 		var t store.Task
 		if err := c.Call(cmd.Context(), "task.close", params, &t); err != nil {
 			return err
@@ -162,6 +167,8 @@ func init() {
 	_ = taskNewCmd.MarkFlagRequired("title")
 	taskLsCmd.Flags().Bool("all", false, "Include closed tasks")
 	taskCloseCmd.Flags().Bool("keep-worktree", false, "Leave the worktree and local branch on disk")
+	taskCloseCmd.Flags().Bool("discard", false, "Remove the worktree and local branch even with unpushed work in them")
+	taskCloseCmd.MarkFlagsMutuallyExclusive("keep-worktree", "discard")
 	taskCloseCmd.Flags().Bool("no-linear", false, "Leave the ticket where it is in Linear")
 	taskCmd.AddCommand(taskNewCmd, taskLsCmd, taskCloseCmd)
 	rootCmd.AddCommand(taskCmd)

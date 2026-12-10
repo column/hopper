@@ -267,10 +267,16 @@ func (srv *Server) closeTask(ctx context.Context, r *http.Request) (any, error) 
 	return srv.flow.CloseTask(ctx, r.PathValue("id"), o)
 }
 
-// closeChat closes a chat by hand; the close carries on if the caller hangs
-// up.
+// closeChat closes a chat by hand; the body, if any, is
+// workflow.WorktreeChoice. The close carries on if the caller hangs up.
 func (srv *Server) closeChat(ctx context.Context, r *http.Request) (any, error) {
-	return srv.flow.CloseChat(ctx, r.PathValue("id"))
+	var c workflow.WorktreeChoice
+	if r.ContentLength != 0 {
+		if err := decodeBody(r, &c); err != nil {
+			return nil, err
+		}
+	}
+	return srv.flow.CloseChat(ctx, r.PathValue("id"), c)
 }
 
 // snapshotDiff records the task's diff now.

@@ -23,6 +23,9 @@ type Chat struct {
 	Spare     bool      `json:"spare"`
 	ClaimedAt time.Time `json:"claimed_at,omitzero"`
 	SeenTurn  int       `json:"seen_turn"`
+	// KeepWorktree is set when Ben closed the chat keeping its worktree, so
+	// clearing the chat away leaves it.
+	KeepWorktree bool `json:"keep_worktree,omitempty"`
 }
 
 type ChatFilter struct {
@@ -33,7 +36,7 @@ type ChatFilter struct {
 	Closed bool
 }
 
-const chatColumns = `task_id, repo, spare, claimed_at, seen_turn`
+const chatColumns = `task_id, repo, spare, claimed_at, seen_turn, keep_worktree`
 
 // CreateChat creates a task of kind chat and its chat row in one
 // transaction, before any worktree exists, so a crash leaves a row to clean
@@ -55,7 +58,7 @@ func (s *Store) CreateChat(ctx context.Context, t Task, spare bool) (*Task, *Cha
 		}
 		_, err := tx.ExecContext(ctx, `
 INSERT INTO chat (`+chatColumns+`)
-VALUES (?, ?, ?, ?, ?)`, chatValues(&c)...)
+VALUES (?, ?, ?, ?, ?, ?)`, chatValues(&c)...)
 		if err != nil {
 			return fmt.Errorf("insert chat: %w", err)
 		}
@@ -115,6 +118,16 @@ RETURNING task_id`, formatTime(storedTime(now)), repo).Scan(&id)
 // only while the chat is an unclaimed spare, and is ErrNotFound once Ben has
 // claimed it.
 func (s *Store) CloseChat(ctx context.Context, taskID string, spareOnly bool) (*Task, error) {
+	return s.closeChat(ctx, taskID, spareOnly, false)
+}
+
+// CloseChatKeepingWorktree closes a chat as CloseChat does and records, in
+// the same transaction, that clearing it away leaves its worktree.
+func (s *Store) CloseChatKeepingWorktree(ctx context.Context, taskID string) (*Task, error) {
+	return s.closeChat(ctx, taskID, false, true)
+}
+
+func (s *Store) closeChat(ctx context.Context, taskID string, spareOnly, keepWorktree bool) (*Task, error) {
 	now := s.now()
 	var closed *Task
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
@@ -124,6 +137,11 @@ func (s *Store) CloseChat(ctx context.Context, taskID string, spareOnly bool) (*
 		}
 		if spareOnly && !c.Spare {
 			return fmt.Errorf("spare chat %s: %w", taskID, ErrNotFound)
+		}
+		if keepWorktree {
+			if _, err := tx.ExecContext(ctx, `UPDATE chat SET keep_worktree = 1 WHERE task_id = ?`, taskID); err != nil {
+				return fmt.Errorf("keep the worktree of chat %s: %w", taskID, err)
+			}
 		}
 		closed, err = updateTask(ctx, tx, now, taskID, func(t *Task) error {
 			if spareOnly && !t.ClosedAt.IsZero() {
@@ -162,7 +180,7 @@ func (s *Store) GetChat(ctx context.Context, taskID string) (*Chat, error) {
 // oldest first.
 func (s *Store) ListChats(ctx context.Context, filter ChatFilter) ([]Chat, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT c.task_id, c.repo, c.spare, c.claimed_at, c.seen_turn
+SELECT c.task_id, c.repo, c.spare, c.claimed_at, c.seen_turn, c.keep_worktree
 FROM chat c
 JOIN task t ON t.id = c.task_id
 WHERE (t.closed_at = '') = (NOT ?) AND (NOT ? OR c.spare = 1)
@@ -218,7 +236,7 @@ func scanChat(row rowScanner) (*Chat, error) {
 		c         Chat
 		claimedAt string
 	)
-	err := row.Scan(&c.TaskID, &c.Repo, &c.Spare, &claimedAt, &c.SeenTurn)
+	err := row.Scan(&c.TaskID, &c.Repo, &c.Spare, &claimedAt, &c.SeenTurn, &c.KeepWorktree)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
@@ -232,7 +250,7 @@ func scanChat(row rowScanner) (*Chat, error) {
 }
 
 func chatValues(c *Chat) []any {
-	return []any{c.TaskID, c.Repo, c.Spare, formatTime(c.ClaimedAt), c.SeenTurn}
+	return []any{c.TaskID, c.Repo, c.Spare, formatTime(c.ClaimedAt), c.SeenTurn, c.KeepWorktree}
 }
 
 func appendChatEvent(ctx context.Context, q querier, now time.Time, eventType EventType, c *Chat) error {

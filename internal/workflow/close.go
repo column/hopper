@@ -19,10 +19,36 @@ type StopFunc func(ctx context.Context, taskID string) error
 
 // CloseOptions are Ben's choices when he closes a task by hand.
 type CloseOptions struct {
-	// KeepWorktree leaves the task's worktree and local branch on disk.
-	KeepWorktree bool `json:"keep_worktree,omitempty"`
+	WorktreeChoice
 	// NoLinear leaves the ticket where it is.
 	NoLinear bool `json:"no_linear,omitempty"`
+}
+
+// WorktreeChoice is what closing a task or chat by hand does with a worktree
+// that holds unpushed work. With neither set, such a close is refused.
+type WorktreeChoice struct {
+	// KeepWorktree leaves the worktree and local branch on disk.
+	KeepWorktree bool `json:"keep_worktree,omitempty"`
+	// Discard removes them anyway, losing the unpushed work.
+	Discard bool `json:"discard,omitempty"`
+}
+
+// checkUnpushed refuses to close t when its worktree would go with unpushed
+// work Ben has not chosen to discard.
+func (s *Service) checkUnpushed(ctx context.Context, t store.Task, c WorktreeChoice) error {
+	if c.KeepWorktree && c.Discard {
+		return validate.Errorf("keep the worktree or discard it, not both")
+	}
+	if c.KeepWorktree || c.Discard {
+		return nil
+	}
+	unpushed, err := s.unpushed(ctx, t)
+	if err != nil || unpushed == "" {
+		return err
+	}
+	return validate.Errorf("%s has %s, which closing would delete with its worktree; push it, "+
+		"close with --discard (Close and delete on the page) to delete it anyway, "+
+		"or with --keep-worktree (Keep worktree) to leave the worktree and branch on disk", t.ID, unpushed)
 }
 
 type closeOptions struct {
@@ -52,15 +78,8 @@ func (s *Service) CloseTask(ctx context.Context, taskID string, o CloseOptions) 
 	if err := s.checkNoOpenPR(ctx, *t); err != nil {
 		return nil, err
 	}
-	if !o.KeepWorktree {
-		unpushed, err := s.unpushed(ctx, *t)
-		if err != nil {
-			return nil, err
-		}
-		if unpushed != "" {
-			return nil, validate.Errorf("%s has %s, which closing would delete with its worktree; "+
-				"push it, or close with --keep-worktree (Keep worktree on the page) to leave the worktree and branch on disk", taskID, unpushed)
-		}
+	if err := s.checkUnpushed(ctx, *t, o.WorktreeChoice); err != nil {
+		return nil, err
 	}
 	step, err := s.closeTask(ctx, taskID, closeOptions{CloseOptions: o})
 	if err != nil {
@@ -111,7 +130,7 @@ func (s *Service) ClosePlan(t store.Task) (ticketState string, removesWorktree b
 	if t.Ticket != "" && s.linear != nil {
 		ticketState = s.cfg.Linear.CloseState
 	}
-	_, _, own := s.ownWorktree(t)
+	_, own := s.closeWorktree(t)
 	return ticketState, own
 }
 
@@ -126,7 +145,7 @@ func (s *Service) Unpushed(ctx context.Context, taskID string) (string, error) {
 }
 
 func (s *Service) unpushed(ctx context.Context, t store.Task) (string, error) {
-	_, wt, ok := s.ownWorktree(t)
+	wt, ok := s.closeWorktree(t)
 	if !ok {
 		return "", nil
 	}
@@ -254,9 +273,23 @@ func (s *Service) closeTask(ctx context.Context, taskID string, o closeOptions) 
 				return err
 			}
 		}
-		slog.Info("closed a task", "task", taskID, "ticket", t.Ticket, "comment", commentID, "kept_worktree", o.KeepWorktree, "linear", !o.NoLinear)
+		slog.Info("closed a task", "task", taskID, "ticket", t.Ticket, "comment", commentID, "kept_worktree", o.KeepWorktree, "discarded", o.Discard, "linear", !o.NoLinear)
 		return nil
 	}, nil
+}
+
+// closeWorktree is the worktree closing t by hand removes: a chat's detached
+// one, or the one hopper made for a task.
+func (s *Service) closeWorktree(t store.Task) (worktree.Worktree, bool) {
+	if t.Kind == store.TaskKindChat {
+		repo, ok := s.cfg.Repo(t.Repo)
+		if !ok {
+			return worktree.Worktree{}, false
+		}
+		return s.chatWorktree(repo, t.ID), true
+	}
+	_, wt, ok := s.ownWorktree(t)
+	return wt, ok
 }
 
 // ownWorktree is the worktree hopper made for the task: the one at the path

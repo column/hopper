@@ -65,7 +65,7 @@ func TestClosingByHandOptionsAndTheTicketGuard(t *testing.T) {
 		wantState string
 		keepsTree bool
 	}{
-		{"keep the worktree", "In Progress", CloseOptions{KeepWorktree: true}, "Validation", true},
+		{"keep the worktree", "In Progress", CloseOptions{WorktreeChoice: WorktreeChoice{KeepWorktree: true}}, "Validation", true},
 		{"no linear", "In Progress", CloseOptions{NoLinear: true}, "In Progress", false},
 		{"a done ticket stays done", "Done", CloseOptions{}, "Done", false},
 		{"a cancelled ticket stays cancelled", "Canceled", CloseOptions{}, "Canceled", false},
@@ -181,7 +181,7 @@ func TestACloseIsRefusedIfTheTaskMovedMeanwhile(t *testing.T) {
 	t.Parallel()
 	r := newPRRig(t, "reviewers: skip")
 	r.setStage(r.task.ID, store.StageCoding)
-	step, err := r.flow.closeTask(r.ctx, r.task.ID, closeOptions{CloseOptions: CloseOptions{KeepWorktree: true, NoLinear: true}})
+	step, err := r.flow.closeTask(r.ctx, r.task.ID, closeOptions{CloseOptions: CloseOptions{WorktreeChoice: WorktreeChoice{KeepWorktree: true}, NoLinear: true}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,52 +213,76 @@ func TestWithin(t *testing.T) {
 	}
 }
 
-func TestClosingByHandKeepsUnpushedWork(t *testing.T) {
+func TestClosingByHandWithUnpushedWorkKeepsOrDiscardsIt(t *testing.T) {
 	t.Parallel()
 	commit := func(r *prRig) {
 		r.origin.Git(r.task.Worktree, "add", "-A")
 		r.origin.Git(r.task.Worktree, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "work")
 	}
-	for _, tt := range []struct {
+	for _, work := range []struct {
 		name string
-		work func(r *prRig)
+		do   func(r *prRig)
 		want string
 	}{
 		{"uncommitted changes", func(*prRig) {}, "has 1 uncommitted change, which closing would delete"},
 		{"a commit no remote has", commit, "has 1 commit on %s not on any remote"},
 	} {
-		t.Run(tt.name, func(t *testing.T) {
-			r := newPRRig(t, "reviewers: skip")
-			if err := os.WriteFile(filepath.Join(r.task.Worktree, "work.txt"), []byte("x\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			tt.work(r)
-			want := tt.want
-			if strings.Contains(want, "%s") {
-				want = fmt.Sprintf(want, r.task.Branch)
-			}
-			if got, err := r.flow.Unpushed(r.ctx, r.task.ID); err != nil || !strings.Contains(want, got) {
-				t.Errorf("unpushed = %q, %v", got, err)
-			}
-			_, err := r.flow.CloseTask(r.ctx, r.task.ID, CloseOptions{})
-			if !errors.Is(err, validate.ErrInvalid) || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "--keep-worktree") {
-				t.Fatalf("close = %v, want a refusal naming the work and --keep-worktree", err)
-			}
-			if task := r.task0(r.task.ID); task.Stage == store.StageClosed || len(r.stopped) != 0 {
-				t.Errorf("task = %s, stopped %v; want it left alone", task.Stage, r.stopped)
-			}
-			if _, err := os.Stat(filepath.Join(r.task.Worktree, "work.txt")); err != nil {
-				t.Errorf("the work is gone: %v", err)
-			}
+		for _, choice := range []WorktreeChoice{{KeepWorktree: true}, {Discard: true}} {
+			t.Run(work.name+" "+choiceName(choice), func(t *testing.T) {
+				r := newPRRig(t, "reviewers: skip")
+				if err := os.WriteFile(filepath.Join(r.task.Worktree, "work.txt"), []byte("x\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				work.do(r)
+				want := work.want
+				if strings.Contains(want, "%s") {
+					want = fmt.Sprintf(want, r.task.Branch)
+				}
+				if got, err := r.flow.Unpushed(r.ctx, r.task.ID); err != nil || !strings.Contains(want, got) {
+					t.Errorf("unpushed = %q, %v", got, err)
+				}
+				_, err := r.flow.CloseTask(r.ctx, r.task.ID, CloseOptions{})
+				if !errors.Is(err, validate.ErrInvalid) || !strings.Contains(err.Error(), want) ||
+					!strings.Contains(err.Error(), "--discard") || !strings.Contains(err.Error(), "--keep-worktree") {
+					t.Fatalf("close = %v, want a refusal naming the work, --discard and --keep-worktree", err)
+				}
+				if task := r.task0(r.task.ID); task.Stage == store.StageClosed || len(r.stopped) != 0 {
+					t.Errorf("task = %s, stopped %v; want it left alone", task.Stage, r.stopped)
+				}
+				if _, err := os.Stat(filepath.Join(r.task.Worktree, "work.txt")); err != nil {
+					t.Errorf("the work is gone: %v", err)
+				}
 
-			closed, err := r.flow.CloseTask(r.ctx, r.task.ID, CloseOptions{KeepWorktree: true})
-			if err != nil || closed.Stage != store.StageClosed {
-				t.Fatalf("close keeping the worktree = %+v, %v", closed, err)
-			}
-			if _, err := os.Stat(filepath.Join(r.task.Worktree, "work.txt")); err != nil {
-				t.Errorf("keeping the worktree lost the work: %v", err)
-			}
-		})
+				closed, err := r.flow.CloseTask(r.ctx, r.task.ID, CloseOptions{WorktreeChoice: choice})
+				if err != nil || closed.Stage != store.StageClosed {
+					t.Fatalf("close = %+v, %v", closed, err)
+				}
+				_, statErr := os.Stat(filepath.Join(r.task.Worktree, "work.txt"))
+				branch := r.origin.Git(r.origin.Clone, "branch", "--list", r.task.Branch)
+				if choice.KeepWorktree && (statErr != nil || branch == "") {
+					t.Errorf("keeping the worktree lost the work: %v, branch %q", statErr, branch)
+				}
+				if choice.Discard && (!errors.Is(statErr, os.ErrNotExist) || branch != "") {
+					t.Errorf("discarding left the worktree (%v) or branch %q", statErr, branch)
+				}
+			})
+		}
+	}
+}
+
+func choiceName(c WorktreeChoice) string {
+	if c.Discard {
+		return "discard"
+	}
+	return "keep"
+}
+
+func TestClosingByHandRefusesBothKeepAndDiscard(t *testing.T) {
+	t.Parallel()
+	r := newPRRig(t, "reviewers: skip")
+	_, err := r.flow.CloseTask(r.ctx, r.task.ID, CloseOptions{WorktreeChoice: WorktreeChoice{KeepWorktree: true, Discard: true}})
+	if !errors.Is(err, validate.ErrInvalid) {
+		t.Fatalf("close = %v", err)
 	}
 }
 

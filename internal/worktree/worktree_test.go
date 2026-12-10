@@ -169,18 +169,76 @@ func TestRemoveLeavesOriginsBranch(t *testing.T) {
 	}
 }
 
-func TestRemoveRefusesADirectoryThatIsNotAWorktree(t *testing.T) {
+func TestRemoveClearsADirectoryLeftWithNoGit(t *testing.T) {
 	ctx := context.Background()
 	o := gitorigin.New(t)
 	w := newWorktree(t, o, "eng-1-x")
-	if err := os.MkdirAll(w.Dir, 0o755); err != nil {
+	if err := Create(ctx, w); err != nil {
 		t.Fatal(err)
 	}
-	if err := Remove(ctx, w); err == nil {
-		t.Fatal("removed a directory that is not a worktree")
+	if err := os.Remove(filepath.Join(w.Dir, ".git")); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := os.Stat(w.Dir); err != nil {
-		t.Errorf("directory gone: %v", err)
+	if err := os.WriteFile(filepath.Join(w.Dir, "hook.log"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if u, err := FindUnpushed(ctx, w); err != nil || u.Changes == 0 {
+		t.Errorf("files left with no .git = %+v, %v; want them counted as changes", u, err)
+	}
+	if err := Remove(ctx, w); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	if _, err := os.Stat(w.Dir); !os.IsNotExist(err) {
+		t.Errorf("directory still there: %v", err)
+	}
+	if out := o.Git(o.Clone, "branch", "--list", "eng-1-x"); out != "" {
+		t.Errorf("local branch still there: %q", out)
+	}
+	if out := o.Git(o.Clone, "worktree", "list", "--porcelain"); strings.Contains(out, w.Dir) {
+		t.Errorf("git still lists the worktree:\n%s", out)
+	}
+}
+
+func TestRemovePrunesAWorktreeWhoseDirectoryIsGone(t *testing.T) {
+	ctx := context.Background()
+	o := gitorigin.New(t)
+	w := newWorktree(t, o, "eng-1-x")
+	if err := Create(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(w.Dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := Remove(ctx, w); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	if out := o.Git(o.Clone, "worktree", "list", "--porcelain"); strings.Contains(out, w.Dir) {
+		t.Errorf("git still lists the worktree:\n%s", out)
+	}
+	if out := o.Git(o.Clone, "branch", "--list", "eng-1-x"); out != "" {
+		t.Errorf("local branch still there: %q", out)
+	}
+}
+
+func TestFindUnpushedInADetachedWorktree(t *testing.T) {
+	ctx := context.Background()
+	o := gitorigin.New(t)
+	w := newWorktree(t, o, "")
+	if err := CreateDetached(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(w.Dir, "new.txt"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	u, err := FindUnpushed(ctx, w)
+	if err != nil || u != (Unpushed{Changes: 1}) {
+		t.Fatalf("uncommitted = %+v, %v", u, err)
+	}
+	o.Git(w.Dir, "add", "-A")
+	o.Git(w.Dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "work")
+	u, err = FindUnpushed(ctx, w)
+	if err != nil || u != (Unpushed{Commits: 1}) || u.String("") != "1 commit not on any remote" {
+		t.Fatalf("committed = %+v %q, %v", u, u.String(""), err)
 	}
 }
 

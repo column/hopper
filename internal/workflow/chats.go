@@ -124,12 +124,13 @@ func cleanupContext(ctx context.Context) (context.Context, context.CancelFunc) {
 }
 
 // CloseChat closes a chat by hand: it stops the chat's sessions, removes its
-// worktree and deletes its chat row. A chat with a run not finished stays
-// open. A clearing cut short is finished by the spare loop.
-func (s *Service) CloseChat(ctx context.Context, taskID string) (*store.Task, error) {
+// worktree unless c keeps it, and deletes its chat row. A chat with a run not
+// finished stays open, as does one with unpushed work unless c says what to
+// do with it. A clearing cut short is finished by the spare loop.
+func (s *Service) CloseChat(ctx context.Context, taskID string, c WorktreeChoice) (*store.Task, error) {
 	ctx, cancel := cleanupContext(ctx)
 	defer cancel()
-	t, err := s.closeChat(ctx, taskID)
+	t, err := s.closeChat(ctx, taskID, c)
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +142,7 @@ func (s *Service) CloseChat(ctx context.Context, taskID string) (*store.Task, er
 
 // closeChat marks the chat closed under the lock a promotion holds, so a chat
 // is never closed while it is being made a task, nor promoted once closed.
-func (s *Service) closeChat(ctx context.Context, taskID string) (*store.Task, error) {
+func (s *Service) closeChat(ctx context.Context, taskID string, c WorktreeChoice) (*store.Task, error) {
 	s.ingestMu.Lock()
 	defer s.ingestMu.Unlock()
 	t, err := s.store.GetTask(ctx, taskID)
@@ -155,6 +156,12 @@ func (s *Service) closeChat(ctx context.Context, taskID string) (*store.Task, er
 		return nil, err
 	} else if why != "" {
 		return nil, validate.Errorf("%s", why)
+	}
+	if err := s.checkUnpushed(ctx, *t, c); err != nil {
+		return nil, err
+	}
+	if c.KeepWorktree {
+		return s.store.CloseChatKeepingWorktree(ctx, taskID)
 	}
 	return s.store.CloseChat(ctx, taskID, false)
 }
@@ -191,7 +198,11 @@ func (s *Service) clearChat(ctx context.Context, t store.Task, reason string) er
 	// A worktree a session may still run in is left for the next try. A
 	// daemon that stopped mid-start may have made the worktree without
 	// recording it, so its place is worked out again.
-	if repo, ok := s.cfg.Repo(t.Repo); ok && len(errs) == 0 {
+	chat, err := s.store.GetChat(ctx, t.ID)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	if repo, ok := s.cfg.Repo(t.Repo); ok && len(errs) == 0 && !chat.KeepWorktree {
 		if err := worktree.Remove(ctx, s.chatWorktree(repo, t.ID)); err != nil {
 			errs = append(errs, err)
 		}

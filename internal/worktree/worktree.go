@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -202,8 +203,10 @@ func goModVendor(ctx context.Context, dir string) error {
 }
 
 // Remove removes the worktree and its local branch, or only the worktree when
-// Branch is empty, as for a chat's. Either one already gone counts as
-// removed. The branch on origin is left alone.
+// Branch is empty, as for a chat's, whatever work in them is unpushed. Either
+// one already gone counts as removed, and a directory left with no .git is
+// cleared away, so callers pass only a directory hopper made. The branch on
+// origin is left alone.
 func Remove(ctx context.Context, w Worktree) error {
 	check := w.check
 	if w.Branch == "" {
@@ -234,13 +237,17 @@ type Unpushed struct {
 func (u Unpushed) Any() bool { return u.Changes > 0 || u.Commits > 0 }
 
 // String says what is unpushed, as "3 uncommitted changes and 2 commits on
-// eng-1-x not on any remote".
+// eng-1-x not on any remote", or "... 2 commits not on any remote" for a
+// detached worktree's.
 func (u Unpushed) String(branch string) string {
 	var parts []string
 	if u.Changes > 0 {
 		parts = append(parts, plural(u.Changes, "uncommitted change"))
 	}
-	if u.Commits > 0 {
+	switch {
+	case u.Commits > 0 && branch == "":
+		parts = append(parts, plural(u.Commits, "commit")+" not on any remote")
+	case u.Commits > 0:
 		parts = append(parts, fmt.Sprintf("%s on %s not on any remote", plural(u.Commits, "commit"), branch))
 	}
 	return strings.Join(parts, " and ")
@@ -254,9 +261,14 @@ func plural(n int, what string) string {
 }
 
 // FindUnpushed reports what Remove would lose. A worktree or branch already
-// gone has nothing left to lose.
+// gone has nothing left to lose. With Branch empty, as for a chat's detached
+// worktree, only the worktree is looked at.
 func FindUnpushed(ctx context.Context, w Worktree) (Unpushed, error) {
-	if err := w.check(); err != nil {
+	check := w.check
+	if w.Branch == "" {
+		check = w.checkPaths
+	}
+	if err := check(); err != nil {
 		return Unpushed{}, err
 	}
 	var u Unpushed
@@ -274,13 +286,17 @@ func FindUnpushed(ctx context.Context, w Worktree) (Unpushed, error) {
 		dir = w.Dir
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return Unpushed{}, fmt.Errorf("stat %s: %w", w.Dir, err)
-	}
-	ok, err := git.RefExists(ctx, w.Repo, "refs/heads/"+w.Branch)
-	if err != nil {
+	} else if u.Changes, err = countFiles(w.Dir); err != nil {
 		return Unpushed{}, err
 	}
-	if ok {
-		heads = append(heads, "refs/heads/"+w.Branch)
+	if w.Branch != "" {
+		ok, err := git.RefExists(ctx, w.Repo, "refs/heads/"+w.Branch)
+		if err != nil {
+			return Unpushed{}, err
+		}
+		if ok {
+			heads = append(heads, "refs/heads/"+w.Branch)
+		}
 	}
 	if len(heads) == 0 {
 		return u, nil
@@ -295,11 +311,38 @@ func FindUnpushed(ctx context.Context, w Worktree) (Unpushed, error) {
 	return u, nil
 }
 
+// countFiles counts what is left in a directory with no .git, which Remove
+// deletes with no git to say whether it was pushed.
+func countFiles(dir string) (int, error) {
+	n := 0
+	err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() {
+			n++
+		}
+		return nil
+	})
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("look for files left in %s: %w", dir, err)
+	}
+	return n, nil
+}
+
 func removeDir(ctx context.Context, w Worktree) error {
 	if _, err := os.Stat(w.Dir); errors.Is(err, os.ErrNotExist) {
 		return nil
 	} else if err != nil {
 		return fmt.Errorf("stat %s: %w", w.Dir, err)
+	}
+	// A directory with no .git is what a remove or create cut short leaves;
+	// tape clears it away too.
+	if _, err := os.Lstat(filepath.Join(w.Dir, ".git")); errors.Is(err, os.ErrNotExist) {
+		return removeAllWithRetry(ctx, w.Dir)
 	}
 	if err := linkedWorktreeOf(ctx, w.Repo, w.Dir); err != nil {
 		return fmt.Errorf("%w; not removing it", err)

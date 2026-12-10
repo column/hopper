@@ -67,8 +67,15 @@ var chatTitleCmd = &cobra.Command{
 var chatCloseCmd = &cobra.Command{
 	Use:   "close <id>",
 	Short: "Close a chat: stop its session and remove its worktree",
-	Args:  cobra.ExactArgs(1),
+	Long: `Close a chat: stop its session and remove its worktree.
+
+A worktree with uncommitted changes or commits on no remote is refused unless
+you pass --discard, which deletes that work with the worktree, or
+--keep-worktree, which leaves the worktree on disk.`,
+	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		keep, _ := cmd.Flags().GetBool("keep-worktree")
+		discard, _ := cmd.Flags().GetBool("discard")
 		c, err := daemonClient()
 		if err != nil {
 			return err
@@ -76,7 +83,7 @@ var chatCloseCmd = &cobra.Command{
 		ctx, cancel := context.WithTimeout(cmd.Context(), api.ChatCloseTimeout)
 		defer cancel()
 		var t store.Task
-		if err := c.Call(ctx, "chat.close", map[string]string{"id": args[0]}, &t); err != nil {
+		if err := c.Call(ctx, "chat.close", map[string]any{"id": args[0], "keep_worktree": keep, "discard": discard}, &t); err != nil {
 			return err
 		}
 		fmt.Printf("Closed chat %s\n", t.ID)
@@ -131,6 +138,9 @@ func init() {
 	chatPromoteCmd.Flags().String("project", "", "Project: a tracked one's title, or a URL or slug ID")
 	chatPromoteCmd.Flags().String("repo", "", "The chat's repo (optional)")
 	_ = chatPromoteCmd.MarkFlagRequired("title")
+	chatCloseCmd.Flags().Bool("keep-worktree", false, "Leave the worktree on disk")
+	chatCloseCmd.Flags().Bool("discard", false, "Remove the worktree even with unpushed work in it")
+	chatCloseCmd.MarkFlagsMutuallyExclusive("keep-worktree", "discard")
 	chatCmd.AddCommand(chatNewCmd, chatTitleCmd, chatCloseCmd, chatPromoteCmd)
 	rootCmd.AddCommand(chatCmd)
 }

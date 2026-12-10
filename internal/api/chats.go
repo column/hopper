@@ -36,6 +36,7 @@ func (srv *Server) chatTitle(ctx context.Context, params json.RawMessage) (any, 
 func (srv *Server) chatClose(ctx context.Context, params json.RawMessage) (any, error) {
 	var p struct {
 		ID string `json:"id"`
+		workflow.WorktreeChoice
 	}
 	if err := decode(params, &p); err != nil {
 		return nil, err
@@ -43,7 +44,7 @@ func (srv *Server) chatClose(ctx context.Context, params json.RawMessage) (any, 
 	if err := required("id", p.ID); err != nil {
 		return nil, err
 	}
-	return srv.flow.CloseChat(ctx, p.ID)
+	return srv.flow.CloseChat(ctx, p.ID, p.WorktreeChoice)
 }
 
 // taskPromote makes a chat a ticket, named by task_id or by a session of it.

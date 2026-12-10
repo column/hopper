@@ -12,15 +12,17 @@ import (
 	"github.com/column/hopper/internal/testkit/gitorigin"
 )
 
-// TestCloseByHand closes two tasks with no PR from the CLI: one the default
-// way, which removes its worktree and moves its ticket to Validation, and one
-// with --keep-worktree --no-linear, which leaves both.
+// TestCloseByHand closes three tasks with no PR from the CLI: one the default
+// way, which removes its worktree and moves its ticket to Validation, one
+// with --keep-worktree --no-linear, which leaves both, and one with
+// uncommitted work, which is refused until --discard deletes it.
 func TestCloseByHand(t *testing.T) {
 	parallel(t)
 	linear := fakelinear.New(t)
 	linear.AddIssue(fakelinear.Issue{Identifier: "ENG-1", Title: "Phase 1", State: "In Progress"})
 	linear.AddIssue(fakelinear.Issue{Identifier: "ENG-2", Title: "Rename x", Parent: "ENG-1", State: "Todo"})
 	linear.AddIssue(fakelinear.Issue{Identifier: "ENG-3", Title: "Rename z", Parent: "ENG-1", State: "Todo"})
+	linear.AddIssue(fakelinear.Issue{Identifier: "ENG-4", Title: "Rename w", Parent: "ENG-1", State: "Todo"})
 	origin := gitorigin.New(t)
 	worktrees := filepath.Join(t.TempDir(), "worktrees")
 	d := startDaemonWith(t, setup{
@@ -32,7 +34,7 @@ func TestCloseByHand(t *testing.T) {
 
 	d.hopper("parent", "track", "ENG-1")
 	tasks := map[string]string{}
-	for _, ticket := range []string{"ENG-2", "ENG-3"} {
+	for _, ticket := range []string{"ENG-2", "ENG-3", "ENG-4"} {
 		tasks[ticket] = d.waitForEvent(ticket+" becomes a task", func(e event) bool {
 			return e.Type == "task.created" && e.field("ticket") == ticket
 		}).Task
@@ -75,6 +77,29 @@ func TestCloseByHand(t *testing.T) {
 	if detail := d.prDetail(tasks["ENG-3"]); detail.Task.Stage != "closed" {
 		t.Errorf("ENG-3's stage = %s", detail.Task.Stage)
 	}
+	dirty := filepath.Join(worktrees, "hopper", "ENG-4")
+	if err := os.WriteFile(filepath.Join(dirty, "work.txt"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := d.run("task", "close", tasks["ENG-4"])
+	if err == nil || !strings.Contains(err.Error(), "1 uncommitted change") ||
+		!strings.Contains(err.Error(), "--discard") || !strings.Contains(err.Error(), "--keep-worktree") {
+		t.Errorf("closing ENG-4 with uncommitted work: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dirty, "work.txt")); err != nil {
+		t.Errorf("the refused close lost the work: %v", err)
+	}
+	d.hopper("task", "close", "--discard", tasks["ENG-4"])
+	if _, err := os.Stat(dirty); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("ENG-4's worktree after --discard: %v", err)
+	}
+	if out := origin.Git(origin.Clone, "branch", "--list", "eng-4*"); out != "" {
+		t.Errorf("ENG-4's branch after --discard: %q", out)
+	}
+	if detail := d.prDetail(tasks["ENG-4"]); detail.Task.Stage != "closed" {
+		t.Errorf("ENG-4's stage = %s", detail.Task.Stage)
+	}
+
 	if posted := linear.Posted(); len(posted) != 0 {
 		t.Errorf("a close by hand posted %+v", posted)
 	}
