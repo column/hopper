@@ -138,7 +138,8 @@ export function QueuePage({ review = false }: { review?: boolean }) {
         defaultLayout={layout.defaultLayout}
         onLayoutChanged={layout.onLayoutChanged}
       >
-        <ResizablePanel id="queue" defaultSize="22%" minSize="220px" className={PANE}>
+        {/* 264px keeps New chat and New task side by side, with their keys. */}
+        <ResizablePanel id="queue" defaultSize="22%" minSize="264px" className={PANE}>
           {view.error && <ErrorText className="m-3">{describe(view.error, tailnet)}</ErrorText>}
           <QueueActions
             chatOpen={row?.kind === "chat" && !docId && !composing && !review}

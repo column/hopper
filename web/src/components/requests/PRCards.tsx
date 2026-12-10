@@ -4,7 +4,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import type { CloseCard, LandedCommit, MergeCard, PRLink, PRView, Request, ReviewersCard } from "~/api/client";
 import { BarRow, InBar } from "~/components/action/bar";
-import { useKeys } from "~/lib/keys";
+import { useClaim, useKeys } from "~/lib/keys";
 import { Markdown } from "~/review/Blocks";
 import { Action, Actions, BarActions, CardText, ErrorText, Fields, Status, type Submit, TextBox, useSend } from "./common";
 import { ciText, closeCommentLimit, liveCI, closeDoes, commentCleared, keepOpenLimit, maxPicks, parseLogins, requestDoes, shortSHA, toggle, whyText } from "./pulls";
@@ -56,6 +56,7 @@ export function Reviewers({ request, active, submit, pr }: PRProps) {
   const nobody = () => !sending && void send({ option: 2 });
   const pick = (who: string) => setPicks((p) => (p.includes(who) || p.length < maxPicks ? toggle(p, who) : p));
 
+  useClaim(["n", "t"], active);
   useKeys((e) => {
     if (!active || sending || adding) return false;
     // j and k move through the queue, so a number toggles that person.
@@ -164,9 +165,10 @@ export function Merge({ request, active, submit, pr }: PRProps) {
   const merge = () => !sending && void send({ option: 1 });
   const notYet = () => !sending && void send({ option: 2 });
 
+  useClaim(["n"], active);
   useKeys((e) => {
     if (!active || sending) return false;
-    if (e.key === "m") {
+    if (e.key === "Enter") {
       merge();
       return true;
     }
@@ -193,7 +195,7 @@ export function Merge({ request, active, submit, pr }: PRProps) {
       {active && (
         <InBar>
           <BarActions>
-            <BarRow button={<Action keyLabel="m" label="Merge" primary disabled={sending} onClick={merge} />}>
+            <BarRow button={<Action keyLabel="⏎" label="Merge" primary disabled={sending} onClick={merge} />}>
               Squash-merge PR #{c.pr.number} at {shortSHA(c.head)}; the branch stays until you close the task
             </BarRow>
             <BarRow button={<Action keyLabel="n" label="Not yet" disabled={sending} onClick={notYet} />}>
@@ -236,7 +238,7 @@ export function Close({ request, active, submit }: Props) {
 
   useKeys((e) => {
     if (!active || sending || keeping || editing) return false;
-    if (e.key === "c") {
+    if (e.key === "Enter") {
       close();
       return true;
     }
@@ -300,7 +302,7 @@ export function Close({ request, active, submit }: Props) {
             />
           ) : (
             <BarActions>
-              <BarRow button={<Action keyLabel="c" label="Close the task" primary disabled={sending || editing || cleared} onClick={close} />}>
+              <BarRow button={<Action keyLabel="⏎" label="Close the task" primary disabled={sending || editing || cleared} onClick={close} />}>
                 {cleared ? `The comment is empty; write one for ${c.ticket} first` : closeDoes(c.ticket, c.close_state, comment)}
               </BarRow>
               {c.ticket && (

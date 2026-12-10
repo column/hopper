@@ -14,6 +14,7 @@ import { waitingCount } from "~/components/terminal/asking";
 import { AgentControls } from "~/components/terminal/AgentControls";
 import { type TermTab, TerminalPane } from "~/components/terminal/TerminalPane";
 import type { TerminalState } from "~/components/terminal/useTerminal";
+import { useKeys } from "~/lib/keys";
 import { age } from "~/lib/time";
 import { DocList } from "~/review/DocList";
 import { DocView } from "~/review/DocView";
@@ -239,6 +240,15 @@ function BriefAndWork({ row, now, cards, loaded }: { row: Row; now: number; card
 function ActionColumn({ row, detail, now, cards, activeId, notice, term, onActivate, onAnswer, onDecided, watched, onApproved, onClosing }: Props) {
   const [bar, setBar] = useState<HTMLElement | null>(null);
   const active = cards.find((r) => r.id === activeId) ?? cards[0];
+  // [ and ] move between the task's cards, so one sitting below is reachable.
+  const sections = useRef(new Map<string, HTMLElement>());
+  useKeys((e) => {
+    if (cards.length < 2 || (e.key !== "[" && e.key !== "]")) return false;
+    const next = cards[(cards.indexOf(active) + (e.key === "]" ? 1 : cards.length - 1)) % cards.length];
+    onActivate(next.id);
+    sections.current.get(next.id)?.scrollIntoView({ block: "nearest" });
+    return true;
+  });
   const need = useBastionNeed(row.id);
   const closes = row.kind === "chat" || (row.kind === "task" && row.stage !== "closed");
   const closeShown = closes && cards.length === 0 && !need;
@@ -260,6 +270,10 @@ function ActionColumn({ row, detail, now, cards, activeId, notice, term, onActiv
         {cards.map((r) => (
           <section
             key={r.id}
+            ref={(el) => {
+              if (el) sections.current.set(r.id, el);
+              else sections.current.delete(r.id);
+            }}
             aria-current={(cards.length > 1 && r === active) || undefined}
             onClick={() => onActivate(r.id)}
             className={cn("border-b px-6 pt-5 pb-6 last-of-type:border-b-0", cards.length > 1 && r === active && "shadow-[inset_2px_0_0_var(--color-blue-500)]")}
@@ -289,7 +303,7 @@ function ActionColumn({ row, detail, now, cards, activeId, notice, term, onActiv
         {acting && (
           <div className="sticky bottom-0 shrink-0 border-t bg-gray-25 px-6 py-3.5 dark:bg-white/[0.03]">
             {notice && <ErrorText className="mt-0 mb-2">Not sent: {notice}</ErrorText>}
-            {cards.length > 1 && <p className="mb-2 text-[12px] text-muted-foreground">Answering {cards.indexOf(active) + 1} of {cards.length}; click a card to switch</p>}
+            {cards.length > 1 && <p className="mb-2 text-[12px] text-muted-foreground">Answering {cards.indexOf(active) + 1} of {cards.length}; [ and ] switch cards</p>}
             {need && <TaskBastion need={need} />}
             {cards.length === 0 && !need && row.state === "needs you" && <p className={cn("text-[13px]", closeShown && "mb-2.5")}>Needs you: {row.reason}</p>}
             {closes && (

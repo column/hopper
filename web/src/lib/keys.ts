@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { bubblePhase, capturePhase, dispatch, type Handler, register, type Tier } from "./keytiers";
 
 let listening = false;
@@ -38,6 +38,42 @@ function useKeyHandler(handler: Handler, tier: Tier, active: boolean) {
     listen();
     return register(tier, latest);
   }, [tier, active]);
+}
+
+// claims counts the cards holding each key, so the page-wide buttons can drop
+// a key hint a card takes over.
+const claims = new Map<string, number>();
+const claimWatchers = new Set<() => void>();
+
+// useClaim says the active card answers keys, which the page-wide fallbacks
+// then never see.
+export function useClaim(keys: string[], active: boolean) {
+  const joined = keys.join("");
+  useEffect(() => {
+    if (!active) return;
+    const held = [...joined];
+    for (const k of held) claims.set(k, (claims.get(k) ?? 0) + 1);
+    claimWatchers.forEach((w) => w());
+    return () => {
+      for (const k of held) {
+        const n = (claims.get(k) ?? 1) - 1;
+        if (n > 0) claims.set(k, n);
+        else claims.delete(k);
+      }
+      claimWatchers.forEach((w) => w());
+    };
+  }, [joined, active]);
+}
+
+// useClaimed says whether a card has claimed key.
+export function useClaimed(key: string): boolean {
+  return useSyncExternalStore(
+    (w) => {
+      claimWatchers.add(w);
+      return () => claimWatchers.delete(w);
+    },
+    () => claims.has(key),
+  );
 }
 
 export function isDown(e: KeyboardEvent) {

@@ -3,7 +3,7 @@ import { useState } from "react";
 import { createChat, type Row } from "~/api/client";
 import { keys } from "~/api/queries";
 import { Action, ErrorText } from "~/components/requests/common";
-import { useFallbackKeys } from "~/lib/keys";
+import { useClaimed, useFallbackKeys } from "~/lib/keys";
 
 interface Props {
   // chatOpen drops c from New chat: the open chat's message box takes it.
@@ -19,6 +19,9 @@ export function QueueActions({ chatOpen, onChat, onNewTask }: Props) {
   const client = useQueryClient();
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState("");
+  // A key the active card answers is the card's, so its hint goes.
+  const cardC = useClaimed("c");
+  const cardN = useClaimed("n");
 
   const chat = async () => {
     if (starting) return;
@@ -49,9 +52,9 @@ export function QueueActions({ chatOpen, onChat, onNewTask }: Props) {
 
   return (
     <div className="shrink-0 border-b px-4 py-2.5">
-      <div className="flex gap-2">
-        <Action keyLabel={chatOpen ? undefined : "c"} label={starting ? "Starting…" : "New chat"} disabled={starting} onClick={() => void chat()} />
-        <Action keyLabel="n" label="New task" onClick={onNewTask} />
+      <div className="flex flex-wrap gap-2">
+        <Action keyLabel={chatOpen || cardC ? undefined : "c"} label={starting ? "Starting…" : "New chat"} disabled={starting} onClick={() => void chat()} />
+        <Action keyLabel={cardN ? undefined : "n"} label="New task" onClick={onNewTask} />
       </div>
       {error && <ErrorText>{error}</ErrorText>}
     </div>
