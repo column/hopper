@@ -109,16 +109,13 @@ func TestAnAllowlistedRunNeverSwitchesTheTailnet(t *testing.T) {
 			var st RunStatus
 			h.waitFor("the run to wait without switching", func() bool {
 				st = h.status(v.ID)
-				return strings.Contains(st.Waiting, "never switches the tailnet")
+				return strings.Contains(st.Waiting, "never switches the tailnet") && st.Steps[0].Summary == workflow.HeldSummary
 			})
 			if st.Switch != nil || h.svc.Tailnet().Pending != nil {
 				t.Errorf("pending switch %+v; want none", h.svc.Tailnet().Pending)
 			}
 			if view := h.svc.Tailnet(); view.Held != 2 || !slices.Equal(view.HeldRuns, []string{v.ID}) {
 				t.Errorf("held %d %v; want both steps of %s", view.Held, view.HeldRuns, v.ID)
-			}
-			if got := st.Steps[0].Summary; got != workflow.HeldSummary {
-				t.Errorf("summary = %q; want the held note the daemon is told", got)
 			}
 			time.Sleep(30 * time.Millisecond)
 			if len(h.ts.switched()) != 0 || len(h.pci.ran()) != 0 {
