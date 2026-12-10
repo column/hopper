@@ -17,13 +17,19 @@ func handoff(t store.Task, b *store.Brief, role store.SessionRole, interrupted b
 	if name == "" {
 		name = t.ID
 	}
-	fmt.Fprintf(&out, "You are taking over as the %s on %s: %s. ", roleNoun(role), name, t.Title)
+	noun := "task"
+	if t.Kind == store.TaskKindChat {
+		noun = "chat"
+		fmt.Fprintf(&out, "You are taking over Ben's chat %s: %s. ", name, t.Title)
+	} else {
+		fmt.Fprintf(&out, "You are taking over as the %s on %s: %s. ", roleNoun(role), name, t.Title)
+	}
 	if interrupted {
 		out.WriteString("The session before you stopped mid-turn. ")
 	}
 	out.WriteString("You cannot read its conversation.\n")
 	if b.UpdatedAt.IsZero() {
-		out.WriteString("\nThe task has no brief yet.")
+		fmt.Fprintf(&out, "\nThe %s has no brief yet.", noun)
 		return out.String()
 	}
 	fmt.Fprintf(&out, "\nGoal: %s\nStatus: %s\n", b.Goal, b.Status)
