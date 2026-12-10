@@ -24,7 +24,7 @@ The daemon writes hopper's hooks and skills into `~/.hopper` each time it starts
    ```
    make deploy                  # HOST=devbox-bdoyle by default
    ```
-   This builds, installs `hopper` on the laptop, copies the linux build and [`install.sh`](install.sh) to the box over the tailnet and runs it. The install replaces the binary, writes the unit, turns on lingering if it is off, stops any daemon running outside systemd, starts the unit and runs `hopper doctor`. Last, it pairs the laptop with the daemon if the saved token no longer works.
+   This builds, installs `hopper` on the laptop, copies the linux build and [`install.sh`](install.sh) to the box over the tailnet and runs it. The install replaces the binary, writes the unit, turns on lingering if it is off, stops any daemon running outside systemd, starts the unit and runs `hopper doctor`. Last, it pairs the laptop with the daemon if the saved token no longer works. One deploy runs at a time: the laptop side waits on `~/.cache/hopper-deploy.lock` and the box's install on `~/.cache/hopper-install.lock`, each for up to 15 minutes. The install fails with `DEPLOY FAILED` unless the new daemon is active, still up 3 seconds later and passes doctor's daemon check.
 3. On the laptop: `hopper up`.
 
 Run `make deploy` again for every new build. Restarting the daemon leaves the agents running: the unit uses `KillMode=process`, so systemd stops the daemon but not the tmux server, and the new daemon picks the sessions up again.
