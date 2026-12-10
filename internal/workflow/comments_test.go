@@ -70,6 +70,7 @@ func (h *harness) commentedRound() (onDiff, onDoc *store.Comment) {
 }
 
 func TestBenSendsCommentsAndTheCoderAnswersEveryThread(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	onDiff, onDoc := h.commentedRound()
 
@@ -163,6 +164,7 @@ func TestBenSendsCommentsAndTheCoderAnswersEveryThread(t *testing.T) {
 }
 
 func TestACoderThatIgnoresThreadsIsHeldOnceThenBenGetsTheRound(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	onDiff, onDoc := h.commentedRound()
 	if err := h.deliver(); err != nil {
@@ -187,6 +189,7 @@ func TestACoderThatIgnoresThreadsIsHeldOnceThenBenGetsTheRound(t *testing.T) {
 }
 
 func TestAFollowUpDraftedBeforeTheCodersReplyStillNeedsOne(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	onDiff, onDoc := h.commentedRound()
 	if err := h.deliver(); err != nil {
@@ -226,6 +229,7 @@ func TestAFollowUpDraftedBeforeTheCodersReplyStillNeedsOne(t *testing.T) {
 }
 
 func TestSendingNeedsDraftsAndAnOpenCard(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.withDocs()
 	h.change(h.inWorktree())
@@ -241,6 +245,7 @@ func TestSendingNeedsDraftsAndAnOpenCard(t *testing.T) {
 }
 
 func TestDraftsAreEditedDeletedAndCheckedAgainstTheirDoc(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.withDocs()
 	h.change(h.inWorktree())
@@ -296,6 +301,7 @@ func TestDraftsAreEditedDeletedAndCheckedAgainstTheirDoc(t *testing.T) {
 }
 
 func TestCommentsOnAReviewAnAgentRaised(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.withDocs()
 	h.ready(h.sess.ID)
@@ -373,6 +379,7 @@ func TestCommentsOnAReviewAnAgentRaised(t *testing.T) {
 }
 
 func TestShowRefusesWhatItCannotShow(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.withDocs()
 	h.ready(h.sess.ID)
@@ -412,6 +419,7 @@ func briefFields(status string) brief.Fields {
 }
 
 func TestCommentsADaemonStoppedSendingAreDraftsAgain(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.withDocs()
 	h.ready(h.sess.ID)

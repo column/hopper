@@ -107,6 +107,7 @@ func waitForResult(t *testing.T, d *daemon, id string) string {
 // its files, never grantable; Ben approves it there; it runs on the laptop
 // beside its files and the agent gets the output.
 func TestScriptRunEndToEnd(t *testing.T) {
+	parallel(t)
 	d := startDaemon(t, runAgent()...)
 	bin := writeFiles(t, map[string]string{"kubectl": fakeKubectl})
 	l := startPageLaptop(t, d, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -157,6 +158,7 @@ steps:
 // method, the full URL and the body; once approved the laptop makes the call
 // to a stand-in for internalappsproxy and the agent gets the status and body.
 func TestProxyRunEndToEnd(t *testing.T) {
+	parallel(t)
 	var (
 		mu    sync.Mutex
 		calls []string

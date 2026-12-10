@@ -54,6 +54,7 @@ func prComment(id, author, body string) pr.Comment {
 // one pr_comments card, which later comments join; Send queues one message
 // listing them, and a comment already noted is not asked about again.
 func TestPRCommentsAreNotesOnOneCard(t *testing.T) {
+	t.Parallel()
 	r := newPRRig(t, "reviewers: skip")
 	two := []pr.Comment{prComment("comment:1", "alice", "Can this reuse the cursor?"), prComment("review_comment:2", "column-reviewbot", "Off by one.")}
 	r.apply(openPR(func(s *pr.Status) { s.Comments = two }))
@@ -99,6 +100,7 @@ func TestPRCommentsAreNotesOnOneCard(t *testing.T) {
 }
 
 func TestLeavingPRCommentsDismissesThem(t *testing.T) {
+	t.Parallel()
 	r := newPRRig(t, "reviewers: skip")
 	r.apply(openPR(func(s *pr.Status) { s.Comments = []pr.Comment{prComment("comment:1", "alice", "Nit.")} }))
 	if err := r.answer(r.only(store.RequestQuestion).ID, request.Answer{Option: 2}); err != nil {
@@ -125,6 +127,7 @@ func rerunnable(s *pr.Status) {
 // failing check's app can be rerun, and choosing it raises a run on the
 // laptop with exactly the gh and depot steps that rerun them.
 func TestCIFailedRerunsOnTheLaptop(t *testing.T) {
+	t.Parallel()
 	r := newPRRig(t, "reviewers: skip")
 	r.apply(openPR(rerunnable))
 	card := r.only(store.RequestQuestion)
@@ -176,6 +179,7 @@ func TestCIFailedRerunsOnTheLaptop(t *testing.T) {
 }
 
 func TestCIFailedOffersNoRerunItCannotDo(t *testing.T) {
+	t.Parallel()
 	r := newPRRig(t, "reviewers: skip")
 	r.apply(openPR(func(s *pr.Status) {
 		s.CI, s.Failing = pr.CIFailing, []pr.Check{{ID: "status:abc:lint", Name: "lint", URL: "https://ci.example/lint"}}
@@ -191,6 +195,7 @@ func TestCIFailedOffersNoRerunItCannotDo(t *testing.T) {
 // Leave it, picked from the card as first shown, still dismisses every check
 // and raises no run.
 func TestALaterFailingCheckJoinsTheCard(t *testing.T) {
+	t.Parallel()
 	r := newPRRig(t, "reviewers: skip")
 	r.apply(openPR(func(s *pr.Status) {
 		rerunnable(s)
@@ -219,6 +224,7 @@ func TestALaterFailingCheckJoinsTheCard(t *testing.T) {
 // TestManyRerunsSplitAcrossRuns: more reruns than one run's steps hold are
 // raised as several runs, so none is dropped while its check is marked rerun.
 func TestManyRerunsSplitAcrossRuns(t *testing.T) {
+	t.Parallel()
 	r := newPRRig(t, "reviewers: skip")
 	r.apply(openPR(func(s *pr.Status) {
 		s.CI = pr.CIFailing
@@ -262,6 +268,7 @@ func TestManyRerunsSplitAcrossRuns(t *testing.T) {
 // at that head, Ben is asked. A busy coder, or a local head GitHub has not
 // seen, is left alone, and a resolved conflict retires the question.
 func TestRebaseOnce(t *testing.T) {
+	t.Parallel()
 	r := newPRRig(t, "reviewers: skip")
 	r.deliverAll()
 	head, err := git.Output(r.ctx, r.task.Worktree, "rev-parse", "HEAD")
@@ -327,6 +334,7 @@ func TestRebaseOnce(t *testing.T) {
 }
 
 func TestAResolvedConflictRetiresTheQuestion(t *testing.T) {
+	t.Parallel()
 	r := newPRRig(t, "reviewers: skip")
 	r.deliverAll()
 	head, err := git.Output(r.ctx, r.task.Worktree, "rev-parse", "HEAD")

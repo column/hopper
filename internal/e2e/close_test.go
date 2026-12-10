@@ -16,6 +16,7 @@ import (
 // way, which removes its worktree and moves its ticket to Validation, and one
 // with --keep-worktree --no-linear, which leaves both.
 func TestCloseByHand(t *testing.T) {
+	parallel(t)
 	linear := fakelinear.New(t)
 	linear.AddIssue(fakelinear.Issue{Identifier: "ENG-1", Title: "Phase 1", State: "In Progress"})
 	linear.AddIssue(fakelinear.Issue{Identifier: "ENG-2", Title: "Rename x", Parent: "ENG-1", State: "Todo"})

@@ -121,6 +121,7 @@ func (d *daemon) coderPrompts(task string) []string {
 // again and raises round two with a new snapshot. The task page can take a
 // snapshot at any time.
 func TestBeforePR(t *testing.T) {
+	parallel(t)
 	start := func(t *testing.T) *daemon {
 		t.Helper()
 		origin := gitorigin.New(t)

@@ -42,6 +42,7 @@ func (h *harness) turnEnds() string {
 }
 
 func TestAQuestionIsQueuedForTheCoderAndAnsweredInMarkdown(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.started(h.sess.ID)
 	q := h.ask("  Why is the cache keyed by tenant?\n")
@@ -82,6 +83,7 @@ func TestAQuestionIsQueuedForTheCoderAndAnsweredInMarkdown(t *testing.T) {
 }
 
 func TestAskAndAnswerRefuseWhatTheyCannotRecord(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	for name, err := range map[string]error{
 		"empty question": func() error { _, err := h.flow.AskCoder(h.ctx, h.task.ID, " \n"); return err }(),
@@ -121,6 +123,7 @@ func TestAskAndAnswerRefuseWhatTheyCannotRecord(t *testing.T) {
 }
 
 func TestAnUnansweredQuestionKeepsTheCodersTurnGoingOnce(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.started(h.sess.ID)
 	h.startTurn(h.sess.ID)
@@ -169,6 +172,7 @@ func TestAnUnansweredQuestionKeepsTheCodersTurnGoingOnce(t *testing.T) {
 }
 
 func TestTheReviewerIsNeverRemindedOfBensQuestions(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.started(h.sess.ID)
 	h.ask("Is the reviewer asked?")

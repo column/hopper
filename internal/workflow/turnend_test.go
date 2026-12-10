@@ -11,6 +11,7 @@ import (
 )
 
 func TestAPendingMessageHandlesTheTurnBeforeAReviewIsRaised(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.started(h.sess.ID)
 	h.queue(store.SessionRoleReview, "for the reviewer only")
@@ -46,6 +47,7 @@ func TestAPendingMessageHandlesTheTurnBeforeAReviewIsRaised(t *testing.T) {
 // confirmation to come back. The message is not yet recorded as delivered,
 // but it is not one the session still has to read.
 func TestATurnThatEndsBeforeItsSendReturnsStillRaisesAReview(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.started(h.sess.ID)
 	h.queue(store.SessionRoleMain, "do the thing")
@@ -76,6 +78,7 @@ func TestATurnThatEndsBeforeItsSendReturnsStillRaisesAReview(t *testing.T) {
 // begin sending the next message first. That message is still one the session
 // has to read, so no review is raised on the turn that ended.
 func TestTheNextMessageHoldsATurnEvenOnceItsSendHasBegun(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.started(h.sess.ID)
 	h.queue(store.SessionRoleMain, "next")
@@ -108,6 +111,7 @@ func stepName(fn any) string {
 }
 
 func TestTurnEndStepsAreInTheDesignedOrder(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	var before, after []string
 	for _, step := range h.flow.beforeTurnEndSteps() {

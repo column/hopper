@@ -15,6 +15,7 @@ import (
 )
 
 func TestClosingByHandStopsCancelsRemovesAndMoves(t *testing.T) {
+	t.Parallel()
 	r := newPRRig(t, "reviewers: skip")
 	r.deliverAll()
 	r.apply(pr.Status{})
@@ -56,6 +57,7 @@ func TestClosingByHandStopsCancelsRemovesAndMoves(t *testing.T) {
 }
 
 func TestClosingByHandOptionsAndTheTicketGuard(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name      string
 		state     string
@@ -95,6 +97,7 @@ func TestClosingByHandOptionsAndTheTicketGuard(t *testing.T) {
 }
 
 func TestClosingByHandRefusesAnOpenPR(t *testing.T) {
+	t.Parallel()
 	r := newPRRig(t, "reviewers: skip")
 	r.apply(openPR(nil))
 	if why, err := r.flow.CloseBlocked(r.ctx, *r.task0(r.task.ID)); err != nil || !strings.Contains(why, "has PR #7 open") {
@@ -113,6 +116,7 @@ func TestClosingByHandRefusesAnOpenPR(t *testing.T) {
 }
 
 func TestClosingADirTaskLeavesBensDirectory(t *testing.T) {
+	t.Parallel()
 	r := newPRRig(t, "reviewers: skip")
 	dir := t.TempDir()
 	task, err := r.store.CreateTask(r.ctx, store.Task{Kind: store.TaskKindTask, Title: "In a directory", Stage: store.StageCoding, Worktree: dir})
@@ -131,6 +135,7 @@ func TestClosingADirTaskLeavesBensDirectory(t *testing.T) {
 }
 
 func TestClosingByHandAsksGitHubForAnOpenPR(t *testing.T) {
+	t.Parallel()
 	r := newPRRig(t, "reviewers: skip")
 	r.gh.list = `[{"number":9,"url":"https://github.com/column/hopper/pull/9","state":"OPEN"}]`
 	if _, err := r.flow.CloseTask(r.ctx, r.task.ID, CloseOptions{}); !errors.Is(err, validate.ErrInvalid) {
@@ -151,6 +156,7 @@ func TestClosingByHandAsksGitHubForAnOpenPR(t *testing.T) {
 }
 
 func TestClosingADirTaskInsideWorktreesDirLeavesIt(t *testing.T) {
+	t.Parallel()
 	r := newPRRig(t, "reviewers: skip")
 	other := r.task.Worktree
 	task, err := r.store.CreateTask(r.ctx, store.Task{Kind: store.TaskKindTask, Title: "In another task's worktree", Stage: store.StageCoding, Worktree: other})
@@ -172,6 +178,7 @@ func TestClosingADirTaskInsideWorktreesDirLeavesIt(t *testing.T) {
 }
 
 func TestACloseIsRefusedIfTheTaskMovedMeanwhile(t *testing.T) {
+	t.Parallel()
 	r := newPRRig(t, "reviewers: skip")
 	r.setStage(r.task.ID, store.StageCoding)
 	step, err := r.flow.closeTask(r.ctx, r.task.ID, closeOptions{CloseOptions: CloseOptions{KeepWorktree: true, NoLinear: true}})
@@ -188,6 +195,7 @@ func TestACloseIsRefusedIfTheTaskMovedMeanwhile(t *testing.T) {
 }
 
 func TestWithin(t *testing.T) {
+	t.Parallel()
 	for path, want := range map[string]bool{
 		"/w/hopper/ENG-1":    true,
 		"/w/../x":            false,
@@ -206,6 +214,7 @@ func TestWithin(t *testing.T) {
 }
 
 func TestClosingByHandKeepsUnpushedWork(t *testing.T) {
+	t.Parallel()
 	commit := func(r *prRig) {
 		r.origin.Git(r.task.Worktree, "add", "-A")
 		r.origin.Git(r.task.Worktree, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "work")
@@ -254,6 +263,7 @@ func TestClosingByHandKeepsUnpushedWork(t *testing.T) {
 }
 
 func TestClosingByHandRemovesPushedWork(t *testing.T) {
+	t.Parallel()
 	r := newPRRig(t, "reviewers: skip")
 	if err := os.WriteFile(filepath.Join(r.task.Worktree, "work.txt"), []byte("x\n"), 0o600); err != nil {
 		t.Fatal(err)

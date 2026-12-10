@@ -24,6 +24,7 @@ type question struct {
 // its turn going once and it answers then. Each answer is the markdown the
 // coder wrote, and every step is a question event in hopper events.
 func TestBenAsksTheCoder(t *testing.T) {
+	parallel(t)
 	dir := t.TempDir()
 	release := filepath.Join(dir, "release")
 	brief := fakeagent.Step{Hopper: []string{"brief", "set", "--goal", "Answer Ben", "--status", "Answering"}}

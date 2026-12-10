@@ -74,6 +74,7 @@ func (h *harness) deliver() error {
 }
 
 func TestDeliverSendsTheOldestMessageForEachRoleOnePerPass(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.started(h.sess.ID)
 	h.queue(store.SessionRoleMain, "first")
@@ -105,6 +106,7 @@ func TestDeliverSendsTheOldestMessageForEachRoleOnePerPass(t *testing.T) {
 }
 
 func TestAReplacementReadsItsHandoffBeforeWhatWasQueued(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.started(h.sess.ID)
 	h.queue(store.SessionRoleMain, "feedback")
@@ -124,6 +126,7 @@ func TestAReplacementReadsItsHandoffBeforeWhatWasQueued(t *testing.T) {
 }
 
 func TestDeliverWaitsForTheHarnessToStartAndTheTurnToEnd(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.queue(store.SessionRoleMain, "hello")
 
@@ -161,6 +164,7 @@ func TestDeliverWaitsForTheHarnessToStartAndTheTurnToEnd(t *testing.T) {
 }
 
 func TestAFailedSendCountsAnAttemptAndLeavesTheMessagePending(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.started(h.sess.ID)
 	h.queue(store.SessionRoleMain, "lost")
@@ -191,6 +195,7 @@ func TestAFailedSendCountsAnAttemptAndLeavesTheMessagePending(t *testing.T) {
 }
 
 func TestQueueWritesInTheCallersTransaction(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	cause := errors.New("the cause failed to record")
 	err := h.store.InTx(h.ctx, func(tx store.Tx) error {
@@ -211,6 +216,7 @@ func TestQueueWritesInTheCallersTransaction(t *testing.T) {
 }
 
 func TestASendThatReachedNoSessionIsNotCounted(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.started(h.sess.ID)
 	h.queue(store.SessionRoleMain, "hello")

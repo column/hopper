@@ -17,6 +17,7 @@ import (
 // blocker, the human one is left alone. Resolving the blocker in Linear starts
 // the second. Untracking stops ingest and leaves the tasks.
 func TestIngest(t *testing.T) {
+	parallel(t)
 	fake := fakelinear.New(t)
 	fake.AddIssue(fakelinear.Issue{Identifier: "ENG-1", Title: "Phase 1", State: "In Progress"})
 	fake.AddIssue(fakelinear.Issue{Identifier: "ENG-9", Title: "Somebody else's", State: "In Review"})

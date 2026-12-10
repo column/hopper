@@ -19,6 +19,7 @@ import (
 // adding it again, removes it with hopper link rm, and cannot link the
 // daemon's own port. The task detail the page reads follows each step.
 func TestLinks(t *testing.T) {
+	parallel(t)
 	d := startDaemon(t,
 		fakeagent.Rule{When: "link ", Steps: []fakeagent.Step{{Hopper: []string{"link", "{{rest}}"}}}},
 		fakeagent.Rule{When: "relabel ", Steps: []fakeagent.Step{{Hopper: []string{"link", "{{rest}}", "--label", "Dev server"}}}},
@@ -107,6 +108,7 @@ func TestLinks(t *testing.T) {
 // port hopper up forwards to it through the daemon. A port the task never
 // linked is refused, and the forward stops once the agent removes the link.
 func TestBoxLinksOpenThroughHopperUp(t *testing.T) {
+	parallel(t)
 	d := startDaemon(t,
 		fakeagent.Rule{When: "relabel ", Steps: []fakeagent.Step{{Hopper: []string{"link", "{{rest}}", "--label", "Dev server"}}}},
 		fakeagent.Rule{When: "unlink ", Steps: []fakeagent.Step{{Hopper: []string{"link", "rm", "{{rest}}"}}}},

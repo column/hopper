@@ -63,6 +63,7 @@ func (h *harness) fail(role store.SessionRole) bool {
 }
 
 func TestTheThirdFailureRaisesOneError(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.withAgents()
 
@@ -91,6 +92,7 @@ func TestTheThirdFailureRaisesOneError(t *testing.T) {
 }
 
 func TestABlockedSessionRaisesOneErrorAtOnce(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.withAgents()
 	what := "The coder's session s-1 (claude) opened on Claude Code's folder trust dialog for /w and is waiting there."
@@ -116,6 +118,7 @@ func TestABlockedSessionRaisesOneErrorAtOnce(t *testing.T) {
 }
 
 func TestAnsweringAnErrorRetriesOrAbandons(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name   string
 		option int
@@ -150,6 +153,7 @@ func TestAnsweringAnErrorRetriesOrAbandons(t *testing.T) {
 }
 
 func TestACompletedTurnClearsTheFailures(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.withAgents()
 	h.setBrief(brief.Fields{Goal: "g", Status: "s"})
@@ -165,6 +169,7 @@ func TestACompletedTurnClearsTheFailures(t *testing.T) {
 }
 
 func TestReplacingQueuesTheBriefOrTheInterruption(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.withAgents()
 	h.setBrief(brief.Fields{Goal: "Ship the supervisor", Status: "Tests pass", Todo: []string{"Run the proof"}})
@@ -204,6 +209,7 @@ func TestReplacingQueuesTheBriefOrTheInterruption(t *testing.T) {
 }
 
 func TestReplacingHandsAStuckMessageToTheReplacement(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.withAgents()
 	h.queue(store.SessionRoleMain, "the answer")
@@ -234,6 +240,7 @@ func TestReplacingHandsAStuckMessageToTheReplacement(t *testing.T) {
 }
 
 func TestSwitchAgentRecordsTheHarnessAndStartsFromTheBrief(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	calls := h.withAgents()
 	for range 3 {
@@ -272,6 +279,7 @@ func TestSwitchAgentRecordsTheHarnessAndStartsFromTheBrief(t *testing.T) {
 }
 
 func TestRestartClearsFailuresAndRestartsEachRole(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	calls := h.withAgents()
 	for range 3 {
@@ -294,6 +302,7 @@ func TestRestartClearsFailuresAndRestartsEachRole(t *testing.T) {
 }
 
 func TestAgentsShowEachRolesSessionState(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.withAgents()
 	for range 3 {
@@ -318,6 +327,7 @@ func TestAgentsShowEachRolesSessionState(t *testing.T) {
 }
 
 func TestARestartKeepsTheHarnessARoleRanOn(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.flow.cfg.Agents.Coder = config.Agent{Harness: config.HarnessCodex, Model: "gpt-5"}
 	if _, err := h.store.UpdateTask(h.ctx, h.task.ID, func(t *store.Task) error {
@@ -340,6 +350,7 @@ func TestARestartKeepsTheHarnessARoleRanOn(t *testing.T) {
 }
 
 func TestAnAnswerGoesToTheSessionThatReplacedTheAsker(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	asked, err := h.flow.Ask(h.ctx, h.sess.ID, request.Question{Text: "Tabs or spaces?", Options: []string{"Tabs", "Spaces"}})
 	if err != nil {

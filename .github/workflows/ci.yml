@@ -8,21 +8,58 @@ on:
 permissions:
   contents: read
 
+# The runner image has Go 1.26.x and tmux, so neither is downloaded or
+# installed. Each job keys its Go cache on its own name as well as go.sum:
+# setup-go saves a key once, from whichever job gets there first, and the race
+# builds of the test jobs are not the vet job's builds.
 jobs:
   test:
+    name: go test -race (${{ matrix.shard }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [e2e, workflow-1, workflow-2, session, store-httpapi, rest]
+    env:
+      HOPPER_E2E_REQUIRED: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - run: echo "test-${{ matrix.shard }}" > .go-cache-job
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 1.26.x
+          cache-dependency-path: |
+            go.sum
+            .go-cache-job
+      - run: tmux -V
+      - run: scripts/test-shard.sh ${{ matrix.shard }}
+
+  build:
+    name: vet and build-all
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
+      - run: echo build > .go-cache-job
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: 1.26.x
+          cache-dependency-path: |
+            go.sum
+            .go-cache-job
+      - run: make vet
+      # The web job builds the page; -o web skips it here.
+      - run: make -o web build-all VERSION=${{ github.sha }}
+
+  web:
+    name: web
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
       - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - name: Install tmux for the session integration tests and zsh for the web quoting test
-        run: sudo apt-get update && sudo apt-get install -y tmux zsh && tmux -V && zsh --version
-      - run: make vet
-      - run: make test
-      - run: make build-all VERSION=${{ github.sha }}
+      - name: Install zsh for the quoting test
+        run: (sudo apt-get install -y --no-install-recommends zsh || (sudo apt-get update && sudo apt-get install -y --no-install-recommends zsh)) && zsh --version
+      - run: make web

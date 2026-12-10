@@ -129,6 +129,7 @@ func openPR(f func(*pr.Status)) pr.Status {
 }
 
 func TestThePRIsFollowedFromCIToMerge(t *testing.T) {
+	t.Parallel()
 	r := newPRRig(t, "reviewbot: true")
 
 	r.apply(openPR(nil))
@@ -235,6 +236,7 @@ func TestThePRIsFollowedFromCIToMerge(t *testing.T) {
 }
 
 func TestNotYetHoldsTheMergeCardUntilANewHead(t *testing.T) {
+	t.Parallel()
 	r := newPRRig(t, "reviewers: skip")
 	clean := func(s *pr.Status) { s.CI, s.MergeState = pr.CIPassing, "CLEAN" }
 	r.apply(openPR(clean))
@@ -256,6 +258,7 @@ func TestNotYetHoldsTheMergeCardUntilANewHead(t *testing.T) {
 }
 
 func TestAMergeCardForAnOldHeadIsCancelled(t *testing.T) {
+	t.Parallel()
 	r := newPRRig(t, "reviewers: skip")
 	clean := func(s *pr.Status) { s.CI, s.MergeState = pr.CIPassing, "CLEAN" }
 	r.apply(openPR(clean))
@@ -275,6 +278,7 @@ func TestAMergeCardForAnOldHeadIsCancelled(t *testing.T) {
 }
 
 func TestReviewersSkipAsksOnlyWhenGitHubRequiresAReview(t *testing.T) {
+	t.Parallel()
 	r := newPRRig(t, "reviewers: skip")
 	r.apply(openPR(nil))
 	if open := r.open(); len(open) != 0 {
@@ -287,6 +291,7 @@ func TestReviewersSkipAsksOnlyWhenGitHubRequiresAReview(t *testing.T) {
 }
 
 func TestCIFailedSendsTheChecksToTheCoder(t *testing.T) {
+	t.Parallel()
 	r := newPRRig(t, "reviewers: skip")
 	failing := func(s *pr.Status) {
 		s.CI, s.Failing = pr.CIFailing, []pr.Check{{ID: "check:1", Name: "build"}, {ID: "check:2", Name: "lint"}}
@@ -314,6 +319,7 @@ func TestCIFailedSendsTheChecksToTheCoder(t *testing.T) {
 }
 
 func TestNoPRAfterTwoIdlePolls(t *testing.T) {
+	t.Parallel()
 	r := newPRRig(t, "")
 	r.deliverAll()
 	r.apply(pr.Status{})
@@ -374,6 +380,7 @@ func (r *prRig) deliverAll() {
 }
 
 func TestKeepOpenNeedsAReasonAndDoesNothing(t *testing.T) {
+	t.Parallel()
 	r := newPRRig(t, "reviewers: skip")
 	r.apply(openPR(func(s *pr.Status) { s.CI = pr.CIFailing }))
 	r.apply(openPR(func(s *pr.Status) { s.State = pr.Merged }))
@@ -394,6 +401,7 @@ func TestKeepOpenNeedsAReasonAndDoesNothing(t *testing.T) {
 }
 
 func TestCloseStopsRemovesPostsAndMoves(t *testing.T) {
+	t.Parallel()
 	r := newPRRig(t, "reviewers: skip")
 	r.apply(openPR(func(s *pr.Status) { s.State = pr.Merged }))
 	card := r.only(store.RequestClose)
@@ -437,6 +445,7 @@ func TestCloseStopsRemovesPostsAndMoves(t *testing.T) {
 }
 
 func TestACloseThatFailsPartWayCanBeTriedAgain(t *testing.T) {
+	t.Parallel()
 	r := newPRRig(t, "reviewers: skip")
 	r.apply(openPR(func(s *pr.Status) { s.State = pr.Merged }))
 	card := r.only(store.RequestClose)
@@ -460,6 +469,7 @@ func TestACloseThatFailsPartWayCanBeTriedAgain(t *testing.T) {
 }
 
 func TestANoPRQuestionIsRetiredOnceThereIsAPR(t *testing.T) {
+	t.Parallel()
 	r := newPRRig(t, "reviewers: skip")
 	r.deliverAll()
 	r.apply(pr.Status{})
@@ -484,6 +494,7 @@ func TestANoPRQuestionIsRetiredOnceThereIsAPR(t *testing.T) {
 }
 
 func TestACIFailedQuestionIsRetiredWhenItsHeadStopsFailing(t *testing.T) {
+	t.Parallel()
 	r := newPRRig(t, "reviewers: skip")
 	failing := func(s *pr.Status) {
 		s.CI, s.Failing = pr.CIFailing, []pr.Check{{ID: "check:" + s.HeadSHA, Name: "build"}}
@@ -514,6 +525,7 @@ func TestACIFailedQuestionIsRetiredWhenItsHeadStopsFailing(t *testing.T) {
 }
 
 func TestTheTaskViewCarriesItsPRAndWaits(t *testing.T) {
+	t.Parallel()
 	r := newPRRig(t, "reviewbot: true")
 	if v, err := r.flow.TaskView(r.ctx, *r.task0(r.task.ID)); err != nil || v.PR != nil {
 		t.Fatalf("before a PR: pr = %+v, %v", v.PR, err)

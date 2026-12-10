@@ -89,6 +89,7 @@ func (d *daemon) starts() []fakeagent.Entry {
 // within a minute of their starts raise an error and nothing more starts;
 // Retry starts the coder again.
 func TestSupervisor(t *testing.T) {
+	parallel(t)
 	d := startDaemonWith(t, setup{
 		rules: []fakeagent.Rule{
 			{When: "work on it", Hang: true},
@@ -181,6 +182,7 @@ func (d *daemon) launchOf(session string) launch {
 // not the old conversation. The page's restart action starts it again from
 // the brief on the same harness, and its switch puts Claude back.
 func TestSwitchCoder(t *testing.T) {
+	parallel(t)
 	d := startDaemon(t)
 	task, first := d.newDirTask("e2e: switch coder")
 	fresh := d.launchOf(first)

@@ -176,6 +176,7 @@ const askKubeStep = "  - {title: A step, tool: kubectl, target: {context: eks-pc
 // only, runs every held read in one batch and switches back. A PCI run Ben
 // approves carries a held read along. In auto mode a held read still waits.
 func TestPCIHeldReads(t *testing.T) {
+	parallel(t)
 	d := startDaemon(t)
 	session := newSession(t, d, "e2e: pci held reads")
 	l := startLaptop(t, d, map[string]any{"url": "http://" + d.addr, "token": d.token, "pci_allowlist": true})
@@ -249,6 +250,7 @@ func checkBatches(t *testing.T, log string, switches, reads int) {
 // TestTripwire: a pci read whose output holds a Luhn-valid card number
 // reaches the agent as the withheld note, and Ben's page still has it.
 func TestTripwire(t *testing.T) {
+	parallel(t)
 	d := startDaemon(t)
 	session := newSession(t, d, "e2e: tripwire")
 	l := startLaptop(t, d, map[string]any{"url": "http://" + d.addr, "token": d.token, "pci_allowlist": true})

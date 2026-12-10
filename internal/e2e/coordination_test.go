@@ -17,6 +17,7 @@ import (
 // nudges B too. Alice's comment becomes a note and a card, and reaches B only
 // when Ben sends it. The fourth nudge in the hour becomes a note instead.
 func TestCoordination(t *testing.T) {
+	parallel(t)
 	fake := fakelinear.New(t)
 	fake.AddIssue(fakelinear.Issue{Identifier: "ENG-1", Title: "Phase 1", State: "In Progress"})
 	fake.AddIssue(fakelinear.Issue{Identifier: "ENG-2", Title: "Task A", Parent: "ENG-1"})

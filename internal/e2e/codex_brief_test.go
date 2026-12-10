@@ -20,6 +20,7 @@ import (
 // blocked once with the brief command; Codex's continuation
 // (stop_hook_active) is not blocked again, and the brief is marked stale.
 func TestCodexBriefEnforced(t *testing.T) {
+	parallel(t)
 	origin := gitorigin.New(t)
 	worktrees := filepath.Join(t.TempDir(), "worktrees")
 	d := startDaemonWith(t, setup{config: fmt.Sprintf(`worktrees_dir: %s

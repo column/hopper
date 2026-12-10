@@ -123,6 +123,7 @@ func (h *harness) setBrief(f brief.Fields) {
 }
 
 func TestTurnEndIsBlockedOnceWithoutABriefThenMarkedStale(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.startTurn(h.sess.ID)
 
@@ -155,6 +156,7 @@ func TestTurnEndIsBlockedOnceWithoutABriefThenMarkedStale(t *testing.T) {
 }
 
 func TestOnlyTheMainSessionIsHeldToTheBrief(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	reviewer := h.newSession(store.SessionRoleReview)
 	h.startTurn(reviewer.ID)
@@ -171,6 +173,7 @@ func TestOnlyTheMainSessionIsHeldToTheBrief(t *testing.T) {
 }
 
 func TestATurnEndingWithNothingOpenRaisesAReview(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	if err := h.flow.AfterTurnEnd(h.ctx, h.sess.ID); err != nil {
 		t.Fatalf("after turn end: %v", err)
@@ -207,6 +210,7 @@ func TestATurnEndingWithNothingOpenRaisesAReview(t *testing.T) {
 }
 
 func TestAnswerDeliversThenRecords(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	asked, err := h.flow.Ask(h.ctx, h.sess.ID, request.Question{Text: "Tabs or spaces?", Options: []string{"Tabs", "Spaces"}})
 	if err != nil {
@@ -242,6 +246,7 @@ func TestAnswerDeliversThenRecords(t *testing.T) {
 }
 
 func TestReviewAnswersApproveOrRedirect(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	for _, tt := range []struct {
 		review request.Review
@@ -266,6 +271,7 @@ func TestReviewAnswersApproveOrRedirect(t *testing.T) {
 }
 
 func TestRequestsFromAnEndedSessionAreRefused(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	_, err := h.store.UpdateSession(h.ctx, h.sess.ID, store.EventSessionEnded, func(s *store.Session) error {
 		s.EndedAt = time.Now()
@@ -283,6 +289,7 @@ func TestRequestsFromAnEndedSessionAreRefused(t *testing.T) {
 }
 
 func TestTaskViewFeedsTheReducer(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.startTurn(h.sess.ID)
 	h.setBrief(brief.Fields{Goal: "g", Status: "s", Todo: []string{"write tests"}})
@@ -311,6 +318,7 @@ func TestTaskViewFeedsTheReducer(t *testing.T) {
 }
 
 func TestARunNeedsBenAndCannotBeAnsweredFromTheDaemon(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.startTurn(h.sess.ID)
 	r := run.Request{
@@ -367,6 +375,7 @@ func TestARunNeedsBenAndCannotBeAnsweredFromTheDaemon(t *testing.T) {
 }
 
 func TestAnInvalidRunRecordsNothing(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	r := run.Request{
 		Site:    run.SiteLaptop,

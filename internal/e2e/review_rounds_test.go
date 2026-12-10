@@ -51,6 +51,7 @@ type thread struct {
 // the next round is raised with a new snapshot, and approving it queues the
 // pr skill.
 func TestReviewRounds(t *testing.T) {
+	parallel(t)
 	origin := gitorigin.New(t)
 	worktrees := filepath.Join(t.TempDir(), "worktrees")
 	d := startDaemonWith(t, setup{rules: reviewRoundsRules(), config: fmt.Sprintf(`worktrees_dir: %q

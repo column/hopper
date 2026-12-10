@@ -4,6 +4,7 @@
 package gitorigin
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,7 +24,8 @@ type Origin struct {
 }
 
 // New makes origin with one commit on main and clones it. It sets the git
-// environment for the whole test, so it cannot be used with t.Parallel.
+// environment for the whole test, so it cannot be used with t.Parallel
+// unless the package's TestMain called Isolate.
 func New(t testing.TB) *Origin {
 	t.Helper()
 	isolate(t)
@@ -47,16 +49,35 @@ func New(t testing.TB) *Origin {
 	return o
 }
 
+var gitEnv = map[string]string{
+	"GIT_CONFIG_GLOBAL":   os.DevNull,
+	"GIT_CONFIG_NOSYSTEM": "1",
+	"GIT_AUTHOR_NAME":     "hopper test",
+	"GIT_AUTHOR_EMAIL":    "test@hopper.invalid",
+	"GIT_COMMITTER_NAME":  "hopper test",
+	"GIT_COMMITTER_EMAIL": "test@hopper.invalid",
+}
+
+var processIsolated bool
+
+// Isolate sets the git environment for the rest of the run, so tests that
+// call New can run in parallel. Call it from TestMain.
+func Isolate() error {
+	for k, v := range gitEnv {
+		if err := os.Setenv(k, v); err != nil {
+			return fmt.Errorf("set %s: %w", k, err)
+		}
+	}
+	processIsolated = true
+	return nil
+}
+
 func isolate(t testing.TB) {
 	t.Helper()
-	for k, v := range map[string]string{
-		"GIT_CONFIG_GLOBAL":   os.DevNull,
-		"GIT_CONFIG_NOSYSTEM": "1",
-		"GIT_AUTHOR_NAME":     "hopper test",
-		"GIT_AUTHOR_EMAIL":    "test@hopper.invalid",
-		"GIT_COMMITTER_NAME":  "hopper test",
-		"GIT_COMMITTER_EMAIL": "test@hopper.invalid",
-	} {
+	if processIsolated {
+		return
+	}
+	for k, v := range gitEnv {
 		t.Setenv(k, v)
 	}
 }

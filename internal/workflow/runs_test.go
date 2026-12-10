@@ -90,6 +90,7 @@ func ran(
 }
 
 func TestARunReportedStepByStepWaitsThenDeliversItsResult(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	raised, steps := h.raiseTwoStepRun()
 	t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
@@ -142,6 +143,7 @@ func TestARunReportedStepByStepWaitsThenDeliversItsResult(t *testing.T) {
 }
 
 func TestAFailingStepSkipsTheRestAndTheAgentIsTold(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	raised, steps := h.raiseTwoStepRun()
 	t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
@@ -175,6 +177,7 @@ func TestAFailingStepSkipsTheRestAndTheAgentIsTold(t *testing.T) {
 }
 
 func TestADeniedRunTellsTheAgentWhy(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	raised, steps := h.raiseTwoStepRun()
 
@@ -197,6 +200,7 @@ func TestADeniedRunTellsTheAgentWhy(t *testing.T) {
 }
 
 func TestAnInterruptedStepIsUnknownAndTheAgentIsToldToCheck(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	raised, steps := h.raiseTwoStepRun()
 	t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
@@ -219,6 +223,7 @@ func TestAnInterruptedStepIsUnknownAndTheAgentIsToldToCheck(t *testing.T) {
 }
 
 func TestStepsAreReportedInOrder(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	_, steps := h.raiseTwoStepRun()
 
@@ -235,6 +240,7 @@ func TestStepsAreReportedInOrder(t *testing.T) {
 }
 
 func TestAStepThroughRunNeedsBenAtEachStep(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	raised, steps := h.raiseTwoStepRun()
 
@@ -258,6 +264,7 @@ func TestAStepThroughRunNeedsBenAtEachStep(t *testing.T) {
 }
 
 func TestALeftOutStepLetsTheNextRunAndTheAgentIsTold(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	raised, steps := h.raiseTwoStepRun()
 	t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
@@ -286,6 +293,7 @@ func TestALeftOutStepLetsTheNextRunAndTheAgentIsTold(t *testing.T) {
 }
 
 func TestAFailedStepSkipsAnApprovedOne(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	raised, steps := h.raiseTwoStepRun()
 	h.approve(steps...)
@@ -303,6 +311,7 @@ func TestAFailedStepSkipsAnApprovedOne(t *testing.T) {
 }
 
 func TestATurnEndingWhileARunExecutesRaisesNoReview(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	_, steps := h.raiseTwoStepRun()
 	h.approve(steps...)
@@ -317,6 +326,7 @@ func TestATurnEndingWhileARunExecutesRaisesNoReview(t *testing.T) {
 }
 
 func TestWaitRunTakesTheResultInsteadOfASend(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	raised, steps := h.raiseTwoStepRun()
 
@@ -365,6 +375,7 @@ func TestWaitRunTakesTheResultInsteadOfASend(t *testing.T) {
 }
 
 func TestAResultHandedToADeadWaiterIsPasted(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	raised, steps := h.raiseTwoStepRun()
 	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
@@ -384,6 +395,7 @@ func TestAResultHandedToADeadWaiterIsPasted(t *testing.T) {
 }
 
 func TestWaitRunReportsPendingAfterItsBound(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	raised, _ := h.raiseTwoStepRun()
 
@@ -397,6 +409,7 @@ func TestWaitRunReportsPendingAfterItsBound(t *testing.T) {
 }
 
 func TestAFailedDeliveryKeepsTheWaitForTheNextTry(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	_, steps := h.raiseTwoStepRun()
 	h.report(steps[0].ID, StepReport{State: store.RunDenied, Summary: "no"})
@@ -415,6 +428,7 @@ func TestAFailedDeliveryKeepsTheWaitForTheNextTry(t *testing.T) {
 }
 
 func TestUnfinishedRunsListsWhatTheLaptopMayStillActOn(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	pending, _ := h.raiseTwoStepRun()
 	done, doneSteps := h.raiseTwoStepRun()
@@ -434,6 +448,7 @@ func TestUnfinishedRunsListsWhatTheLaptopMayStillActOn(t *testing.T) {
 }
 
 func TestAnAskFromTheLaptopPutsTheTaskInNeedsYouUntilItIsCleared(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	_, steps := h.raiseTwoStepRun()
 	h.approve(steps...)
@@ -461,6 +476,7 @@ func TestAnAskFromTheLaptopPutsTheTaskInNeedsYouUntilItIsCleared(t *testing.T) {
 }
 
 func TestWaitRunReturnsAtOnceForAHeldPCIStep(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	raised, steps := h.raiseTwoStepRun()
 

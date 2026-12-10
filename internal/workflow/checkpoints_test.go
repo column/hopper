@@ -37,6 +37,7 @@ func (h *harness) withDocs() string {
 }
 
 func TestBensCardListsADiffSnapshot(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	docs := h.withDocs()
 	o := h.inWorktree()
@@ -63,6 +64,7 @@ func TestBensCardListsADiffSnapshot(t *testing.T) {
 }
 
 func TestBensCardWithoutADiffStillGoesOut(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.withDocs()
 	h.inWorktree()
@@ -74,6 +76,7 @@ func TestBensCardWithoutADiffStillGoesOut(t *testing.T) {
 }
 
 func TestBenApprovesAndTheCoderOpensThePR(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.withDocs()
 	h.change(h.inWorktree())
@@ -104,6 +107,7 @@ func TestBenApprovesAndTheCoderOpensThePR(t *testing.T) {
 }
 
 func TestBenRedirectsAndTheLoopStartsAgain(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.withDocs()
 	h.change(h.inWorktree())
@@ -157,6 +161,7 @@ func TestBenRedirectsAndTheLoopStartsAgain(t *testing.T) {
 }
 
 func TestACheckpointAnswerAfterTheTaskMovedOnDoesNothing(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.change(h.inWorktree())
 	card, _ := h.toBensCard()
@@ -179,6 +184,7 @@ func TestACheckpointAnswerAfterTheTaskMovedOnDoesNothing(t *testing.T) {
 }
 
 func TestAnUnusedDiffSnapshotIsRemoved(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	docs := h.withDocs()
 	h.change(h.inWorktree())
@@ -197,6 +203,7 @@ func TestAnUnusedDiffSnapshotIsRemoved(t *testing.T) {
 }
 
 func TestAnAgentReviewCannotSetTheDaemonsFields(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.started(h.sess.ID)
 	for name, r := range map[string]request.Review{
@@ -211,6 +218,7 @@ func TestAnAgentReviewCannotSetTheDaemonsFields(t *testing.T) {
 }
 
 func TestCheckpointAsksOnlyUnderTheAskPolicy(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	var asked, acted int
 	ask := func(context.Context, store.Tx) error { asked++; return nil }
@@ -239,6 +247,7 @@ func TestCheckpointAsksOnlyUnderTheAskPolicy(t *testing.T) {
 }
 
 func TestTrimDiff(t *testing.T) {
+	t.Parallel()
 	file := func(name string, lines int) string {
 		var b strings.Builder
 		fmt.Fprintf(&b, "diff --git a/%s b/%s\n--- a/%s\n+++ b/%s\n@@ -0,0 +1,%d @@\n", name, name, name, name, lines)
@@ -272,6 +281,7 @@ func TestTrimDiff(t *testing.T) {
 // new loop's round one is answered without a note, and the reviewer is not
 // sent the first loop's round-one note.
 func TestARestartedLoopDoesNotReuseTheOldLoopsNotes(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.change(h.inWorktree())
 	rev := h.inAgentReview()
@@ -310,6 +320,7 @@ func TestARestartedLoopDoesNotReuseTheOldLoopsNotes(t *testing.T) {
 // TestACheckpointAnswerIsCheckedInItsTransaction: a card answered after
 // Answer read it is refused, and nothing moves.
 func TestACheckpointAnswerIsCheckedInItsTransaction(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.change(h.inWorktree())
 	card, _ := h.toBensCard()
@@ -331,6 +342,7 @@ func TestACheckpointAnswerIsCheckedInItsTransaction(t *testing.T) {
 }
 
 func TestApprovingDoesNotHandBensNextStepToTheAgent(t *testing.T) {
+	t.Parallel()
 	if got := reviewApproved("r-1", "Ben: Move ENG-1 to Done in Linear"); strings.Contains(got, "Move ENG-1") ||
 		!strings.Contains(got, "Carry on with the next step in your brief") {
 		t.Errorf("approved with Ben's step: %q", got)

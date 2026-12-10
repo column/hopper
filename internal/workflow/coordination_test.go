@@ -16,6 +16,7 @@ import (
 )
 
 func TestClassify(t *testing.T) {
+	t.Parallel()
 	const viewer = "user-me"
 	mine := linear.IssueComment{ID: "c", UserID: viewer, Author: "Ben"}
 	theirs := linear.IssueComment{ID: "c", UserID: "user-alice", Author: "Alice"}
@@ -172,6 +173,7 @@ func (r *commentRig) cursor() string {
 }
 
 func TestCommentsNudgeOncePerPassAndKeepOthersForBen(t *testing.T) {
+	t.Parallel()
 	r := newCommentRig(t)
 	closed := r.newTask("ENG-4", store.StageClosed)
 	byA := r.comment("ENG-3", "", "A says: the schema changed")
@@ -226,6 +228,7 @@ func TestCommentsNudgeOncePerPassAndKeepOthersForBen(t *testing.T) {
 }
 
 func TestPastThreeNudgesAnHourTheNextIsANote(t *testing.T) {
+	t.Parallel()
 	r := newCommentRig(t)
 	for i := range 3 {
 		r.apply(r.comment("ENG-3", "", "update"), r.comment("ENG-3", "", "and another"))
@@ -257,6 +260,7 @@ func TestPastThreeNudgesAnHourTheNextIsANote(t *testing.T) {
 }
 
 func TestAnsweringALinearCommentCard(t *testing.T) {
+	t.Parallel()
 	r := newCommentRig(t)
 	r.apply(r.comment("ENG-3", "Alice", "Use the v2 endpoint"), r.comment("ENG-3", "Bob", "Agreed"))
 	sendID := r.cardIDs(r.b)[0]
@@ -295,6 +299,7 @@ func TestAnsweringALinearCommentCard(t *testing.T) {
 }
 
 func TestAnUntrackedParentsCommentsAreDropped(t *testing.T) {
+	t.Parallel()
 	r := newCommentRig(t)
 	if _, err := r.store.UpdateParent(r.ctx, r.parent.ID, store.EventParentUntracked, func(p *store.Parent) error {
 		p.UntrackedAt = time.Now()
@@ -309,6 +314,7 @@ func TestAnUntrackedParentsCommentsAreDropped(t *testing.T) {
 }
 
 func TestCommentsSinceStartsAtTrackingOrTheCursor(t *testing.T) {
+	t.Parallel()
 	tracked := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
 	for _, tt := range []struct{ cursor, want string }{
 		{"", "2026-12-09T12:00:00Z"},
@@ -323,6 +329,7 @@ func TestCommentsSinceStartsAtTrackingOrTheCursor(t *testing.T) {
 }
 
 func TestPostCommentRecordsItAsTheTasks(t *testing.T) {
+	t.Parallel()
 	r := newCommentRig(t)
 	fake := fakelinear.New(t)
 	fake.AddIssue(fakelinear.Issue{Identifier: "ENG-1", Title: "Phase", State: "In Progress"})
@@ -370,6 +377,7 @@ func TestPostCommentRecordsItAsTheTasks(t *testing.T) {
 }
 
 func TestACommentReadUnderTwoParentsIsActedOnOnceAcrossARestart(t *testing.T) {
+	t.Parallel()
 	r := newCommentRig(t)
 	project, err := r.store.TrackParent(r.ctx, store.Parent{LinearID: "proj-1", Title: "Infra", Kind: store.ParentProject})
 	if err != nil {
@@ -391,6 +399,7 @@ func TestACommentReadUnderTwoParentsIsActedOnOnceAcrossARestart(t *testing.T) {
 }
 
 func TestACommentCardDoesNotHoldTheTask(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	q, err := linearCommentRequest(*h.task, []store.Note{{ID: "n-1", Author: "Alice", Body: "hi"}}, false)
 	if err != nil {
@@ -413,6 +422,7 @@ func TestACommentCardDoesNotHoldTheTask(t *testing.T) {
 }
 
 func TestAgentsMoveTicketsOnlyToTheConfiguredStates(t *testing.T) {
+	t.Parallel()
 	r := newCommentRig(t)
 	fake := fakelinear.New(t)
 	fake.AddIssue(fakelinear.Issue{Identifier: "ENG-2", Title: "A", State: "In Review"})

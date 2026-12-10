@@ -187,6 +187,7 @@ func (d *daemon) runStates(request string) []string {
 // step cannot be raised, and an allow-table kubectl run waits for the PCI
 // tailnet without switching to it.
 func TestPCIAllowlisted(t *testing.T) {
+	parallel(t)
 	d := startDaemon(t)
 	created := d.hopper("task", "new", "--title", "e2e: pci allowlist", "--dir", t.TempDir())
 	sessionID := regexp.MustCompile(`Session (s-\S+) `).FindStringSubmatch(created)

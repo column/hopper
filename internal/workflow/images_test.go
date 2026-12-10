@@ -11,6 +11,7 @@ import (
 )
 
 func TestAnAttachedImageIsKeptAndListedWithTheTasksImages(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.withDocs()
 	h.ready(h.sess.ID)

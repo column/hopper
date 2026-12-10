@@ -23,6 +23,7 @@ func (r *startRig) withLinear() *fakelinear.Server {
 }
 
 func TestTrackParentNeedsAKeyAndAParentLinearHas(t *testing.T) {
+	t.Parallel()
 	r := newStartRig(t, "")
 	if _, err := r.flow.TrackParent(r.ctx, "ENG-1"); !errors.Is(err, validate.ErrInvalid) || !strings.Contains(err.Error(), "LINEAR_API_KEY") {
 		t.Errorf("without a key: %v", err)
@@ -51,6 +52,7 @@ func TestTrackParentNeedsAKeyAndAParentLinearHas(t *testing.T) {
 }
 
 func TestAStartedTaskMovesItsTicketToInProgress(t *testing.T) {
+	t.Parallel()
 	r := newStartRig(t, "")
 	fake := r.withLinear()
 	fake.AddIssue(fakelinear.Issue{Identifier: "ENG-1", Title: "x"})
@@ -70,6 +72,7 @@ func TestAStartedTaskMovesItsTicketToInProgress(t *testing.T) {
 }
 
 func TestARepoLabelNotInTheConfigAsksAtOnce(t *testing.T) {
+	t.Parallel()
 	r := newStartRig(t, "")
 	q, err := r.store.CreateTask(r.ctx, store.Task{Ticket: "ENG-1", Title: "x", Repo: "trellis", Stage: store.StageQueued})
 	if err != nil {
@@ -94,6 +97,7 @@ func TestARepoLabelNotInTheConfigAsksAtOnce(t *testing.T) {
 }
 
 func TestTicketForASession(t *testing.T) {
+	t.Parallel()
 	r := newStartRig(t, "")
 	if _, err := r.flow.Ticket(r.ctx, TicketRef{Ticket: "ENG-1"}); !errors.Is(err, validate.ErrInvalid) {
 		t.Errorf("without a key: %v", err)
@@ -134,6 +138,7 @@ func TestTicketForASession(t *testing.T) {
 }
 
 func TestIngestLeavesATicketThatGotATaskMeanwhile(t *testing.T) {
+	t.Parallel()
 	r := newStartRig(t, "")
 	byHand := r.queue("ENG-2", "by hand")
 	issue := linear.Issue{Identifier: "ENG-2", Title: "Ready", State: "Todo", BlockersKnown: true}

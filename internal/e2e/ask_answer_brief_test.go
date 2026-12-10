@@ -13,6 +13,7 @@ import (
 // turn ends without a brief, is blocked once and marked stale, and with
 // nothing left open the daemon raises a review.
 func TestAskAnswerBrief(t *testing.T) {
+	parallel(t)
 	const (
 		goal   = "- Settle on tabs or spaces for indentation\n- So every file in the repo is indented the same way"
 		status = "- Asked Ben whether to use tabs or spaces\n- Next: apply his answer to every file"

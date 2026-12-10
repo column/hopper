@@ -71,6 +71,7 @@ func fakeToolDir(t *testing.T) string {
 // fails loudly, without showing what it read, when a call that must be denied
 // goes through.
 func TestDoctorAccess(t *testing.T) {
+	parallel(t)
 	tools := fakeToolDir(t)
 	config, err := filepath.Abs(filepath.Join("..", "..", "deploy", "devbox", "access.yaml"))
 	if err != nil {
@@ -134,6 +135,7 @@ func TestDoctorAccess(t *testing.T) {
 // TestInstallWritesTheBoxConfigs runs deploy/install.sh in a scratch home with
 // fake systemd, tmux and hopper, and checks the configs it installs.
 func TestInstallWritesTheBoxConfigs(t *testing.T) {
+	parallel(t)
 	src := t.TempDir()
 	repo := filepath.Join("..", "..", "deploy")
 	for _, f := range []string{"install.sh", "hopper.service", "devbox/agent-instructions.md", "devbox/aws-config", "devbox/kubeconfig", "devbox/access.yaml"} {

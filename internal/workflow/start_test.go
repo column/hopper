@@ -181,6 +181,7 @@ func checkVerdict(t *testing.T, v TaskView, state task.State, reason string) {
 }
 
 func TestAQueuedTaskGetsAWorktreeAndASession(t *testing.T) {
+	t.Parallel()
 	r := newStartRig(t, "")
 	latest := r.origin.Commit("main", "landed after the clone", nil)
 	q := r.queue("ENG-1", "Fix the thing")
@@ -213,6 +214,7 @@ func TestAQueuedTaskGetsAWorktreeAndASession(t *testing.T) {
 }
 
 func TestAGivenBranchIsUsed(t *testing.T) {
+	t.Parallel()
 	r := newStartRig(t, "")
 	q, err := r.flow.CreateTask(r.ctx, NewTask{Title: "x", Ticket: "ENG-2", Repo: "hopper", Branch: "bendoyle/eng-2-x"})
 	if err != nil {
@@ -229,6 +231,7 @@ func TestAGivenBranchIsUsed(t *testing.T) {
 }
 
 func TestTheDefaultRepo(t *testing.T) {
+	t.Parallel()
 	r := newStartRig(t, "default_repo: hopper\n")
 	q, err := r.flow.CreateTask(r.ctx, NewTask{Title: "x", Ticket: "ENG-3"})
 	if err != nil {
@@ -240,6 +243,7 @@ func TestTheDefaultRepo(t *testing.T) {
 }
 
 func TestTheCapHoldsTasksInLine(t *testing.T) {
+	t.Parallel()
 	r := newStartRig(t, "concurrency: 1\n")
 	first := r.queue("ENG-1", "first")
 	second := r.queue("ENG-2", "second")
@@ -267,6 +271,7 @@ func TestTheCapHoldsTasksInLine(t *testing.T) {
 }
 
 func TestADirectoryTaskCountsAgainstTheCap(t *testing.T) {
+	t.Parallel()
 	r := newStartRig(t, "concurrency: 1\n")
 	if _, err := r.store.CreateTask(r.ctx, store.Task{Title: "by hand", Stage: store.StageCoding, Worktree: t.TempDir()}); err != nil {
 		t.Fatal(err)
@@ -280,6 +285,7 @@ func TestADirectoryTaskCountsAgainstTheCap(t *testing.T) {
 }
 
 func TestAStartFailureIsRetriedThenAsked(t *testing.T) {
+	t.Parallel()
 	r := newStartRig(t, "")
 	r.reconfigure("repos:\n  broken: {path: %s}\n", t.TempDir())
 	q, err := r.flow.CreateTask(r.ctx, NewTask{Title: "x", Ticket: "ENG-1", Repo: "broken"})
@@ -347,6 +353,7 @@ func (r *startRig) failThreeTimes(ticket string) (*store.Task, store.Request) {
 }
 
 func TestASessionThatFailsToStartPutsTheTaskBackInLine(t *testing.T) {
+	t.Parallel()
 	r := newStartRig(t, "")
 	r.startErr = errors.New("tmux: no server")
 	q := r.queue("ENG-1", "x")
@@ -369,6 +376,7 @@ func TestASessionThatFailsToStartPutsTheTaskBackInLine(t *testing.T) {
 }
 
 func TestTheCoderGetsOneKickoffThroughAFailedStart(t *testing.T) {
+	t.Parallel()
 	r := newStartRig(t, "")
 	r.startErr = errors.New("tmux: no server")
 	q := r.queue("ENG-1", "Fix the thing")
@@ -407,6 +415,7 @@ func (r *startRig) kickoff(taskID string) string {
 }
 
 func TestTheKickoffCarriesTheTicketFromLinear(t *testing.T) {
+	t.Parallel()
 	r := newStartRig(t, "")
 	fake := r.withLinear()
 	fake.AddIssue(fakelinear.Issue{Identifier: "ENG-1", Title: "Fix the thing properly", Description: "  The thing breaks on Tuesdays.\n\nFix it.  "})
@@ -431,6 +440,7 @@ func TestTheKickoffCarriesTheTicketFromLinear(t *testing.T) {
 }
 
 func TestRetryStartsAgain(t *testing.T) {
+	t.Parallel()
 	r := newStartRig(t, "")
 	q, req := r.failThreeTimes("ENG-1")
 	r.startErr = nil
@@ -454,6 +464,7 @@ func TestRetryStartsAgain(t *testing.T) {
 }
 
 func TestLeaveItStopsTrying(t *testing.T) {
+	t.Parallel()
 	r := newStartRig(t, "")
 	q, req := r.failThreeTimes("ENG-1")
 	r.startErr = nil
@@ -470,6 +481,7 @@ func TestLeaveItStopsTrying(t *testing.T) {
 }
 
 func TestATaskLeftAloneDoesNotHoldALine(t *testing.T) {
+	t.Parallel()
 	r := newStartRig(t, "concurrency: 1\n")
 	_, req := r.failThreeTimes("ENG-1")
 	r.startErr = nil
@@ -485,6 +497,7 @@ func TestATaskLeftAloneDoesNotHoldALine(t *testing.T) {
 }
 
 func TestADaemonActionTakesOnlyAnOption(t *testing.T) {
+	t.Parallel()
 	r := newStartRig(t, "")
 	_, req := r.failThreeTimes("ENG-1")
 	_, _, err := r.flow.Answer(r.ctx, req.ID, request.Answer{Text: "try harder"})
@@ -497,6 +510,7 @@ func TestADaemonActionTakesOnlyAnOption(t *testing.T) {
 }
 
 func TestAnAgentCannotSetAnAction(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	_, err := h.flow.Ask(h.ctx, h.sess.ID, request.Question{Text: "q?", Options: []string{"a", "b"}, Action: request.ActionStartFailed})
 	if !errors.Is(err, validate.ErrInvalid) {
@@ -505,6 +519,7 @@ func TestAnAgentCannotSetAnAction(t *testing.T) {
 }
 
 func TestCreateTaskRefuses(t *testing.T) {
+	t.Parallel()
 	r := newStartRig(t, "")
 	r.queue("ENG-1", "taken")
 	tests := []struct {
@@ -530,6 +545,7 @@ func TestCreateTaskRefuses(t *testing.T) {
 }
 
 func TestATaskWithoutATicketIsNamedByItsID(t *testing.T) {
+	t.Parallel()
 	r := newStartRig(t, "")
 	q, err := r.flow.CreateTask(r.ctx, NewTask{Title: "Quick look", Repo: "hopper"})
 	if err != nil {
@@ -569,6 +585,7 @@ func TestVendorRunsForAVendoredRepo(t *testing.T) {
 }
 
 func TestRunStartsIsWokenByANewTask(t *testing.T) {
+	t.Parallel()
 	r := newStartRig(t, "")
 	ctx, cancel := context.WithCancel(r.ctx)
 	done := make(chan error, 1)
@@ -594,6 +611,7 @@ func TestRunStartsIsWokenByANewTask(t *testing.T) {
 }
 
 func TestAStartInterruptedByShutdownIsRecovered(t *testing.T) {
+	t.Parallel()
 	r := newStartRig(t, "concurrency: 1\n")
 	q := r.queue("ENG-1", "x")
 	ctx, cancel := context.WithCancel(r.ctx)
@@ -632,6 +650,7 @@ func TestAStartInterruptedByShutdownIsRecovered(t *testing.T) {
 }
 
 func TestRecoveryLeavesTasksWhoseSessionLaunched(t *testing.T) {
+	t.Parallel()
 	r := newStartRig(t, "")
 	launched := r.queue("ENG-1", "x")
 	r.poll()
@@ -691,6 +710,7 @@ func (r *startRig) interruptAfterLaunch(q *store.Task) *store.Session {
 }
 
 func TestRecoveryAdoptsASessionThatLaunched(t *testing.T) {
+	t.Parallel()
 	r := newStartRig(t, "")
 	q := r.queue("ENG-1", "x")
 	sess := r.interruptAfterLaunch(q)
@@ -713,6 +733,7 @@ func TestRecoveryAdoptsASessionThatLaunched(t *testing.T) {
 }
 
 func TestRecoveryRequeuesWhenNoSessionLaunched(t *testing.T) {
+	t.Parallel()
 	r := newStartRig(t, "")
 	q := r.queue("ENG-1", "x")
 	r.interruptAfterLaunch(q)
@@ -731,6 +752,7 @@ func TestRecoveryRequeuesWhenNoSessionLaunched(t *testing.T) {
 }
 
 func TestASessionThatLaunchedDespiteAnErrorIsAdopted(t *testing.T) {
+	t.Parallel()
 	r := newStartRig(t, "")
 	q := r.queue("ENG-1", "x")
 	var sess *store.Session
@@ -760,6 +782,7 @@ func TestASessionThatLaunchedDespiteAnErrorIsAdopted(t *testing.T) {
 }
 
 func TestTheQuestionAndTheFailedStateAreOneWrite(t *testing.T) {
+	t.Parallel()
 	r := newStartRig(t, "")
 	r.startErr = errors.New("tmux: no server")
 	q := r.queue("ENG-1", "x")
@@ -785,6 +808,7 @@ func TestTheQuestionAndTheFailedStateAreOneWrite(t *testing.T) {
 }
 
 func TestTaskViewsReadTheLineOnce(t *testing.T) {
+	t.Parallel()
 	r := newStartRig(t, "concurrency: 2\n")
 	if _, err := r.store.CreateTask(r.ctx, store.Task{Title: "by hand", Stage: store.StageCoding, Worktree: t.TempDir()}); err != nil {
 		t.Fatal(err)
@@ -814,6 +838,7 @@ func TestTaskViewsReadTheLineOnce(t *testing.T) {
 }
 
 func TestAHoldThatLandsAfterTheQueueWasReadStopsTheStart(t *testing.T) {
+	t.Parallel()
 	r := newStartRig(t, "")
 	queued := r.queue("ENG-1", "Held late")
 	q, err := r.flow.startQueue(r.ctx)
@@ -837,6 +862,7 @@ func TestAHoldThatLandsAfterTheQueueWasReadStopsTheStart(t *testing.T) {
 }
 
 func TestACommentCardDoesNotStopAStart(t *testing.T) {
+	t.Parallel()
 	r := newStartRig(t, "")
 	queued := r.queue("ENG-1", "Commented on")
 	card, err := linearCommentRequest(*queued, []store.Note{{ID: "n-1", Author: "Alice", Body: "hi"}}, false)
@@ -860,6 +886,7 @@ func TestACommentCardDoesNotStopAStart(t *testing.T) {
 }
 
 func TestAStartWhoseRepoChangedWaitsForTheNextLook(t *testing.T) {
+	t.Parallel()
 	r := newStartRig(t, "")
 	other := gitorigin.New(t)
 	r.reconfigure("repos:\n  hopper: {path: %s}\n  other: {path: %s}\n", r.origin.Clone, other.Clone)

@@ -129,6 +129,7 @@ func wantInvalid(t *testing.T, err error, contains string) {
 }
 
 func TestFeedbackGoesToTheCoderAndEndsTheRound(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	rev := h.inAgentReview()
 
@@ -154,6 +155,7 @@ func TestFeedbackGoesToTheCoderAndEndsTheRound(t *testing.T) {
 }
 
 func TestTheCodersTurnEndSendsTheWorkBackForReReview(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	rev := h.inAgentReview()
 
@@ -197,6 +199,7 @@ func TestTheCodersTurnEndSendsTheWorkBackForReReview(t *testing.T) {
 }
 
 func TestACoderTurnWithSomethingOpenWaitsForIt(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	rev := h.inAgentReview()
 	h.feedback(rev, "Rename x to y.")
@@ -213,6 +216,7 @@ func TestACoderTurnWithSomethingOpenWaitsForIt(t *testing.T) {
 }
 
 func TestACoderTurnWithARunOutstandingWaitsForIt(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	rev := h.inAgentReview()
 	h.feedback(rev, "Prove it on staging.")
@@ -231,6 +235,7 @@ func TestACoderTurnWithARunOutstandingWaitsForIt(t *testing.T) {
 }
 
 func TestTheLastRoundAsksBenThenOneMoreRoundGoesOn(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.flow.cfg.Review.MaxRounds = 2
 	rev := h.inAgentReview()
@@ -285,6 +290,7 @@ func TestTheLastRoundAsksBenThenOneMoreRoundGoesOn(t *testing.T) {
 }
 
 func TestApproveSendsTheWorkToBenWithTheSummary(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	rev := h.inAgentReview()
 	h.setBrief(brief.Fields{Goal: "g", Status: "s", Todo: []string{"Open the PR"}})
@@ -319,6 +325,7 @@ func TestApproveSendsTheWorkToBenWithTheSummary(t *testing.T) {
 }
 
 func TestAReviewerWithoutAVerdictIsHeldOnceThenBenIsAsked(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	rev := h.inAgentReview()
 	h.reviewerTurn(rev)
@@ -361,6 +368,7 @@ func TestAReviewerWithoutAVerdictIsHeldOnceThenBenIsAsked(t *testing.T) {
 }
 
 func TestAReviewerThatGaveItsVerdictIsNotHeld(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	rev := h.inAgentReview()
 	h.reviewerTurn(rev)
@@ -403,6 +411,7 @@ func (h *harness) stage() store.Stage {
 }
 
 func TestAFinishedCoderTurnStartsTheAgentReview(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.change(h.inWorktree())
 	h.ready(h.sess.ID)
@@ -433,6 +442,7 @@ func TestAFinishedCoderTurnStartsTheAgentReview(t *testing.T) {
 }
 
 func TestAFinishedCoderTurnGoesToBenWithoutAReview(t *testing.T) {
+	t.Parallel()
 	for name, skip := range map[string]func(h *harness){
 		"review.auto off": func(h *harness) { h.flow.cfg.Review.Auto = false },
 		"skip-review": func(h *harness) {
@@ -467,6 +477,7 @@ func TestAFinishedCoderTurnGoesToBenWithoutAReview(t *testing.T) {
 }
 
 func TestACoderTurnWithNoChangesOrSomethingOpenStartsNoReview(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	o := h.inWorktree()
 	h.ready(h.sess.ID)
@@ -486,6 +497,7 @@ func TestACoderTurnWithNoChangesOrSomethingOpenStartsNoReview(t *testing.T) {
 }
 
 func TestSkipReviewDuringTheAgentReviewSendsItToBenNow(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.inAgentReview()
 	if _, err := h.flow.SkipReview(h.ctx, h.task.ID); err != nil {
@@ -500,6 +512,7 @@ func TestSkipReviewDuringTheAgentReviewSendsItToBenNow(t *testing.T) {
 }
 
 func TestTheReviewerIsStartedOnce(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.inAgentReview()
 	h.clearReviewers()
@@ -533,6 +546,7 @@ func TestTheReviewerIsStartedOnce(t *testing.T) {
 }
 
 func TestAReviewerTurnIsNotHeldForARoundItWasNotSent(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	rev := h.inAgentReview()
 	h.reviewerTurn(rev)
@@ -561,6 +575,7 @@ func TestAReviewerTurnIsNotHeldForARoundItWasNotSent(t *testing.T) {
 }
 
 func TestAReviewerTurnStartedByARoundIsHeldBeforeItsDeliveryIsRecorded(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	rev := h.inAgentReview()
 	h.reviewerTurn(rev)
@@ -591,6 +606,7 @@ func TestAReviewerTurnStartedByARoundIsHeldBeforeItsDeliveryIsRecorded(t *testin
 }
 
 func TestAReviewerWhoseLaunchWasNotRecordedIsAdopted(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.inAgentReview()
 	h.clearReviewers()
@@ -643,6 +659,7 @@ func TestAReviewerWhoseLaunchWasNotRecordedIsAdopted(t *testing.T) {
 }
 
 func TestAReviewerWhoseSessionEndedSendsTheWorkToBen(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	rev := h.inAgentReview()
 	h.flow.startReviewer = func(context.Context, string) (*store.Session, error) {
@@ -674,6 +691,7 @@ func TestAReviewerWhoseSessionEndedSendsTheWorkToBen(t *testing.T) {
 }
 
 func TestAReviewerThatNeverStartsSendsTheWorkToBen(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.inAgentReview()
 	h.clearReviewers()
@@ -712,6 +730,7 @@ func (h *harness) clearReviewers() {
 }
 
 func TestSwitchingTheReviewerMidReviewDoesNotSendTheWorkToBen(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	rev := h.inAgentReview()
 	h.flow.startReviewer = func(context.Context, string) (*store.Session, error) {

@@ -13,6 +13,7 @@ import (
 // before the session starts, a reviewer with no harness gets the one the
 // coder is not using, and the session start finds the coder's row.
 func TestAStartRecordsTheCoderAndReviewerFromConfig(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		yaml string
@@ -69,6 +70,7 @@ func TestAStartRecordsTheCoderAndReviewerFromConfig(t *testing.T) {
 // TestAStartKeepsAgentRowsThatExist: rows that exist, as after a switch,
 // are not overwritten from config when the start runs again.
 func TestAStartKeepsAgentRowsThatExist(t *testing.T) {
+	t.Parallel()
 	r := newStartRig(t, "")
 	q := r.queue("ENG-1", "Fix the thing")
 	switched := store.Agent{TaskID: q.ID, Role: store.SessionRoleMain, Harness: "codex", Model: "gpt-5"}
@@ -88,6 +90,7 @@ func TestAStartKeepsAgentRowsThatExist(t *testing.T) {
 }
 
 func TestAgentsForDefaultsTheReviewerToTheOtherHarness(t *testing.T) {
+	t.Parallel()
 	for coder, reviewer := range map[string]string{config.HarnessClaude: config.HarnessCodex, config.HarnessCodex: config.HarnessClaude} {
 		got := agentsFor("t-1", config.Agents{Coder: config.Agent{Harness: coder}})
 		if got[1].Harness != reviewer {

@@ -93,6 +93,7 @@ func openPRTask(t *testing.T, extra ...fakeagent.Rule) (*daemon, string) {
 // and the rerun is a run for the laptop with the exact gh and depot argument
 // lists.
 func TestPRNotes(t *testing.T) {
+	parallel(t)
 	brief := fakeagent.Step{Hopper: []string{"brief", "set", "--goal", "Rename x", "--status", "Answered", "--next", "Wait"}}
 	d, task := openPRTask(t, fakeagent.Rule{When: "Ben sent you ", Steps: []fakeagent.Step{brief}})
 
@@ -224,6 +225,7 @@ steps:
 // the PR is still in conflict at the head the rebase was sent for, and hopper
 // asks Ben rather than sending it again.
 func TestRebaseOnce(t *testing.T) {
+	parallel(t)
 	brief := fakeagent.Step{Hopper: []string{"brief", "set", "--goal", "Rename x", "--status", "Rebase needs a decision", "--next", "Ask Ben"}}
 	d, task := openPRTask(t, fakeagent.Rule{When: "PR #1 now has merge conflicts", Steps: []fakeagent.Step{brief}})
 

@@ -69,6 +69,7 @@ func (r *startRig) liveSession(taskID string) *store.Session {
 }
 
 func TestNewChatClaimsTheSpareAndAnotherIsMade(t *testing.T) {
+	t.Parallel()
 	r := newChatRig(t, "spare: {repo: hopper}\n")
 	latest := r.origin.Commit("main", "after the clone", nil)
 
@@ -116,6 +117,7 @@ func TestNewChatClaimsTheSpareAndAnotherIsMade(t *testing.T) {
 }
 
 func TestNewChatWithoutASpareStartsOneAndDoesNotCountAgainstTheCap(t *testing.T) {
+	t.Parallel()
 	r := newChatRig(t, "default_repo: hopper\nconcurrency: 1\n")
 	chat, err := r.flow.NewChat(r.ctx, "")
 	if err != nil {
@@ -141,6 +143,7 @@ func TestNewChatWithoutASpareStartsOneAndDoesNotCountAgainstTheCap(t *testing.T)
 }
 
 func TestStaleAndBrokenSparesAreReplaced(t *testing.T) {
+	t.Parallel()
 	r := newChatRig(t, "spare: {repo: hopper, max_age: 30m}\n")
 	broken, _, err := r.store.CreateChat(r.ctx, store.Task{Title: chatTitle, Repo: "hopper"}, true)
 	if err != nil {
@@ -174,6 +177,7 @@ func TestStaleAndBrokenSparesAreReplaced(t *testing.T) {
 }
 
 func TestAChatThatDoesNotStartIsDropped(t *testing.T) {
+	t.Parallel()
 	r := newChatRig(t, "default_repo: hopper\nspare: {repo: hopper}\n")
 	r.startErr = errors.New("tmux is gone")
 	if _, err := r.flow.NewChat(r.ctx, ""); err == nil || !strings.Contains(err.Error(), "tmux is gone") {
@@ -202,6 +206,7 @@ func TestAChatThatDoesNotStartIsDropped(t *testing.T) {
 }
 
 func TestAChatIsNeitherHeldToABriefNorReviewed(t *testing.T) {
+	t.Parallel()
 	r := newChatRig(t, "default_repo: hopper\n")
 	chat, err := r.flow.NewChat(r.ctx, "")
 	if err != nil {
@@ -220,6 +225,7 @@ func TestAChatIsNeitherHeldToABriefNorReviewed(t *testing.T) {
 }
 
 func TestTitleChatAndSay(t *testing.T) {
+	t.Parallel()
 	r := newChatRig(t, "default_repo: hopper\n")
 	chat, err := r.flow.NewChat(r.ctx, "")
 	if err != nil {
@@ -257,6 +263,7 @@ func TestTitleChatAndSay(t *testing.T) {
 }
 
 func TestAQuickTaskIsFiledInTodoAndQueuedOnce(t *testing.T) {
+	t.Parallel()
 	r := newChatRig(t, "  trellis: {path: /src/trellis}\ndefault_repo: hopper\n")
 	if _, err := r.flow.CreateQuickTask(r.ctx, QuickTask{Title: "x", Parent: "ENG-1"}); !errors.Is(err, validate.ErrInvalid) {
 		t.Errorf("without Linear: %v", err)
@@ -311,6 +318,7 @@ func TestAQuickTaskIsFiledInTodoAndQueuedOnce(t *testing.T) {
 }
 
 func TestPromoteFilesInProgressAndBranchesInPlace(t *testing.T) {
+	t.Parallel()
 	r := newChatRig(t, "default_repo: hopper\n")
 	fake := r.withLinear()
 	fake.AddIssue(fakelinear.Issue{Identifier: "ENG-1", Title: "Phase 1", State: "In Progress"})
@@ -372,6 +380,7 @@ func TestPromoteFilesInProgressAndBranchesInPlace(t *testing.T) {
 }
 
 func TestPromoteIntoATrackedProjectByItsTitle(t *testing.T) {
+	t.Parallel()
 	r := newChatRig(t, "default_repo: hopper\n")
 	fake := r.withLinear()
 	fake.AddProject(fakelinear.Project{ID: "proj-1", SlugID: "89204bfeef75", Name: "Infra"})
@@ -413,6 +422,7 @@ func TestPromoteIntoATrackedProjectByItsTitle(t *testing.T) {
 }
 
 func TestAChatThatFailsToClearKeepsItsRowUntilItIsCleared(t *testing.T) {
+	t.Parallel()
 	r := newChatRig(t, "spare: {repo: hopper, max_age: 30m}\n")
 	r.pollSpare()
 	old := r.spares()[0].TaskID
@@ -443,6 +453,7 @@ func TestAChatThatFailsToClearKeepsItsRowUntilItIsCleared(t *testing.T) {
 }
 
 func TestClosingAChatByHandWaitsForItsRunsAndEndsPromotion(t *testing.T) {
+	t.Parallel()
 	r := newChatRig(t, "default_repo: hopper\n")
 	fake := r.withLinear()
 	fake.AddIssue(fakelinear.Issue{Identifier: "ENG-1", Title: "Phase 1", State: "In Progress"})
@@ -502,6 +513,7 @@ func TestClosingAChatByHandWaitsForItsRunsAndEndsPromotion(t *testing.T) {
 }
 
 func TestRecoverChatsDropsOnlyChatsAStoppedDaemonWasStarting(t *testing.T) {
+	t.Parallel()
 	r := newChatRig(t, "default_repo: hopper\n")
 	started, err := r.flow.NewChat(r.ctx, "")
 	if err != nil {
@@ -536,6 +548,7 @@ func TestRecoverChatsDropsOnlyChatsAStoppedDaemonWasStarting(t *testing.T) {
 }
 
 func TestConcurrentPromotionsFileOneIssue(t *testing.T) {
+	t.Parallel()
 	r := newChatRig(t, "default_repo: hopper\n")
 	fake := r.withLinear()
 	fake.AddIssue(fakelinear.Issue{Identifier: "ENG-1", Title: "Phase 1", State: "In Progress"})

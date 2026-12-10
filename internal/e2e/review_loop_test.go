@@ -91,6 +91,7 @@ func loopEvents(events []event, task string) []string {
 // fifth round asks Ben whether to go on, and taking it himself raises his
 // card.
 func TestReviewLoop(t *testing.T) {
+	parallel(t)
 	t.Run("approved after one round of feedback", func(t *testing.T) {
 		d := startReviewLoopDaemon(t, fakeagent.Rule{Steps: []fakeagent.Step{
 			{Hopper: []string{"review-loop", "approve", "Looks good: x is renamed to y."}},

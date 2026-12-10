@@ -92,6 +92,7 @@ func (d *daemon) allPrompts() []string {
 // in fake Linear, the chat's worktree gets the ticket's branch, the chat is a
 // task in coding, and the agent is told to carry on with the code skill.
 func TestChats(t *testing.T) {
+	parallel(t)
 	fake := fakelinear.New(t)
 	fake.AddIssue(fakelinear.Issue{Identifier: "ENG-1", Title: "Phase 1", State: "In Progress"})
 	d, origin, worktrees := startLinearDaemon(t, fake, "spare: {repo: hopper}\n",
@@ -177,6 +178,7 @@ func TestChats(t *testing.T) {
 // from the page. Each chat's session ends, its worktree goes and it leaves the
 // view; a task is not closed as a chat.
 func TestCloseChat(t *testing.T) {
+	parallel(t)
 	fake := fakelinear.New(t)
 	d, _, worktrees := startLinearDaemon(t, fake, "")
 
@@ -224,6 +226,7 @@ func TestCloseChat(t *testing.T) {
 // The issue is filed in Todo and its task queued in the same call; it starts,
 // and later ingest passes make no second task of the ticket.
 func TestQuickTask(t *testing.T) {
+	parallel(t)
 	fake := fakelinear.New(t)
 	fake.AddIssue(fakelinear.Issue{Identifier: "ENG-1", Title: "Phase 1", State: "In Progress"})
 	d, _, _ := startLinearDaemon(t, fake, "")

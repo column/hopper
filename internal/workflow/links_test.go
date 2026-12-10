@@ -35,6 +35,7 @@ func (h *harness) linkEvents() int {
 }
 
 func TestAnAgentAddsRelabelsAndRemovesALink(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	if _, err := h.flow.SetLink(h.ctx, h.sess.ID, " http://localhost:3000/app ", ""); err != nil {
 		t.Fatalf("set: %v", err)
@@ -72,6 +73,7 @@ func TestAnAgentAddsRelabelsAndRemovesALink(t *testing.T) {
 }
 
 func TestLinkRefusals(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.flow.httpPort = 7467
 	h.flow.lookupIP = func(_ context.Context, host string) ([]net.IPAddr, error) {
@@ -115,6 +117,7 @@ func TestLinkRefusals(t *testing.T) {
 }
 
 func TestThePRLeadsTheLinksWithoutTheAgentAddingIt(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	pr := "https://github.com/column/hopper/pull/42"
 	if _, err := h.flow.SetLink(h.ctx, h.sess.ID, pr, "my PR"); err != nil {
@@ -142,6 +145,7 @@ func TestThePRLeadsTheLinksWithoutTheAgentAddingIt(t *testing.T) {
 }
 
 func TestAnEndedSessionCannotLink(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	if _, err := h.store.UpdateSession(h.ctx, h.sess.ID, store.EventSessionEnded, func(s *store.Session) error {
 		s.EndedAt = h.flow.now()
@@ -155,6 +159,7 @@ func TestAnEndedSessionCannotLink(t *testing.T) {
 }
 
 func TestOnlyALinkedPortOfAnOpenTaskIsReachable(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.flow.httpPort = 7467
 	wantInvalid(t, h.flow.CheckBoxPort(h.ctx, h.task.ID, 3000), "has no link to box:3000")

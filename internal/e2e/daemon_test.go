@@ -22,6 +22,7 @@ import (
 
 	"github.com/column/hopper/internal/testkit/fakeagent"
 	"github.com/column/hopper/internal/testkit/fakegh"
+	"github.com/column/hopper/internal/testkit/gitorigin"
 	"github.com/column/hopper/internal/testkit/tmuxtest"
 )
 
@@ -31,6 +32,18 @@ const (
 	// `make proof` sets it.
 	requiredEnv = "HOPPER_E2E_REQUIRED"
 )
+
+// slots caps how many tests run at once, whatever -parallel is: each runs a
+// daemon and agents, and too many on a busy machine miss waitTimeout.
+var slots = make(chan struct{}, 4)
+
+// parallel runs the test in parallel with the others, at most cap(slots) at a
+// time.
+func parallel(t *testing.T) {
+	t.Parallel()
+	slots <- struct{}{}
+	t.Cleanup(func() { <-slots })
+}
 
 var (
 	hopperBin, fakeAgentBin string
@@ -43,6 +56,10 @@ var (
 func TestMain(m *testing.M) {
 	cleanupTmux, err := tmuxtest.Isolate()
 	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	if err := gitorigin.Isolate(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

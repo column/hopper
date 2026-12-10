@@ -30,6 +30,7 @@ func (r *prRig) failLook(msg string) {
 }
 
 func TestAFailingLookAtGitHubReachesBenOnce(t *testing.T) {
+	t.Parallel()
 	r := newPRRig(t, "reviewers: skip")
 	r.apply(openPR(nil))
 	const forbidden = "look at the PR: github graphql: Resource not accessible by personal access token"
@@ -77,6 +78,7 @@ func TestAFailingLookAtGitHubReachesBenOnce(t *testing.T) {
 }
 
 func TestAPartGitHubRefusesGetsACardUntilItIsReadable(t *testing.T) {
+	t.Parallel()
 	r := newPRRig(t, "reviewers: skip")
 	teams := pr.Unreadable{Part: pr.PartTeams, Grant: "Organization permissions: Members (read)", Err: "Resource not accessible by personal access token"}
 	refused := func(s *pr.Status) { s.Requested, s.Unreadable = []string{pr.UnreadableTeam}, []pr.Unreadable{teams} }
@@ -102,6 +104,7 @@ func TestAPartGitHubRefusesGetsACardUntilItIsReadable(t *testing.T) {
 }
 
 func TestUnknownCIIsNeverTakenAsPassing(t *testing.T) {
+	t.Parallel()
 	r := newPRRig(t, "reviewers: skip")
 	checks := pr.Unreadable{Part: pr.PartChecks, Grant: "Repository permissions: Actions (read)", Err: "HTTP 403"}
 	r.apply(openPR(func(s *pr.Status) {
@@ -118,6 +121,7 @@ func TestUnknownCIIsNeverTakenAsPassing(t *testing.T) {
 }
 
 func TestADismissedCardsRecoveryOutlivesARestart(t *testing.T) {
+	t.Parallel()
 	r := newPRRig(t, "reviewers: skip")
 	r.apply(openPR(nil))
 	const forbidden = "look at the PR: github graphql: Resource not accessible by personal access token"

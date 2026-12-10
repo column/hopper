@@ -128,6 +128,7 @@ github: {poll: 250ms}
 // closes. Closing stops the sessions, removes the worktree and branch, posts
 // Ben's comment to Linear and moves the ticket to Validation.
 func TestTodoToMerged(t *testing.T) {
+	parallel(t)
 	for _, coder := range []fakeagent.Dialect{fakeagent.Claude, fakeagent.Codex} {
 		t.Run(string(coder), func(t *testing.T) {
 			todoToMerged(t, coder)
@@ -273,6 +274,7 @@ func todoToMerged(t *testing.T, coder fakeagent.Dialect) {
 // opening the PR is sent back once Ben says so, and a failing check is sent to
 // the coder by name. Each question is asked once.
 func TestPRNoneAndFailedCIGoBackToTheCoder(t *testing.T) {
+	parallel(t)
 	origin := gitorigin.New(t)
 	worktrees := filepath.Join(t.TempDir(), "worktrees")
 	brief := fakeagent.Step{Hopper: []string{"brief", "set", "--goal", "Rename x", "--status", "Looking at CI", "--todo", "Fix it"}}
