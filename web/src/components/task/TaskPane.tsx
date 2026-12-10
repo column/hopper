@@ -11,6 +11,7 @@ import { type TermTab, TerminalPane } from "~/components/terminal/TerminalPane";
 import type { TerminalState } from "~/components/terminal/useTerminal";
 import { age } from "~/lib/time";
 import { Brief } from "./Brief";
+import { Links } from "./Links";
 
 interface Props {
   row: Row;
@@ -108,13 +109,7 @@ function BriefColumn({ row, error, loaded }: Props & { loaded: TaskDetail | null
           <Brief brief={loaded.brief} shown={shownInCards(row.requests)} />
         </div>
       )}
-      {row.pr_url && (
-        <p className="mt-4 text-[13px]">
-          <a href={row.pr_url} target="_blank" rel="noreferrer" className="text-blue-600 underline-offset-2 hover:underline dark:text-blue-300">
-            PR {prLabel(row.pr_url)}
-          </a>
-        </p>
-      )}
+      {loaded && <Links links={loaded.links ?? []} />}
     </div>
   );
 }
@@ -161,9 +156,4 @@ function ActionColumn({ row, now, cards, activeId, notice, term, onActivate, onA
       </div>
     </BarTarget.Provider>
   );
-}
-
-function prLabel(url: string): string {
-  const m = url.match(/\/pull\/(\d+)/);
-  return m ? `#${m[1]}` : url;
 }

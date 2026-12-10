@@ -57,6 +57,15 @@ export interface TaskDetail {
   task: Row;
   brief: Brief | null;
   sessions: Session[];
+  links?: TaskLink[];
+}
+
+// TaskLink is a link on a task: its PR, or one an agent added. text is the label,
+// or the host and path.
+export interface TaskLink {
+  url: string;
+  text: string;
+  source: "agent" | "pr";
 }
 
 export interface Question {

@@ -242,3 +242,21 @@ func TestSkipReview(t *testing.T) {
 	decodeResponse(t, h.do(http.MethodPost, "/v1/tasks/t-missing/actions/skip-review", h.token, ""), http.StatusNotFound, nil)
 	decodeResponse(t, h.do(http.MethodPost, path, "", ""), http.StatusUnauthorized, nil)
 }
+
+func TestTaskDetailListsLinks(t *testing.T) {
+	h := newHarness(t, Config{Dev: true})
+	task, sess := h.task("linking")
+	var empty map[string]json.RawMessage
+	h.getJSON("/v1/tasks/"+task.ID, &empty)
+	if string(empty["links"]) != "[]" {
+		t.Errorf("links with none = %s, want []", empty["links"])
+	}
+	if _, err := h.flow.SetLink(context.Background(), sess.ID, "http://localhost:5173/", "Page"); err != nil {
+		t.Fatal(err)
+	}
+	var d TaskDetail
+	h.getJSON("/v1/tasks/"+task.ID, &d)
+	if len(d.Links) != 1 || d.Links[0].Text != "Page" || d.Links[0].URL != "http://localhost:5173/" {
+		t.Errorf("links = %+v", d.Links)
+	}
+}

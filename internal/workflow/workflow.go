@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"slices"
 	"sync"
 	"time"
@@ -40,6 +41,9 @@ type Deps struct {
 	// Linear is nil on a daemon without a Linear key: nothing is ingested and
 	// tickets are not moved.
 	Linear *linear.Client
+	// HTTPPort is the port the daemon serves its HTTP API on, if any. An
+	// agent's link to it is refused, so the page never sends Ben to it.
+	HTTPPort int
 	// Config is the daemon's config; the zero value means config.Default.
 	Config config.Config
 	// Now is the clock; nil means time.Now.
@@ -53,6 +57,9 @@ type Service struct {
 	startReviewer StartFunc
 	adoptSession  func(ctx context.Context, sessionID string) (bool, error)
 	linear        *linear.Client
+	httpPort      int
+	lookupIP      func(ctx context.Context, host string) ([]net.IPAddr, error)
+	localAddrs    func() ([]net.Addr, error)
 	cfg           config.Config
 	now           func() time.Time
 
@@ -89,6 +96,9 @@ func New(d Deps) *Service {
 		reviewerStarts: map[string]int{},
 		adoptSession:   d.AdoptSession,
 		linear:         d.Linear,
+		httpPort:       d.HTTPPort,
+		lookupIP:       net.DefaultResolver.LookupIPAddr,
+		localAddrs:     net.InterfaceAddrs,
 		cfg:            d.Config,
 		now:            d.Now,
 		deliveryWake:   make(chan struct{}, 1),

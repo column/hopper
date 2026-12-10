@@ -37,6 +37,7 @@ type TaskDetail struct {
 	Task     Row             `json:"task"`
 	Brief    *store.Brief    `json:"brief"`
 	Sessions []store.Session `json:"sessions"`
+	Links    []task.Link     `json:"links"`
 }
 
 var stateOrder = map[task.State]int{task.NeedsYou: 0, task.Working: 1, task.Waiting: 2}
@@ -92,7 +93,11 @@ func (srv *Server) taskDetail(ctx context.Context, r *http.Request) (any, error)
 	if sessions == nil {
 		sessions = []store.Session{}
 	}
-	return TaskDetail{Seq: seq, Task: row, Brief: b, Sessions: sessions}, nil
+	links, err := srv.flow.Links(ctx, *t)
+	if err != nil {
+		return nil, err
+	}
+	return TaskDetail{Seq: seq, Task: row, Brief: b, Sessions: sessions, Links: links}, nil
 }
 
 func (srv *Server) row(ctx context.Context, t store.Task) (Row, error) {

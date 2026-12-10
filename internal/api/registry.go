@@ -43,6 +43,8 @@ func (srv *Server) registerMethods() map[string]Handler {
 		"loop.feedback":  srv.loopFeedback,
 		"loop.approve":   srv.loopApprove,
 		"loop.ready":     srv.loopReady,
+		"link.set":       srv.linkSet,
+		"link.remove":    srv.linkRemove,
 		"run.raise":      srv.runRaise,
 		"run.wait":       srv.runWait,
 		"run.ack":        srv.runAck,

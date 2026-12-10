@@ -1,6 +1,6 @@
 ---
 name: hopper
-description: How to work inside a hopper session (HOPPER_SESSION is set). Use it before asking Ben anything, before asking him to run an aws or kubectl command, before handing work back for review, and before ending every turn, to keep the task brief current.
+description: How to work inside a hopper session (HOPPER_SESSION is set). Use it before asking Ben anything, before asking him to run an aws or kubectl command, before handing work back for review, when you start or publish something Ben will want to open, and before ending every turn, to keep the task brief current.
 ---
 
 # Working in a hopper session
@@ -86,6 +86,16 @@ hopper review "Reducer and request types are in, with tests. Ready to open the P
 The summary is at most 400 characters; `--next` (the step you propose to take next) at most 160. If Ben approves, you are told to go ahead with `--next`; otherwise his reply arrives as your next message.
 
 If a turn ends with nothing asked and nothing changed in the worktree, hopper raises a review for you from the brief's status, so the brief must say where things stand.
+
+## Link what Ben will want to open
+
+When you make something Ben will want to look at, attach a link to your task. The page lists the task's links beside the brief:
+
+```
+hopper link http://localhost:5173/ --label "Dev server"
+```
+
+Add one when you start a dev server, publish an artifact or a doc, open a PR, or find the dashboard or log search that shows what you are working on. The URL is http or https, and the label is at most 60 characters; without one the page shows the host and path. Run it again with the same URL to change the label, and remove a link that no longer works with `hopper link rm <url>`. A localhost URL is the box you run on, and the page shows it as `box:<port>`. hopper's own port cannot be linked. The task's PR shows by itself once hopper knows it.
 
 ## Rewrite the brief every turn
 

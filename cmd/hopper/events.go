@@ -114,6 +114,15 @@ func eventDetail(e store.Event) string {
 			return ""
 		}
 		return fmt.Sprintf("session=%s turn=%d", b.SessionID, b.Turn)
+	case e.Type == store.EventLinkSet || e.Type == store.EventLinkRemoved:
+		var c store.LinkChange
+		if err := json.Unmarshal(e.Payload, &c); err != nil {
+			return ""
+		}
+		if e.Type == store.EventLinkRemoved {
+			return fmt.Sprintf("url=%s session=%s", c.URL, c.SessionID)
+		}
+		return fmt.Sprintf("url=%s label=%q session=%s", c.URL, c.Label, c.SessionID)
 	case strings.HasPrefix(string(e.Type), "loop."):
 		var le store.LoopEvent
 		if err := json.Unmarshal(e.Payload, &le); err != nil {

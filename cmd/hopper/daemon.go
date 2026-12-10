@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -237,8 +238,9 @@ func runDaemon(
 		AdoptSession: func(ctx context.Context, sessionID string) (bool, error) {
 			return sessions.Adopt(ctx, sessionID)
 		},
-		Linear: lin,
-		Config: cfg,
+		Linear:   lin,
+		HTTPPort: portOf(httpAddr),
+		Config:   cfg,
 	})
 	sessions = session.NewService(st, runner, flow)
 
@@ -317,4 +319,14 @@ func init() {
 	daemonCmd.Flags().String("tmux-server", tmuxSocket, "Name of the tmux server sessions run on (tmux -L)")
 	daemonCmd.Flags().String("linear-url", linear.DefaultURL, "Linear's GraphQL endpoint")
 	rootCmd.AddCommand(daemonCmd)
+}
+
+// portOf is the port of a host:port address, or 0.
+func portOf(addr string) int {
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return 0
+	}
+	n, _ := strconv.Atoi(port)
+	return n
 }
