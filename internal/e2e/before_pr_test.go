@@ -160,7 +160,7 @@ repos:
 		d.http("POST", "/v1/requests/"+card.ID+"/answer", map[string]any{"option": 1}, nil)
 		d.waitFor("the coder to be sent to open the PR", func() bool {
 			prompts := d.coderPrompts(task)
-			return len(prompts) == 3 && strings.Contains(prompts[2], "Use the `pr` skill")
+			return len(prompts) == 3 && strings.Contains(prompts[2], "Ben approved the diff for")
 		})
 		d.waitForEvent("the coder's pr turn to end", func(e event) bool {
 			return e.Task == task && e.Type == "session.turn_ended" && e.field("harness") == "claude" && e.field("turn") == "3"

@@ -140,6 +140,6 @@ repos:
 	d.http("POST", "/v1/requests/"+second.ID+"/answer", map[string]any{"option": 1}, nil)
 	d.waitFor("the coder to be sent to open the PR", func() bool {
 		prompts := d.coderPrompts(task)
-		return strings.Contains(prompts[len(prompts)-1], "Use the `pr` skill")
+		return strings.Contains(prompts[len(prompts)-1], "Ben approved the diff for")
 	})
 }

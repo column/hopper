@@ -78,7 +78,7 @@ repos:
 	post("/api/finish", "")
 	d.waitFor("the coder to be sent to open the PR", func() bool {
 		prompts := d.coderPrompts(task)
-		return strings.Contains(prompts[len(prompts)-1], "Use the `pr` skill")
+		return strings.Contains(prompts[len(prompts)-1], "Ben approved the diff for")
 	})
 
 	argv, err := os.ReadFile(filepath.Join(critState, "argv.log"))

@@ -162,12 +162,13 @@ func TestReviewLoop(t *testing.T) {
 		coderPrompts, reviewerPrompts := prompts["fake-"+coder], prompts["fake-"+reviewer]
 		if len(coderPrompts) != 2 ||
 			!strings.HasPrefix(coderPrompts[0], "Implement e2e: review loop\n") || !strings.Contains(coderPrompts[0], "Use the `code` skill.") ||
-			!strings.HasPrefix(coderPrompts[1], "The reviewer's feedback on round 1:\n\nRename x to y.\n") {
+			coderPrompts[1] != "The reviewer's feedback on round 1:\n\nRename x to y." {
 			t.Errorf("the coder was sent %q", coderPrompts)
 		}
 		if len(reviewerPrompts) != 2 ||
 			!strings.HasPrefix(reviewerPrompts[0], "Review e2e: review loop\n") || !strings.Contains(reviewerPrompts[0], "`review` skill") ||
-			!strings.HasPrefix(reviewerPrompts[1], "The coder has answered your round 1 feedback. Their note:\n\nRenamed x to y\n") {
+			!strings.HasPrefix(reviewerPrompts[1], "The coder has answered your round 1 feedback") ||
+			!strings.HasSuffix(reviewerPrompts[1], "Their note:\n\nRenamed x to y") {
 			t.Errorf("the reviewer was sent %q", reviewerPrompts)
 		}
 		if t.Failed() {
