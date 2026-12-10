@@ -23,6 +23,24 @@ func (srv *Server) docShow(ctx context.Context, params json.RawMessage) (any, er
 	return srv.flow.Show(ctx, p.SessionID, p.Path, p.Title)
 }
 
+// docHide is an agent putting away one of its task's docs.
+func (srv *Server) docHide(ctx context.Context, params json.RawMessage) (any, error) {
+	var p struct {
+		SessionID string `json:"session_id"`
+		DocID     string `json:"doc_id"`
+	}
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	if err := required("session_id", p.SessionID); err != nil {
+		return nil, err
+	}
+	if err := required("doc_id", p.DocID); err != nil {
+		return nil, err
+	}
+	return srv.flow.HideDoc(ctx, p.SessionID, p.DocID)
+}
+
 func (srv *Server) threadReply(ctx context.Context, params json.RawMessage) (any, error) {
 	var p struct {
 		SessionID string `json:"session_id"`

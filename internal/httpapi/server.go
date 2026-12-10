@@ -94,6 +94,8 @@ func (srv *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/tasks/{id}/unpushed", serveJSON(srv.unpushed))
 	mux.HandleFunc("POST /v1/chats/{id}/close", serveJSON(srv.closeChat))
 	mux.HandleFunc("GET /v1/docs/{id}/raw", srv.docRaw)
+	mux.HandleFunc("POST /v1/docs/{id}/hidden", serveJSON(srv.setDocHidden))
+	mux.HandleFunc("POST /v1/tasks/{id}/links/remove", serveJSON(srv.removeLink))
 	mux.HandleFunc("POST /v1/comments", serveJSON(srv.draftComment))
 	mux.HandleFunc("PATCH /v1/comments/{id}", serveJSON(srv.changeComment))
 	mux.HandleFunc("DELETE /v1/comments/{id}", serveJSON(srv.deleteComment))

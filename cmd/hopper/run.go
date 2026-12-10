@@ -231,7 +231,32 @@ func describeResolved(tool run.Tool, r run.Resolved) string {
 	return fmt.Sprintf("resolves to cluster %s at %s, namespace %s", r.Cluster, r.Server, namespace)
 }
 
+var runWithdrawCmd = &cobra.Command{
+	Use:   "withdraw <run id>",
+	Short: "Take back a run Ben has not decided yet",
+	Long: `Take back a run your task raised that the work no longer needs. Its card
+leaves Ben's page and none of its steps runs, and no result comes back. Once
+Ben approves or denies any step, the run is his and cannot be withdrawn.`,
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		sessionID, err := agentSession("run withdraw")
+		if err != nil {
+			return err
+		}
+		c, err := daemonClient()
+		if err != nil {
+			return err
+		}
+		if err := c.Call(cmd.Context(), "run.withdraw", map[string]any{"session_id": sessionID, "request_id": args[0]}, nil); err != nil {
+			return err
+		}
+		fmt.Printf("Withdrew run %s.\n", args[0])
+		return nil
+	},
+}
+
 func init() {
+	runCmd.AddCommand(runWithdrawCmd)
 	runCmd.Flags().StringP("file", "f", "", "The run file (YAML)")
 	runCmd.Flags().Bool("dry-run", false, "Print each step's exact argument list and raise nothing")
 	runCmd.Flags().Duration("wait", 0, "Wait this long (at most 10m) for the result and print it, instead of ending your turn")

@@ -104,7 +104,8 @@ func (s *Store) GetRunRecord(ctx context.Context, requestID string) (*RunRecord,
 
 // UpdateRunRequest reads a run request with its steps and wait, lets update
 // change them, and writes back what changed in one transaction, with an event
-// for each record. The only change allowed to the request is answering it. A
+// for each record. The only changes allowed to the request are answering it
+// and cancelling it, as its agent does when it withdraws the run. A
 // wait set where there was none is created for the request; one removed is
 // ended.
 func (s *Store) UpdateRunRequest(
@@ -177,16 +178,21 @@ func writeRunRequest(
 	if same(before, after) {
 		return nil
 	}
-	answering := before.State == RequestOpen && after.State == RequestAnswered
+	open := before.State == RequestOpen
+	event := EventRequestAnswered
+	if after.State == RequestCancelled {
+		event = EventRequestCancelled
+	}
+	closing := open && (after.State == RequestAnswered || after.State == RequestCancelled)
 	unchanged := after.ID == before.ID && after.TaskID == before.TaskID && after.Type == before.Type &&
 		bytes.Equal(after.Payload, before.Payload) && after.SessionID == before.SessionID
-	if !answering || !unchanged {
-		return fmt.Errorf("update run request %s: only answering an open request is allowed", before.ID)
+	if !closing || !unchanged {
+		return fmt.Errorf("update run request %s: only answering or cancelling an open request is allowed", before.ID)
 	}
 	if err := writeRequest(ctx, q, after); err != nil {
 		return err
 	}
-	return appendRequestEvent(ctx, q, now, EventRequestAnswered, after)
+	return appendRequestEvent(ctx, q, now, event, after)
 }
 
 func writeRunSteps(

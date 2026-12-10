@@ -18,6 +18,7 @@ import { age } from "~/lib/time";
 import { DocList } from "~/review/DocList";
 import { DocView } from "~/review/DocView";
 import { Gallery } from "~/review/Gallery";
+import { HiddenDocs } from "~/review/hide";
 import { Brief } from "./Brief";
 import { CI } from "./CI";
 import { Links } from "./Links";
@@ -204,6 +205,7 @@ function BriefAndWork({ row, now, cards, loaded }: { row: Row; now: number; card
         <Links taskId={row.id} links={loaded.links ?? []} oKey={!cards.some((c) => c.type === "close")} />
         <Gallery taskId={row.id} docs={loaded.docs ?? []} threads={loaded.threads ?? []} />
         <DocList taskId={row.id} docs={loaded.docs ?? []} threads={loaded.threads ?? []} />
+        <HiddenDocs taskId={row.id} docs={loaded.docs ?? []} />
       </div>
     </>
   );

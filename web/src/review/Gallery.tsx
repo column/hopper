@@ -5,14 +5,17 @@ import { Link } from "react-router";
 import { Kbd } from "@/components/ui/kbd";
 import type { Doc, Thread } from "~/api/client";
 import { useModalKeys } from "~/lib/keys";
+import { isHidden, RemoveButton, useTaskEdit } from "~/review/hide";
 
 const rawURL = (d: Doc) => `/api/docs/${encodeURIComponent(d.id)}/raw`;
 
 // Gallery is the task's images, oldest first, such as an agent's before and
-// after screenshots. Clicking one opens it full size.
+// after screenshots. Clicking one opens it full size; a hidden one is listed
+// under Hidden instead.
 export function Gallery({ taskId, docs, threads }: { taskId: string; docs: Doc[]; threads: Thread[] }) {
   const [open, setOpen] = useState<number | null>(null);
-  const images = docs.filter((d) => d.kind === "image").sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+  const edit = useTaskEdit(taskId);
+  const images = docs.filter((d) => d.kind === "image" && !isHidden(d)).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
   if (images.length === 0) return null;
   return (
     <div className="mt-4">
@@ -21,7 +24,7 @@ export function Gallery({ taskId, docs, threads }: { taskId: string; docs: Doc[]
         {images.map((d, i) => {
           const on = threads.filter((t) => t.doc_id === d.id).length;
           return (
-            <li key={d.id} className="min-w-0">
+            <li key={d.id} className="group min-w-0">
               <button
                 type="button"
                 onClick={() => setOpen(i)}
@@ -30,14 +33,18 @@ export function Gallery({ taskId, docs, threads }: { taskId: string; docs: Doc[]
               >
                 <img src={rawURL(d)} alt="" loading="lazy" className="size-full object-cover object-top" />
               </button>
-              <p className="mt-0.5 truncate text-[12px] text-muted-foreground" title={d.title}>
-                {d.title || d.id}
-                {on > 0 && ` · ${on} thread${on === 1 ? "" : "s"}`}
-              </p>
+              <div className="mt-0.5 flex min-w-0 items-center gap-1">
+                <p className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground" title={d.title}>
+                  {d.title || d.id}
+                  {on > 0 && ` · ${on} thread${on === 1 ? "" : "s"}`}
+                </p>
+                <RemoveButton label={`Hide ${d.title || d.id}`} onClick={() => void edit.hide(d.id)} />
+              </div>
             </li>
           );
         })}
       </ul>
+      {edit.error && <p className="mt-1 text-[12px] text-red-600">{edit.error}</p>}
       {open !== null && images[open] && (
         <Lightbox taskId={taskId} images={images} at={open} onMove={setOpen} onClose={() => setOpen(null)} />
       )}

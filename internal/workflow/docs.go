@@ -239,7 +239,7 @@ type TaskImages struct {
 	Images []store.Doc `json:"images"`
 }
 
-// Images is the session's task's images.
+// Images is the session's task's images, but the hidden ones.
 func (s *Service) Images(ctx context.Context, sessionID string) (*TaskImages, error) {
 	sess, err := s.liveSession(ctx, sessionID)
 	if err != nil {
@@ -251,7 +251,7 @@ func (s *Service) Images(ctx context.Context, sessionID string) (*TaskImages, er
 	}
 	out := &TaskImages{TaskID: sess.TaskID, Images: []store.Doc{}}
 	for _, d := range docs {
-		if d.Kind == store.DocImage {
+		if d.Kind == store.DocImage && d.HiddenAt.IsZero() {
 			out.Images = append(out.Images, d)
 		}
 	}
@@ -293,12 +293,12 @@ func (s *Service) show(ctx context.Context, sessionID, path, title string, image
 		}
 		shown := 0
 		for _, d := range docs {
-			if d.Kind != store.DocDiff {
+			if d.Kind != store.DocDiff && d.HiddenAt.IsZero() {
 				shown++
 			}
 		}
 		if shown >= MaxShownDocs {
-			return validate.Errorf("%s already shows %d documents, the most a task may", sess.TaskID, MaxShownDocs)
+			return validate.Errorf("%s already shows %d documents, the most a task may; hide one you are done with: hopper show rm <doc>", sess.TaskID, MaxShownDocs)
 		}
 		doc, err = tx.CreateDoc(ctx, store.Doc{ID: id, TaskID: sess.TaskID, Kind: kind, Title: title, Path: dest})
 		return err
@@ -314,6 +314,43 @@ func (s *Service) show(ctx context.Context, sessionID, path, title string, image
 }
 
 const docTitleLimit = 120
+
+// HideDoc puts away a doc of the session's task that the work no longer
+// needs, such as a screenshot of a finished change. Ben can still open it.
+func (s *Service) HideDoc(ctx context.Context, sessionID, docID string) (*store.Doc, error) {
+	sess, err := s.liveSession(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	return s.setDocHidden(ctx, sess.TaskID, docID, true)
+}
+
+// SetDocHidden is Ben hiding a doc from the page, or showing it again.
+func (s *Service) SetDocHidden(ctx context.Context, docID string, hidden bool) (*store.Doc, error) {
+	return s.setDocHidden(ctx, "", docID, hidden)
+}
+
+// setDocHidden hides or shows the doc; taskID, when set, is the only task
+// whose doc it may be.
+func (s *Service) setDocHidden(ctx context.Context, taskID, docID string, hidden bool) (*store.Doc, error) {
+	var doc *store.Doc
+	err := s.store.InTx(ctx, func(tx store.Tx) error {
+		d, err := tx.GetDoc(ctx, docID)
+		if err != nil {
+			return err
+		}
+		if taskID != "" && d.TaskID != taskID {
+			return fmt.Errorf("doc %s of task %s: %w", docID, taskID, store.ErrNotFound)
+		}
+		doc, err = tx.SetDocHidden(ctx, docID, hidden)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	slog.Info("doc hidden", "task", doc.TaskID, "doc", doc.ID, "hidden", hidden)
+	return doc, nil
+}
 
 // readShown reads a file an agent shows, and says what kind of doc it is.
 func readShown(path string) ([]byte, store.DocKind, string, error) {

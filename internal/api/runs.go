@@ -65,6 +65,25 @@ func (srv *Server) runAck(ctx context.Context, params json.RawMessage) (any, err
 	return struct{}{}, srv.flow.AckRun(ctx, p.RequestID)
 }
 
+// runWithdraw is an agent taking back a run of its task that Ben has not
+// decided.
+func (srv *Server) runWithdraw(ctx context.Context, params json.RawMessage) (any, error) {
+	var p struct {
+		SessionID string `json:"session_id"`
+		RequestID string `json:"request_id"`
+	}
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	if err := required("session_id", p.SessionID); err != nil {
+		return nil, err
+	}
+	if err := required("request_id", p.RequestID); err != nil {
+		return nil, err
+	}
+	return srv.flow.WithdrawRun(ctx, p.SessionID, p.RequestID)
+}
+
 func (srv *Server) runList(ctx context.Context, params json.RawMessage) (any, error) {
 	var p struct {
 		TaskID string    `json:"task_id"`

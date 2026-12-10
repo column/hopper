@@ -76,6 +76,44 @@ func (r StepReport) validate() error {
 	return validate.Errorf("state %q is not one a step can be reported in", r.State)
 }
 
+// withdrawnSummary is what a withdrawn run's steps say instead of a result.
+const withdrawnSummary = "withdrawn by the agent before Ben decided it"
+
+// WithdrawRun takes back a run the session's task raised that the work no
+// longer needs, while Ben has decided none of it: its card closes and none of
+// its steps runs. A run he approved any step of is his to finish or deny.
+func (s *Service) WithdrawRun(ctx context.Context, sessionID, requestID string) (*store.Request, error) {
+	sess, err := s.liveSession(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	rec, err := s.store.UpdateRunRequest(ctx, requestID, func(rec *store.RunRecord) error {
+		if rec.Request.TaskID != sess.TaskID {
+			return fmt.Errorf("run %s of task %s: %w", requestID, sess.TaskID, store.ErrNotFound)
+		}
+		if rec.Request.State != store.RequestOpen {
+			return validate.Errorf("run %s is already %s", requestID, rec.Request.State)
+		}
+		for _, st := range rec.Steps {
+			if st.State != store.RunPending {
+				return validate.Errorf("step %d of %s is already %s; Ben decides the rest of it", st.Step, requestID, st.State)
+			}
+		}
+		for i := range rec.Steps {
+			rec.Steps[i].State = store.RunSkipped
+			rec.Steps[i].Summary = withdrawnSummary
+		}
+		rec.Request.State = store.RequestCancelled
+		rec.Wait = nil
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	slog.Info("run withdrawn", "task", sess.TaskID, "session", sess.ID, "request", requestID)
+	return &rec.Request, nil
+}
+
 // ReportRunStep records the laptop's report on one step. The request stays
 // open, needing Ben, until every step has his decision or will never run;
 // then it is answered, approved or denied. From the first report the task

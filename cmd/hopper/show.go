@@ -44,7 +44,34 @@ To ask Ben to review it, list it on your review:
 	},
 }
 
+var showRmCmd = &cobra.Command{
+	Use:   "rm <doc id>",
+	Short: "Hide a doc or image of your task that the work no longer needs",
+	Long: `Hide a doc or image you showed, such as a screenshot of a change that is
+done, so it leaves Ben's page and no longer counts toward the 50 a task shows.
+Ben can still open it from the page's hidden list. hopper show prints a doc's
+ID; hopper images lists your task's images.`,
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		sessionID, err := agentSession("show rm")
+		if err != nil {
+			return err
+		}
+		c, err := daemonClient()
+		if err != nil {
+			return err
+		}
+		var doc store.Doc
+		if err := c.Call(cmd.Context(), "doc.hide", map[string]any{"session_id": sessionID, "doc_id": args[0]}, &doc); err != nil {
+			return err
+		}
+		fmt.Printf("Hid doc %s (%s).\n", doc.ID, doc.Title)
+		return nil
+	},
+}
+
 func init() {
 	showCmd.Flags().String("title", "", "What Ben sees it as (default: the file name; at most 120 characters)")
+	showCmd.AddCommand(showRmCmd)
 	rootCmd.AddCommand(showCmd)
 }

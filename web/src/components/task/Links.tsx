@@ -2,6 +2,7 @@ import { AppWindow, ExternalLink, GitPullRequest } from "lucide-react";
 import { Kbd } from "@/components/ui/kbd";
 import type { TaskLink } from "~/api/client";
 import { useKeys } from "~/lib/keys";
+import { RemoveButton, useTaskEdit } from "~/review/hide";
 
 // appLinks are the servers the task's agents linked on the box, such as a dev
 // server. hopper up forwards each to a laptop port when it is opened.
@@ -18,9 +19,10 @@ export function linkHref(taskId: string, l: TaskLink): string {
 
 // Links are the task's app links, then its PR, then what else its agents
 // linked, such as an artifact. Each opens in a new tab; o opens the first app
-// unless a card has o for itself (oKey false).
+// unless a card has o for itself (oKey false). Each but the PR can be removed.
 export function Links({ taskId, links, oKey = true }: { taskId: string; links: TaskLink[]; oKey?: boolean }) {
   const apps = appLinks(links);
+  const edit = useTaskEdit(taskId);
   useKeys((e) => {
     if (!oKey || e.key !== "o" || apps.length === 0) return false;
     window.open(linkHref(taskId, apps[0]), "_blank", "noopener,noreferrer");
@@ -35,14 +37,18 @@ export function Links({ taskId, links, oKey = true }: { taskId: string; links: T
         {ordered.map((l) => {
           const Icon = l.box_port ? AppWindow : l.source === "pr" ? GitPullRequest : ExternalLink;
           return (
-            <li key={l.url} className="flex min-w-0 items-center gap-2">
+            <li key={l.url} className="group flex min-w-0 items-center gap-2">
               <Icon className="size-3.5 shrink-0 text-gray-400" strokeWidth={1.5} />
               <LinkAnchor taskId={taskId} link={l} />
               {oKey && l === apps[0] && <Kbd className="ml-auto">o</Kbd>}
+              {l.source !== "pr" && (
+                <RemoveButton label={`Remove ${l.text}`} onClick={() => void edit.unlink(l.url)} className={oKey && l === apps[0] ? "" : "ml-auto"} />
+              )}
             </li>
           );
         })}
       </ul>
+      {edit.error && <p className="mt-1 text-[12px] text-red-600">{edit.error}</p>}
     </div>
   );
 }

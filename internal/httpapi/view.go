@@ -300,3 +300,31 @@ func (srv *Server) closeChat(ctx context.Context, r *http.Request) (any, error) 
 func (srv *Server) snapshotDiff(ctx context.Context, r *http.Request) (any, error) {
 	return srv.flow.SnapshotDiff(ctx, r.PathValue("id"))
 }
+
+// setDocHidden is Ben hiding a doc from the page, or showing it again.
+func (srv *Server) setDocHidden(ctx context.Context, r *http.Request) (any, error) {
+	var body struct {
+		Hidden *bool `json:"hidden"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		return nil, err
+	}
+	if body.Hidden == nil {
+		return nil, &api.Error{Code: api.CodeInvalidParams, Message: "invalid request body: missing hidden"}
+	}
+	return srv.flow.SetDocHidden(ctx, r.PathValue("id"), *body.Hidden)
+}
+
+// removeLink is Ben removing a link an agent added to the task.
+func (srv *Server) removeLink(ctx context.Context, r *http.Request) (any, error) {
+	var body struct {
+		URL string `json:"url"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		return nil, err
+	}
+	if body.URL == "" {
+		return nil, &api.Error{Code: api.CodeInvalidParams, Message: "invalid request body: missing url"}
+	}
+	return struct{}{}, srv.flow.RemoveTaskLink(ctx, r.PathValue("id"), body.URL)
+}

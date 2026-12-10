@@ -369,6 +369,12 @@ func (s *Service) Approve(
 	id, digest string,
 	selected []int,
 ) (RunStatus, error) {
+	// A run its agent withdrew since the last read must not start, so read
+	// the daemon's runs again first. Unreachable, the held run is approved
+	// as before.
+	if err := s.Refresh(ctx); err != nil {
+		slog.Warn("read runs from the daemon before an approval", "request", id, "err", err)
+	}
 	if err := s.holdOrRefresh(ctx, id); err != nil {
 		return RunStatus{}, err
 	}

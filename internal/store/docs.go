@@ -17,7 +17,11 @@ const (
 	DocDiff     DocKind = "diff"
 )
 
-const EventDocAdded EventType = "doc.added"
+const (
+	EventDocAdded  EventType = "doc.added"
+	EventDocHidden EventType = "doc.hidden"
+	EventDocShown  EventType = "doc.shown"
+)
 
 // ServedType is what a doc's file is served as. Only the image types hopper
 // show accepts are served as images; anything else is plain text, which the
@@ -43,9 +47,12 @@ type Doc struct {
 	Path      string    `json:"path"`
 	Round     int       `json:"round"`
 	CreatedAt time.Time `json:"created_at"`
+	// HiddenAt is when Ben or an agent put the doc away; the page lists it
+	// only when asked, and it no longer counts toward what a task shows.
+	HiddenAt time.Time `json:"hidden_at,omitzero"`
 }
 
-const docColumns = `id, task_id, kind, title, path, round, created_at`
+const docColumns = `id, task_id, kind, title, path, round, created_at, hidden_at`
 
 // NewDocID is the ID a doc's file is named after before the row exists.
 func NewDocID() string { return newID("d-") }
@@ -66,7 +73,7 @@ func (tx Tx) CreateDoc(ctx context.Context, d Doc) (*Doc, error) {
 	d.CreatedAt = storedTime(tx.now)
 	_, err := tx.tx.ExecContext(ctx, `
 INSERT INTO doc (`+docColumns+`)
-VALUES (?, ?, ?, ?, ?, ?, ?)`, d.ID, d.TaskID, d.Kind, d.Title, d.Path, d.Round, formatTime(d.CreatedAt))
+VALUES (?, ?, ?, ?, ?, ?, ?, '')`, d.ID, d.TaskID, d.Kind, d.Title, d.Path, d.Round, formatTime(d.CreatedAt))
 	if err != nil {
 		return nil, fmt.Errorf("create doc for %s: %w", d.TaskID, err)
 	}
@@ -137,13 +144,45 @@ func scanDoc(row rowScanner) (*Doc, error) {
 	var (
 		d         Doc
 		createdAt string
+		hiddenAt  string
 	)
-	if err := row.Scan(&d.ID, &d.TaskID, &d.Kind, &d.Title, &d.Path, &d.Round, &createdAt); err != nil {
+	if err := row.Scan(&d.ID, &d.TaskID, &d.Kind, &d.Title, &d.Path, &d.Round, &createdAt, &hiddenAt); err != nil {
 		return nil, err
 	}
 	var err error
 	if d.CreatedAt, err = parseTime(createdAt); err != nil {
 		return nil, fmt.Errorf("doc %s created_at: %w", d.ID, err)
 	}
+	if d.HiddenAt, err = parseTime(hiddenAt); err != nil {
+		return nil, fmt.Errorf("doc %s hidden_at: %w", d.ID, err)
+	}
 	return &d, nil
+}
+
+// SetDocHidden hides the doc or shows it again, with its event. Hiding a doc
+// already hidden, or showing one already shown, changes nothing.
+func (tx Tx) SetDocHidden(ctx context.Context, id string, hidden bool) (*Doc, error) {
+	d, err := getDoc(ctx, tx.tx, id)
+	if err != nil {
+		return nil, err
+	}
+	if hidden == !d.HiddenAt.IsZero() {
+		return d, nil
+	}
+	event := EventDocShown
+	d.HiddenAt = time.Time{}
+	if hidden {
+		event = EventDocHidden
+		d.HiddenAt = storedTime(tx.now)
+	}
+	if _, err := tx.tx.ExecContext(ctx, `
+UPDATE doc
+SET hidden_at = ?
+WHERE id = ?`, formatTime(d.HiddenAt), id); err != nil {
+		return nil, fmt.Errorf("hide doc %s: %w", id, err)
+	}
+	if err := appendJSONEvent(ctx, tx.tx, tx.now, d.TaskID, event, d); err != nil {
+		return nil, err
+	}
+	return d, nil
 }

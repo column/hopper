@@ -217,6 +217,9 @@ export interface Doc {
   title: string;
   round: number;
   created_at: string;
+  // hidden_at is when the doc was put away; a hidden doc is listed only
+  // under Hidden, where it can be shown again.
+  hidden_at?: string;
 }
 
 export type { Anchor };
@@ -617,6 +620,14 @@ export function createParent(p: NewParent): Promise<Parent> {
 
 export function setSetting(taskId: string, setting: SettingName, on: boolean): Promise<TaskSettings> {
   return call<TaskSettings>(`/api/tasks/${encodeURIComponent(taskId)}/settings`, { method: "POST", body: JSON.stringify({ setting, on }) });
+}
+
+export function setDocHidden(id: string, hidden: boolean): Promise<Doc> {
+  return call<Doc>(`/api/docs/${encodeURIComponent(id)}/hidden`, { method: "POST", body: JSON.stringify({ hidden }) });
+}
+
+export function removeLink(taskId: string, url: string): Promise<unknown> {
+  return call(`/api/tasks/${encodeURIComponent(taskId)}/links/remove`, { method: "POST", body: JSON.stringify({ url }) });
 }
 
 export function draftComment(d: { doc_id?: string; thread_id?: string; anchor?: Anchor; quote?: string; body: string }): Promise<Comment> {

@@ -66,22 +66,39 @@ func (s *Service) RemoveLink(ctx context.Context, sessionID, raw string) error {
 	if err != nil {
 		return err
 	}
-	err = s.store.InTx(ctx, func(tx store.Tx) error {
-		events, err := tx.LinkEvents(ctx, sess.TaskID)
+	return s.removeLink(ctx, sess.TaskID, sess.ID, u)
+}
+
+// RemoveTaskLink is Ben removing a link from the page. The task's PR is not
+// one of its agents' links, so it stays.
+func (s *Service) RemoveTaskLink(ctx context.Context, taskID, raw string) error {
+	u, err := normalLinkURL(raw)
+	if err != nil {
+		return err
+	}
+	if _, err := s.store.GetTask(ctx, taskID); err != nil {
+		return err
+	}
+	return s.removeLink(ctx, taskID, "", u)
+}
+
+func (s *Service) removeLink(ctx context.Context, taskID, sessionID, u string) error {
+	err := s.store.InTx(ctx, func(tx store.Tx) error {
+		events, err := tx.LinkEvents(ctx, taskID)
 		if err != nil {
 			return err
 		}
 		for _, l := range task.FoldLinks(linkChanges(events)) {
 			if l.URL == u {
-				return tx.RemoveLink(ctx, sess.TaskID, store.LinkChange{URL: u, SessionID: sess.ID})
+				return tx.RemoveLink(ctx, taskID, store.LinkChange{URL: u, SessionID: sessionID})
 			}
 		}
-		return validate.Errorf("task %s has no link %s", sess.TaskID, u)
+		return validate.Errorf("task %s has no link %s", taskID, u)
 	})
 	if err != nil {
 		return err
 	}
-	slog.Info("link removed", "task", sess.TaskID, "session", sess.ID, "url", u)
+	slog.Info("link removed", "task", taskID, "session", sessionID, "url", u)
 	return nil
 }
 
