@@ -2,13 +2,14 @@ import { useState } from "react";
 import { useDefaultLayout } from "react-resizable-panels";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { cn } from "@/lib/utils";
-import type { Answer, Request, Review, Row, Session, TaskDetail } from "~/api/client";
+import type { Answer, Question, Request, Review, Row, Session, TaskDetail } from "~/api/client";
 import { ChatActions } from "~/chat/ChatActions";
 import { BarTarget } from "~/components/action/bar";
 import { TypeIcon } from "~/components/icons";
 import { RequestCard } from "~/components/requests/Card";
 import { ErrorText } from "~/components/requests/common";
 import { TaskBastion, useBastionNeed } from "~/components/status/Bastion";
+import { waitingCount } from "~/components/terminal/asking";
 import { type TermTab, TerminalPane } from "~/components/terminal/TerminalPane";
 import type { TerminalState } from "~/components/terminal/useTerminal";
 import { age } from "~/lib/time";
@@ -64,14 +65,16 @@ function newest(sessions: Session[], role: Session["role"]): Session | undefined
   return sessions.filter((s) => s.role === role).sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
 }
 
-// termTabs are the task's terminals: its two agents, attached live, a shell
-// in its worktree, and the output of the commands Ben approved for it.
-function termTabs(sessions: Session[]): TermTab[] {
+// termTabs are the bottom of the task: Ben's questions to its coder, first and
+// shown by default, its two agents, attached live, a shell in its worktree,
+// and the output of the commands Ben approved for it.
+function termTabs(sessions: Session[], questions: Question[]): TermTab[] {
   const coder = newest(sessions, "main");
   const reviewer = newest(sessions, "review");
   const attach = (id: string, label: string, s: Session | undefined, shell: boolean): TermTab =>
     s ? { id, label, kind: "xterm", sessionId: s.id, shell } : { id, label, kind: "none", note: `No ${label.toLowerCase()} running` };
   return [
+    { id: "ask", label: waitingCount(questions) > 0 ? `Ask · ${waitingCount(questions)} waiting` : "Ask", kind: "ask" },
     attach("coder", "Code agent", coder, false),
     attach("reviewer", "Review agent", reviewer, false),
     coder ? attach("shell", "Shell", coder, true) : { id: "shell", label: "Shell", kind: "none", note: "The shell opens in the code agent's worktree, once it runs" },
@@ -103,7 +106,7 @@ export function TaskPane(props: Props) {
       <ResizablePanel id="terminals" defaultSize="38%" minSize="160px" className="flex min-h-0 flex-col">
         <TerminalPane
           key={row.id}
-          tabs={termTabs(loaded?.sessions ?? [])}
+          tabs={termTabs(loaded?.sessions ?? [], loaded?.questions ?? [])}
           tab={term.tab}
           taskId={row.id}
           output={term.output}

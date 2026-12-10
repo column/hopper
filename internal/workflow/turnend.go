@@ -22,6 +22,7 @@ func (s *Service) beforeTurnEndSteps() []beforeStep {
 		s.briefWritten,
 		s.verdictGiven,
 		s.threadsReplied,
+		s.questionsAnswered,
 	}
 }
 

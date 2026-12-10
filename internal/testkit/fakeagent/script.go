@@ -11,6 +11,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -57,7 +58,8 @@ type Rule struct {
 type Step struct {
 	// Hopper is the arguments to the hopper binary. In each, {{text}} is
 	// replaced with the text that arrived, {{rest}} with what follows When,
-	// and {{commentN}} with the Nth comment ID in the text.
+	// {{commentN}} with the Nth comment ID in the text, and {{questionN}} with
+	// the Nth question ID.
 	Hopper []string `json:"hopper,omitempty"`
 	// Run is a command and its arguments, run where the agent runs and
 	// expanded as Hopper's are, as an agent's shell tool would.
@@ -136,22 +138,31 @@ func (s Script) validate() error {
 	return nil
 }
 
-var commentID = regexp.MustCompile(`\bc-[0-9a-z]{8}\b`)
-
-var commentRef = regexp.MustCompile(`\{\{comment([1-9])\}\}`)
+var (
+	commentID   = regexp.MustCompile(`\bc-[0-9a-z]{8}\b`)
+	commentRef  = regexp.MustCompile(`\{\{comment([1-9])\}\}`)
+	questionID  = regexp.MustCompile(`\bq-[0-9a-z]{8}\b`)
+	questionRef = regexp.MustCompile(`\{\{question([1-9])\}\}`)
+)
 
 func expand(arg, text, rest string) string {
 	arg = strings.NewReplacer("{{text}}", text, "{{rest}}", rest).Replace(arg)
-	return commentRef.ReplaceAllStringFunc(arg, func(ref string) string {
-		n := int(ref[len("{{comment")] - '0')
+	return nthID(nthID(arg, text, commentRef, commentID), text, questionRef, questionID)
+}
+
+// nthID replaces each ref in arg, which names N in its first group, with the
+// Nth distinct ID in text. A ref past the last ID stays as it is.
+func nthID(arg, text string, ref, id *regexp.Regexp) string {
+	return ref.ReplaceAllStringFunc(arg, func(r string) string {
+		n, _ := strconv.Atoi(ref.FindStringSubmatch(r)[1])
 		var ids []string
-		for _, id := range commentID.FindAllString(text, -1) {
-			if !slices.Contains(ids, id) {
-				ids = append(ids, id)
+		for _, found := range id.FindAllString(text, -1) {
+			if !slices.Contains(ids, found) {
+				ids = append(ids, found)
 			}
 		}
 		if n > len(ids) {
-			return ref
+			return r
 		}
 		return ids[n-1]
 	})

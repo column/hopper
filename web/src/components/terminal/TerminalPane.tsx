@@ -4,15 +4,18 @@ import "@xterm/xterm/css/xterm.css";
 import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import type { OutputTarget } from "~/components/requests/Run";
+import { AskTab } from "~/components/terminal/AskTab";
 import { connectTerm, type TermStatus } from "~/components/terminal/connection";
 import { RunsTab } from "~/components/terminal/RunsTab";
 
 const STATUS = "ml-auto truncate text-[12px] text-muted-foreground";
 const DOWN = "text-yellow-700 dark:text-yellow-500";
 
-// A tab is a terminal on a session (its agent, or a shell beside it), the
-// task's approved commands, or a note that what it would show is not running.
+// A tab is Ben's questions to the coder, a terminal on a session (its agent,
+// or a shell beside it), the task's approved commands, or a note that what it
+// would show is not running.
 export type TermTab = { id: string; label: string } & (
+  | { kind: "ask" }
   | { kind: "xterm"; sessionId: string; shell: boolean }
   | { kind: "runs" }
   | { kind: "none"; note: string }
@@ -28,8 +31,8 @@ interface PaneProps {
   onOutput: (target: OutputTarget) => void;
 }
 
-// TerminalPane is the bottom of the task: its agents' terminals, a shell, and
-// run output. A terminal stays connected once opened, until the task changes.
+// TerminalPane is the bottom of the task: questions to its coder, its agents'
+// terminals, a shell, and run output. A terminal stays connected once opened, until the task changes.
 export function TerminalPane({ tabs, tab, taskId, output, onTab, onOutput }: PaneProps) {
   const current = tabs.find((t) => t.id === tab) ?? tabs[0];
   const [opened, setOpened] = useState<Set<string>>(() => new Set([current.id]));
@@ -77,6 +80,7 @@ export function TerminalPane({ tabs, tab, taskId, output, onTab, onOutput }: Pan
             onStatus={(st) => setStatuses((all) => ({ ...all, [t.id]: st }))}
           />
         ))}
+      {tabs.some((t) => t.kind === "ask") && <AskTab taskId={taskId} active={current.kind === "ask"} />}
       {current.kind === "runs" && <RunsTab taskId={taskId} output={output} onOutput={onOutput} />}
       {current.kind === "none" && <p className="m-auto text-[13px] text-muted-foreground">{current.note}</p>}
       {(focused || status?.state === "closed") && (

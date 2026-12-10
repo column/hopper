@@ -27,15 +27,24 @@ func (s *Service) Queue(
 	tx store.Tx,
 	m store.Message,
 ) error {
+	_, err := s.queue(ctx, tx, m)
+	return err
+}
+
+func (s *Service) queue(
+	ctx context.Context,
+	tx store.Tx,
+	m store.Message,
+) (*store.Message, error) {
 	if m.Role != store.SessionRoleMain && m.Role != store.SessionRoleReview {
-		return fmt.Errorf("queue message for task %s: unknown role %q", m.TaskID, m.Role)
+		return nil, fmt.Errorf("queue message for task %s: unknown role %q", m.TaskID, m.Role)
 	}
 	queued, err := tx.CreateMessage(ctx, m)
 	if err != nil {
-		return fmt.Errorf("queue message for task %s: %w", m.TaskID, err)
+		return nil, fmt.Errorf("queue message for task %s: %w", m.TaskID, err)
 	}
 	slog.Info("message queued", "task", queued.TaskID, "role", queued.Role, "kind", queued.Kind, "message", queued.ID)
-	return nil
+	return queued, nil
 }
 
 // RunOutbox delivers messages whenever the store changes (a message queued,

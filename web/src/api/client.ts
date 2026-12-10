@@ -104,6 +104,19 @@ export interface TaskDetail {
   close_state?: string;
   close_removes?: boolean;
   threads?: Thread[];
+  questions?: Question[];
+}
+
+// Question is one of Ben's questions to the task's coder, asked from the Ask
+// tab: queued until the coder's turn is free, asked once it reached the
+// coder, then answered in markdown.
+export interface Question {
+  id: string;
+  text: string;
+  asked_at: string;
+  answer?: string;
+  answered_at?: string;
+  state: "queued" | "asked" | "answered";
 }
 
 // TaskLink is a link on a task: its PR, or one an agent added. text is the label,
@@ -424,6 +437,12 @@ export function createQuickTask(q: QuickTask): Promise<Row> {
 // say queues Ben's text for a chat's agent.
 export function say(taskId: string, text: string): Promise<Row> {
   return call<Row>(`/api/tasks/${encodeURIComponent(taskId)}/actions/say`, { method: "POST", body: JSON.stringify({ text }) });
+}
+
+// ask queues Ben's question for the task's coder, which answers it with
+// hopper answer.
+export function ask(taskId: string, text: string): Promise<Row> {
+  return call<Row>(`/api/tasks/${encodeURIComponent(taskId)}/actions/ask`, { method: "POST", body: JSON.stringify({ text }) });
 }
 
 export function promote(taskId: string, p: Promotion): Promise<Row> {

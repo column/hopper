@@ -65,6 +65,24 @@ func eventDetail(e store.Event) string {
 			return ""
 		}
 		return fmt.Sprintf("run=%s request=%s step=%d site=%s state=%s %s", r.ID, r.RequestID, r.Step, r.Site, r.State, run.FormatArgv(r.Argv))
+	case strings.HasPrefix(string(e.Type), "question."):
+		var c store.QuestionChange
+		if err := json.Unmarshal(e.Payload, &c); err != nil {
+			return ""
+		}
+		detail := "question=" + c.ID
+		if c.SessionID != "" {
+			detail += fmt.Sprintf(" session=%s", c.SessionID)
+		}
+		if e.Type == store.EventQuestionReminded {
+			detail += fmt.Sprintf(" turn=%d", c.Turn)
+		}
+		if text := []rune(oneLine(c.Text)); len(text) > questionDetailLimit {
+			detail += " " + string(text[:questionDetailLimit-1]) + "…"
+		} else if len(text) > 0 {
+			detail += " " + string(text)
+		}
+		return detail
 	case strings.HasPrefix(string(e.Type), "wait."):
 		var w store.Wait
 		if err := json.Unmarshal(e.Payload, &w); err != nil {
@@ -171,6 +189,9 @@ func eventDetail(e store.Event) string {
 
 // oneLine keeps a detail that quotes agent text, which may span lines, on
 // its event's row.
+// questionDetailLimit keeps a long question or answer to one readable line.
+const questionDetailLimit = 120
+
 func oneLine(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }

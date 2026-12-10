@@ -18,6 +18,7 @@
     "src/components/requests/selection.ts",
     "src/chat/parents.ts",
     "src/review/markdown.ts",
-    "src/review/anchors.ts"
+    "src/review/anchors.ts",
+    "src/components/terminal/asking.ts"
   ]
 }

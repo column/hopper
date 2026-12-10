@@ -1,6 +1,6 @@
 ---
 name: hopper
-description: How to work inside a hopper session (HOPPER_SESSION is set). Use it before asking Ben anything, before asking him to run an aws or kubectl command, a script or an internalappsproxy write, before handing work back for review, when you start or publish something Ben will want to open, before ending every turn, to keep the task brief current, and in a chat, to name it or make it a ticket.
+description: How to work inside a hopper session (HOPPER_SESSION is set). Use it before asking Ben anything, when Ben asks you a question (q-...), before asking him to run an aws or kubectl command, a script or an internalappsproxy write, before handing work back for review, when you start or publish something Ben will want to open, before ending every turn, to keep the task brief current, and in a chat, to name it or make it a ticket.
 ---
 
 # Working in a hopper session
@@ -38,6 +38,21 @@ hopper ask "Tabs or spaces for the new config files?" -o "Tabs" -o "Spaces" --co
 - Ben may pick an option or reply in his own words.
 - **End your turn after asking.** Do not wait, poll or keep working on what depends on the answer. The answer arrives as your next message, starting `Ben answered your question r-...`.
 - If hopper rejects the question, it says which limit was broken. Shorten it and ask again.
+
+## Answer Ben's questions
+
+Ben can ask you a question from the page while you work. It arrives as a message starting `Ben asks (question q-...)`, after your current turn if one is running. Answer it with `hopper answer`, then carry on with the work in your brief:
+
+```
+hopper answer q-abc123 --body-file answer.md
+hopper answer q-abc123 <<'END'
+The cache is keyed by tenant because ...
+END
+```
+
+- The answer is markdown, at most 20000 characters. Ben reads it on the page, not in this terminal, so put the whole answer there: lead with it, then the detail he needs. Bullets, code and links render.
+- If a turn ends with a question that reached you unanswered, hopper stops it once to remind you. Answer, then end your turn.
+- Running `hopper answer` again for the same question replaces your answer.
 
 ## Ask Ben to run a command
 
@@ -213,6 +228,7 @@ hopper chat promote --title "Speed up the e2e job" --project "Infra"
 
 ## Order at the end of a turn
 
-1. `hopper brief set ...`
-2. `hopper ask ...`, `hopper run -f ...` or `hopper review ...` if you need Ben
-3. End your turn.
+1. `hopper answer q-...` for any question Ben asked you
+2. `hopper brief set ...`
+3. `hopper ask ...`, `hopper run -f ...` or `hopper review ...` if you need Ben
+4. End your turn.
