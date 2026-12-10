@@ -17,7 +17,14 @@ fi
 sha=$(git rev-parse HEAD)
 run=$(gh run list -R column/hopper --commit "$sha" --workflow CI --event push --json status,conclusion,url \
 	--jq '.[0] // empty | "\(.status) \(if (.conclusion // "") == "" then "none" else .conclusion end) \(.url)"')
-[ -n "$run" ] || refuse "no CI run on main for $sha; land it with make land first"
+tries=0
+while [ -z "$run" ]; do
+	[ "$tries" -lt 8 ] || refuse "no CI run on main for $sha; land it with make land first"
+	tries=$((tries + 1))
+	sleep 15
+	run=$(gh run list -R column/hopper --commit "$sha" --workflow CI --event push --json status,conclusion,url \
+		--jq '.[0] // empty | "\(.status) \(if (.conclusion // "") == "" then "none" else .conclusion end) \(.url)"')
+done
 # shellcheck disable=SC2086 # split into status, conclusion and url
 set -- $run
 tries=0
