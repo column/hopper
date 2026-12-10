@@ -154,7 +154,9 @@ func New(d Deps) *Service {
 	if s.now == nil {
 		s.now = time.Now
 	}
-	s.started = s.now()
+	// The store keeps times to the microsecond, so a chat made in the
+	// microsecond the daemon started is not taken for an older one.
+	s.started = s.now().Truncate(time.Microsecond)
 	return s
 }
 

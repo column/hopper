@@ -453,7 +453,7 @@ func TestRecoverChatsDropsOnlyChatsAStoppedDaemonWasStarting(t *testing.T) {
 	}
 	// A daemon starts, and a chat is being started for Ben as it recovers.
 	r.restart()
-	r.flow.started = time.Now()
+	r.flow.started = time.Now().Truncate(time.Microsecond)
 	fresh, _, err := r.store.CreateChat(r.ctx, store.Task{Title: chatTitle, Repo: "hopper"}, false)
 	if err != nil {
 		t.Fatal(err)
