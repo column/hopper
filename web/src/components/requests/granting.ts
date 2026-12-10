@@ -21,10 +21,13 @@ export function lengths(asked: number): number[] {
   return [asked, ...shorter.filter((m) => m < asked)];
 }
 
-// timeLeft is how long a live grant has, as the strip shows it.
+// timeLeft is how long a live grant has, as the strip shows it. It rounds
+// down: the strip's now can be up to a tick old, and rounding up then showed
+// a 30m grant as 31m left.
 export function timeLeft(expiresAt: string, now: number): string {
   const ms = Date.parse(expiresAt) - now;
   if (!Number.isFinite(ms) || ms <= 0) return "ending";
-  const mins = Math.ceil(ms / 60_000);
+  const mins = Math.floor(ms / 60_000);
+  if (mins < 1) return "under 1m left";
   return mins < 60 ? `${mins}m left` : `${Math.floor(mins / 60)}h ${mins % 60}m left`;
 }

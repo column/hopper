@@ -21,7 +21,9 @@ test("lengths read and travel back as hopper up takes them", () => {
 
 test("the strip counts down to the expiry", () => {
   const now = Date.parse("2026-12-09T20:00:00Z");
-  assert.equal(timeLeft("2026-12-09T20:09:30Z", now), "10m left");
+  assert.equal(timeLeft("2026-12-09T20:09:30Z", now), "9m left");
+  assert.equal(timeLeft("2026-12-09T20:30:40Z", now), "30m left", "a 30m grant read with a now 40s old");
+  assert.equal(timeLeft("2026-12-09T20:00:40Z", now), "under 1m left");
   assert.equal(timeLeft("2026-12-09T21:30:00Z", now), "1h 30m left");
   assert.equal(timeLeft("2026-12-09T19:59:00Z", now), "ending");
 });
