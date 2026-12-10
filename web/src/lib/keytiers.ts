@@ -51,3 +51,8 @@ export function dispatch(e: KeyboardEvent, tiers: Tier[], keyboardFocus: unknown
     }
   }
 }
+
+// modalOpen says whether a modal holds the keys.
+export function modalOpen(): boolean {
+  return entries.some((x) => x.tier === "modal");
+}

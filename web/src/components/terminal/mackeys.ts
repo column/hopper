@@ -12,3 +12,9 @@ export function macKeyBytes(e: { key: string; metaKey: boolean; ctrlKey: boolean
   }
   return null;
 }
+
+// isToggleKey is Cmd+B, which moves the cursor into the terminal shown and out
+// of it again.
+export function isToggleKey(e: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }): boolean {
+  return e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "b";
+}

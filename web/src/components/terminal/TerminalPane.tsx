@@ -4,10 +4,11 @@ import "@xterm/xterm/css/xterm.css";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { useFallbackKeys } from "~/lib/keys";
+import { modalOpen } from "~/lib/keytiers";
 import type { OutputTarget } from "~/components/requests/Run";
 import { AskTab } from "~/components/terminal/AskTab";
 import { connectTerm, type TermStatus } from "~/components/terminal/connection";
-import { macKeyBytes } from "~/components/terminal/mackeys";
+import { isToggleKey, macKeyBytes } from "~/components/terminal/mackeys";
 import { RunsTab } from "~/components/terminal/RunsTab";
 import { cycle } from "~/components/terminal/tabs";
 
@@ -72,6 +73,19 @@ export function TerminalPane({ tabs, tab, taskId, output, onTab, onOutput, aside
     return false;
   });
 
+  // ⌘b anywhere on the page puts the cursor in the terminal shown. In the
+  // terminal, TermView takes ⌘b to leave and marks it handled, so it stops there.
+  useEffect(() => {
+    if (current.kind !== "xterm") return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.type !== "keydown" || e.defaultPrevented || !isToggleKey(e) || modalOpen()) return;
+      e.preventDefault();
+      setFocusToken((n) => n + 1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [current.kind]);
+
   const status = statuses[current.id];
   const ask = tabs.some((t) => t.kind === "ask");
   const pane = useRef<HTMLElement>(null);
@@ -100,7 +114,11 @@ export function TerminalPane({ tabs, tab, taskId, output, onTab, onOutput, aside
             {t.label}
           </button>
         ))}
-        {tabs.length > 1 && <span className="ml-1 text-[11px] text-muted-foreground/70">{"{ }"} switch tabs{ask ? " · q asks" : ""}</span>}
+        {(tabs.length > 1 || current.kind === "xterm") && (
+          <span className="ml-1 text-[11px] text-muted-foreground/70">
+            {[tabs.length > 1 && "{ } switch tabs", ask && "q asks", current.kind === "xterm" && !focused && "⌘b enters the terminal"].filter(Boolean).join(" · ")}
+          </span>
+        )}
         <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-3">
           {current.kind === "xterm" && status && <TermStatusLine status={status} />}
           {aside?.(current)}
@@ -188,7 +206,7 @@ function TermView({ sessionId, shell, active, focusToken, onFocus, onStatus }: V
     });
 
     term.attachCustomKeyEventHandler((e) => {
-      if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "b") {
+      if (isToggleKey(e)) {
         if (e.type === "keydown") {
           e.preventDefault();
           term.blur();
