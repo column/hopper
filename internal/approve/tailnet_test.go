@@ -630,6 +630,19 @@ func TestThePageGetsTheLatestTailnetViewLast(t *testing.T) {
 		last = v
 		mu.Unlock()
 	}
+	// publish sends only a view that changed, so start from one the page
+	// has not seen: otherwise, if every racing publish reads the mode it
+	// was last sent, none is sent here and last stays empty.
+	w.mu.Lock()
+	w.mode = map[tailnet.Mode]tailnet.Mode{tailnet.ModeAsk: tailnet.ModeAuto, tailnet.ModeAuto: tailnet.ModeAsk}[w.mode]
+	w.mu.Unlock()
+	w.publish()
+	mu.Lock()
+	seeded := last.Mode != ""
+	mu.Unlock()
+	if !seeded {
+		t.Fatal("a publish that changed the mode sent nothing")
+	}
 	var wg sync.WaitGroup
 	for i := range 50 {
 		wg.Go(func() {
