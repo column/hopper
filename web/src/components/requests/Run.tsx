@@ -321,6 +321,13 @@ function Bindings({ step, steps }: { step: StepStatus; steps: StepStatus[] }) {
   ));
 }
 
+// Withheld says the agent was told only that the step's output was withheld;
+// Ben still reads it here.
+export function Withheld({ step }: { step: StepStatus }) {
+  if (!step.withheld) return null;
+  return <p className="mt-1 text-[12px] text-muted-foreground">Output withheld from the agent: it looked like a card number or a credential</p>;
+}
+
 function Outcome({ step, onOpen }: { step: StepStatus; onOpen?: () => void }) {
   if (!finalState(step.state) || step.state === "omitted") return null;
   const parts: string[] = [];
@@ -329,6 +336,7 @@ function Outcome({ step, onOpen }: { step: StepStatus; onOpen?: () => void }) {
   return (
     <>
       {parts.length > 0 && <p className="mt-1 text-[12px] text-muted-foreground">{parts.join(" · ")}</p>}
+      <Withheld step={step} />
       {step.summary && (
         <pre className="mt-1 max-h-30 overflow-auto font-mono text-[12px] leading-snug whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">
           {step.summary}

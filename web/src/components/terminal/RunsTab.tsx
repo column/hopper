@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
 import { finalState, type RunStatus, type StepStatus } from "~/api/client";
 import { useTaskRuns } from "~/api/queries";
-import { duration, type OutputTarget, StepCommand, stateLabels, stateTone, title } from "~/components/requests/Run";
+import { duration, type OutputTarget, StepCommand, stateLabels, stateTone, title, Withheld } from "~/components/requests/Run";
 import { RunPane } from "./RunPane";
 
 interface Props {
@@ -45,6 +45,7 @@ export function RunsTab({ taskId, output, onOutput }: Props) {
           <li key={key} data-step={key} className="text-[13px]">
             <p className="font-medium">{title(step)}</p>
             <StepCommand step={step} steps={run.steps} />
+            <Withheld step={step} />
             {!started(step) ? (
               <p className="mt-1.5 text-[12px] text-muted-foreground">approved, waiting to start</p>
             ) : key === shown ? (
