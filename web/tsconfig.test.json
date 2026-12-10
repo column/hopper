@@ -10,6 +10,7 @@
     "src/lib/text.ts",
     "src/components/requests/answering.ts",
     "src/lib/shell.ts",
-    "src/components/queue/order.ts"
+    "src/components/queue/order.ts",
+    "src/components/task/loop.ts"
   ]
 }

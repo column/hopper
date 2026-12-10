@@ -12,6 +12,8 @@ import type { TerminalState } from "~/components/terminal/useTerminal";
 import { age } from "~/lib/time";
 import { Brief } from "./Brief";
 import { Links } from "./Links";
+import { loopLine } from "./loop";
+import { SkipReview } from "./SkipReview";
 
 interface Props {
   row: Row;
@@ -103,6 +105,7 @@ function BriefColumn({ row, error, loaded }: Props & { loaded: TaskDetail | null
   return (
     <div className="no-scrollbar h-full overflow-y-auto px-6 pt-5 pb-8">
       <h2 className="text-[20px] leading-[1.2] font-medium tracking-[-0.022em] text-blue-800 [overflow-wrap:anywhere] dark:text-white">{row.title}</h2>
+      {row.loop && <p className="mt-1.5 text-[13px] text-muted-foreground">{loopLine(row.loop)}</p>}
       {error && <ErrorText>{error}</ErrorText>}
       {loaded && (
         <div className="mt-4">
@@ -119,7 +122,8 @@ function BriefColumn({ row, error, loaded }: Props & { loaded: TaskDetail | null
 function ActionColumn({ row, now, cards, activeId, notice, term, onActivate, onAnswer, onDecided }: Props) {
   const [bar, setBar] = useState<HTMLElement | null>(null);
   const active = cards.find((r) => r.id === activeId) ?? cards[0];
-  const acting = cards.length > 0 || row.state === "needs you";
+  const skippable = cards.length === 0 && row.actions.includes("skip-review");
+  const acting = cards.length > 0 || row.state === "needs you" || skippable;
   return (
     <BarTarget.Provider value={bar}>
       <div className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto">
@@ -149,7 +153,8 @@ function ActionColumn({ row, now, cards, activeId, notice, term, onActivate, onA
           <div className="sticky bottom-0 shrink-0 border-t bg-gray-25 px-6 py-3.5 dark:bg-white/[0.03]">
             {notice && <ErrorText className="mt-0 mb-2">Not sent: {notice}</ErrorText>}
             {cards.length > 1 && <p className="mb-2 text-[12px] text-muted-foreground">Answering {cards.indexOf(active) + 1} of {cards.length}; click a card to switch</p>}
-            {cards.length === 0 && <p className="text-[13px]">Needs you: {row.reason}</p>}
+            {cards.length === 0 && row.state === "needs you" && <p className={cn("text-[13px]", skippable && "mb-2.5")}>Needs you: {row.reason}</p>}
+            {skippable && <SkipReview key={row.id} row={row} />}
             <div ref={setBar} />
           </div>
         )}

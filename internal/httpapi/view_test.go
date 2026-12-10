@@ -17,6 +17,7 @@ import (
 	"github.com/column/hopper/internal/run"
 	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/task"
+	"github.com/column/hopper/internal/workflow"
 )
 
 func TestViewPutsNeedsYouFirstWithRequestsAndActions(t *testing.T) {
@@ -54,11 +55,11 @@ func TestViewPutsNeedsYouFirstWithRequestsAndActions(t *testing.T) {
 	if len(first.Requests) != 1 || first.Requests[0].ID != question.ID || !slices.Equal(first.Requests[0].Choices, []string{"tabs", "spaces"}) {
 		t.Errorf("first row requests = %+v, want the question with its choices", first.Requests)
 	}
-	if !slices.Equal(first.Actions, []Action{ActionAnswer}) {
-		t.Errorf("first row actions = %v, want answer", first.Actions)
+	if !slices.Equal(first.Actions, []Action{ActionAnswer, ActionSkipReview}) {
+		t.Errorf("first row actions = %v, want answer and skip-review", first.Actions)
 	}
-	if second.ID != working.ID || second.State != task.Working || len(second.Actions) != 0 || second.Requests == nil {
-		t.Errorf("second row = %+v, want %s working with no requests or actions", second, working.ID)
+	if second.ID != working.ID || second.State != task.Working || !slices.Equal(second.Actions, []Action{ActionSkipReview}) || second.Requests == nil {
+		t.Errorf("second row = %+v, want %s working with no requests and only skip-review", second, working.ID)
 	}
 }
 
@@ -83,8 +84,8 @@ func TestARunAloneOffersNoAnswer(t *testing.T) {
 		t.Fatalf("rows = %+v, want the one task", view.Rows)
 	}
 	row := view.Rows[0]
-	if row.State != task.NeedsYou || len(row.Requests) != 1 || len(row.Actions) != 0 {
-		t.Errorf("row = %s with %d requests and actions %v, want needs you, the run, and no actions", row.State, len(row.Requests), row.Actions)
+	if row.State != task.NeedsYou || len(row.Requests) != 1 || slices.Contains(row.Actions, ActionAnswer) {
+		t.Errorf("row = %s with %d requests and actions %v, want needs you, the run, and no answer", row.State, len(row.Requests), row.Actions)
 	}
 }
 
@@ -238,6 +239,11 @@ func TestSkipReview(t *testing.T) {
 	if l.Phase != store.LoopPhaseBen || l.WaitingOn != store.WaitingOnCoder {
 		t.Errorf("loop = %+v, want Ben's review marked for when the coder finishes", l)
 	}
+	var detail TaskDetail
+	h.getJSON("/v1/tasks/"+task.ID, &detail)
+	if slices.Contains(detail.Task.Actions, ActionSkipReview) || detail.Task.Loop == nil || detail.Task.Loop.Phase != store.LoopPhaseBen {
+		t.Errorf("after skipping, actions = %v and loop = %+v, want no skip-review and Ben's phase", detail.Task.Actions, detail.Task.Loop)
+	}
 	decodeResponse(t, h.do(http.MethodPost, path, h.token, ""), http.StatusBadRequest, nil)
 	decodeResponse(t, h.do(http.MethodPost, "/v1/tasks/t-missing/actions/skip-review", h.token, ""), http.StatusNotFound, nil)
 	decodeResponse(t, h.do(http.MethodPost, path, "", ""), http.StatusUnauthorized, nil)
@@ -258,5 +264,34 @@ func TestTaskDetailListsLinks(t *testing.T) {
 	h.getJSON("/v1/tasks/"+task.ID, &d)
 	if len(d.Links) != 1 || d.Links[0].Text != "Page" || d.Links[0].URL != "http://localhost:5173/" {
 		t.Errorf("links = %+v", d.Links)
+	}
+}
+
+func TestReviewSkippableMatchesSkipReview(t *testing.T) {
+	agent := &store.Loop{Phase: store.LoopPhaseAgent, WaitingOn: store.WaitingOnReviewer}
+	ben := &store.Loop{Phase: store.LoopPhaseBen, WaitingOn: store.WaitingOnBen}
+	tests := []struct {
+		name  string
+		kind  store.TaskKind
+		stage store.Stage
+		loop  *store.Loop
+		want  bool
+	}{
+		{"queued", store.TaskKindTask, store.StageQueued, nil, true},
+		{"coding", store.TaskKindTask, store.StageCoding, nil, true},
+		{"agent review", store.TaskKindTask, store.StageReview, agent, true},
+		{"review without a loop", store.TaskKindTask, store.StageReview, nil, false},
+		{"already Ben's", store.TaskKindTask, store.StageReview, ben, false},
+		{"skipped while coding", store.TaskKindTask, store.StageCoding, &store.Loop{Phase: store.LoopPhaseBen, WaitingOn: store.WaitingOnCoder}, false},
+		{"landing", store.TaskKindTask, store.StageLanding, ben, false},
+		{"chat", store.TaskKindChat, store.StageCoding, nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			v := workflow.TaskView{Task: store.Task{Kind: tt.kind, Stage: tt.stage}, Loop: tt.loop}
+			if got := reviewSkippable(v); got != tt.want {
+				t.Errorf("reviewSkippable = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }

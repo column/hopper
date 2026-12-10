@@ -16,7 +16,10 @@ import (
 
 type Action string
 
-const ActionAnswer Action = "answer"
+const (
+	ActionAnswer     Action = "answer"
+	ActionSkipReview Action = "skip-review"
+)
 
 type Row struct {
 	workflow.TaskView
@@ -113,7 +116,19 @@ func rowOf(v workflow.TaskView) Row {
 	if slices.ContainsFunc(v.Requests, answerable) {
 		actions = append(actions, ActionAnswer)
 	}
+	if reviewSkippable(v) {
+		actions = append(actions, ActionSkipReview)
+	}
 	return Row{TaskView: v, Actions: actions}
+}
+
+// reviewSkippable is when workflow.SkipReview takes the task: before the
+// coder finishes, or during an agent review.
+func reviewSkippable(v workflow.TaskView) bool {
+	if v.Kind != store.TaskKindTask || (v.Loop != nil && v.Loop.Phase == store.LoopPhaseBen) {
+		return false
+	}
+	return v.Stage == store.StageQueued || v.Stage == store.StageCoding || (v.Stage == store.StageReview && v.Loop != nil)
 }
 
 // A run is approved on the laptop, which composes its commands; the daemon

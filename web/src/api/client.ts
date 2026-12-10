@@ -28,6 +28,16 @@ export interface Row {
   brief_stale?: boolean;
   requests: Request[];
   actions: string[];
+  loop?: Loop;
+}
+
+// Loop is a task's agent review: the round in progress, whose move it is, and
+// the rounds Ben allowed past the cap.
+export interface Loop {
+  round: number;
+  phase: "agent" | "ben";
+  waiting_on: "coder" | "reviewer" | "ben";
+  extended: number;
 }
 
 export interface View {
@@ -239,6 +249,10 @@ export function answer(requestId: string, a: Answer): Promise<unknown> {
     method: "POST",
     body: JSON.stringify(a),
   });
+}
+
+export function skipReview(taskId: string): Promise<Loop> {
+  return call<Loop>(`/api/tasks/${encodeURIComponent(taskId)}/actions/skip-review`, { method: "POST" });
 }
 
 export function getBastion(signal?: AbortSignal): Promise<BastionStatus> {
