@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
 import type { Row, State } from "~/api/client";
 import { isDown, isUp, useKeys } from "~/lib/keys";
+import { StageChip } from "~/components/task/StageChip";
 import { age } from "~/lib/time";
 import { openCards, stateOrder } from "./order";
 
@@ -52,18 +53,23 @@ export function QueueList({ tasks, chats, selectedId, sent, now, onSelect }: Pro
         aria-current={selected || undefined}
         onClick={() => onSelect(task.id)}
         className={cn(
-          "flex h-10 cursor-pointer items-center gap-3 border-b px-4 text-[14px] hover:bg-gray-50 dark:hover:bg-white/[0.04]",
+          "grid cursor-pointer gap-1 border-b px-4 py-2.5 text-[14px] hover:bg-gray-50 dark:hover:bg-white/[0.04]",
           muted && "text-muted-foreground",
           selected && "bg-gray-100 hover:bg-gray-100 dark:bg-white/[0.07] dark:hover:bg-white/[0.07]",
         )}
       >
-        <span className="min-w-0 flex-1 truncate">{task.title}</span>
-        <span
-          className={cn(
-            "shrink-0 text-[12px] text-muted-foreground tabular-nums",
-            task.kind === "chat" && task.state === "needs you" && "text-orange-600 dark:text-orange-400",
-          )}
-        >{age(card?.created_at ?? task.since, now)}</span>
+        <div className="flex items-center gap-3">
+          <span className="min-w-0 flex-1 truncate">{task.title}</span>
+          <span
+            className={cn(
+              "shrink-0 text-[12px] text-muted-foreground tabular-nums",
+              task.kind === "chat" && task.state === "needs you" && "text-orange-600 dark:text-orange-400",
+            )}
+          >
+            {age(card?.created_at ?? task.since, now)}
+          </span>
+        </div>
+        <StageChip row={task} now={now} className="justify-self-start" />
       </li>
     );
   };

@@ -1,0 +1,52 @@
+// Run with `npm test`, which compiles stage.ts first.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { stageChip } from "../../../.test-out/components/task/stage.js";
+
+const now = Date.parse("2026-12-09T12:00:00Z");
+const pr = (over = {}) => ({
+  number: 40242,
+  url: "https://github.com/column/column/pull/40242",
+  state: "open",
+  ci: "pending",
+  mergeable: "clean",
+  review: "",
+  reviewers: [],
+  failing: [],
+  checked_at: "2026-12-09T11:59:30Z",
+  stale_after: "2026-12-09T12:01:30Z",
+  waits: ["ci"],
+  ...over,
+});
+const row = (over = {}) => ({ kind: "task", stage: "pr", requests: [], ...over });
+const label = (r) => stageChip(r, now)?.label;
+
+test("the stages before a PR", () => {
+  assert.equal(label(row({ stage: "queued" })), "Queued");
+  assert.equal(label(row({ stage: "coding" })), "Coding");
+  assert.equal(label(row({ stage: "review", loop: { phase: "agent" } })), "In review · agent");
+  assert.equal(label(row({ stage: "review", loop: { phase: "ben" } })), "In review · you");
+  assert.equal(label(row({ stage: "review" })), "In review · you");
+  assert.equal(label(row({ pr: undefined })), "PR not open yet");
+  assert.equal(stageChip(row({ kind: "chat", stage: "" }), now), null);
+});
+
+test("an open PR says what it waits on, the most pressing first", () => {
+  const chip = stageChip(row({ pr: pr() }), now);
+  assert.deepEqual(chip, { label: "PR #40242 · CI running", tone: "plain", href: "https://github.com/column/column/pull/40242" });
+  assert.equal(label(row({ pr: pr({ ci: "failing", waits: [], mergeable: "conflict" }) })), "PR #40242 · CI failed");
+  assert.equal(label(row({ pr: pr({ ci: "passing", waits: [], mergeable: "conflict" }) })), "PR #40242 · merge conflict");
+  assert.equal(label(row({ pr: pr({ ci: "passing", waits: ["reviewers"] }) })), "PR #40242 · waiting on reviewers");
+  assert.equal(label(row({ pr: pr({ ci: "passing", waits: [], review: "APPROVED" }) })), "PR #40242 · approved");
+  assert.equal(label(row({ pr: pr({ ci: "passing", waits: [], review: "CHANGES_REQUESTED" }) })), "PR #40242 · changes requested");
+  assert.equal(label(row({ pr: pr({ ci: "passing", waits: [] }), requests: [{ type: "merge" }] })), "PR #40242 · ready to merge");
+  assert.equal(label(row({ pr: pr({ ci: "passing", waits: ["merge"] }) })), "PR #40242 · merging");
+});
+
+test("a stale read says so, and a merged or closed PR ends the line", () => {
+  const stale = stageChip(row({ pr: pr({ checked_at: "2026-12-09T11:48:00Z", stale_after: "2026-12-09T11:50:00Z" }) }), now);
+  assert.deepEqual([stale.label, stale.tone], ["PR #40242 · CI running · not read for 12m", "warn"]);
+  assert.equal(label(row({ stage: "closed", pr: pr({ state: "merged" }) })), "Merged #40242");
+  assert.equal(label(row({ stage: "closed", closed_at: "2026-12-09T11:00:00Z" })), "Closed");
+  assert.equal(label(row({ pr: pr({ state: "closed" }) })), "PR #40242 closed");
+});

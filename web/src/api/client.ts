@@ -33,6 +33,27 @@ export interface Row {
   requests: Request[];
   actions: string[];
   loop?: Loop;
+  closed_at?: string;
+  pr?: PRView;
+}
+
+// PRView is the task's PR as the GitHub watcher last read it, and what the
+// task waits on in it. ci is none, pending, passing or failing; review is
+// GitHub's reviewDecision.
+export interface PRView {
+  number: number;
+  url: string;
+  state: "open" | "merged" | "closed";
+  ci: string;
+  mergeable: string;
+  review: string;
+  reviewers: string[];
+  failing: string[];
+  checked_at: string;
+  waits: ("ci" | "reviewers" | "merge")[];
+  // After this the read is stale: the watcher has not read the PR for
+  // several polls.
+  stale_after: string;
 }
 
 // Loop is a task's agent review: the round in progress, whose move it is, and

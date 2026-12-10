@@ -12,8 +12,17 @@ export const keys = {
   parents: ["parents"] as const,
 };
 
+// prReread is how often the view is read again while a PR is open: the
+// watcher's reads of an unchanged PR raise no event, and the stage chip
+// judges whether they stopped by when the last one was.
+const prReread = 60_000;
+
 export function useView() {
-  return useQuery({ queryKey: keys.view, queryFn: ({ signal }) => getView(signal) });
+  return useQuery({
+    queryKey: keys.view,
+    queryFn: ({ signal }) => getView(signal),
+    refetchInterval: (q) => (q.state.data?.rows.some((r) => r.pr?.state === "open") ? prReread : false),
+  });
 }
 
 export function useTask(id: string | undefined) {

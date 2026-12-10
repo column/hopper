@@ -428,7 +428,40 @@ type TaskView struct {
 	Requests   []RequestView `json:"requests"`
 	Loop       *store.Loop   `json:"loop,omitempty"`
 	// PROpen is set while the task's PR is open on GitHub.
-	PROpen bool `json:"pr_open,omitempty"`
+	PROpen bool    `json:"pr_open,omitempty"`
+	PR     *PRView `json:"pr,omitempty"`
+}
+
+// PRView is the task's PR as the watcher last read it, the PR waits the task
+// holds, and when the read counts as stale: three polls, and at least
+// prStaleMin, without a new one.
+type PRView struct {
+	store.PR
+	Waits      []store.WaitKind `json:"waits"`
+	StaleAfter time.Time        `json:"stale_after"`
+}
+
+const (
+	prStalePolls = 3
+	prStaleMin   = 3 * time.Minute
+)
+
+func (s *Service) prView(ctx context.Context, taskID string, waits []store.Wait) (*PRView, error) {
+	p, err := s.store.GetPR(ctx, taskID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	v := &PRView{PR: *p, Waits: []store.WaitKind{}, StaleAfter: p.CheckedAt.Add(max(prStalePolls*s.cfg.GitHub.Poll, prStaleMin))}
+	for _, w := range waits {
+		switch w.Kind {
+		case store.WaitCI, store.WaitReviewers, store.WaitMerge:
+			v.Waits = append(v.Waits, w.Kind)
+		}
+	}
+	return v, nil
 }
 
 // TaskView is one task's view. For a list, TaskViews reads the line once.
@@ -513,17 +546,14 @@ func (s *Service) taskView(ctx context.Context, t store.Task, q *startQueue) (Ta
 		views = append(views, view)
 		in.OpenRequests = append(in.OpenRequests, task.Request{Title: view.Title, CreatedAt: r.CreatedAt})
 	}
-	prOpen := false
-	if t.PRURL != "" {
-		p, err := s.store.GetPR(ctx, t.ID)
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			return TaskView{}, err
-		}
-		prOpen = p != nil && p.State == store.PROpen
+	p, err := s.prView(ctx, t.ID, waits)
+	if err != nil {
+		return TaskView{}, err
 	}
 	verdict := task.Reduce(in)
 	return TaskView{
-		PROpen:     prOpen,
+		PROpen:     t.PRURL != "" && p != nil && p.State == store.PROpen,
+		PR:         p,
 		Task:       t,
 		State:      verdict.State,
 		Reason:     verdict.Reason,

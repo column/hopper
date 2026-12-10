@@ -512,3 +512,25 @@ func TestACIFailedQuestionIsRetiredWhenItsHeadStopsFailing(t *testing.T) {
 		t.Errorf("messages = %+v, %v; want no CI message", msgs, err)
 	}
 }
+
+func TestTheTaskViewCarriesItsPRAndWaits(t *testing.T) {
+	r := newPRRig(t, "reviewbot: true")
+	if v, err := r.flow.TaskView(r.ctx, *r.task0(r.task.ID)); err != nil || v.PR != nil {
+		t.Fatalf("before a PR: pr = %+v, %v", v.PR, err)
+	}
+
+	r.apply(openPR(func(s *pr.Status) { s.Requested = []string{"ana"} }))
+	v, err := r.flow.TaskView(r.ctx, *r.task0(r.task.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.PR == nil || v.PR.Number != 7 || v.PR.CI != string(pr.CIPending) || v.PR.State != store.PROpen {
+		t.Fatalf("pr = %+v", v.PR)
+	}
+	if !slices.Equal(v.PR.Waits, []store.WaitKind{store.WaitCI, store.WaitReviewers}) {
+		t.Errorf("waits = %v, want ci and reviewers", v.PR.Waits)
+	}
+	if want := v.PR.CheckedAt.Add(prStaleMin); !v.PR.StaleAfter.Equal(want) {
+		t.Errorf("stale after = %v, want %v: three 30s polls are under the minimum", v.PR.StaleAfter, want)
+	}
+}

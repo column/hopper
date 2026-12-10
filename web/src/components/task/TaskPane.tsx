@@ -22,6 +22,7 @@ import { Links } from "./Links";
 import { Notes } from "./Notes";
 import { CloseTask } from "./CloseTask";
 import { SkipReview } from "./SkipReview";
+import { StageChip } from "./StageChip";
 
 interface Props {
   row: Row;
@@ -144,6 +145,7 @@ function BriefColumn({ row, docId, error, now, cards, loaded }: Props & { loaded
   return (
     <div className="no-scrollbar h-full overflow-y-auto px-6 pt-5 pb-8">
       <h2 className="text-[20px] leading-[1.2] font-medium tracking-[-0.022em] text-blue-800 [overflow-wrap:anywhere] dark:text-white">{row.title}</h2>
+      <StageChip row={row} now={now} className="mt-2" />
       {error && <ErrorText>{error}</ErrorText>}
       {loaded && (
         <div className="mt-4">
