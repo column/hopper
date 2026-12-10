@@ -66,12 +66,16 @@ Database tables are formatted as code: `wire_message`, `swift_transfer`. Use pla
 
 The Testing Guide is a `### Testing Guide` header and one code block with the fewest commands that exercise the change, usually one. Leave out `ENV=` and `-v`. Commands run from the repo root; for a subdirectory, write `(cd path && npm run build:check)`.
 
+#### Screenshots
+
+If `hopper images` lists any, run `hopper images publish` from the worktree and put what it prints at the end of the body under a `### Screenshots` header. It pushes the images to a ref of their own on origin, never to the PR's branch, and prints one markdown image each. Do not commit images to the branch or upload them anywhere else.
+
 #### Before you publish
 
-Count the sentences in the whole body file and state the number:
+Count the sentences in the whole body file, leaving out the screenshots, and state the number:
 
 ```
-grep -v '^```' <body-file> | grep -o '[.!?]\( \|$\)' | wc -l
+grep -v -e '^```' -e '^!\[' <body-file> | grep -o '[.!?]\( \|$\)' | wc -l
 ```
 
 Over five, cut and count again. Do the same on every later `gh pr edit`.

@@ -45,6 +45,11 @@ func run(ctx context.Context, dir string, env []string, args ...string) ([]byte,
 	return stdout.Bytes(), nil
 }
 
+// RunEnv is Run with env added to git's environment.
+func RunEnv(ctx context.Context, dir string, env []string, args ...string) ([]byte, error) {
+	return run(ctx, dir, env, args...)
+}
+
 // Output is Run with the output trimmed.
 func Output(ctx context.Context, dir string, args ...string) (string, error) {
 	out, err := Run(ctx, dir, args...)

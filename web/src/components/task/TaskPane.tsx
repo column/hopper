@@ -16,6 +16,7 @@ import type { TerminalState } from "~/components/terminal/useTerminal";
 import { age } from "~/lib/time";
 import { DocList } from "~/review/DocList";
 import { DocView } from "~/review/DocView";
+import { Gallery } from "~/review/Gallery";
 import { Brief } from "./Brief";
 import { Links } from "./Links";
 import { Notes } from "./Notes";
@@ -151,6 +152,7 @@ function BriefColumn({ row, docId, error, now, cards, loaded }: Props & { loaded
         </div>
       )}
       {loaded && <Links taskId={row.id} links={loaded.links ?? []} oKey={!cards.some((c) => c.type === "close")} />}
+      {loaded && <Gallery taskId={row.id} docs={loaded.docs ?? []} threads={loaded.threads ?? []} />}
       {loaded && <DocList taskId={row.id} docs={loaded.docs ?? []} threads={loaded.threads ?? []} />}
     </div>
   );

@@ -209,6 +209,49 @@ func (s *Service) Show(ctx context.Context, sessionID, path, title string) (*sto
 	if err := validate.OptionalText("title", title, docTitleLimit); err != nil {
 		return nil, err
 	}
+	return s.show(ctx, sessionID, path, title, false)
+}
+
+// AttachImage is Show for an image only, such as a screenshot, labelled like
+// a link. The page shows the task's images in its gallery, and the pr skill
+// puts them on the PR.
+func (s *Service) AttachImage(ctx context.Context, sessionID, path, label string) (*store.Doc, error) {
+	label = strings.TrimSpace(label)
+	if err := validate.OptionalText("label", label, LinkLabelLimit); err != nil {
+		return nil, err
+	}
+	if strings.ContainsAny(label, "\r\n") {
+		return nil, validate.Errorf("the label is one line")
+	}
+	return s.show(ctx, sessionID, path, label, true)
+}
+
+// TaskImages is a task's images, oldest first.
+type TaskImages struct {
+	TaskID string      `json:"task_id"`
+	Images []store.Doc `json:"images"`
+}
+
+// Images is the session's task's images.
+func (s *Service) Images(ctx context.Context, sessionID string) (*TaskImages, error) {
+	sess, err := s.liveSession(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	docs, err := s.store.ListDocs(ctx, sess.TaskID)
+	if err != nil {
+		return nil, err
+	}
+	out := &TaskImages{TaskID: sess.TaskID, Images: []store.Doc{}}
+	for _, d := range docs {
+		if d.Kind == store.DocImage {
+			out.Images = append(out.Images, d)
+		}
+	}
+	return out, nil
+}
+
+func (s *Service) show(ctx context.Context, sessionID, path, title string, imageOnly bool) (*store.Doc, error) {
 	sess, err := s.liveSession(ctx, sessionID)
 	if err != nil {
 		return nil, err
@@ -219,6 +262,9 @@ func (s *Service) Show(ctx context.Context, sessionID, path, title string) (*sto
 	data, kind, ext, err := readShown(path)
 	if err != nil {
 		return nil, err
+	}
+	if imageOnly && kind != store.DocImage {
+		return nil, validate.Errorf("%s is not a PNG, JPEG, GIF or WebP image; show a document with hopper show", path)
 	}
 	if title == "" {
 		title = request.ItemTitleWithin(filepath.Base(path))

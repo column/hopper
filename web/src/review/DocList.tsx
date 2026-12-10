@@ -5,11 +5,12 @@ import { draftCount } from "~/components/requests/reviewing";
 
 const icons = { diff: FileDiff, image: FileImage, markdown: FileText };
 
-// DocList is every doc the task has, newest first, each opening in the middle
-// pane: the docs an agent showed, and a diff snapshot per round.
+// DocList is the task's documents and diffs, newest first, each opening in
+// the middle pane: the docs an agent showed, and a diff snapshot per round.
+// Images are in the gallery instead.
 export function DocList({ taskId, docs, threads }: { taskId: string; docs: Doc[]; threads: Thread[] }) {
-  if (docs.length === 0) return null;
-  const shown = [...docs].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+  const shown = docs.filter((d) => d.kind !== "image").sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+  if (shown.length === 0) return null;
   return (
     <div className="mt-4">
       <h3 className="mb-1.5 text-[12px] text-muted-foreground">Docs</h3>

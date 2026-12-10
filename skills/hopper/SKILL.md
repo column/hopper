@@ -183,6 +183,14 @@ A localhost URL is a server on the box. Ben opens it from the page, or with `o` 
 
 For UI work, start the dev server, link it with a label that says what to look at (`hopper link http://localhost:3000/settings --label "Settings page"`), and say in your brief's status that it is linked: that status is the summary on Ben's review card, which shows the task's app links above the diff.
 
+Attach screenshots the same way, such as before and after a UI change:
+
+```
+hopper link --file ../shots/after.png --label "After"
+```
+
+hopper keeps a copy, so the file can go once it is attached. The page shows the task's images in a gallery, and the `pr` skill puts them in the PR's description. An image is a PNG, JPEG, GIF or WebP file of at most 10 MB, and counts toward the task's 50 docs. `hopper images` lists them.
+
 ## Show Ben a document
 
 `hopper show <file> [--title "<title>"]` puts a markdown file (`.md`) or a PNG, JPEG, GIF or WebP image on the task page, where Ben can read it and comment on its lines. Write the file outside the worktree (`../plan.md`) so it stays out of the diff. It prints the doc's ID; `hopper review "<summary>" --doc <id>` asks Ben to review it. At most 10 MB a file and 50 docs a task.

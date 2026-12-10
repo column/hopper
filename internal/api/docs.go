@@ -40,3 +40,34 @@ func (srv *Server) threadReply(ctx context.Context, params json.RawMessage) (any
 	}
 	return srv.flow.ReplyThread(ctx, p.SessionID, p.ThreadID, p.Body)
 }
+
+func (srv *Server) imageAttach(ctx context.Context, params json.RawMessage) (any, error) {
+	var p struct {
+		SessionID string `json:"session_id"`
+		Path      string `json:"path"`
+		Label     string `json:"label"`
+	}
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	if err := required("session_id", p.SessionID); err != nil {
+		return nil, err
+	}
+	if err := required("path", p.Path); err != nil {
+		return nil, err
+	}
+	return srv.flow.AttachImage(ctx, p.SessionID, p.Path, p.Label)
+}
+
+func (srv *Server) imageList(ctx context.Context, params json.RawMessage) (any, error) {
+	var p struct {
+		SessionID string `json:"session_id"`
+	}
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	if err := required("session_id", p.SessionID); err != nil {
+		return nil, err
+	}
+	return srv.flow.Images(ctx, p.SessionID)
+}
