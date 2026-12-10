@@ -58,7 +58,7 @@ func (srv *Server) sessionSend(ctx context.Context, params json.RawMessage) (any
 	if err := required("text", p.Text); err != nil {
 		return nil, err
 	}
-	attempts, err := srv.sessions.Send(ctx, p.SessionID, p.Text)
+	attempts, err := srv.flow.Send(ctx, p.SessionID, p.Text)
 	if err != nil {
 		return nil, err
 	}

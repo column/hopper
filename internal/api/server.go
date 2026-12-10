@@ -77,7 +77,6 @@ type Server struct {
 
 type Sessions interface {
 	StartForTask(ctx context.Context, taskID string) (*store.Session, error)
-	Send(ctx context.Context, id, msg string) (int, error)
 	Hook(ctx context.Context, id, event string, payload json.RawMessage) (string, error)
 }
 

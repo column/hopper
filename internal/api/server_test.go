@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -49,6 +50,77 @@ func (f *fakeSessions) Hook(_ context.Context, id, event string, payload json.Ra
 	return f.block, f.hookErr
 }
 
+// An operator's send goes through the outbox like Ben's messages, so the
+// event log shows it queued and delivered, with its own kind.
+func TestSendIsQueuedAndDeliveredWithEvents(t *testing.T) {
+	ctx := context.Background()
+	sock, sessions := startServerWithSessions(t)
+	c := client.New(sock)
+	st := sessions.store
+	task, err := st.CreateTask(ctx, store.Task{Title: "t", Stage: store.StageCoding})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := st.CreateSession(ctx, store.Session{TaskID: task.ID, Role: store.SessionRoleMain, Harness: "fake"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpdateSession(ctx, sess.ID, store.EventSessionStarted, func(s *store.Session) error {
+		s.TmuxName, s.NativeID = "tmux-"+s.ID, "n-"+s.ID
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var sent api.SendResult
+	if err := c.Call(ctx, "session.send", map[string]string{"session_id": sess.ID, "text": "say hi"}, &sent); err != nil {
+		t.Fatalf("session.send: %v", err)
+	}
+	if sent.Attempts != 1 {
+		t.Errorf("attempts = %d, want 1", sent.Attempts)
+	}
+	sessions.mu.Lock()
+	sends := slices.Clone(sessions.sends)
+	sessions.mu.Unlock()
+	if want := []string{sess.ID + ": say hi"}; !slices.Equal(sends, want) {
+		t.Errorf("sends = %q, want %q", sends, want)
+	}
+	events, err := st.EventsAfter(ctx, 0, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range events {
+		if !strings.HasPrefix(string(e.Type), "message.") {
+			continue
+		}
+		var m store.Message
+		if err := json.Unmarshal(e.Payload, &m); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, fmt.Sprintf("%s %s %s %s %s", e.Type, e.TaskID, m.Role, m.Kind, m.Body))
+	}
+	want := []string{
+		"message.queued " + task.ID + " main send say hi",
+		"message.delivered " + task.ID + " main send say hi",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("message events %q, want %q", got, want)
+	}
+
+	if _, err := st.UpdateSession(ctx, sess.ID, store.EventSessionEnded, func(s *store.Session) error {
+		s.EndedAt = time.Now()
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var apiErr *api.Error
+	err = c.Call(ctx, "session.send", map[string]string{"session_id": sess.ID, "text": "anyone?"}, &sent)
+	if !errors.As(err, &apiErr) || apiErr.Code != api.CodeInvalidParams {
+		t.Errorf("send to an ended session: got %v, want invalid_params", err)
+	}
+}
+
 func startServer(t *testing.T) string {
 	t.Helper()
 	sock, _ := startServerWithSessions(t)
@@ -84,10 +156,15 @@ func startServerWithSessions(t *testing.T) (string, *fakeSessions) {
 	}
 	flow := workflow.New(workflow.Deps{Store: st, Send: sessions.Send, StartSession: sessions.StartForTask, Config: cfg})
 	go func() { served <- api.New(st, sessions, flow).WithStatus(testStatus).Serve(ctx, sock) }()
+	outbox := make(chan error, 1)
+	go func() { outbox <- flow.RunOutbox(ctx) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-served; err != nil {
 			t.Errorf("serve: %v", err)
+		}
+		if err := <-outbox; err != nil {
+			t.Errorf("outbox: %v", err)
 		}
 		if _, err := os.Stat(sock); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("socket still exists after shutdown: %v", err)
@@ -240,18 +317,11 @@ func TestSessionMethodsReachTheSessionService(t *testing.T) {
 	if err := c.Call(ctx, "session.event", map[string]any{"session_id": "s-1", "event": "Stop", "payload": map[string]bool{"x": true}}, nil); err != nil {
 		t.Fatalf("session.event: %v", err)
 	}
-	var sent api.SendResult
-	if err := c.Call(ctx, "session.send", map[string]string{"session_id": "s-1", "text": "say hi"}, &sent); err != nil {
-		t.Fatalf("session.send: %v", err)
-	}
-	if sent.Attempts != 2 {
-		t.Errorf("attempts = %d, want 2", sent.Attempts)
-	}
 	sessions.mu.Lock()
-	hooks, sends := slices.Clone(sessions.hooks), slices.Clone(sessions.sends)
+	hooks := slices.Clone(sessions.hooks)
 	sessions.mu.Unlock()
-	if !slices.Equal(hooks, []string{`s-1 Stop {"x":true}`}) || !slices.Equal(sends, []string{"s-1: say hi"}) {
-		t.Errorf("hooks = %q, sends = %q", hooks, sends)
+	if !slices.Equal(hooks, []string{`s-1 Stop {"x":true}`}) {
+		t.Errorf("hooks = %q", hooks)
 	}
 
 	sessions.mu.Lock()

@@ -1,0 +1,65 @@
+package workflow
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/column/hopper/internal/store"
+)
+
+// A send given up on while the session is busy is withdrawn, so it does not
+// arrive later out of the blue.
+func TestASendGivenUpOnIsWithdrawn(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.started(h.sess.ID)
+	h.startTurn(h.sess.ID)
+	ctx, cancel := context.WithTimeout(h.ctx, 50*time.Millisecond)
+	defer cancel()
+	if _, err := h.flow.Send(ctx, h.sess.ID, "too late"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("send to a busy session: %v, want the deadline", err)
+	}
+	ms := h.messages()
+	if len(ms) != 1 || ms[0].Kind != MessageSend || ms[0].State != store.MessageFailed {
+		t.Fatalf("messages %+v, want one withdrawn send", ms)
+	}
+	h.setTurn(h.sess.ID, store.TurnIdle)
+	if err := h.deliver(); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.sent) != 0 {
+		t.Errorf("a withdrawn send was delivered: %q", h.sent)
+	}
+}
+
+func TestASendIsDeliveredWhenTheSessionIsIdle(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.started(h.sess.ID)
+	done := make(chan error, 1)
+	go func() {
+		_, err := h.flow.Send(h.ctx, h.sess.ID, "hello")
+		done <- err
+	}()
+	deadline := time.After(5 * time.Second)
+	for {
+		if err := h.deliver(); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ms := h.messages(); len(ms) != 1 || ms[0].Kind != MessageSend || ms[0].State != store.MessageDelivered {
+				t.Errorf("messages %+v, want one delivered send", ms)
+			}
+			return
+		case <-deadline:
+			t.Fatal("send never returned")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
