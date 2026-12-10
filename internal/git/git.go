@@ -78,6 +78,28 @@ func OriginHead(ctx context.Context, dir string) (string, error) {
 	return Output(ctx, dir, "rev-parse", "--verify", ref+"^{commit}")
 }
 
+// HasChanges reports whether the checkout at dir differs from origin's
+// default branch: a changed or untracked file, or a commit origin/HEAD does
+// not have.
+func HasChanges(ctx context.Context, dir string) (bool, error) {
+	status, err := Output(ctx, dir, "status", "--porcelain", "--untracked-files=all")
+	if err != nil {
+		return false, err
+	}
+	if status != "" {
+		return true, nil
+	}
+	base, err := OriginHead(ctx, dir)
+	if err != nil {
+		return false, err
+	}
+	ahead, err := Output(ctx, dir, "rev-list", "--count", base+"..HEAD")
+	if err != nil {
+		return false, err
+	}
+	return ahead != "0", nil
+}
+
 // ValidBranch checks name is a valid branch name.
 func ValidBranch(ctx context.Context, name string) error {
 	if strings.HasPrefix(name, "-") {

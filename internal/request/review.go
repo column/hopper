@@ -31,9 +31,10 @@ func (r *Review) Approved(a Answer) bool { return a.Text == "" && a.Option == 1 
 // SummaryWithin shortens a summary written elsewhere, such as a brief's status,
 // to fit a review.
 func SummaryWithin(s string) string {
-	runes := []rune(s)
-	if len(runes) <= reviewSummaryLimit {
-		return s
-	}
-	return string(runes[:reviewSummaryLimit-1]) + "…"
+	return within(s, reviewSummaryLimit)
+}
+
+// NextWithin shortens a next step written elsewhere to fit a review.
+func NextWithin(s string) string {
+	return within(s, reviewNextLimit)
 }

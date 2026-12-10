@@ -17,12 +17,15 @@ type afterStep func(ctx context.Context, sess *store.Session) (bool, error)
 func (s *Service) beforeTurnEndSteps() []beforeStep {
 	return []beforeStep{
 		s.briefWritten,
+		s.verdictGiven,
 	}
 }
 
 func (s *Service) afterTurnEndSteps() []afterStep {
 	return []afterStep{
 		s.deliverNext,
+		s.loopNext,
+		s.startReview,
 		s.raiseReview,
 	}
 }

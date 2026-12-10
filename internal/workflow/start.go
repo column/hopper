@@ -105,6 +105,9 @@ func (s *Service) RunStarts(ctx context.Context) error {
 		if err := s.PollStarts(ctx); err != nil && ctx.Err() == nil {
 			slog.Warn("start queued tasks", "err", err)
 		}
+		if err := s.PollReviewers(ctx); err != nil && ctx.Err() == nil {
+			slog.Warn("start reviewers", "err", err)
+		}
 		select {
 		case <-ctx.Done():
 			return nil
@@ -332,6 +335,9 @@ func (s *Service) start(ctx context.Context, t store.Task) error {
 	if err != nil {
 		return err
 	}
+	if err := s.queueKickoff(ctx, t); err != nil {
+		return err
+	}
 	if _, err := s.startSession(ctx, t.ID); err != nil {
 		// tmux may have launched the agent before the error; starting again
 		// would put a second agent in the worktree.
@@ -491,6 +497,10 @@ func (s *Service) act(ctx context.Context, req store.Request, action request.Act
 	switch action {
 	case request.ActionStartFailed:
 		return s.answerStartFailed(ctx, req.TaskID, a.Option)
+	case request.ActionLoopCap:
+		return s.answerLoopCap(ctx, req.TaskID, a.Option)
+	case request.ActionReviewerSilent:
+		return s.answerReviewerSilent(ctx, req.TaskID, a.Option)
 	default:
 		return fmt.Errorf("no handler for question action %q", action)
 	}
@@ -517,6 +527,33 @@ func (s *Service) answerStartFailed(ctx context.Context, taskID string, option i
 	}
 	if option == optionRetry {
 		s.forgetStart(taskID)
+	}
+	return nil
+}
+
+// queueKickoff queues the coder's first message, once per task: a start that
+// failed and is tried again leaves the first one pending for the session
+// that does start.
+func (s *Service) queueKickoff(ctx context.Context, t store.Task) error {
+	queued := false
+	err := s.store.InTx(ctx, func(tx store.Tx) error {
+		var err error
+		queued, err = tx.HasMessage(ctx, t.ID, store.SessionRoleMain, store.MessageKickoff)
+		return err
+	})
+	if err != nil || queued {
+		return err
+	}
+	body := coderKickoff(s.kickoffTicket(ctx, t))
+	err = s.store.InTx(ctx, func(tx store.Tx) error {
+		queued, err := tx.HasMessage(ctx, t.ID, store.SessionRoleMain, store.MessageKickoff)
+		if err != nil || queued {
+			return err
+		}
+		return s.Queue(ctx, tx, store.Message{TaskID: t.ID, Role: store.SessionRoleMain, Kind: store.MessageKickoff, Body: body})
+	})
+	if err != nil {
+		return fmt.Errorf("queue the coder's first message: %w", err)
 	}
 	return nil
 }

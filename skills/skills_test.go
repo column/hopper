@@ -1,0 +1,54 @@
+package skills_test
+
+import (
+	"io/fs"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/column/hopper/internal/workflow"
+	"github.com/column/hopper/skills"
+)
+
+func read(t *testing.T, name string) string {
+	t.Helper()
+	data, err := fs.ReadFile(skills.FS, name+"/SKILL.md")
+	if err != nil {
+		t.Fatalf("read %s: %v", name, err)
+	}
+	return strings.Join(strings.Fields(string(data)), " ")
+}
+
+func TestEverySkillIsEmbeddedUnderItsName(t *testing.T) {
+	for _, name := range []string{"hopper", "code", "review", "review-loop", "pr"} {
+		if body := read(t, name); !strings.HasPrefix(body, "--- name: "+name+" description: ") {
+			t.Errorf("%s: frontmatter = %.80q", name, body)
+		}
+	}
+}
+
+func TestTheSkillsStateTheLimitsTheDaemonEnforces(t *testing.T) {
+	limits := map[string][]int{
+		"review":      {workflow.FeedbackLimit, workflow.ApprovalLimit},
+		"review-loop": {workflow.FeedbackLimit, workflow.ApprovalLimit, workflow.ReadyNoteLimit},
+	}
+	for name, want := range limits {
+		body := read(t, name)
+		for _, limit := range want {
+			if !strings.Contains(body, strconv.Itoa(limit)) {
+				t.Errorf("%s does not state the limit %d", name, limit)
+			}
+		}
+	}
+}
+
+func TestNoSkillReachesForToolsHopperReplaced(t *testing.T) {
+	for _, name := range []string{"hopper", "code", "review", "review-loop", "pr"} {
+		body := read(t, name)
+		for _, gone := range []string{"tape ", "linear-cli", "gh run rerun", "gh workflow run"} {
+			if strings.Contains(body, gone) {
+				t.Errorf("%s still mentions %q", name, gone)
+			}
+		}
+	}
+}

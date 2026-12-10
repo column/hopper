@@ -33,7 +33,7 @@ var eventsCmd = &cobra.Command{
 		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 		fmt.Fprintln(w, "SEQ\tAT\tTYPE\tTASK\tDETAIL")
 		for _, e := range events {
-			fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\n", e.Seq, e.At.Local().Format(time.TimeOnly), e.Type, e.TaskID, eventDetail(e))
+			fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\n", e.Seq, e.At.Local().Format(time.TimeOnly), e.Type, e.TaskID, oneLine(eventDetail(e)))
 		}
 		return w.Flush()
 	},
@@ -99,6 +99,27 @@ func eventDetail(e store.Event) string {
 			return ""
 		}
 		return fmt.Sprintf("message=%s role=%s kind=%s state=%s attempts=%d", m.ID, m.Role, m.Kind, m.State, m.Attempts)
+	case e.Type == store.EventLoopUpdated:
+		var l store.Loop
+		if err := json.Unmarshal(e.Payload, &l); err != nil {
+			return ""
+		}
+		return fmt.Sprintf("round=%d phase=%s waiting_on=%s extended=%d", l.Round, l.Phase, l.WaitingOn, l.Extended)
+	case e.Type == store.EventLoopVerdictBlocked:
+		var b struct {
+			SessionID string `json:"session_id"`
+			Turn      int    `json:"turn"`
+		}
+		if err := json.Unmarshal(e.Payload, &b); err != nil {
+			return ""
+		}
+		return fmt.Sprintf("session=%s turn=%d", b.SessionID, b.Turn)
+	case strings.HasPrefix(string(e.Type), "loop."):
+		var le store.LoopEvent
+		if err := json.Unmarshal(e.Payload, &le); err != nil {
+			return ""
+		}
+		return fmt.Sprintf("round=%d type=%s session=%s chars=%d", le.Round, le.Type, le.SessionID, len([]rune(le.Body)))
 	case strings.HasPrefix(string(e.Type), "agent."):
 		var a store.Agent
 		if err := json.Unmarshal(e.Payload, &a); err != nil {
@@ -107,6 +128,12 @@ func eventDetail(e store.Event) string {
 		return fmt.Sprintf("role=%s harness=%s model=%s", a.Role, a.Harness, a.Model)
 	}
 	return ""
+}
+
+// oneLine keeps a detail that quotes agent text, which may span lines, on
+// its event's row.
+func oneLine(s string) string {
+	return strings.Join(strings.Fields(s), " ")
 }
 
 func sessionDetail(payload json.RawMessage) string {

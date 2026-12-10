@@ -55,13 +55,16 @@ const messageColumns = `id, task_id, role, kind, body, state, attempts, last_err
 // Tx is a transaction several writes share, so that a message is recorded
 // together with whatever caused it.
 type Tx struct {
+	s   *Store
 	tx  *sql.Tx
 	now time.Time
 }
 
+// InTx runs fn in one transaction. The store has one connection, so fn must
+// use only tx and never the store's own methods.
 func (s *Store) InTx(ctx context.Context, fn func(Tx) error) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
-		return fn(Tx{tx: tx, now: s.now()})
+		return fn(Tx{s: s, tx: tx, now: s.now()})
 	})
 }
 

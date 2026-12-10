@@ -30,16 +30,9 @@ func (s *Service) raiseReview(ctx context.Context, sess *store.Session) (bool, e
 	if len(waits) > 0 {
 		return false, nil
 	}
-	current, err := s.briefOrEmpty(ctx, sess.TaskID)
+	review, err := s.briefReview(ctx, sess.TaskID)
 	if err != nil {
 		return false, err
-	}
-	review := request.Review{Summary: request.SummaryWithin(current.Status)}
-	if review.Summary == "" {
-		review.Summary = noBriefSummary
-	}
-	if len(current.Todo) > 0 {
-		review.Next = current.Todo[0]
 	}
 	payload, err := json.Marshal(review)
 	if err != nil {
@@ -57,4 +50,21 @@ func (s *Service) raiseReview(ctx context.Context, sess *store.Session) (bool, e
 	}
 	slog.Info("turn ended with nothing asked; raised a review", "task", sess.TaskID, "session", sess.ID, "request", req.ID)
 	return true, nil
+}
+
+// briefReview is a review card made from the task's brief: its status, and
+// its first next step.
+func (s *Service) briefReview(ctx context.Context, taskID string) (request.Review, error) {
+	current, err := s.briefOrEmpty(ctx, taskID)
+	if err != nil {
+		return request.Review{}, err
+	}
+	review := request.Review{Summary: request.SummaryWithin(current.Status)}
+	if review.Summary == "" {
+		review.Summary = noBriefSummary
+	}
+	if len(current.Todo) > 0 {
+		review.Next = request.NextWithin(current.Todo[0])
+	}
+	return review, nil
 }

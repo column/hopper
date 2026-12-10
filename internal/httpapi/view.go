@@ -132,3 +132,9 @@ func (srv *Server) answer(ctx context.Context, r *http.Request) (any, error) {
 	}
 	return api.AnswerResult{Request: answered, Attempts: attempts}, nil
 }
+
+// skipReview sends the task's work to Ben without the agent review, or ends
+// one in progress.
+func (srv *Server) skipReview(ctx context.Context, r *http.Request) (any, error) {
+	return srv.flow.SkipReview(ctx, r.PathValue("id"))
+}

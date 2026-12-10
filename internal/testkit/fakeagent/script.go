@@ -50,7 +50,8 @@ type Rule struct {
 	Exit bool `json:"exit,omitempty"`
 }
 
-// Step is one thing the agent does during a turn: run hopper, or fire a hook.
+// Step is one thing the agent does during a turn: run hopper, fire a hook,
+// or write a file.
 type Step struct {
 	// Hopper is the arguments to the hopper binary. In each, {{text}} is
 	// replaced with the text that arrived and {{rest}} with what follows When.
@@ -59,6 +60,15 @@ type Step struct {
 	// dialect sends.
 	Hook    string         `json:"hook,omitempty"`
 	Payload map[string]any `json:"payload,omitempty"`
+	// Write puts a file where the agent runs, as an agent's edit would.
+	Write *Write `json:"write,omitempty"`
+}
+
+// Write is a file to write. Path is relative to the agent's working
+// directory; Text has {{text}} and {{rest}} replaced as Hopper's arguments do.
+type Write struct {
+	Path string `json:"path"`
+	Text string `json:"text"`
 }
 
 func Load(path string) (*Script, error) {
@@ -100,8 +110,17 @@ func (s Script) validate() error {
 	}
 	for i, r := range s.Rules {
 		for j, step := range r.Steps {
-			if (len(step.Hopper) == 0) == (step.Hook == "") {
-				return fmt.Errorf("rule %d step %d: give exactly one of hopper or hook", i+1, j+1)
+			kinds := 0
+			for _, set := range []bool{len(step.Hopper) > 0, step.Hook != "", step.Write != nil} {
+				if set {
+					kinds++
+				}
+			}
+			if kinds != 1 {
+				return fmt.Errorf("rule %d step %d: give exactly one of hopper, hook or write", i+1, j+1)
+			}
+			if step.Write != nil && step.Write.Path == "" {
+				return fmt.Errorf("rule %d step %d: write needs a path", i+1, j+1)
 			}
 		}
 		if r.Drop && (len(r.Steps) > 0 || r.Hang || r.Exit) {

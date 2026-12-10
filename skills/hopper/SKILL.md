@@ -73,7 +73,9 @@ The result gives each step's exit code, how long it took and the end of its outp
 
 ## Hand finished work back for review
 
-When the work is ready for Ben to look at, raise a review and end your turn:
+On a ticket, finishing the code is enough: write the brief and end your turn. With the work in the worktree and nothing asked, hopper sends it to a reviewer agent, and once the reviewer approves, to Ben. Do not raise `hopper review` for it, which would skip the reviewer. The `code`, `review` and `review-loop` skills say how the agent review goes.
+
+Otherwise, when work is ready for Ben to look at, raise a review and end your turn:
 
 ```
 hopper review "Reducer and request types are in, with tests. Ready to open the PR." --next "Open the PR"
@@ -81,7 +83,7 @@ hopper review "Reducer and request types are in, with tests. Ready to open the P
 
 The summary is at most 400 characters; `--next` (the step you propose to take next) at most 160. If Ben approves, you are told to go ahead with `--next`; otherwise his reply arrives as your next message.
 
-If a turn ends with nothing asked, hopper raises a review for you from the brief's status, so the brief must say where things stand.
+If a turn ends with nothing asked and nothing changed in the worktree, hopper raises a review for you from the brief's status, so the brief must say where things stand.
 
 ## Rewrite the brief every turn
 

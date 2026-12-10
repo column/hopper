@@ -133,7 +133,15 @@ func (s *Store) GetRequest(ctx context.Context, id string) (*Request, error) {
 }
 
 func (s *Store) ListRequests(ctx context.Context, filter RequestFilter) ([]Request, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	return listRequests(ctx, s.db, filter)
+}
+
+func listRequests(
+	ctx context.Context,
+	q querier,
+	filter RequestFilter,
+) ([]Request, error) {
+	rows, err := q.QueryContext(ctx, `
 SELECT `+requestColumns+`
 FROM request
 WHERE

@@ -1,0 +1,56 @@
+package store
+
+import (
+	"context"
+	"fmt"
+)
+
+func (tx Tx) GetTask(ctx context.Context, id string) (*Task, error) {
+	return getTask(ctx, tx.tx, id)
+}
+
+func (tx Tx) UpdateTask(
+	ctx context.Context,
+	id string,
+	update func(*Task) error,
+) (*Task, error) {
+	return tx.s.updateTask(ctx, tx.tx, id, update)
+}
+
+// CreateRequest raises r in tx. It sets r's ID, state and creation time.
+func (tx Tx) CreateRequest(ctx context.Context, r Request) (*Request, error) {
+	if r.TaskID == "" {
+		return nil, fmt.Errorf("create request: missing task ID")
+	}
+	if err := insertRequest(ctx, tx.tx, tx.now, &r, nil); err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+func (tx Tx) ListRequests(ctx context.Context, filter RequestFilter) ([]Request, error) {
+	return listRequests(ctx, tx.tx, filter)
+}
+
+// HasMessage reports whether the task has ever had a message of kind for role.
+func (tx Tx) HasMessage(
+	ctx context.Context,
+	taskID string,
+	role SessionRole,
+	kind MessageKind,
+) (bool, error) {
+	var found bool
+	err := tx.tx.QueryRowContext(ctx, `
+SELECT EXISTS (
+    SELECT 1
+    FROM message
+    WHERE
+        task_id = ?
+        AND role = ?
+        AND kind = ?
+)`, taskID, role, kind).Scan(&found)
+	if err != nil {
+		return false, fmt.Errorf("look for a %s message for %s: %w", kind, taskID, err)
+	}
+	return found, nil
+}

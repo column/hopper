@@ -343,13 +343,35 @@ func TestInputKeepsAPasteTogether(t *testing.T) {
 func TestScriptRefusesAmbiguousSteps(t *testing.T) {
 	dir := t.TempDir()
 	for name, s := range map[string]Script{
-		"both":         {Rules: []Rule{{Steps: []Step{{Hopper: []string{"ask"}, Hook: "Stop"}}}}},
-		"neither":      {Rules: []Rule{{Steps: []Step{{}}}}},
-		"drop and run": {Rules: []Rule{{Drop: true, Steps: []Step{{Hook: "Stop"}}}}},
-		"dialect":      {Dialect: "gemini"},
+		"both":          {Rules: []Rule{{Steps: []Step{{Hopper: []string{"ask"}, Hook: "Stop"}}}}},
+		"neither":       {Rules: []Rule{{Steps: []Step{{}}}}},
+		"write and run": {Rules: []Rule{{Steps: []Step{{Hopper: []string{"ask"}, Write: &Write{Path: "f"}}}}}},
+		"write nowhere": {Rules: []Rule{{Steps: []Step{{Write: &Write{Text: "x"}}}}}},
+		"drop and run":  {Rules: []Rule{{Drop: true, Steps: []Step{{Hook: "Stop"}}}}},
+		"dialect":       {Dialect: "gemini"},
 	} {
 		if err := s.Write(filepath.Join(dir, "s.json")); err == nil {
 			t.Errorf("%s: got nil error", name)
 		}
+	}
+}
+
+func TestWriteStepPutsTheTextInAFile(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "sub", "feedback.md")
+	s := Script{Rules: []Rule{{When: "review ", Steps: []Step{{Write: &Write{Path: out, Text: "Rename {{rest}}."}}}}}}
+	r := runAgent(t, s, "review x to y\r")
+
+	got, err := os.ReadFile(out)
+	if err != nil || string(got) != "Rename x to y." {
+		t.Fatalf("file = %q, %v; want the expanded text", got, err)
+	}
+	var writes []Entry
+	for _, e := range r.entries {
+		if e.Event == "write" {
+			writes = append(writes, e)
+		}
+	}
+	if len(writes) != 1 || writes[0].Text != out || writes[0].Err != "" || writes[0].Session == "" {
+		t.Errorf("write entries = %+v, want one for %s with the session", writes, out)
 	}
 }

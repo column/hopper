@@ -52,18 +52,33 @@ type Start struct {
 // StartForTask starts the task's main session in its worktree, on the
 // coder's harness and model. A task with no coder row runs Claude.
 func (s *Service) StartForTask(ctx context.Context, taskID string) (*store.Session, error) {
+	return s.startInWorktree(ctx, taskID, store.SessionRoleMain)
+}
+
+// StartReviewer starts the task's reviewer session in the coder's worktree,
+// on the reviewer's harness and model. A task with no reviewer row runs
+// Claude.
+func (s *Service) StartReviewer(ctx context.Context, taskID string) (*store.Session, error) {
+	return s.startInWorktree(ctx, taskID, store.SessionRoleReview)
+}
+
+func (s *Service) startInWorktree(
+	ctx context.Context,
+	taskID string,
+	role store.SessionRole,
+) (*store.Session, error) {
 	task, err := s.store.GetTask(ctx, taskID)
 	if err != nil {
 		return nil, err
 	}
-	spec := Start{TaskID: task.ID, Role: store.SessionRoleMain, Harness: harness.Claude, Dir: task.Worktree}
-	coder, err := s.store.GetAgent(ctx, task.ID, store.SessionRoleMain)
+	spec := Start{TaskID: task.ID, Role: role, Harness: harness.Claude, Dir: task.Worktree}
+	agent, err := s.store.GetAgent(ctx, task.ID, role)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 	case err != nil:
 		return nil, err
 	default:
-		spec.Harness, spec.Model = coder.Harness, coder.Model
+		spec.Harness, spec.Model = agent.Harness, agent.Model
 	}
 	return s.Start(ctx, spec)
 }

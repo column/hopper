@@ -31,6 +31,9 @@ type Deps struct {
 	Send  SendFunc
 	// StartSession is needed only where queued tasks are started.
 	StartSession StartFunc
+	// StartReviewer starts a task's reviewer session in its worktree. Without
+	// it, an agent review waits for a reviewer that never starts.
+	StartReviewer StartFunc
 	// AdoptSession takes over a session a daemon stopped mid-start launched
 	// but never recorded, and reports whether there was one running.
 	AdoptSession func(ctx context.Context, sessionID string) (bool, error)
@@ -44,13 +47,14 @@ type Deps struct {
 }
 
 type Service struct {
-	store        *store.Store
-	send         SendFunc
-	startSession StartFunc
-	adoptSession func(ctx context.Context, sessionID string) (bool, error)
-	linear       *linear.Client
-	cfg          config.Config
-	now          func() time.Time
+	store         *store.Store
+	send          SendFunc
+	startSession  StartFunc
+	startReviewer StartFunc
+	adoptSession  func(ctx context.Context, sessionID string) (bool, error)
+	linear        *linear.Client
+	cfg           config.Config
+	now           func() time.Time
 
 	deliveryWake chan struct{}
 	startWake    chan struct{}
@@ -72,26 +76,30 @@ type Service struct {
 	// lastStart holds when each queued task last failed to start, to space
 	// out the retries.
 	lastStart map[string]time.Time
+	// reviewerStarts counts each task's failed reviewer starts in a row.
+	reviewerStarts map[string]int
 }
 
 func New(d Deps) *Service {
 	s := &Service{
-		store:        d.Store,
-		send:         d.Send,
-		startSession: d.StartSession,
-		adoptSession: d.AdoptSession,
-		linear:       d.Linear,
-		cfg:          d.Config,
-		now:          d.Now,
-		deliveryWake: make(chan struct{}, 1),
-		startWake:    make(chan struct{}, 1),
-		outboxWake:   make(chan struct{}, 1),
-		ingestWake:   make(chan struct{}, 1),
-		answering:    map[string]bool{},
-		sending:      map[string]sending{},
-		waiters:      map[string]chan string{},
-		handed:       map[string]time.Time{},
-		lastStart:    map[string]time.Time{},
+		store:          d.Store,
+		send:           d.Send,
+		startSession:   d.StartSession,
+		startReviewer:  d.StartReviewer,
+		reviewerStarts: map[string]int{},
+		adoptSession:   d.AdoptSession,
+		linear:         d.Linear,
+		cfg:            d.Config,
+		now:            d.Now,
+		deliveryWake:   make(chan struct{}, 1),
+		startWake:      make(chan struct{}, 1),
+		outboxWake:     make(chan struct{}, 1),
+		ingestWake:     make(chan struct{}, 1),
+		answering:      map[string]bool{},
+		sending:        map[string]sending{},
+		waiters:        map[string]chan string{},
+		handed:         map[string]time.Time{},
+		lastStart:      map[string]time.Time{},
 	}
 	if s.cfg.Concurrency == 0 {
 		s.cfg = config.Default()
@@ -303,6 +311,7 @@ type TaskView struct {
 	Since      time.Time     `json:"since"`
 	BriefStale bool          `json:"brief_stale,omitempty"`
 	Requests   []RequestView `json:"requests"`
+	Loop       *store.Loop   `json:"loop,omitempty"`
 }
 
 // TaskView is one task's view. For a list, TaskViews reads the line once.
@@ -357,7 +366,14 @@ func (s *Service) taskView(ctx context.Context, t store.Task, q *startQueue) (Ta
 	if err != nil {
 		return TaskView{}, err
 	}
+	loop, err := s.store.GetLoop(ctx, t.ID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return TaskView{}, err
+	}
 	in := task.Input{Kind: string(t.Kind), Stage: string(t.Stage), CreatedAt: t.CreatedAt, BriefTodo: current.Todo}
+	if loop != nil && loop.Phase == store.LoopPhaseAgent {
+		in.AgentReview = agentReviewReason(loop)
+	}
 	if t.Stage == store.StageQueued {
 		in.OverCap = q.overCap(t.ID)
 		if gaveUp(t) {
@@ -384,6 +400,7 @@ func (s *Service) taskView(ctx context.Context, t store.Task, q *startQueue) (Ta
 		Since:      verdict.Since,
 		BriefStale: current.Stale,
 		Requests:   views,
+		Loop:       loop,
 	}, nil
 }
 

@@ -231,6 +231,9 @@ func runDaemon(
 		StartSession: func(ctx context.Context, taskID string) (*store.Session, error) {
 			return sessions.StartForTask(ctx, taskID)
 		},
+		StartReviewer: func(ctx context.Context, taskID string) (*store.Session, error) {
+			return sessions.StartReviewer(ctx, taskID)
+		},
 		AdoptSession: func(ctx context.Context, sessionID string) (bool, error) {
 			return sessions.Adopt(ctx, sessionID)
 		},

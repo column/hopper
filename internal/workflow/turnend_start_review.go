@@ -1,0 +1,92 @@
+package workflow
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+
+	"github.com/column/hopper/internal/git"
+	"github.com/column/hopper/internal/store"
+)
+
+// startReview starts the agent review when the coder's turn ends in coding
+// with nothing open and work in the worktree. With review.auto off, or the
+// task's review skipped, the work goes straight to Ben.
+func (s *Service) startReview(ctx context.Context, sess *store.Session) (bool, error) {
+	if sess.Role != store.SessionRoleMain {
+		return false, nil
+	}
+	t, err := s.store.GetTask(ctx, sess.TaskID)
+	if err != nil {
+		return false, err
+	}
+	if t.Kind != store.TaskKindTask || t.Stage != store.StageCoding || t.Worktree == "" {
+		return false, nil
+	}
+	if held, err := s.held(ctx, t.ID); err != nil || held {
+		return false, err
+	}
+	changed, err := git.HasChanges(ctx, t.Worktree)
+	if err != nil {
+		slog.Warn("could not tell whether the worktree changed; not starting a review", "task", t.ID, "err", err)
+		return false, nil
+	}
+	if !changed {
+		return false, nil
+	}
+	l, err := s.store.GetLoop(ctx, t.ID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return false, err
+	}
+	skip := !s.cfg.Review.Auto || (l != nil && l.Phase == store.LoopPhaseBen)
+	review, err := s.briefReview(ctx, t.ID)
+	if err != nil {
+		return false, err
+	}
+	tk := s.ticketFor(ctx, *t)
+	started := false
+	err = s.store.InTx(ctx, func(tx store.Tx) error {
+		current, err := tx.GetTask(ctx, t.ID)
+		if err != nil || current.Stage != store.StageCoding {
+			return err
+		}
+		started = true
+		l := &store.Loop{TaskID: t.ID, Round: 1, Phase: store.LoopPhaseAgent, WaitingOn: store.WaitingOnReviewer}
+		if skip {
+			return toBen(ctx, tx, t.ID, l, sess.ID, review)
+		}
+		_, err = tx.UpdateTask(ctx, t.ID, func(t *store.Task) error {
+			t.Stage = store.StageReview
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		if err := tx.SaveLoop(ctx, l); err != nil {
+			return err
+		}
+		return s.Queue(ctx, tx, store.Message{
+			TaskID: t.ID, Role: store.SessionRoleReview, Kind: MessageReviewKickoff, Body: reviewerKickoff(tk),
+		})
+	})
+	if err != nil || !started {
+		return started, err
+	}
+	if skip {
+		slog.Info("the coder finished; sent to Ben without an agent review", "task", t.ID)
+		return true, nil
+	}
+	slog.Info("the coder finished; starting the agent review", "task", t.ID)
+	s.WakeStarts()
+	return true, nil
+}
+
+// held reports whether the task has an open request or a wait.
+func (s *Service) held(ctx context.Context, taskID string) (bool, error) {
+	open, err := s.store.ListRequests(ctx, store.RequestFilter{TaskID: taskID})
+	if err != nil || len(open) > 0 {
+		return len(open) > 0, err
+	}
+	waits, err := s.store.ListWaits(ctx, store.WaitFilter{TaskID: taskID})
+	return len(waits) > 0, err
+}

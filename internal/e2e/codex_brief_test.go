@@ -15,10 +15,10 @@ import (
 
 // TestCodexBriefEnforced: with the coder set to Codex, a queued task starts
 // the fake agent speaking Codex's hook format with the hooks hopper wrote to
-// $CODEX_HOME/hooks.json. The daemon records the thread ID from SessionStart.
-// A turn that ends without a brief is blocked once with the brief command;
-// Codex's continuation (stop_hook_active) is not blocked again, and the
-// brief is marked stale.
+// $CODEX_HOME/hooks.json. The daemon records the thread ID from SessionStart
+// and delivers the coder's first message. A turn that ends without a brief is
+// blocked once with the brief command; Codex's continuation
+// (stop_hook_active) is not blocked again, and the brief is marked stale.
 func TestCodexBriefEnforced(t *testing.T) {
 	origin := gitorigin.New(t)
 	worktrees := filepath.Join(t.TempDir(), "worktrees")
@@ -43,13 +43,7 @@ agents:
 		t.Errorf("session.started = %v, want a Codex session with the fake's thread ID", started)
 	}
 
-	// A queued task's launch is recorded by the start loop, which can lag
-	// SessionStart; a send needs the tmux session recorded.
-	d.waitForEvent("the start loop records the launch", func(e event) bool {
-		return e.Type == "session.launched" && e.field("session") == session
-	})
-	d.hopper("send", session, "carry on with the task")
-	d.waitForEvent("turn 1 ends", func(e event) bool {
+	d.waitForEvent("turn 1, the first message's, ends", func(e event) bool {
 		return e.Type == "session.turn_ended" && e.field("session") == session && e.field("turn") == "1"
 	})
 
@@ -57,9 +51,12 @@ agents:
 	// session.launched is not ordered against session.started.
 	events := d.events()
 	wantInOrder(t, events, task,
-		"task.created", "agent.set", "agent.set", "session.created", "session.started",
+		"task.created", "agent.set", "agent.set", "message.queued", "session.created", "session.started",
 		"session.turn_started", "brief.stop_blocked", "brief.stale", "session.turn_ended",
 	)
+	// The delivery is recorded once the send is confirmed, by which time the
+	// turn it started may have begun.
+	wantInOrder(t, events, task, "message.queued", "session.started", "message.delivered")
 	var agents []string
 	for _, e := range events {
 		if e.Task == task && e.Type == "agent.set" {
@@ -73,10 +70,22 @@ agents:
 		t.Errorf("%d brief.stop_blocked events, want 1", n)
 	}
 
-	entries, err := fakeagent.ReadLog(d.agentLog)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// The agent logs a hook once it returns, after the daemon recorded what
+	// it reported.
+	var entries []fakeagent.Entry
+	d.waitFor("the fake agent logs both Stop hooks", func() bool {
+		var err error
+		if entries, err = fakeagent.ReadLog(d.agentLog); err != nil {
+			t.Fatal(err)
+		}
+		stops := 0
+		for _, e := range entries {
+			if e.Event == "hook" && e.Hook == "Stop" {
+				stops++
+			}
+		}
+		return stops >= 2
+	})
 	start := entries[0]
 	if start.Event != "start" || start.Model != "gpt-5" || start.HooksFrom != filepath.Join(d.codexHome, "hooks.json") {
 		t.Errorf("start = %+v, want model gpt-5 and hooks from $CODEX_HOME", start)
@@ -87,10 +96,12 @@ agents:
 			t.Errorf("launched with %q, missing %s", argv, flag)
 		}
 	}
-	var blocks []string
+	var blocks, prompts []string
 	var stops []fakeagent.Entry
 	for _, e := range entries {
 		switch {
+		case e.Event == "prompt":
+			prompts = append(prompts, e.Text)
 		case e.Event == "blocked":
 			blocks = append(blocks, e.Text)
 		case e.Event == "hook" && e.Hook == "Stop":
@@ -99,6 +110,9 @@ agents:
 	}
 	if len(blocks) != 1 || !strings.HasPrefix(blocks[0], "Do not end your turn yet: rewrite the task brief") || !strings.Contains(blocks[0], "hopper brief set --goal") {
 		t.Errorf("block reasons the agent received = %q, want one with the brief command", blocks)
+	}
+	if len(prompts) != 1 || !strings.HasPrefix(prompts[0], "Implement e2e: codex brief\n") || !strings.Contains(prompts[0], "Use the `code` skill.") {
+		t.Errorf("prompts = %q, want only the first message, which names the task and the code skill", prompts)
 	}
 	if len(stops) != 2 {
 		t.Fatalf("%d Stop hooks, want 2: %+v", len(stops), stops)

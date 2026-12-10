@@ -227,3 +227,18 @@ func (h *harness) serveSocket(t *testing.T) string {
 	t.Fatal("socket did not appear")
 	return ""
 }
+
+func TestSkipReview(t *testing.T) {
+	h := newHarness(t, Config{Dev: true})
+	task, _ := h.task("skipping")
+	path := "/v1/tasks/" + task.ID + "/actions/skip-review"
+
+	var l store.Loop
+	decodeResponse(t, h.do(http.MethodPost, path, h.token, ""), http.StatusOK, &l)
+	if l.Phase != store.LoopPhaseBen || l.WaitingOn != store.WaitingOnCoder {
+		t.Errorf("loop = %+v, want Ben's review marked for when the coder finishes", l)
+	}
+	decodeResponse(t, h.do(http.MethodPost, path, h.token, ""), http.StatusBadRequest, nil)
+	decodeResponse(t, h.do(http.MethodPost, "/v1/tasks/t-missing/actions/skip-review", h.token, ""), http.StatusNotFound, nil)
+	decodeResponse(t, h.do(http.MethodPost, path, "", ""), http.StatusUnauthorized, nil)
+}

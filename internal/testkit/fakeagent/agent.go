@@ -279,6 +279,10 @@ func (a *agent) steps(
 			a.fire(step.Hook, step.Payload)
 			continue
 		}
+		if step.Write != nil {
+			a.write(*step.Write, text, rest)
+			continue
+		}
 		args := make([]string, len(step.Hopper))
 		for i, arg := range step.Hopper {
 			args[i] = expand(arg, text, rest)
@@ -287,6 +291,18 @@ func (a *agent) steps(
 		fmt.Fprint(a.out, string(out))
 		a.record(Entry{Event: "hopper", Argv: args, Output: string(out), Err: errString(err)})
 	}
+}
+
+func (a *agent) write(w Write, text, rest string) {
+	path := w.Path
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(a.cwd, path)
+	}
+	err := os.MkdirAll(filepath.Dir(path), 0o755)
+	if err == nil {
+		err = os.WriteFile(path, []byte(expand(w.Text, text, rest)), 0o644)
+	}
+	a.record(Entry{Event: "write", Text: path, Err: errString(err)})
 }
 
 // fire runs the commands the harness would for event, with the dialect's
@@ -361,6 +377,9 @@ func (a *agent) record(e Entry) {
 		return
 	}
 	e.At = time.Now().UTC()
+	if e.Session == "" {
+		e.Session = a.native
+	}
 	data, err := json.Marshal(e)
 	if err != nil {
 		fmt.Fprintln(a.errOut, "fakeagent: encode log entry:", err)

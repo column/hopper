@@ -43,6 +43,9 @@ type Input struct {
 	OpenRequests []Request
 	BriefTodo    []string
 	Waits        []Wait
+	// AgentReview, set while the reviewer agent has the task, says whose
+	// move it is.
+	AgentReview string
 }
 
 // Verdict is who has the next move, why, and since when.
@@ -76,6 +79,9 @@ func Reduce(in Input) Verdict {
 	if len(in.Waits) > 0 {
 		oldest := slices.MinFunc(in.Waits, func(a, b Wait) int { return a.Since.Compare(b.Since) })
 		return Verdict{Waiting, countMore(oldest.Reason, len(in.Waits)), oldest.Since}
+	}
+	if in.AgentReview != "" {
+		return Verdict{Working, in.AgentReview, lastEvent(in.CreatedAt, in.Sessions)}
 	}
 	if in.Stage == stageQueued && in.Kind != kindChat {
 		if in.StartFailed != "" {

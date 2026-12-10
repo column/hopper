@@ -16,6 +16,7 @@ import (
 	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/task"
+	"github.com/column/hopper/internal/testkit/fakelinear"
 	"github.com/column/hopper/internal/testkit/gitorigin"
 	"github.com/column/hopper/internal/validate"
 )
@@ -353,6 +354,68 @@ func TestASessionThatFailsToStartPutsTheTaskBackInLine(t *testing.T) {
 	got = r.task(q.ID)
 	if got.Stage != store.StageCoding || got.StartAttempts != 0 || got.StartError != "" {
 		t.Errorf("after the retry: %+v", got)
+	}
+}
+
+func TestTheCoderGetsOneKickoffThroughAFailedStart(t *testing.T) {
+	r := newStartRig(t, "")
+	r.startErr = errors.New("tmux: no server")
+	q := r.queue("ENG-1", "Fix the thing")
+	r.poll()
+	r.startErr = nil
+	r.now = r.now.Add(startBackoff)
+	r.poll()
+	if got := r.task(q.ID); got.Stage != store.StageCoding {
+		t.Fatalf("not started: %+v", got)
+	}
+
+	msgs, err := r.store.ListMessages(r.ctx, store.MessageFilter{TaskID: q.ID})
+	if err != nil {
+		t.Fatalf("list messages: %v", err)
+	}
+	if len(msgs) != 1 || msgs[0].Kind != store.MessageKickoff || msgs[0].Role != store.SessionRoleMain {
+		t.Fatalf("messages = %+v, want one kickoff for the coder", msgs)
+	}
+	body := msgs[0].Body
+	if !strings.HasPrefix(body, "Implement ENG-1: Fix the thing\n") || !strings.Contains(body, "Use the `code` skill.") ||
+		!strings.Contains(body, "`hopper ticket`") {
+		t.Errorf("kickoff = %q", body)
+	}
+}
+
+func (r *startRig) kickoff(taskID string) string {
+	r.t.Helper()
+	msgs, err := r.store.ListMessages(r.ctx, store.MessageFilter{TaskID: taskID})
+	if err != nil {
+		r.t.Fatalf("list messages: %v", err)
+	}
+	if len(msgs) != 1 || msgs[0].Kind != store.MessageKickoff {
+		r.t.Fatalf("messages = %+v, want one kickoff", msgs)
+	}
+	return msgs[0].Body
+}
+
+func TestTheKickoffCarriesTheTicketFromLinear(t *testing.T) {
+	r := newStartRig(t, "")
+	fake := r.withLinear()
+	fake.AddIssue(fakelinear.Issue{Identifier: "ENG-1", Title: "Fix the thing properly", Description: "  The thing breaks on Tuesdays.\n\nFix it.  "})
+	fake.AddIssue(fakelinear.Issue{Identifier: "ENG-3", Title: "Long", Description: strings.Repeat("é", KickoffTextLimit+1)})
+	known := r.queue("ENG-1", "Fix the thing")
+	missing := r.queue("ENG-2", "Not in Linear")
+	long := r.queue("ENG-3", "Long")
+	r.poll()
+
+	want := "Implement ENG-1: Fix the thing properly\nhttps://linear.app/fake/issue/ENG-1\n\nThe thing breaks on Tuesdays.\n\nFix it.\n\nUse the `code` skill."
+	if got := r.kickoff(known.ID); !strings.HasPrefix(got, want) {
+		t.Errorf("kickoff = %q\nwant it to start %q", got, want)
+	}
+	if got := r.kickoff(missing.ID); !strings.HasPrefix(got, "Implement ENG-2: Not in Linear\n\nUse the `code` skill.") {
+		t.Errorf("a ticket Linear could not read: kickoff = %q, want the title alone", got)
+	}
+	got := r.kickoff(long.ID)
+	if !strings.Contains(got, strings.Repeat("é", KickoffTextLimit)+"\n\n[The description is cut here; `hopper ticket` prints all of it.]") ||
+		strings.Contains(got, strings.Repeat("é", KickoffTextLimit+1)) {
+		t.Errorf("a long description was not cut at %d characters", KickoffTextLimit)
 	}
 }
 

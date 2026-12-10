@@ -73,6 +73,16 @@ func TestReduce(t *testing.T) {
 			wantState: NeedsYou, wantReason: "q", wantSince: t0,
 		},
 		{
+			rule: 4, name: "between turns of the agent review",
+			in:        Input{Stage: "review", Sessions: idle, AgentReview: "Agent review: the coder is answering round 1"},
+			wantState: Working, wantReason: "Agent review: the coder is answering round 1", wantSince: t0.Add(2 * time.Minute),
+		},
+		{
+			rule: 4, name: "an open request wins over the agent review",
+			in:        Input{Stage: "review", Sessions: idle, AgentReview: "r", OpenRequests: []Request{{Title: "q", CreatedAt: t0}}},
+			wantState: NeedsYou, wantReason: "q", wantSince: t0,
+		},
+		{
 			rule: 5, name: "queued over the concurrency cap",
 			in:        Input{Kind: "task", Stage: "queued", CreatedAt: created, OverCap: true},
 			wantState: Waiting, wantReason: "In line to start", wantSince: created,

@@ -3,7 +3,9 @@ package git
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -94,5 +96,36 @@ func TestValidBranch(t *testing.T) {
 		if (err == nil) != ok {
 			t.Errorf("ValidBranch(%q) = %v", name, err)
 		}
+	}
+}
+
+func TestHasChanges(t *testing.T) {
+	ctx := context.Background()
+	o := gitorigin.New(t)
+	check := func(when string, want bool) {
+		t.Helper()
+		got, err := HasChanges(ctx, o.Clone)
+		if err != nil || got != want {
+			t.Errorf("%s: HasChanges = %v, %v; want %v", when, got, err, want)
+		}
+	}
+	check("a fresh clone", false)
+
+	path := filepath.Join(o.Clone, "new.txt")
+	if err := os.WriteFile(path, []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check("an untracked file", true)
+
+	o.Git(o.Clone, "add", "new.txt")
+	o.Git(o.Clone, "commit", "-q", "-m", "add new.txt")
+	check("a commit origin does not have", true)
+
+	o.Git(o.Clone, "push", "-q", "origin", "HEAD:main")
+	o.Git(o.Clone, "fetch", "-q", "origin")
+	check("pushed to origin", false)
+
+	if _, err := HasChanges(ctx, t.TempDir()); err == nil {
+		t.Error("HasChanges outside a repo is not an error")
 	}
 }
