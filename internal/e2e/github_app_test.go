@@ -26,7 +26,7 @@ func TestGitHubAppReadsAndKeepsItsToken(t *testing.T) {
 	github := fakegh.New(t, "column/hopper")
 	api := fakegh.NewServer(t, github, "column")
 	envDump := filepath.Join(t.TempDir(), "coder.env")
-	open := openPR("Ben reviewed the diff for ")
+	open := openPR("Ben approved the diff for ")
 	open.Steps = append([]fakeagent.Step{{Run: []string{"sh", "-c", "env > " + envDump}}}, open.Steps...)
 	d := startDaemonWith(t, setup{
 		rules: append([]fakeagent.Rule{open}, beforePRRules()...),
