@@ -349,6 +349,10 @@ func (s *Service) StopTask(ctx context.Context, taskID string) error {
 func (s *Service) Run(ctx context.Context) error {
 	live, err := s.store.ListSessions(ctx, store.SessionFilter{})
 	if err != nil {
+		// A daemon stopped as it starts has nothing to adopt.
+		if ctx.Err() != nil {
+			return nil
+		}
 		return fmt.Errorf("list live sessions: %w", err)
 	}
 	for _, sess := range live {
