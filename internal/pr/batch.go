@@ -42,6 +42,7 @@ fragment prFields on PullRequest {
   }
   reviewRequests(first: 30) {
     nodes {
+      asCodeOwner
       requestedReviewer {
         __typename
         ... on User { login }
@@ -251,6 +252,7 @@ type prNode struct {
 	} `json:"baseRef"`
 	ReviewRequests struct {
 		Nodes []struct {
+			AsCodeOwner       bool `json:"asCodeOwner"`
 			RequestedReviewer *struct {
 				Login        string `json:"login"`
 				CombinedSlug string `json:"combinedSlug"`
@@ -338,6 +340,9 @@ func (n *prNode) status() Status {
 				seen[UnreadableTeam] = true
 				st.Requested = append(st.Requested, UnreadableTeam)
 			}
+			if rr.AsCodeOwner && !slices.Contains(st.CodeOwners, UnreadableTeam) {
+				st.CodeOwners = append(st.CodeOwners, UnreadableTeam)
+			}
 			continue
 		}
 		who := rr.RequestedReviewer.Login
@@ -347,6 +352,9 @@ func (n *prNode) status() Status {
 		if who != "" && !seen[who] {
 			seen[who] = true
 			st.Requested = append(st.Requested, who)
+			if rr.AsCodeOwner {
+				st.CodeOwners = append(st.CodeOwners, who)
+			}
 		}
 	}
 	for _, r := range n.Reviews.Nodes {

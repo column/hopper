@@ -123,7 +123,7 @@ func Next(prev Stored, now Status, p Policy) []Step {
 			steps = append(steps, Step{Kind: SendRebase, Key: "rebase:" + now.HeadSHA})
 		}
 	}
-	if len(now.Requested) > 0 {
+	if now.Picked() {
 		steps = append(steps, Step{Kind: WaitReviewers})
 	} else if why, key := reviewersWhy(now, p); why != "" {
 		ask(AskReviewers, "reviewers:"+number+":"+key, why)
@@ -135,6 +135,13 @@ func Next(prev Stored, now Status, p Policy) []Step {
 		ask(AskMerge, "merge:"+now.HeadSHA, "")
 	}
 	return steps
+}
+
+// Picked reports whether someone was asked for a review beyond the code
+// owners GitHub requests by itself: a CODEOWNERS rule such as
+// `* @column/core-eng` must not read as Ben's pick and skip his card.
+func (s Status) Picked() bool {
+	return slices.ContainsFunc(s.Requested, func(who string) bool { return !slices.Contains(s.CodeOwners, who) })
 }
 
 // CanMerge reports whether GitHub's mergeStateStatus lets the PR merge

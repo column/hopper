@@ -84,7 +84,7 @@ const batchReply = `{"data":{
  "p0":{"pullRequest":{"number":7,"url":"https://github.com/column/hopper/pull/7","title":"Do it","state":"OPEN",
   "author":{"login":"ben"},"headRefOid":"abc","mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED","reviewDecision":"REVIEW_REQUIRED",
   "baseRef":{"refUpdateRule":{"requiredStatusCheckContexts":["build","lint"]},"rules":{"nodes":[{"parameters":{"requiredStatusChecks":[{"context":"e2e"}]}}]}},
-  "reviewRequests":{"nodes":[{"requestedReviewer":{"__typename":"User","login":"column-reviewbot"}},{"requestedReviewer":{"__typename":"Team","combinedSlug":"column/core-eng"}}]},
+  "reviewRequests":{"nodes":[{"requestedReviewer":{"__typename":"User","login":"column-reviewbot"}},{"asCodeOwner":true,"requestedReviewer":{"__typename":"Team","combinedSlug":"column/core-eng"}}]},
   "reviews":{"nodes":[{"databaseId":501,"url":"https://github.com/column/hopper/pull/7#pullrequestreview-501","state":"COMMENTED","body":"Deferring.","submittedAt":"2026-12-09T12:00:00Z","author":{"login":"column-reviewbot"}},{"databaseId":502,"url":"https://github.com/column/hopper/pull/7#pullrequestreview-502","state":"COMMENTED","body":"Rename this.","submittedAt":"2026-12-09T12:07:00Z","author":{"login":"bob"}},
    {"databaseId":503,"url":"https://github.com/column/hopper/pull/7#pullrequestreview-503","state":"COMMENTED","body":"","submittedAt":"2026-12-09T11:59:00Z","author":{"login":"dave"},
     "comments":{"totalCount":2,"nodes":[
@@ -161,8 +161,8 @@ func TestFetch(t *testing.T) {
 		open.Comments[i].Body != "(1 more line comment in this review on GitHub)" {
 		t.Errorf("a review with line comments left out does not say so: %+v", open.Comments)
 	}
-	if !slices.Equal(open.Requested, []string{ReviewbotLogin, "column/core-eng"}) {
-		t.Errorf("requested = %v", open.Requested)
+	if !slices.Equal(open.Requested, []string{ReviewbotLogin, "column/core-eng"}) || !slices.Equal(open.CodeOwners, []string{"column/core-eng"}) {
+		t.Errorf("requested = %v, code owners = %v", open.Requested, open.CodeOwners)
 	}
 	if len(open.Reviews) != 3 || !deferred(open.Reviews[0]) {
 		t.Errorf("reviews = %+v", open.Reviews)

@@ -132,6 +132,18 @@ func TestNext(t *testing.T) {
 			name: "Ben picked nobody", prev: asked("reviewers:7:first"), now: open(nil), p: ask,
 		},
 		{
+			name: "only CODEOWNERS asked: Ben picks", now: open(func(s *Status) {
+				s.Requested, s.CodeOwners = []string{"column/core-eng"}, []string{"column/core-eng"}
+			}), p: ask,
+			want: []Step{{Kind: AskReviewers, Key: "reviewers:7:first", Why: WhyFirst}},
+		},
+		{
+			name: "Ben picked beside CODEOWNERS", prev: asked("reviewers:7:first"), now: open(func(s *Status) {
+				s.Requested, s.CodeOwners = []string{"column/core-eng", "alice"}, []string{"column/core-eng"}
+			}), p: ask,
+			want: []Step{{Kind: WaitReviewers}},
+		},
+		{
 			name: "someone asked has not answered", prev: asked("reviewers:7:first"),
 			now: open(func(s *Status) { s.Requested = []string{ReviewbotLogin} }), p: ask,
 			want: []Step{{Kind: WaitReviewers}},

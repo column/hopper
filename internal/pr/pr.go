@@ -90,9 +90,12 @@ type Status struct {
 	Failing        []Check   `json:"failing,omitempty"`
 	// Requested are the users and teams asked for a review who have not
 	// given one since.
-	Requested []string  `json:"requested,omitempty"`
-	Reviews   []Review  `json:"reviews,omitempty"`
-	MergedAt  time.Time `json:"merged_at,omitzero"`
+	Requested []string `json:"requested,omitempty"`
+	// CodeOwners are those of Requested that GitHub asked on its own, for
+	// CODEOWNERS, when the PR opened. Nobody picked them.
+	CodeOwners []string  `json:"code_owners,omitempty"`
+	Reviews    []Review  `json:"reviews,omitempty"`
+	MergedAt   time.Time `json:"merged_at,omitzero"`
 	// Comments are what people and bots other than the PR's author wrote on
 	// it, oldest first.
 	Comments []Comment `json:"comments,omitempty"`

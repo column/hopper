@@ -123,7 +123,8 @@ github: {poll: 250ms}
 
 // TestTodoToMerged takes a Todo ticket in fake Linear to closed with only
 // card answers, with the fake agent coding first as Claude and then as Codex.
-// Ben approves the diff, the coder opens the PR, CI passes, Ben asks
+// Ben approves the diff, the coder opens the PR, which GitHub requests
+// column/core-eng on for CODEOWNERS and Ben still picks for, CI passes, Ben asks
 // column-reviewbot, which defers, then asks alice, who approves; Ben merges and
 // closes. Closing stops the sessions, removes the worktree and branch, posts
 // Ben's comment to Linear and moves the ticket to Validation.
@@ -143,6 +144,7 @@ func todoToMerged(t *testing.T, coder fakeagent.Dialect) {
 	origin := gitorigin.New(t)
 	worktrees := filepath.Join(t.TempDir(), "worktrees")
 	github := fakegh.New(t, "column/hopper")
+	github.Update(func(s *fakegh.State) { s.CodeOwners = []string{"team:column/core-eng"} })
 	agents := ""
 	if coder == fakeagent.Codex {
 		agents = "agents:\n  coder: {harness: codex}\n"
@@ -186,7 +188,7 @@ func todoToMerged(t *testing.T, coder fakeagent.Dialect) {
 	}
 	d.answer(task, first, map[string]any{"option": 1, "picks": []string{"column-reviewbot"}})
 	d.waitFor("reviewbot is requested and awaited", func() bool {
-		return slices.Equal(github.State().PRs[0].Requested, []string{"column-reviewbot"}) && d.hasWait(task, "reviewers")
+		return slices.Equal(github.State().PRs[0].Requested, []string{"team:column/core-eng", "column-reviewbot"}) && d.hasWait(task, "reviewers")
 	})
 	github.UpdatePR(1, func(p *fakegh.PR) {
 		p.Checks = []fakegh.Check{{Name: "build", Status: "COMPLETED", Conclusion: "SUCCESS"}}

@@ -37,6 +37,9 @@ type State struct {
 	RateLimited int `json:"rate_limited,omitempty"`
 	// Forbid plays a token GitHub refuses parts of a reply.
 	Forbid Forbid `json:"forbid,omitzero"`
+	// CodeOwners are requested on every PR pr create opens, as a CODEOWNERS
+	// rule like `* @column/core-eng` has GitHub do.
+	CodeOwners []string `json:"code_owners,omitempty"`
 }
 
 // Forbid is what GitHub refuses the token, as it does a fine-grained token
@@ -72,10 +75,12 @@ type PR struct {
 	Mergeable      string  `json:"mergeable"`
 	Checks         []Check `json:"checks,omitempty"`
 	// Requested are logins, and teams as "team:org/slug".
-	Requested []string  `json:"requested,omitempty"`
-	Reviews   []Review  `json:"reviews,omitempty"`
-	MergedAt  time.Time `json:"merged_at,omitzero"`
-	Comments  []Comment `json:"comments,omitempty"`
+	Requested []string `json:"requested,omitempty"`
+	// CodeOwners are those of Requested that GitHub asked for CODEOWNERS.
+	CodeOwners []string  `json:"code_owners,omitempty"`
+	Reviews    []Review  `json:"reviews,omitempty"`
+	MergedAt   time.Time `json:"merged_at,omitzero"`
+	Comments   []Comment `json:"comments,omitempty"`
 }
 
 func (p PR) URL() string { return fmt.Sprintf("https://github.com/%s/pull/%d", p.Repo, p.Number) }
@@ -427,6 +432,7 @@ func prCreate(s *State, flags map[string][]string) ([]byte, error) {
 	p := PR{
 		Repo: repo, Number: n, Title: first(flags, "title"), Body: first(flags, "body"), Head: head, HeadSHA: sha, Author: Author,
 		State: "OPEN", MergeState: "BLOCKED", Mergeable: "MERGEABLE", Checks: []Check{{Name: "build", Status: "IN_PROGRESS"}},
+		Requested: slices.Clone(s.CodeOwners), CodeOwners: slices.Clone(s.CodeOwners),
 	}
 	s.PRs = append(s.PRs, p)
 	return []byte(p.URL() + "\n"), nil
@@ -582,14 +588,15 @@ func node(p PR, forbid Forbid, alias string) (map[string]any, []map[string]any) 
 	requests := []any{}
 	for i, login := range p.Requested {
 		team, isTeam := strings.CutPrefix(login, "team:")
+		owner := slices.Contains(p.CodeOwners, login)
 		switch {
 		case isTeam && forbid.Teams:
-			requests = append(requests, map[string]any{"requestedReviewer": nil})
+			requests = append(requests, map[string]any{"asCodeOwner": owner, "requestedReviewer": nil})
 			refused = append(refused, forbidden(alias, "pullRequest", "reviewRequests", "nodes", i, "requestedReviewer"))
 		case isTeam:
-			requests = append(requests, map[string]any{"requestedReviewer": map[string]any{"__typename": "Team", "combinedSlug": team}})
+			requests = append(requests, map[string]any{"asCodeOwner": owner, "requestedReviewer": map[string]any{"__typename": "Team", "combinedSlug": team}})
 		default:
-			requests = append(requests, map[string]any{"requestedReviewer": map[string]any{"__typename": "User", "login": login}})
+			requests = append(requests, map[string]any{"asCodeOwner": owner, "requestedReviewer": map[string]any{"__typename": "User", "login": login}})
 		}
 	}
 	reviews := []any{}
