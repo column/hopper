@@ -1,6 +1,6 @@
 ---
 name: land
-description: Land a hopper task's approved work straight on main, with no pull request, and deploy it. Use when hopper says to land a ticket on main, or when Ben asks you to land, push or merge it to main.
+description: Land a hopper task's approved work straight on main, with no pull request, and deploy it. Use when hopper says Ben approved the diff and gives a land command, or when Ben asks you to land, push or merge it to main.
 ---
 
 # Land the work on main

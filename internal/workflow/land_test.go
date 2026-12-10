@@ -89,7 +89,7 @@ func TestBenApprovesALandOnMainRepoAndTheCoderLands(t *testing.T) {
 		t.Fatalf("pending = %+v, want the land message and no pr one", pending)
 	}
 	body := pending[0].Body
-	for _, want := range []string{"Use the `land` skill", "Land command: `WAIT=1 make land TITLE=\"ENG-1: t\"`", "Deploy command: `make deploy-local`"} {
+	for _, want := range []string{"Ben approved the diff for ENG-1: t. hopper lands on main", "Land command: `WAIT=1 make land TITLE=\"ENG-1: t\"`", "Deploy command: `make deploy-local`"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("land message does not say %q:\n%s", want, body)
 		}

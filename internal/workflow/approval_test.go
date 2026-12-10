@@ -60,7 +60,7 @@ func TestApprovingToLandGrantsTheLandOnTheDiffBenSaw(t *testing.T) {
 	}
 	pending := h.pending(store.SessionRoleMain)
 	if len(pending) != 1 || pending[0].Kind != MessageLand ||
-		!strings.HasPrefix(pending[0].Body, "Land ENG-1: t on main") ||
+		!strings.HasPrefix(pending[0].Body, "Ben approved the diff for ENG-1: t. hopper lands on main") ||
 		!strings.HasSuffix(pending[0].Body, "\n\nBen chose \"Approve → land on main\" (land) on your ben card.") {
 		t.Fatalf("pending = %+v, want the land message, then Ben's choice", pending)
 	}
@@ -157,7 +157,7 @@ func TestWithTheCheckpointOffTheRepoStepIsGranted(t *testing.T) {
 	if action, patch := h.approvalOf(); action != request.DoLand || patch != h.patchNow() {
 		t.Errorf("grant = %s %q, want land on %q", action, patch, h.patchNow())
 	}
-	if pending := h.pending(store.SessionRoleMain); len(pending) != 1 || !strings.HasPrefix(pending[0].Body, "Land ENG-1: t on main") {
+	if pending := h.pending(store.SessionRoleMain); len(pending) != 1 || !strings.HasPrefix(pending[0].Body, "Ben approved the diff for ENG-1: t. hopper lands on main") {
 		t.Errorf("pending = %+v, want the land message alone", pending)
 	}
 }

@@ -425,8 +425,7 @@ func TestAFinishedCoderTurnStartsTheAgentReview(t *testing.T) {
 		t.Errorf("loop = %+v, want round 1 with the reviewer", l)
 	}
 	pending := h.pending(store.SessionRoleReview)
-	if len(pending) != 1 || pending[0].Kind != MessageReviewKickoff || !strings.HasPrefix(pending[0].Body, "Review t\n") ||
-		!strings.Contains(pending[0].Body, "Use the `review` skill") {
+	if len(pending) != 1 || pending[0].Kind != MessageReviewKickoff || pending[0].Body != "Review t" {
 		t.Errorf("messages for the reviewer = %+v", pending)
 	}
 	if open := h.open(); len(open) != 0 {

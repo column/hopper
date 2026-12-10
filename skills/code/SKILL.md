@@ -1,6 +1,6 @@
 ---
 name: code
-description: Implement the ticket of a hopper task. Use when hopper's first message tells you to use the code skill, when hopper says a chat is now a ticket, or when asked to implement or code a ticket in a hopper session.
+description: Implement the ticket of a hopper task. Use when hopper's first message says to implement a ticket, when hopper says a chat is now a ticket, or when asked to implement or code a ticket in a hopper session.
 ---
 
 # Implement the ticket

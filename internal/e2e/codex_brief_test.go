@@ -112,8 +112,8 @@ agents:
 	if len(blocks) != 1 || !strings.HasPrefix(blocks[0], "Do not end your turn yet: rewrite the task brief") || !strings.Contains(blocks[0], "hopper brief set --goal") {
 		t.Errorf("block reasons the agent received = %q, want one with the brief command", blocks)
 	}
-	if len(prompts) != 1 || !strings.HasPrefix(prompts[0], "Implement e2e: codex brief\n") || !strings.Contains(prompts[0], "Use the `code` skill.") {
-		t.Errorf("prompts = %q, want only the first message, which names the task and the code skill", prompts)
+	if len(prompts) != 1 || !strings.HasPrefix(prompts[0], "Implement e2e: codex brief") {
+		t.Errorf("prompts = %q, want only the first message, which names the task", prompts)
 	}
 	if len(stops) != 2 {
 		t.Fatalf("%d Stop hooks, want 2: %+v", len(stops), stops)

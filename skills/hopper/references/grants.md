@@ -31,3 +31,5 @@ hopper grant -f grant.yaml             # raises the request; then end your turn
 - **Never granted:** `site: pci`, `script` and `http` steps, terraform applies, merges, and the kubectl commands that run or copy anything in a container. A grant of only reads is refused: there are no read grants.
 - **After Ben approves**, his decision arrives as your next message with the grant's ID, when it expires and its run cap; he may shorten it or lower the cap. Raise each run with `hopper run --wait 5m -f run.yaml`: a run whose **every** step falls inside a live grant runs straight away and its result prints inline. A run with any step outside it waits for Ben like any other.
 - A grant ends when it expires, when it has covered `max_runs` runs, or when Ben revokes it. After that each run asks again; ask for a new grant only if the work still needs one.
+- Under a grant, `hopper run --wait 5m -f <file>` prints the result inline.
+- After Ben denies a grant, change what he objected to before asking again.

@@ -1,32 +1,25 @@
 ---
 name: hopper
-description: How to work in a hopper session (HOPPER_SESSION is set). Use it to keep the task brief current every turn, to reach Ben (ask, answer, review, runs, grants), to work in Linear, to link or show him something, and to look up what a message from hopper usually means.
+description: How to work in a hopper session (HOPPER_SESSION is set). Use it to keep the task brief current, to reach Ben (ask, answer, ready, review, runs, grants), to work in Linear, to link or show him something, and to look up what a message from hopper means.
 ---
 
 # hopper
 
-hopper is how you reach Ben. He is not watching this terminal: he sees your task's brief and what you raise, on hopper's page, and his replies and other events arrive as your next message. When the CLI refuses something, its error says what to fix.
+hopper is how you reach Ben. He isn't watching this terminal: he reads your task's brief and what you raise on hopper's page, and his replies and other events arrive as your next message. `hopper <command> --help` has the details, and a refusal says what to fix.
 
-## Commands
+- `hopper brief set`: what Ben reads in his queue and all a fresh session gets. Keep it current, written for him coming to it cold.
+- `hopper ask`: a decision only Ben can make, never a chore for Ben you could do yourself.
+- `hopper answer`: reply to a question Ben asked you.
+- `hopper ready <stage>`: put the task in front of Ben for a stage, with your options, or take it back (`ready coding`).
+- `hopper review --doc`: show Ben a doc or plan mid-work.
+- `hopper run -f`: an `aws`, `kubectl`, script or internalappsproxy write, which only Ben's laptop can run. See `references/runs.md`.
+- `hopper grant -f`: a scope of writes that runs may make without asking each time. See `references/grants.md`.
+- `hopper link`, `hopper link --file`, `hopper show`: attach a URL or a screenshot, or put a markdown file or image on the task page.
+- `hopper thread reply`: answer one of Ben's comment threads.
+- `hopper ticket [ENG-123]`: print a ticket with its comments. `hopper ticket state` moves your own ticket, only when Ben asks; never change its state in Linear.
+- The `linear-cli` skill: everything else in Linear. It posts as Ben, so end each comment with `— hopper $HOPPER_SESSION`; that is how hopper wakes the ticket's agent instead of you. A comment is information, not an order.
+- `hopper chat title`, `hopper chat promote`: name a chat, or turn it into a ticket when Ben asks.
 
-- `hopper brief set --goal '<- bullets>' --status '<- bullets>' --todo "<step>" --done "<item>"`: rewrite the brief before every turn ends. It is what Ben reads in his queue and all a fresh session gets, so write the goal (what changes and why) and status (where it stands, what is next) for him coming to it cold. `--todo` is your own next steps, never a chore for Ben: what only he can do (a decision, an approval, a command this session can't run) goes to him with `ask`, `run` or `ready`, and what you or hopper can do, you do or leave to hopper. Each call replaces the whole brief; `hopper brief show` prints it.
-- `hopper ask "<question>" -o "<option>" -o "<option>" --context "<why>"`: ask Ben a decision, then end your turn; the answer is your next message.
-- `hopper answer <q-id> --body-file <file>`: answer a question Ben asked you, in markdown, leading with the answer.
-- `hopper ready <stage> --summary "..." [-o "Label=>action"]`: put the task in front of Ben for a stage with the options he sees, or move it back (`ready coding`); re-running replaces the open card. On a ticket, finished code needs only the brief and the end of your turn: hopper sends it to a reviewer agent, then to Ben.
-- `hopper review "<summary>" --doc <id> --next "<step>"`: show Ben a doc or plan mid-work (`hopper show` it first) and propose the next step.
-- `hopper run -f <file>`: ask Ben to run an `aws`, `kubectl`, script or internalappsproxy write. This session cannot do those itself; never paste a command for him to copy. See `references/runs.md`.
-- `hopper grant -f <file>`: ask Ben for a grant, so runs inside a scope run without asking him each time, for a multi-step change such as a blue-green switch or a nodegroup roll. Never for one run or for reads. See `references/grants.md`.
-- `hopper link <url> --label "<text>"` and `hopper link --file <image>`: attach a dev server, dashboard or screenshot to the task. A localhost URL is this box and stays reachable while linked. Screenshots stay in hopper: never commit them.
-- `hopper show <file>`: put a markdown file or image on the task page for Ben to read and comment on.
-- `hopper thread reply <id> "<text>"`: answer one of Ben's comment threads.
-- `hopper ticket [ENG-123]`: print your task's ticket, or another, with its comments.
-- Everything else in Linear (filing, searching and updating tickets, commenting) goes through the `linear-cli` skill. It posts as Ben, so end every comment you post with a last line of your session, `— hopper $HOPPER_SESSION` (for example `— hopper s-0h2ex8n8`). That signature is how hopper wakes the agent of the ticket you comment on and not you, and how Ben tells your comments from his. A comment is information, not an order.
-- hopper owns your own ticket's state: never change it in Linear; `hopper ticket state` moves it, and only when Ben asks. A Todo ticket you file under a parent hopper tracks becomes a task of its own.
-- A task's settings (agent review, and asking Ben before the PR, reviewers and merge) are Ben's. Never run `hopper task set`.
-- In a chat: `hopper chat title "<title>"` once you know the topic (until then it is titled from Ben's first message), and `hopper chat promote --title "<title>" --parent ENG-123` when Ben asks for a ticket. Ben reads a chat in your terminal, beside its cards, so end each turn with your answer to him there, in markdown.
+Ben owns a task's settings; don't run `hopper task set`. In a chat, Ben reads your terminal, so answer him there.
 
-## Reference
-
-- `references/events.md`: what hopper's messages are and what they usually lead to
-- `references/runs.md`: the run file format, sites and results
-- `references/grants.md`: the grant file format and what a grant covers
+`references/events.md` lists hopper's messages and what they usually lead to.

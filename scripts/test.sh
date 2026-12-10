@@ -31,6 +31,9 @@ if [ -z "$pkgs" ] && [ "${ALL:-}" != 1 ]; then
 		if printf '%s\n' "$changed" | grep -qE '^(internal/(workflow|session|outbox|httpapi)/|skills/|cmd/hopper/)'; then
 			case " $pkgs " in *" ./internal/e2e "*) ;; *) pkgs="$pkgs ./internal/e2e" ;; esac
 		fi
+		if printf '%s\n' "$changed" | grep -q '^skills/'; then
+			case " $pkgs " in *" ./skills "*) ;; *) pkgs="$pkgs ./skills" ;; esac
+		fi
 	fi
 fi
 pkgs=$(echo "$pkgs" | xargs)

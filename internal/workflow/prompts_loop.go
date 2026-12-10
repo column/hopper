@@ -24,12 +24,11 @@ func coderKickoff(tk Ticket) string {
 	if text := strings.TrimSpace(tk.Text); text != "" {
 		b.WriteString("\n" + text + "\n")
 	}
-	b.WriteString("\nUse the `code` skill.")
 	return b.String()
 }
 
 func reviewerKickoff(tk Ticket) string {
-	return fmt.Sprintf("Review %s\n\nUse the `review` skill.", tk.name())
+	return fmt.Sprintf("Review %s", tk.name())
 }
 
 func loopFeedback(round int, feedback string) string {
@@ -105,7 +104,7 @@ func openPRMessage(tk Ticket) string {
 
 func landMessage(tk Ticket, repo config.Repo) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Land %s on main: Ben approved the diff, and %s lands with no pull request. Use the `land` skill.\n\nLand command: `%s`",
+	fmt.Fprintf(&b, "Ben approved the diff for %s. %s lands on main, with no pull request.\n\nLand command: `%s`",
 		tk.name(), repo.Name, strings.ReplaceAll(repo.LandCommand, "{title}", tk.name()))
 	if repo.DeployCommand == "" {
 		b.WriteString("\nNo deploy command.")

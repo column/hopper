@@ -358,10 +358,10 @@ func TestACheckpointAnswerIsCheckedInItsTransaction(t *testing.T) {
 func TestApprovingDoesNotHandBensNextStepToTheAgent(t *testing.T) {
 	t.Parallel()
 	if got := reviewApproved("r-1", "Ben: Move ENG-1 to Done in Linear"); strings.Contains(got, "Move ENG-1") ||
-		!strings.Contains(got, "Carry on with the next step in your brief") {
+		got != "Ben approved your review r-1." {
 		t.Errorf("approved with Ben's step: %q", got)
 	}
-	if got := reviewApproved("r-1", "Open the PR"); !strings.HasSuffix(got, "Go ahead with your proposed next step: Open the PR") {
+	if got := reviewApproved("r-1", "Open the PR"); !strings.HasSuffix(got, "and the next step you proposed: Open the PR") {
 		t.Errorf("approved with the agent's step: %q", got)
 	}
 }

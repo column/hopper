@@ -1,6 +1,6 @@
 ---
 name: review
-description: Review a hopper task's work as its reviewer agent. Use when hopper's message tells you to use the review skill.
+description: Review a hopper task's work as its reviewer agent. Use when hopper's first message says to review a ticket.
 ---
 
 # Review the work

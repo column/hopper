@@ -421,7 +421,7 @@ func TestTheCoderGetsOneKickoffThroughAFailedStart(t *testing.T) {
 		t.Fatalf("messages = %+v, want one kickoff for the coder", msgs)
 	}
 	body := msgs[0].Body
-	if !strings.HasPrefix(body, "Implement ENG-1: Fix the thing\n") || !strings.Contains(body, "Use the `code` skill.") {
+	if !strings.HasPrefix(body, "Implement ENG-1: Fix the thing\n") || strings.Contains(body, "skill") {
 		t.Errorf("kickoff = %q", body)
 	}
 }
@@ -449,11 +449,11 @@ func TestTheKickoffCarriesTheTicketFromLinear(t *testing.T) {
 	long := r.queue("ENG-3", "Long")
 	r.poll()
 
-	want := "Implement ENG-1: Fix the thing properly\nhttps://linear.app/fake/issue/ENG-1\n\nThe thing breaks on Tuesdays.\n\nFix it.\n\nUse the `code` skill."
+	want := "Implement ENG-1: Fix the thing properly\nhttps://linear.app/fake/issue/ENG-1\n\nThe thing breaks on Tuesdays.\n\nFix it.\n"
 	if got := r.kickoff(known.ID); !strings.HasPrefix(got, want) {
 		t.Errorf("kickoff = %q\nwant it to start %q", got, want)
 	}
-	if got := r.kickoff(missing.ID); !strings.HasPrefix(got, "Implement ENG-2: Not in Linear\n\nUse the `code` skill.") {
+	if got := r.kickoff(missing.ID); got != "Implement ENG-2: Not in Linear\n" {
 		t.Errorf("a ticket Linear could not read: kickoff = %q, want the title alone", got)
 	}
 	got := r.kickoff(long.ID)

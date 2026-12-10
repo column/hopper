@@ -1,6 +1,6 @@
 ---
 name: pr
-description: Commit, push and open the pull request for a hopper task's ticket, and keep it green. Use when hopper says Ben approved the diff or your branch has no open pull request, when CI failed, when the PR has merge conflicts, when Ben sent you comments on PR, or when Ben tells you to use the pr skill.
+description: Commit, push and open the pull request for a hopper task's ticket, and keep it green. Use when hopper says Ben approved the diff (with no land command) or your branch has no open pull request, when CI failed, when the PR has merge conflicts, when Ben sent you comments on PR, or when Ben tells you to use the pr skill.
 ---
 
 # Create the pull request

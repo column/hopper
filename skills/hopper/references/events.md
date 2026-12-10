@@ -6,7 +6,9 @@ hopper tells you what happened. What to do next is your call; these are the usua
 |---|---|
 | `The reviewer's feedback on round` | Weigh it with the `review-loop` skill: fix what you agree with, say why for the rest, end your turn. |
 | `The coder has answered your round` · `Ben asks for your verdict` | Re-read the diff and give a verdict with the `review-loop` skill. |
-| `Ben approved the diff for` · `Your branch for … has no open pull request` | The `pr` skill opens the pull request. |
+| `Implement` | The `code` skill. |
+| `Review` | The `review` skill. |
+| `Ben approved the diff for` · `Your branch for … has no open pull request` | With a land command: the `land` skill. Otherwise the `pr` skill opens the pull request. |
 | `CI failed on PR` | The `pr` skill's CI step: fix a real failure, rerun an obvious flake once, ask Ben when stuck. |
 | `PR #… now has merge conflicts` | The `pr` skill's rebase step. |
 | `Ben sent you … on PR` | Change the code and push, or answer on GitHub with `gh`. |

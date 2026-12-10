@@ -126,7 +126,7 @@ be the chat's repo.`,
 			return err
 		}
 		fmt.Printf("This chat is now %s: %s\n", t.Ticket, t.Title)
-		fmt.Printf("Branch %s is checked out here. Carry on with the code skill.\n", t.Branch)
+		fmt.Printf("Branch %s is checked out here.\n", t.Branch)
 		return nil
 	},
 }
