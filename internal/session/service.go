@@ -18,7 +18,7 @@ var errAlreadyEnded = errors.New("session already ended")
 // TurnGate decides what happens around the end of a turn. BeforeTurnEnd
 // returns a reason to keep the turn going, or "" to let it end.
 type TurnGate interface {
-	BeforeTurnEnd(ctx context.Context, sessionID string) (string, error)
+	BeforeTurnEnd(ctx context.Context, sessionID string, said func() (string, error)) (string, error)
 	AfterTurnEnd(ctx context.Context, sessionID string) error
 }
 
@@ -219,7 +219,8 @@ func (s *Service) Hook(
 	if sig.Kind == harness.SignalIgnored {
 		return "", nil
 	}
-	if block := s.maybeBlockTurnEnd(ctx, id, sig); block != "" {
+	said := sync.OnceValues(func() (string, error) { return s.reply(sig) })
+	if block := s.maybeBlockTurnEnd(ctx, id, sig, said); block != "" {
 		out, err := kind.StopBlock(block)
 		if err != nil {
 			return "", err
@@ -247,7 +248,7 @@ func (s *Service) Hook(
 	}
 	s.runner.Observe(Event{SessionID: id, Signal: sig})
 	if sig.Kind == harness.SignalTurnEnded && s.replies != nil {
-		if err := s.replies.KeepReply(ctx, id, func() (string, error) { return s.reply(sig) }); err != nil {
+		if err := s.replies.KeepReply(ctx, id, said); err != nil {
 			slog.Warn("keep the reply a turn ended with", "session", id, "err", err)
 		}
 	}
@@ -278,11 +279,12 @@ func (s *Service) maybeBlockTurnEnd(
 	ctx context.Context,
 	id string,
 	sig harness.Signal,
+	said func() (string, error),
 ) string {
 	if sig.Kind != harness.SignalTurnEnded || !sig.CanBlock || s.gate == nil {
 		return ""
 	}
-	block, err := s.gate.BeforeTurnEnd(ctx, id)
+	block, err := s.gate.BeforeTurnEnd(ctx, id, said)
 	if err != nil {
 		slog.Error("check before turn end", "session", id, "err", err)
 		return ""

@@ -33,6 +33,10 @@ func chatPromoted(ticket string) string {
 	return fmt.Sprintf("This chat is now %s, on its own branch.", ticket)
 }
 
+// proseQuestionAsked is the reason a Stop hook gives when the turn's last
+// message asks Ben something that hopper never showed him.
+const proseQuestionAsked = "You asked Ben something: raise it with `hopper ask`, or decide it yourself."
+
 const noBriefSummary = "The turn ended with nothing asked, and the task has no brief yet."
 
 // briefMissing is the reason a Stop hook gives when it blocks a turn from

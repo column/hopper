@@ -92,6 +92,15 @@ func spansDays(events []store.Event) bool {
 
 func eventDetail(e store.Event) string {
 	switch {
+	case e.Type == store.EventProseQuestionBlocked:
+		var b struct {
+			SessionID string `json:"session_id"`
+			Turn      int    `json:"turn"`
+		}
+		if err := json.Unmarshal(e.Payload, &b); err != nil {
+			return ""
+		}
+		return fmt.Sprintf("blocked_turn=%s/%d", b.SessionID, b.Turn)
 	case strings.HasPrefix(string(e.Type), "session."):
 		return sessionDetail(e.Payload)
 	case strings.HasPrefix(string(e.Type), "request."):

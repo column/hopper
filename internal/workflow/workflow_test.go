@@ -90,7 +90,7 @@ func (h *harness) startTurn(id string) {
 
 func (h *harness) beforeTurnEnd() string {
 	h.t.Helper()
-	block, err := h.flow.BeforeTurnEnd(h.ctx, h.sess.ID)
+	block, err := h.flow.BeforeTurnEnd(h.ctx, h.sess.ID, nil)
 	if err != nil {
 		h.t.Fatalf("before turn end: %v", err)
 	}
@@ -160,7 +160,7 @@ func TestOnlyTheMainSessionIsHeldToTheBrief(t *testing.T) {
 	h := newHarness(t)
 	reviewer := h.newSession(store.SessionRoleReview)
 	h.startTurn(reviewer.ID)
-	block, err := h.flow.BeforeTurnEnd(h.ctx, reviewer.ID)
+	block, err := h.flow.BeforeTurnEnd(h.ctx, reviewer.ID, nil)
 	if err != nil || block != "" {
 		t.Errorf("review session: block %q, err %v; want neither", block, err)
 	}

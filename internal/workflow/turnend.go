@@ -37,8 +37,8 @@ func (s *Service) afterTurnEndSteps() []afterStep {
 }
 
 // BeforeTurnEnd returns a reason to keep the session's turn going, or "" to
-// let it end.
-func (s *Service) BeforeTurnEnd(ctx context.Context, sessionID string) (string, error) {
+// let it end. said reads what the turn said last; nil when it is not known.
+func (s *Service) BeforeTurnEnd(ctx context.Context, sessionID string, said func() (string, error)) (string, error) {
 	sess, err := s.store.GetSession(ctx, sessionID)
 	if err != nil {
 		return "", err
@@ -55,6 +55,13 @@ func (s *Service) BeforeTurnEnd(ctx context.Context, sessionID string) (string, 
 		if block != "" {
 			blocks = append(blocks, block)
 		}
+	}
+	block, err := s.proseQuestion(ctx, sess, said)
+	if err != nil {
+		return "", err
+	}
+	if block != "" {
+		blocks = append(blocks, block)
 	}
 	return strings.Join(blocks, "\n\n"), nil
 }

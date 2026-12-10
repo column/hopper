@@ -21,7 +21,7 @@ hopper tells you what happened. What to do next is your call; these are the usua
 
 ## Stop-hook reminders
 
-Some turn ends are held once with a reminder: a brief that was not rewritten, a reviewer turn with no verdict, a question of Ben's or a comment thread with no answer. Each says the command that settles it.
+Some turn ends are held once with a reminder: a brief that was not rewritten, a reviewer turn with no verdict, a question of Ben's or a comment thread with no answer, a question to Ben left in prose. Each says the command that settles it.
 
 ## A good end of turn
 

@@ -96,7 +96,7 @@ func (h *harness) reviewerTurn(rev *store.Session) {
 
 func (h *harness) reviewerTurnEnds(rev *store.Session) string {
 	h.t.Helper()
-	block, err := h.flow.BeforeTurnEnd(h.ctx, rev.ID)
+	block, err := h.flow.BeforeTurnEnd(h.ctx, rev.ID, nil)
 	if err != nil {
 		h.t.Fatalf("before the reviewer's turn ends: %v", err)
 	}
@@ -377,7 +377,7 @@ func TestAReviewerThatGaveItsVerdictIsNotHeld(t *testing.T) {
 	if block := h.reviewerTurnEnds(rev); block != "" {
 		t.Errorf("held a reviewer that gave feedback: %q", block)
 	}
-	if block, err := h.flow.BeforeTurnEnd(h.ctx, h.sess.ID); err != nil || strings.Contains(block, "verdict") {
+	if block, err := h.flow.BeforeTurnEnd(h.ctx, h.sess.ID, nil); err != nil || strings.Contains(block, "verdict") {
 		t.Errorf("the coder's turn end = %q, %v; only a reviewer is held for a verdict", block, err)
 	}
 }
@@ -575,7 +575,7 @@ func TestAReviewerTurnStartedByARoundIsHeldBeforeItsDeliveryIsRecorded(t *testin
 		h.duringSend = nil
 		h.startTurn(rev.ID)
 		var err error
-		if block, err = h.flow.BeforeTurnEnd(h.ctx, rev.ID); err != nil {
+		if block, err = h.flow.BeforeTurnEnd(h.ctx, rev.ID, nil); err != nil {
 			t.Errorf("before the reviewer's turn ends: %v", err)
 		}
 	}

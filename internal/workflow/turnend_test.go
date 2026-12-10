@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/store"
 )
 
@@ -125,5 +126,74 @@ func TestTurnEndStepsAreInTheDesignedOrder(t *testing.T) {
 	}
 	if want := []string{"deliverNext", "loopNext", "nextRound", "startReview", "raiseReview"}; !slices.Equal(after, want) {
 		t.Errorf("after a turn ends: %q, want %q", after, want)
+	}
+}
+
+func TestAsksInProse(t *testing.T) {
+	t.Parallel()
+	for text, want := range map[string]bool{
+		"Shall I open the PR?":                     true,
+		"Want me to keep the old flag? \n":         true,
+		"**Which one do you prefer?**":             true,
+		"Please confirm the schema before I push.": true,
+		"Give me the go-ahead and I'll land it.":   true,
+		"Opened the PR.":                           false,
+		"Why? Because the cache was cold.":         false,
+		"I'll go ahead and land it.":               false,
+		"":                                         false,
+	} {
+		if got := asksInProse(text); got != want {
+			t.Errorf("asksInProse(%q) = %t, want %t", text, got, want)
+		}
+	}
+}
+
+// TestATurnEndingOnAProseQuestionIsKeptGoingOnce: the coder's turn that ends
+// asking Ben in prose is held once with a pointer to hopper ask; a
+// turn that raised something for Ben, the next try, and a turn that asks
+// nothing all end.
+func TestATurnEndingOnAProseQuestionIsKeptGoingOnce(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	asking := func() (string, error) { return "Tests pass. Shall I open the PR?", nil }
+	end := func(said func() (string, error)) string {
+		t.Helper()
+		block, err := h.flow.BeforeTurnEnd(h.ctx, h.sess.ID, said)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return block
+	}
+
+	h.startTurn(h.sess.ID)
+	if block := end(asking); !strings.Contains(block, proseQuestionAsked) {
+		t.Fatalf("a prose question was let through: %q", block)
+	}
+	if block := end(asking); strings.Contains(block, proseQuestionAsked) {
+		t.Errorf("the same turn was held twice for its question: %q", block)
+	}
+
+	h.startTurn(h.sess.ID)
+	if block := end(func() (string, error) { return "Opened the PR.", nil }); strings.Contains(block, proseQuestionAsked) {
+		t.Errorf("a turn that asks nothing was held: %q", block)
+	}
+
+	h.startTurn(h.sess.ID)
+	if _, err := h.flow.Ask(h.ctx, h.sess.ID, request.Question{Text: "Open the PR?", Options: []string{"Yes", "No"}}); err != nil {
+		t.Fatal(err)
+	}
+	if block := end(asking); strings.Contains(block, proseQuestionAsked) {
+		t.Errorf("a turn that asked with hopper ask was held: %q", block)
+	}
+
+	h.startTurn(h.sess.ID)
+	if block := end(asking); !strings.Contains(block, proseQuestionAsked) {
+		t.Errorf("an ask from an earlier turn let this turn's prose question through: %q", block)
+	}
+
+	rev := h.newSession(store.SessionRoleReview)
+	h.startTurn(rev.ID)
+	if block, err := h.flow.BeforeTurnEnd(h.ctx, rev.ID, asking); err != nil || strings.Contains(block, proseQuestionAsked) {
+		t.Errorf("the reviewer was held for a prose question: %q, %v", block, err)
 	}
 }
