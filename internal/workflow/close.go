@@ -81,6 +81,7 @@ func (s *Service) CloseTask(ctx context.Context, taskID string, o CloseOptions) 
 	if err := s.checkUnpushed(ctx, *t, o.WorktreeChoice); err != nil {
 		return nil, err
 	}
+	defer s.markClosing(taskID)()
 	step, err := s.closeTask(ctx, taskID, closeOptions{CloseOptions: o})
 	if err != nil {
 		return nil, fmt.Errorf("close %s: %w", taskID, err)
@@ -89,6 +90,28 @@ func (s *Service) CloseTask(ctx context.Context, taskID string, o CloseOptions) 
 		return nil, err
 	}
 	return s.store.GetTask(ctx, taskID)
+}
+
+// markClosing holds off the task's reviewer until the returned func runs: a
+// coder that finishes its turn during a close can still hand the task to
+// review, but no reviewer starts in a worktree being removed.
+func (s *Service) markClosing(taskID string) func() {
+	s.mu.Lock()
+	s.closing[taskID]++
+	s.mu.Unlock()
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.closing[taskID]--; s.closing[taskID] == 0 {
+			delete(s.closing, taskID)
+		}
+	}
+}
+
+func (s *Service) isClosing(taskID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closing[taskID] > 0
 }
 
 // CloseBlocked is why the task or chat cannot be closed by hand now, or ""
@@ -242,7 +265,7 @@ func (s *Service) closeTask(ctx context.Context, taskID string, o closeOptions) 
 		if err != nil {
 			return err
 		}
-		if cur.Stage != t.Stage || cur.Worktree != t.Worktree {
+		if !sameForClose(t.Stage, cur.Stage) || cur.Worktree != t.Worktree {
 			return validate.Errorf("%s moved to %s while it was closing; close it again", taskID, cur.Stage)
 		}
 		if _, err := tx.UpdateTask(ctx, taskID, func(t *store.Task) error {
@@ -280,6 +303,15 @@ func (s *Service) closeTask(ctx context.Context, taskID string, o closeOptions) 
 		slog.Info("closed a task", "task", taskID, "ticket", t.Ticket, "comment", commentID, "kept_worktree", o.KeepWorktree, "discarded", o.Discard, "linear", !o.NoLinear)
 		return nil
 	}, nil
+}
+
+// sameForClose says whether a task that was at stage from when its close
+// began can still be closed at stage now. The coder and reviewer move it
+// between coding and review on their own, which changes nothing Ben chose;
+// a PR opening, landing or another close does.
+func sameForClose(from, now store.Stage) bool {
+	loop := func(st store.Stage) bool { return st == store.StageCoding || st == store.StageReview }
+	return from == now || (loop(from) && loop(now))
 }
 
 // closeWorktree is the worktree closing t by hand removes: a chat's detached

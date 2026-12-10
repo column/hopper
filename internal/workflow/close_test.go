@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -177,7 +178,7 @@ func TestClosingADirTaskInsideWorktreesDirLeavesIt(t *testing.T) {
 	}
 }
 
-func TestACloseIsRefusedIfTheTaskMovedMeanwhile(t *testing.T) {
+func TestACloseIsRefusedIfAPROpenedMeanwhile(t *testing.T) {
 	t.Parallel()
 	r := newPRRig(t, "reviewers: skip")
 	r.setStage(r.task.ID, store.StageCoding)
@@ -185,12 +186,52 @@ func TestACloseIsRefusedIfTheTaskMovedMeanwhile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.setStage(r.task.ID, store.StageReview)
+	r.setStage(r.task.ID, store.StagePR)
 	if err := r.store.InTx(r.ctx, func(tx store.Tx) error { return step(r.ctx, tx) }); !errors.Is(err, validate.ErrInvalid) {
-		t.Fatalf("closing a task that moved on: %v", err)
+		t.Fatalf("closing a task whose PR opened meanwhile: %v", err)
 	}
-	if got := r.task0(r.task.ID); got.Stage != store.StageReview {
+	if got := r.task0(r.task.ID); got.Stage != store.StagePR {
 		t.Errorf("stage = %s", got.Stage)
+	}
+}
+
+// TestACloseOutlastsTheCoderFinishing closes a task by hand while its coder
+// ends its turn and hands it to the agent review: the close still closes it,
+// and no reviewer starts in the worktree it removes.
+func TestACloseOutlastsTheCoderFinishing(t *testing.T) {
+	t.Parallel()
+	r := newPRRig(t, "reviewers: skip")
+	r.setStage(r.task.ID, store.StageCoding)
+	var started []string
+	r.flow.startReviewer = func(_ context.Context, taskID string) (*store.Session, error) {
+		started = append(started, taskID)
+		return &store.Session{ID: "s-review"}, nil
+	}
+	stop := r.flow.stopSessions
+	r.flow.stopSessions = func(ctx context.Context, taskID string) error {
+		if err := stop(ctx, taskID); err != nil {
+			return err
+		}
+		r.setStage(taskID, store.StageReview)
+		if err := r.store.InTx(ctx, func(tx store.Tx) error {
+			return tx.SaveLoop(ctx, &store.Loop{TaskID: taskID, Round: 1, Phase: store.LoopPhaseAgent, WaitingOn: store.WaitingOnReviewer})
+		}); err != nil {
+			return err
+		}
+		return r.flow.PollReviewers(ctx)
+	}
+	closed, err := r.flow.CloseTask(r.ctx, r.task.ID, CloseOptions{WorktreeChoice: WorktreeChoice{Discard: true}, NoLinear: true})
+	if err != nil {
+		t.Fatalf("close as the coder finished: %v", err)
+	}
+	if closed.Stage != store.StageClosed {
+		t.Errorf("stage = %s", closed.Stage)
+	}
+	if len(started) != 0 {
+		t.Errorf("a reviewer started during the close: %v", started)
+	}
+	if r.flow.isClosing(r.task.ID) {
+		t.Error("the task is still marked closing")
 	}
 }
 

@@ -137,6 +137,9 @@ type Service struct {
 	// replacing counts each task's sessions being replaced, whose reviewer
 	// is not missing while it is swapped for a new one.
 	replacing map[string]int
+	// closing counts each task's closes by hand under way, which start no
+	// reviewer for it.
+	closing map[string]int
 }
 
 func New(d Deps) *Service {
@@ -147,6 +150,7 @@ func New(d Deps) *Service {
 		startReviewer:  d.StartReviewer,
 		reviewerStarts: map[string]int{},
 		replacing:      map[string]int{},
+		closing:        map[string]int{},
 		adoptSession:   d.AdoptSession,
 		stopSession:    d.StopSession,
 		restart:        d.ReplaceSession,

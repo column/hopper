@@ -456,6 +456,9 @@ func (s *Service) maybeStartReviewer(ctx context.Context, taskID string) error {
 	if err != nil || l.Phase != store.LoopPhaseAgent {
 		return ignoreNotFound(err)
 	}
+	if s.isClosing(taskID) {
+		return nil
+	}
 	reviewers, err := s.reviewers(ctx, taskID)
 	if err != nil {
 		return err
