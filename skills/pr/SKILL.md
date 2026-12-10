@@ -68,14 +68,14 @@ The Testing Guide is a `### Testing Guide` header and one code block with the fe
 
 #### Screenshots
 
-If `hopper images` lists any, run `hopper images publish` from the worktree and put what it prints at the end of the body under a `### Screenshots` header. It pushes the images to a ref of their own on origin, never to the PR's branch, and prints one markdown image each. Do not commit images to the branch or upload them anywhere else.
+If `hopper images` lists any, end the body with a `### Screenshots` section: one bullet per image with its title, then the line `In hopper, on the task's page.` Ben adds any he wants to the PR himself. Never commit, push or upload the images anywhere: they can show live data.
 
 #### Before you publish
 
-Count the sentences in the whole body file, leaving out the screenshots, and state the number:
+Count the sentences in the body above the Screenshots section and state the number:
 
 ```
-grep -v -e '^```' -e '^!\[' <body-file> | grep -o '[.!?]\( \|$\)' | wc -l
+sed '/^### Screenshots/,$d' <body-file> | grep -v '^```' | grep -o '[.!?]\( \|$\)' | wc -l
 ```
 
 Over five, cut and count again. Do the same on every later `gh pr edit`.

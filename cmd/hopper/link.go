@@ -29,7 +29,7 @@ cannot be linked.
 --file attaches an image instead, such as a before or after screenshot: a
 PNG, JPEG, GIF or WebP file of at most 10 MB. hopper keeps a copy, so the
 file may go once it is attached. The page shows the task's images in its
-gallery, and 'hopper images publish' puts them in the PR's description.
+gallery, and 'hopper images' lists them.
 
 'hopper link rm <url>' removes a link. The task's PR shows by itself once it
 has one.`,

@@ -66,12 +66,15 @@ func TestEverySkillUsesLinearThroughHopper(t *testing.T) {
 	}
 }
 
-func TestThePRSkillPublishesTheTasksImages(t *testing.T) {
+func TestThePRSkillListsTheTasksImagesWithoutPushingThem(t *testing.T) {
 	body := read(t, "pr")
-	for _, want := range []string{"hopper images publish", "### Screenshots", "never to the PR's branch"} {
+	for _, want := range []string{"hopper images", "### Screenshots", "Never commit, push or upload the images"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("pr skill does not say %q", want)
 		}
+	}
+	if strings.Contains(body, "images publish") {
+		t.Error("pr skill still publishes images")
 	}
 	if !strings.Contains(read(t, "hopper"), "hopper link --file") {
 		t.Error("hopper skill does not say how to attach an image")

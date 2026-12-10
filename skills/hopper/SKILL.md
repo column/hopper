@@ -189,7 +189,7 @@ Attach screenshots the same way, such as before and after a UI change:
 hopper link --file ../shots/after.png --label "After"
 ```
 
-hopper keeps a copy, so the file can go once it is attached. The page shows the task's images in a gallery, and the `pr` skill puts them in the PR's description. An image is a PNG, JPEG, GIF or WebP file of at most 10 MB, and counts toward the task's 50 docs. `hopper images` lists them.
+hopper keeps a copy, so the file can go once it is attached. The page shows the task's images in a gallery, and the `pr` skill lists them in the PR's description. They stay in hopper: never commit or push them to a repository. An image is a PNG, JPEG, GIF or WebP file of at most 10 MB, and counts toward the task's 50 docs. `hopper images` lists them.
 
 ## Show Ben a document
 
