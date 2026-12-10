@@ -110,10 +110,6 @@ func TestBenSendsCommentsAndTheCoderAnswersEveryThread(t *testing.T) {
 	h.startTurn(h.sess.ID)
 	h.setBrief(briefFields("Answered Ben."))
 	h.reply(onDiff.ID, "x is the flag.")
-	block := h.beforeTurnEnd()
-	if !strings.Contains(block, onDoc.ID) || strings.Contains(block, onDiff.ID) {
-		t.Errorf("block = %q, want only the unanswered %s", block, onDoc.ID)
-	}
 	h.reply(onDoc.ID, "Swapped.")
 	if block := h.beforeTurnEnd(); block != "" {
 		t.Errorf("block after both replies = %q", block)
@@ -162,7 +158,7 @@ func TestBenSendsCommentsAndTheCoderAnswersEveryThread(t *testing.T) {
 	}
 }
 
-func TestACoderThatIgnoresThreadsIsHeldOnceThenBenGetsTheRound(t *testing.T) {
+func TestACoderThatIgnoresThreadsIsNotHeldAndBenGetsTheRound(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	onDiff, onDoc := h.commentedRound()
@@ -171,12 +167,12 @@ func TestACoderThatIgnoresThreadsIsHeldOnceThenBenGetsTheRound(t *testing.T) {
 	}
 	h.startTurn(h.sess.ID)
 	block := h.beforeTurnEnd()
-	if !strings.Contains(block, onDiff.ID+", "+onDoc.ID) || !strings.Contains(block, "hopper brief set") {
-		t.Errorf("block = %q, want both threads and the missing brief at once", block)
+	if strings.Contains(block, onDiff.ID) || strings.Contains(block, onDoc.ID) || !strings.Contains(block, "hopper brief set") {
+		t.Errorf("block = %q, want the missing brief alone", block)
 	}
 	h.setBrief(briefFields("Done."))
 	if block := h.beforeTurnEnd(); block != "" {
-		t.Errorf("second block = %q; each comment holds the coder once", block)
+		t.Errorf("second block = %q", block)
 	}
 	h.setTurn(h.sess.ID, store.TurnIdle)
 	if err := h.flow.AfterTurnEnd(h.ctx, h.sess.ID); err != nil {
@@ -215,9 +211,6 @@ func TestAFollowUpDraftedBeforeTheCodersReplyStillNeedsOne(t *testing.T) {
 
 	h.startTurn(h.sess.ID)
 	h.setBrief(briefFields("Renamed."))
-	if block := h.beforeTurnEnd(); !strings.Contains(block, onDiff.ID) || strings.Contains(block, onDoc.ID) {
-		t.Errorf("block = %q, want the thread with the follow-up", block)
-	}
 	threads, err := h.flow.Threads(h.ctx, h.task.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -351,9 +344,6 @@ func TestCommentsOnAReviewAnAgentRaised(t *testing.T) {
 
 	h.startTurn(h.sess.ID)
 	h.setBrief(briefFields("Dropped it."))
-	if block := h.beforeTurnEnd(); !strings.Contains(block, c.ID) {
-		t.Errorf("block = %q, want the unanswered thread", block)
-	}
 	h.reply(c.ID, "Dropped.")
 	if got := h.comment(c.ID); got.State != store.CommentAnswered {
 		t.Errorf("comment = %+v, want answered", got)

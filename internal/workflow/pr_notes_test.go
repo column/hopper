@@ -85,7 +85,7 @@ func TestPRCommentsAreNotesOnOneCard(t *testing.T) {
 	if len(msgs) != 1 {
 		t.Fatalf("pr_comments messages = %+v, want one", msgs)
 	}
-	for _, want := range []string{"Ben sent you 3 comments on PR #7", "alice (https://github.com/column/hopper/pull/7#comment:1):\nCan this reuse the cursor?", "Off by one.", "carol"} {
+	for _, want := range []string{"Use the `pr` skill for PR #7 (https://github.com/column/hopper/pull/7). Ben sent you 3 comments on it:", "alice (https://github.com/column/hopper/pull/7#comment:1):\nCan this reuse the cursor?", "Off by one.", "carol"} {
 		if !strings.Contains(msgs[0].Body, want) {
 			t.Errorf("message lacks %q:\n%s", want, msgs[0].Body)
 		}

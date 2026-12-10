@@ -1,15 +1,13 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
-	"strings"
-	"time"
-	"unicode/utf8"
 
 	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/store"
@@ -20,12 +18,6 @@ const (
 	FeedbackLimit  = 8000
 	ApprovalLimit  = 400
 	ReadyNoteLimit = 1000
-
-	// KickoffTextLimit is how much of the ticket's description the coder's
-	// first message carries.
-	KickoffTextLimit = 6000
-	// kickoffLinearTimeout bounds the Linear read that holds up the start.
-	kickoffLinearTimeout = 10 * time.Second
 
 	// maxReviewerStarts failed starts in a row send the work to Ben.
 	maxReviewerStarts = 3
@@ -47,8 +39,17 @@ const (
 type Ticket struct {
 	ID    string
 	Title string
-	Text  string
-	URL   string
+}
+
+// forLinear names the ticket as tape's messages did.
+func (tk Ticket) forLinear() string {
+	switch {
+	case tk.ID == "":
+		return tk.Title
+	case tk.Title == "":
+		return "Linear issue " + tk.ID
+	}
+	return fmt.Sprintf("Linear issue %s (%s)", tk.ID, tk.Title)
 }
 
 func (tk Ticket) name() string {
@@ -58,42 +59,20 @@ func (tk Ticket) name() string {
 	return tk.ID + ": " + tk.Title
 }
 
+// ticketOf names the task's ticket in a review-loop message: its ID, or its
+// title when it has none.
+func (s *Service) ticketOf(ctx context.Context, tx store.Tx, taskID string) string {
+	t, err := tx.GetTask(ctx, taskID)
+	if err != nil {
+		return taskID
+	}
+	return cmp.Or(t.Ticket, t.Title)
+}
+
 // ticketFor is the task's ticket as the task row has it. The prompts sent
 // from hooks use it, so it never waits on Linear.
 func (s *Service) ticketFor(_ context.Context, t store.Task) Ticket {
 	return Ticket{ID: t.Ticket, Title: t.Title}
-}
-
-// kickoffTicket is the ticket with its link and description from Linear.
-// Without a key, or with Linear failing, it is the ticket as the task row has
-// it; the coder reads the rest with hopper ticket.
-func (s *Service) kickoffTicket(ctx context.Context, t store.Task) Ticket {
-	tk := s.ticketFor(ctx, t)
-	if t.Ticket == "" || s.linear == nil {
-		return tk
-	}
-	ctx, cancel := context.WithTimeout(ctx, kickoffLinearTimeout)
-	defer cancel()
-	got, err := s.linear.Ticket(ctx, t.Ticket)
-	if err != nil {
-		slog.Warn("read the ticket for the coder's first message; sending the title only", "task", t.ID, "ticket", t.Ticket, "err", err)
-		return tk
-	}
-	if got.Title != "" {
-		tk.Title = got.Title
-	}
-	tk.URL = got.URL
-	tk.Text = clipTicketText(got.Description)
-	return tk
-}
-
-// clipTicketText keeps a long description from swamping the first message.
-func clipTicketText(text string) string {
-	text = strings.TrimSpace(text)
-	if utf8.RuneCountInString(text) <= KickoffTextLimit {
-		return text
-	}
-	return strings.TrimSpace(string([]rune(text)[:KickoffTextLimit])) + "\n\n[The description is cut here; `hopper ticket` prints all of it.]"
 }
 
 // Feedback records the reviewer's verdict that the work needs changes and
@@ -125,7 +104,7 @@ func (s *Service) Feedback(ctx context.Context, sessionID, body string) (*store.
 		}
 		saved = l
 		return s.Queue(ctx, tx, store.Message{
-			TaskID: sess.TaskID, Role: store.SessionRoleMain, Kind: MessageLoopFeedback, Body: loopFeedback(round, body),
+			TaskID: sess.TaskID, Role: store.SessionRoleMain, Kind: MessageLoopFeedback, Body: loopFeedback(s.ticketOf(ctx, tx, sess.TaskID), round, body),
 		})
 	})
 	if err != nil {
@@ -274,7 +253,7 @@ func (s *Service) queueRereview(ctx context.Context, tx store.Tx, l *store.Loop)
 	}
 	return s.Queue(ctx, tx, store.Message{
 		TaskID: l.TaskID, Role: store.SessionRoleReview, Kind: MessageLoopRereview,
-		Body: loopRereview(l.Round, s.cfg.Review.MaxRounds+l.Extended, note),
+		Body: loopRereview(s.ticketOf(ctx, tx, l.TaskID), l.Round, s.cfg.Review.MaxRounds+l.Extended, note),
 	})
 }
 
@@ -362,7 +341,7 @@ func (s *Service) answerReviewerSilent(ctx context.Context, taskID string, optio
 		}
 		if option == optionAskAgain {
 			return s.Queue(ctx, tx, store.Message{
-				TaskID: taskID, Role: store.SessionRoleReview, Kind: MessageLoopNudge, Body: reviewerNudge(l.Round),
+				TaskID: taskID, Role: store.SessionRoleReview, Kind: MessageLoopNudge, Body: reviewerNudge(s.ticketOf(ctx, tx, taskID), l.Round),
 			})
 		}
 		return s.toBen(ctx, tx, taskID, l, coder, request.Review{Summary: silentSummary(l.Round)}, diff)

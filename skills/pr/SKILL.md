@@ -1,104 +1,127 @@
 ---
 name: pr
-description: Commit, push and open the pull request for a hopper task's ticket, and keep it green. Use when hopper says Ben approved the diff (with no land command) or your branch has no open pull request, when CI failed, when the PR has merge conflicts, when Ben sent you comments on PR, or when Ben tells you to use the pr skill.
+description: Create a pull request for work done on a Linear issue, and keep it green. Use when hopper says "Use the `pr` skill", or when asked to create a PR.
 ---
 
-# Create the pull request
+# Create Pull Request
 
-Ben has approved the work. Commit it, push the branch and open the pull request.
+Create a pull request for the work done on the Linear issue named in hopper's message.
 
 ## Overview
+- **Input:** Linear Issue ID, or the PR hopper names
+- **Goal:** Push the branch, create a well-described pull request
 
-- **Input:** the approved work in this worktree, and the ticket in your brief
-- **Goal:** the branch pushed and a well-described pull request
+hopper's message says which situation you're in:
+- **Ben approved the diff**, or **the branch has no open pull request:** steps 1–4, then 8.
+- **CI failed on PR #N**, with the failing checks: step 5, then 8.
+- **It now has merge conflicts:** step 6, then 8.
+- **Ben sent you comments on the PR:** step 7, then 8.
 
 ## Steps
-
-Complete each step in order.
+Complete each step sequentially.
 
 ### 1. Understand the changes
+- Review the git diff to understand what was changed
+- Look up the Linear issue with `hopper ticket` for context on the ticket
+- Re-run the tests and linters relevant to the exact current diff before staging. Do not rely on earlier verification; Ben or another process
+  may have edited the worktree since implementation.
 
-- Read the diff (`git status --short`, `git diff`) to see what changed.
-- `hopper ticket` prints the ticket for context.
-- Rerun the tests and linters for the exact current diff before staging. Do not rely on earlier runs: the worktree may have changed since.
+### 2. Commit changes
+Stage and commit your changes with one commit.
+After staging and before committing, run `git diff --cached --check`; fix any whitespace or patch errors before committing. This catches new/untracked files that plain `git diff --check` does not inspect.
 
-### 2. Commit
+Sample commit message: "refactor payment ops store"
+Bad commit message: "[paymentops] refactor payment ops store". Do not reference the package/topic in the commit message.
 
-Stage and commit the change as one commit. After staging and before committing, run `git diff --cached --check` and fix any whitespace or patch errors; it catches new files that plain `git diff --check` misses.
+### 3. Push changes
+Push your changes. If no remote branch exists, make sure to set-upstream-origin
+- After force-pushing, rebasing, or retargeting a PR, verify `gh pr checks <pr>` is attached to the current head SHA. If expected pull-request workflows are missing, push a harmless empty commit (`git commit --allow-empty -m "retrigger CI"`) rather than relying on a PR comment to trigger normal `pull_request:synchronize` workflows.
 
-Sample commit message: "refactor payment ops store". Not "[paymentops] refactor payment ops store": do not put the package or topic in the message.
+### 4. Create the pull request
+Open a pull request with an appropriate topic and body.
+`gh pr create --title "<topic>: <commit message>" --body "<use body template>"`
 
-### 3. Push
+When the PR body contains markdown code fences, shell quotes, or multiple test commands, write the body to a temporary markdown file and run `gh pr create --body-file <file>` instead of inline `--body`. This avoids shell escaping bugs such as literal `\n` appearing in the Testing Guide. Write that file under `/tmp` or another non-repo temp location and remove it after PR creation so `gh` does not warn about uncommitted temp files.
+When wrapping `gh pr create` in a shell snippet, avoid assigning to zsh special readonly variables such as `status`; use names like `rc` for exit codes.
 
-Push the branch, setting its upstream if origin does not have it. After a force-push, rebase or retarget, check that `gh pr checks <pr>` shows the current head SHA. If the pull-request workflows did not attach at all, push an empty commit (`git commit --allow-empty -m "retrigger CI"`).
+- Sample PR title: `paymentops: refactor payment ops store`
+- Common topics include: ach, wires, migrations, swift, other payment rails, etc.
 
-### 4. Open the pull request
+If the PR includes Terraform changes:
+- Fresh worktrees have no `.terraform` in the changed root. Instead of a full provider download, seed a cache from the main checkout: `export TF_PLUGIN_CACHE_DIR=$(mktemp -d) && cp -R <main-checkout>/<root>/.terraform/providers/registry.terraform.io "$TF_PLUGIN_CACHE_DIR/"`, then run `terraform init -backend=false` for validate-only work or a full `terraform init` when a plan is needed; only missing/newer providers from the lock file get downloaded. Do not symlink or reuse the main checkout's `.terraform` directly — its module/provider metadata can be stale for the worktree's config.
+- Run `terraform fmt -check` and `terraform validate` for the changed Terraform root.
+- Run `terraform plan -no-color` for the changed Terraform root when credentials/backend access are available. Always run the regular untargeted plan first; do not open with `-target`. Only fall back to a targeted plan if the untargeted plan surfaces unrelated drift or cannot cleanly complete (see below).
+- Add a PR comment with the `terraform plan -no-color` resource-level diff for the changed resources.
+- If the full plan is very large, include the `Plan: ...` summary, every changed resource address, and the relevant attribute-level diff for each changed resource; do not post only the summary and resource list.
+- If a plan cannot be run, state the blocker explicitly in the PR body.
+- If an untargeted Terraform plan includes unrelated drift or cannot cleanly complete because of unrelated provider/profile access, run and post a supplemental targeted plan for only the changed resources. Clearly label it as targeted and keep the full-plan blocker or unrelated drift documented.
+- When giving apply guidance after targeted planning, prefer saving plan files with `terraform plan -out=...` and applying the saved plan file instead of recommending `terraform apply -target=...`.
 
+If the PR includes deploy Helm config changes in the column monorepo (any `deploy/<service>/helm/config/**`, `secrets.yaml`, or `values-*.yaml`):
+- Regenerate the checked-in K8s manifests with `columnctl releases generate-k8s-manifests --skip-confirmation` and commit the result.
+- The generator shells out to `helm` from `PATH`, and the Helm major version matters: CI's runner uses Helm **v3**, but Homebrew's current `helm` is **v4**, which appends a trailing blank line after every `---` and rewrites *every* service's `generated/` manifest — churn that fails CI's `validate-deployment-compatibility`. Regenerate with a v3 binary (e.g. a checksum-verified release from `get.helm.sh`, kept off your global `PATH`) and confirm `git status` shows only the manifests for the service you actually changed.
+- Add/update encrypted `secrets.yaml` values with `columnctl secrets set -e <env> -m <mode> -s <service> -k <dotted.key>` (needs an SSO session for that env's AWS profile, e.g. `internal-tools`). It prompts for the value, so Ben runs it.
+- Skipping regeneration makes CI's `validate-deployment-compatibility` check fail on a stale generated manifest.
+- After rebasing or syncing the branch over upstream chart/template changes, regenerate instead of trusting git's textual auto-merge of `generated/` files — an auto-merge can "succeed" against a restructured chart (e.g. a Deployment→StatefulSet rewrite) and leave semantically stale output.
+
+#### Body template for pull request:
+At the top you should have a 1-2 line summary of the feature. This SHOULD NOT be simply describing the files you edited; rather, describe the change you made. Be extremely concise. Speak in present or past tense, i.e. "This change adds ..." or "Added ...". Use bullet points for clarity if needed.
+
+Concretely: the entire body is 2-5 sentences. That budget covers everything — prose, Testing Guide, Review Guide, and any other section except Screenshots. Most PRs need only the summary and a Testing Guide; add a Review Guide sentence only when a reviewer would otherwise look in the wrong place, and skip it entirely when the diff speaks for itself.
+
+Leave out anything a reviewer gets from the diff: per-file or per-method enumerations, restatements of code comments you just wrote, and any narration of how the branch evolved (review rounds, findings you fixed, commits you amended). That history belongs in the commits.
+
+State each point once. Before running `gh pr create`, reread the draft and cut every sentence that repeats an earlier one, re-explains background the team already has, or re-hedges a claim you already made. The same budget applies when you edit the body later — an update is a rewrite, not an append.
+
+Resist the pull to justify the work. Investigation you did, alternatives you rejected, risks you checked and cleared, and infrastructure facts you confirmed are all reasons the change is right, not things a reviewer needs in order to review it. Put them in the ticket or a PR comment.
+
+If you reference database models, use proper formatting, i.e. `wire_message` or `swift_transfer`.
+
+All markdown code formatting in the PR body must use regular, unescaped backticks. Use literal single backticks for inline code, and literal triple backticks for fenced code blocks. Do not add backslashes before backticks, and do not render markdown code fences as visible text in the PR body.
+
+List the fewest commands that actually exercise the change — usually one, rarely more than two. Do not enumerate every command you happened to run, and drop any that would pass identically on main. You should output a header called "### Testing Guide" and below a single code block for this section, i.e.
 ```
-gh pr create --title "<topic>: <commit message>" --body-file <file>
+go test ./pkg/swift/common/...
 ```
 
-Write the body to a file outside the worktree (under `$TMPDIR`), pass it with `--body-file`, and remove it afterwards. In a shell snippet, do not assign to zsh's read-only `status`; use a name like `rc`.
+Do not include `ENV=` or the `-v` verbose flag in this section.
 
-- Sample title: `paymentops: refactor payment ops store`. Common topics: ach, wires, migrations, swift and the other payment rails.
-
-If the PR changes Terraform:
-
-- Run `terraform fmt -check` and `terraform validate` in the changed root (`terraform init -backend=false` first).
-- A `terraform plan` needs credentials this session does not have. Say in the PR body that the plan is still to run, and tell Ben in your brief.
-
-If the PR changes Helm config in the Column monorepo (`deploy/<service>/helm/config/**`, `secrets.yaml`, `values-*.yaml`):
-
-- Regenerate the checked-in manifests with `columnctl releases generate-k8s-manifests --skip-confirmation` and commit them. It needs Helm **v3**: Homebrew's v4 rewrites every service's `generated/` manifest, and CI's `validate-deployment-compatibility` fails. Check that `git status` shows only the manifests of the service you changed.
-- After a rebase over chart changes, regenerate rather than trusting git's merge of `generated/` files.
-- New encrypted values in `secrets.yaml` are set with `columnctl secrets set`, which prompts for the value: Ben runs it.
-
-#### The body
-
-Start with a one- or two-line summary of the change, not a list of files. Present or past tense: "This change adds…" or "Added…".
-
-The whole body is 2 to 5 sentences, every section included. Most PRs need only the summary and a Testing Guide; add a Review Guide sentence only when a reviewer would otherwise look in the wrong place.
-
-Leave out what a reviewer gets from the diff: per-file lists, restated comments, and how the branch evolved (review rounds, fixes, amended commits). State each point once. Do not justify the work: the investigation, rejected options and cleared risks belong in the ticket or a PR comment.
-
-Database tables are formatted as code: `wire_message`, `swift_transfer`. Use plain backticks, never escaped ones.
-
-The Testing Guide is a `### Testing Guide` header and one code block with the fewest commands that exercise the change, usually one. Leave out `ENV=` and `-v`. Commands run from the repo root; for a subdirectory, write `(cd path && npm run build:check)`.
+Testing Guide commands should be runnable from the repository root. If a command
+must run from a subdirectory, write it with an explicit directory change, for
+example `(cd path/to/package && npm run build:check)`.
 
 #### Screenshots
 
-If `hopper images` lists any, end the body with a `### Screenshots (in hopper)` section: one bullet per image with its title. The images stay in hopper, where Ben sees them, so attaching them is nobody's todo. Never commit, push or upload the images anywhere: they can show live data.
+If `hopper images` lists any, end the body with a `### Screenshots (in hopper)` section: one bullet per image with its title. The images stay in hopper, where Ben sees them. Never commit, push or upload the images anywhere: they can show live data.
 
 #### Before you publish
 
-Count the sentences in the body above the Screenshots section and state the number:
+Compose the body in the temp markdown file, not inline in the `gh pr create` call, then gate on the file. Count the sentences in the whole body above the Screenshots section — every section, not just the prose above the first header — and state the number:
 
 ```
 sed '/^### Screenshots (in hopper)/,$d' <body-file> | grep -v '^```' | grep -o '[.!?]\( \|$\)' | wc -l
 ```
 
-Over five, cut and count again. Do the same on every later `gh pr edit`.
+If the count exceeds five, cut and re-count before publishing, and report the final number. Re-run the gate on every later edit of the body — `gh pr edit` is a rewrite, not an append.
 
-### 5. CI
+The count enforces length only; it does not prove you cut repetition. Still do the "state each point once" reread.
 
-hopper watches the pull request and its checks, and tells you when CI fails, with the failing checks and their links. Read the logs (`gh pr checks <pr>`, `gh run view --log-failed`).
+### 5. Triage CI failures
+hopper watches the PR's checks and tells you when one fails, with the failing checks and their links. Read the logs (`gh pr checks <pr>`, `gh run view --log-failed`) and triage by the failure's cause:
+- **Flake / transient infra** (e.g. a `go mod vendor` proxy `stream error ... INTERNAL_ERROR`, network timeouts, ECR/registry hiccups): rerun the failed job once. This box can't rerun or trigger workflows, so raise a `laptop` run that reruns the failed jobs (see `references/runs.md` in the `hopper` skill). Prefer this over an empty commit when the workflow ran but failed transiently; reserve the empty-commit retrigger (step 3) for workflows that did not attach at all.
+- **Caused by your change and small** (a broken assertion, a lint nit, a missing regenerated file): fix it directly and push.
+- **Unrelated to your change**: before treating it as a flake, check whether the same job fails on main's own CI runs (`gh run list --branch main --workflow <workflow>` and inspect the failed job's tests). If main is broken, do not keep rerunning — find the upstream fix PR (search open PRs touching the failing package), tell Ben in the brief, and once it merges rebase onto main (or rerun the failed job) so CI runs against the fixed merge ref.
+- **Large, unrelated, or unclear and not a flake**: stop and ask Ben (`hopper ask`) with the specific failure and a link, rather than guessing.
 
-- **A real failure:** fix it and push.
-- **An obvious flake** (a timeout or infra error in code you did not touch): rerun it once. This box cannot rerun workflows, so raise a `laptop` run that reruns the failed jobs (the `hopper` skill's `references/runs.md`).
-- **Stuck or unsure** (it fails again, or the cause is unclear): ask Ben with `hopper ask`, with the check and its link, and end your turn.
+### 6. Resolve merge conflicts
+Fetch the base branch (`gh pr view --json baseRefName`) and rebase onto it, keeping the intent of both sides. Re-run the tests for the conflicted files, then `git push --force-with-lease` and check `gh pr checks` as in step 3. If a conflict needs a decision you can't make confidently, such as both sides changing behavior in incompatible ways, run `git rebase --abort`, do not push, and ask Ben (`hopper ask`).
 
-### 6. Merge conflicts
+### 7. Answer PR comments
+For each comment in hopper's message: change the code, commit and push, or answer it on GitHub with `gh`.
 
-When the PR has merge conflicts with its base branch, fetch the base (`gh pr view --json baseRefName`) and rebase onto it, keeping the intent of both sides. Rerun the checks for the conflicted files, then `git push --force-with-lease`. If a conflict needs a decision you can't make confidently, such as both sides changing behavior in incompatible ways, run `git rebase --abort`, do not push, and ask Ben.
-
-### 7. PR comments
-
-For each comment Ben sends you from the PR: change the code and push, or answer it on GitHub with `gh`.
-
-### 8. Done
-
-Rewrite the brief, then end your turn. The page shows the PR, its CI and its reviews by itself, so the status says only what it doesn't: what is left, and anything Ben should know before he merges.
+### 8. All done
+Rewrite the brief (`hopper brief set`), then end your turn. hopper's page shows the PR, its CI and its reviews by itself, so the status says only what it doesn't: what's left, and anything Ben should know before he merges. Don't do anything else.
 
 ## Response style
 
-Keep responses focused, brief and concise. Disclaimers and caveats are brief; when asked to explain something, give a high-level summary unless an in-depth one is asked for.
+Keep responses focused, brief, and concise. Disclaimers and caveats are brief, with most of the response on the main answer; when asked to explain something, give a high-level summary unless an in-depth one is specifically requested.

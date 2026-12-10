@@ -19,8 +19,6 @@ type threadText struct {
 	Reply bool
 }
 
-const replyCommand = `hopper thread reply <id> "<text>"`
-
 // commentsMessage carries a batch of Ben's comments from round of his review
 // of the diff to the coder.
 func commentsMessage(round int, threads []threadText) string {
@@ -86,11 +84,4 @@ func docName(doc *store.Doc) string {
 		return fmt.Sprintf("%q", doc.Title)
 	}
 	return "the " + string(doc.Kind)
-}
-
-// threadsUnanswered is the reason a coder's turn is kept going once while
-// Ben's threads wait for replies.
-func threadsUnanswered(ids []string) string {
-	return fmt.Sprintf("Ben's threads %s have no reply yet. Reply to each with `%s`, then end your turn.",
-		strings.Join(ids, ", "), replyCommand)
 }

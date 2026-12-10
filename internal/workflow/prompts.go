@@ -20,9 +20,9 @@ func questionAnswered(id, question, choice string) string {
 // next step addressed to Ben is his to do, so it is not handed back.
 func reviewApproved(id, next string) string {
 	if next == "" || request.NextIsForBen(next) {
-		return fmt.Sprintf("Ben approved your review %s.", id)
+		return fmt.Sprintf("Ben approved your review %s. Carry on with the next step in your brief.", id)
 	}
-	return fmt.Sprintf("Ben approved your review %s and the next step you proposed: %s", id, next)
+	return fmt.Sprintf("Ben approved your review %s. Go ahead with your proposed next step: %s", id, next)
 }
 
 func reviewRedirected(id, text string) string {
@@ -32,10 +32,6 @@ func reviewRedirected(id, text string) string {
 func chatPromoted(ticket string) string {
 	return fmt.Sprintf("This chat is now %s, on its own branch.", ticket)
 }
-
-// proseQuestionAsked is the reason a Stop hook gives when the turn's last
-// message asks Ben something that hopper never showed him.
-const proseQuestionAsked = "You asked Ben something: raise it with `hopper ask` or `hopper ready` with options, or decide it yourself."
 
 const noBriefSummary = "The turn ended with nothing asked, and the task has no brief yet."
 
@@ -219,7 +215,8 @@ func grantDecided(
 	now time.Time,
 ) string {
 	if d.Decision == GrantDenied {
-		return fmt.Sprintf("Ben denied your run grant request %s. His reason: %s\n\nEach run still needs his approval.", id, d.Reason)
+		return fmt.Sprintf("Ben denied your run grant request %s. His reason: %s\n\nEach run still needs his approval. "+
+			"Do not ask for the same grant again without changing what he objected to.", id, d.Reason)
 	}
 	left := d.ExpiresAt.Sub(now).Round(time.Minute)
 	var b strings.Builder
@@ -228,7 +225,9 @@ func grantDecided(
 	if asked.MaxRuns > d.MaxRuns || shorter(asked, left) {
 		b.WriteString(" That is less than you asked for.")
 	}
-	b.WriteString("\n\nA run whose every step falls inside it now runs without asking; any other run, or any run after it ends, waits for Ben.")
+	b.WriteString("\n\nA run whose every step falls inside the grant now runs without asking: raise it with " +
+		"`hopper run --wait 5m -f <file>` and its result prints inline. A run with any step outside it still waits for Ben, " +
+		"and so does every run once the grant expires, reaches its cap or Ben revokes it.")
 	return b.String()
 }
 

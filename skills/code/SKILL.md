@@ -1,63 +1,62 @@
 ---
 name: code
-description: Implement the ticket of a hopper task. Use when hopper's first message says to implement a ticket, when hopper says a chat is now a ticket, or when asked to implement or code a ticket in a hopper session.
+description: Implement a Linear issue. Use when hopper says "Use the `code` skill", or when asked to implement or code a ticket.
 ---
 
-# Implement the ticket
+# Implement Linear Issue
 
-hopper started this session to implement one ticket in this worktree. Its first message gives the ticket's ID, title, text and link.
+Implement the Linear issue named in hopper's message.
 
 ## Overview
-
-- **Input:** the ticket in hopper's first message
-- **Goal:** a complete, tested, linted change in this worktree, ready for review
+- **Input:** Linear Issue ID
+- **Goal:** Implement a complete, tested, linted solution
 
 ## Steps
+Complete each step sequentially.
 
-Complete each step in order.
-
-### 1. Understand the task
-
-- Read the ticket: `hopper ticket` prints it with its comments; `hopper ticket ENG-123` prints a parent or a blocker.
-- Read the description, every comment, and the related tickets it names.
-- If you cannot find enough to work from, ask Ben with `hopper ask` and end your turn.
+### 1. Identify the task
+- Look up the Linear Issue: `hopper ticket` prints it with its comments, `hopper ticket ENG-123` prints another, and the `linear-cli` skill does the rest. Read the description, all comments, and look at all related issues (parent, sub-issues, related, etc)
+- We'll be implementing the issue hopper named. Its sub-issues are tasks of their own in hopper
+- hopper owns the issue's state: don't change it in Linear
+- If there are no instructions, check if any were provided in chat
+- If you can't find any instructions for the issue, ask Ben (`hopper ask`)
+- Set the brief's goal, status and next steps: `hopper brief set --goal ... --status ... --todo ...` (see the `hopper` skill)
 
 ### 2. Make a plan
+- If the issue already has a detailed plan, skip to step 4 (Code)
+- Otherwise, develop a concrete plan for how you'll implement the feature
+- **Planning is the most important step. Be very thorough.**
+- Planning typically includes understanding full context for the issue by reading related files, understanding how functions are used, considering tradeoffs, etc.
+- Prefer using existing functions and libraries. Search the codebase before writing new helpers
+- Extensive refactors should be avoided. If this change requires an extensive refactor, **tell Ben (`hopper ask`) and stop planning**. He'll probably want to do the refactoring in a separate issue
+- Your plan should include specific files you'll change, tests that need to be updated and/or created, edge cases (if any), etc.
+- When appropriate, compare multiple possibilities and think through the tradeoffs
 
-- If the ticket already has a detailed plan, go to step 4.
-- Otherwise plan the change concretely. **Planning is the most important step. Be thorough.**
-- Read the related files, see how the functions you will touch are used, and weigh the tradeoffs.
-- Prefer existing functions and libraries. Search the codebase before writing a new helper; exporting an existing one is fine.
-- Avoid extensive refactors. If the change needs one, ask Ben before you start it: he will probably want it in a separate ticket.
-- The plan names the files you will change, the tests you will add or update, and the edge cases.
-- Where it matters, compare the options and say why you chose one.
-- If Ben should see the plan before you build, write it to `../plan.md`, `hopper show` it and raise `hopper review "<summary>" --doc <id>`; the `hopper` skill says how.
-
-### 3. Tests
-
-- Most code should have unit test coverage. Update an existing test before adding a new one; add new ones where needed. Greenfield code almost always needs new tests.
-- Ask of each test: does it add value, or does it repeat what another test covers?
-- If the change affects checked-in generated files, edit the source inputs and run the generator. Do not edit generated files by hand, and do not add tests that only assert generated output.
-- In the Column monorepo, tests that call `test.TruncateTables`/`TruncateAPIDBTables` or `test.SetEnv` cannot run in CI's parallel bucket. A **new package** with such tests goes in one of the `SERIAL_TESTS_*` groups in the `Makefile`, next to its siblings.
-- Run DB-backed packages one at a time locally: suites that share one test DB truncate each other's rows and fail in misleading ways.
+### 3. Test guidelines
+- Most code should have unit test coverage
+- Before adding new unit tests, see if you can update existing tests for the new behavior
+- If necessary, create new tests. Avoid test bloat. Greenfield code almost always requires new tests, though.
+- Ask yourself: Does this test add value? Or is it fluff/slop/testing something that another test covers.
+- If a change affects checked-in generated files, do not edit those files directly. Edit the source inputs, run the generator, and verify the generated output matches the source change.
+- Do not add tests that only assert generated code output unless there is no meaningful behavioral coverage; prefer running the generator, inspecting the generated diff, and covering downstream behavior.
+- Tests that call `test.TruncateTables`/`TruncateAPIDBTables` (typical for store/service suites that truncate in `SetupTest`) or `test.SetEnv` assert `TEST_TYPE != "parallel"`, so they can't run in CI's parallel bucket. If you add a **new package** with such tests, register it in one of the `SERIAL_TESTS_*` groups in the `Makefile` (next to its siblings), or CI's `golang_test_parallelizable_light` fails with `Should not be: "parallel"`. Read-only or fully row-isolated DB tests that never truncate or SetEnv can stay in the parallel bucket. Local `scripts/go-test` doesn't set `TEST_TYPE=parallel`, so it won't catch this — verify by inspection.
+- Run DB-backed packages one at a time locally. Several at once (or concurrent `scripts/go-test` invocations) share one local test DB, where one suite's `SetupTest` truncation can wipe another's rows — producing misleading `record not found` / wrong-count failures that aren't real regressions.
 
 ### 4. Code
-
-- Write the code from the plan.
-- Run the tests relevant to the change, old and new, and the linter on every file you changed.
-- Lint reports pre-existing issues in any file you touch. Fix them in the files you modify.
-- If a function you touch is near a `funlen` or `gocyclo` limit, extract a helper rather than trimming comments or blank lines.
-- For Terraform: in the changed root, `terraform init -backend=false`, then `terraform fmt -check` and `terraform validate`. A plan needs credentials this session does not have; raise a run (`hopper run -f`) or say so in your brief.
-- Fix every failing test and lint finding.
-- Work only in this worktree. If a search returns paths in another checkout, translate them to this one before editing.
-- For UI work, start the dev server in the background and leave it running, link it with `hopper link http://localhost:<port>/<page> --label "<what to look at>"`, and check the page yourself. Node 20, npm, Playwright and headless Chromium are installed on the box for screenshots; download no toolchains.
+- Write the code based on the latest version of the plan
+- Run all tests relevant to your change, including existing tests and new tests you wrote.
+- Run the linter for all changed files
+- CI's golang_lint analyzes entire files your PR modifies, not just changed lines — so it surfaces pre-existing issues in any file you touch. Fix lint findings in files you modify even if you didn't introduce them; do not assume new-from-rev filtering.
+- When a function you touch is already near a `funlen`/`gocyclo` limit, prefer a structural fix (extract a helper) over shaving comments or blank lines to fit — cosmetic line-count trims pass local lint but silently regress in CI when a later gofmt or edit re-adds a line.
+- For Terraform-only changes, the test/lint equivalent is: in the changed Terraform root, run `terraform init -backend=false` (installs modules/providers without backend or AWS access), then `terraform fmt -check` and `terraform validate`. When credentials and backend access are available, also run the untargeted `terraform plan` now instead of deferring it to the PR phase, and confirm the only diff is the change you intended. `fmt` and `validate` cannot see drift between config and live infrastructure, and provider diff-suppression rules can mask a stale attribute that your change then unmasks into a failing apply — an attribute you did not touch appearing in the diff means the config is behind reality, and you must reconcile it in the same PR. The `pr` skill still covers posting the plan.
+- If any tests fail or the linter fails, fix the issues
+- Work in the primary working directory (the worktree checked out to this issue's branch). Edits, builds, and tests must all land there. If a search/Explore agent returns absolute paths under a different checkout (an additional working directory), translate them into the primary worktree before editing — do not edit the sibling checkout.
+- A `cd` persists across Bash calls, so a stray `cd` can silently run builds/tests in the wrong checkout. Before trusting a green build/test, confirm it ran in the worktree (e.g. the `GOCACHE`/path in the command output points at the worktree). `git -C <worktree> status` should show your changes.
 
 #### Coding guidelines
-
-- Write self-documenting code: clear names, small focused functions, obvious structure. Reach for a better name or an extracted helper before a comment.
-- Default to no comments, doc comments included. Add one only for a non-obvious why, a workaround, or an external constraint.
-- Format raw SQL with one field per line and clauses on their own lines:
-
+- Write self-documenting code wherever possible: clear names, small focused functions, and structure that makes the intent obvious. Reach for a better name or an extracted helper before a comment.
+- Only add a comment when the code can't explain itself, e.g. a non-obvious why, a workaround, or an external constraint. Don't comment what the code already says.
+- Raw SQL queries should be formatted like this
 ```
 SELECT
     t.field1,
@@ -69,24 +68,41 @@ WHERE
     t.field1 = true
     AND t2.field3 = false
 ```
+If a clause only has one field it's okay to include on a single line, like
+```
+WHERE t.field1 = true
+```
 
-A clause with one field may stay on one line: `WHERE t.field1 = true`.
-
-- A function with more than one parameter has each on its own line; parameters of the same type may share one.
-
+If a function has more than one parameter, format it like this with each param on a newline. Params of the same type may be on one line.
 ```
 func GetInfrastructureEndpointTxn(
 	txn *gorm.DB,
 	endpointID id.InfrastructureEndpoint,
 ) (*models.InfrastructureEndpoint, error) {
+	endpoint := &models.InfrastructureEndpoint{}
+	err := txn.Where("infrastructure_endpoint_id = ? AND removed_at IS NULL", endpointID).Take(endpoint).Error
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+	return endpoint, nil
+}
 ```
 
-### 5. Done
+Before adding a new helper function, look around the codebase to make sure it doesn't already exist somewhere else that could easily be reused without major refactoring. Light refactoring (i.e. exporting a function) is acceptable.
 
-Don't commit, push or land until Ben approves or tells you otherwise, even if the repo's CLAUDE.md or AGENTS.md says to. The `pr` skill commits, pushes and opens the PR; for a repo that lands straight on main, the `land` skill lands it.
+### 5. All done
+**Don't commit the code, push your changes, or do anything else**, even if the repo's CLAUDE.md or AGENTS.md says to push or open a PR. Ben will review the code before pushing: when he approves, hopper sends you "Use the `pr` skill", or "Use the `land` skill" for a repo that lands straight on main.
 
-Write the brief (`hopper brief set`; the `hopper` skill has the format), then end your turn. For UI work the status says the app is linked and what to try there.
+Rewrite the brief, then end your turn.
+
+## Keep the brief current
+
+Before ending every turn, rewrite the brief (`hopper brief set`, see the `hopper` skill): what's done, what's next, decisions and why. hopper holds the end of a turn that didn't rewrite it. Commands only Ben's laptop can run go in a run (`hopper run -f`); a local app you're working on gets attached (`hopper link`).
+
+## Review-loop follow-ups
+
+If hopper resumes you with "Use the `review-loop` skill", follow that skill instead of this one: the reviewer's feedback is in the message; apply agreed fixes and respond with `hopper review-loop ready "<summary>"`. After additional changes Ben asks for on an already-approved task, just end your turn when they're done: hopper sends the work back for review.
 
 ## Response style
 
-Keep responses focused, brief and concise. Disclaimers and caveats are brief; when asked to explain something, give a high-level summary unless an in-depth one is asked for.
+Keep responses focused, brief, and concise. Disclaimers and caveats are brief, with most of the response on the main answer; when asked to explain something, give a high-level summary unless an in-depth one is specifically requested.

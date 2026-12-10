@@ -74,7 +74,7 @@ func openPRTask(t *testing.T, extra ...fakeagent.Rule) (*daemon, string) {
 	t.Helper()
 	origin := gitorigin.New(t)
 	worktrees := filepath.Join(t.TempDir(), "worktrees")
-	rules := append(append([]fakeagent.Rule{openPR("Ben approved the diff for ")}, extra...), beforePRRules()...)
+	rules := append(append([]fakeagent.Rule{openPR("Use the `pr` skill for e2e")}, extra...), beforePRRules()...)
 	d := startDaemonWith(t, setup{rules: rules, config: prConfig(worktrees, origin.Clone, "")})
 	task := d.queueTask("e2e: pr notes")
 	before, _ := d.card(task, 1)
@@ -96,7 +96,7 @@ func openPRTask(t *testing.T, extra ...fakeagent.Rule) (*daemon, string) {
 func TestPRNotes(t *testing.T) {
 	parallel(t)
 	brief := fakeagent.Step{Hopper: []string{"brief", "set", "--goal", "Rename x", "--status", "Answered", "--next", "Wait"}}
-	d, task := openPRTask(t, fakeagent.Rule{When: "Ben sent you ", Steps: []fakeagent.Step{brief}})
+	d, task := openPRTask(t, fakeagent.Rule{When: "Use the `pr` skill for PR #", Has: "Ben sent you", Steps: []fakeagent.Step{brief}})
 
 	at := time.Now().UTC()
 	d.gh.UpdatePR(1, func(p *fakegh.PR) {
@@ -131,7 +131,7 @@ func TestPRNotes(t *testing.T) {
 	d.answer(task, card, map[string]any{"option": 1})
 	d.waitFor("the coder is sent the comments", func() bool {
 		prompts := d.coderPrompts(task)
-		return len(prompts) > 0 && strings.HasPrefix(prompts[len(prompts)-1], "Ben sent you 3 comments on PR #1")
+		return len(prompts) > 0 && strings.HasPrefix(prompts[len(prompts)-1], "Use the `pr` skill for PR #1 (https://github.com/column/hopper/pull/1). Ben sent you 3 comments on it:")
 	})
 	prompts := d.coderPrompts(task)
 	sent := prompts[len(prompts)-1]
@@ -231,12 +231,12 @@ steps:
 func TestRebaseOnce(t *testing.T) {
 	parallel(t)
 	brief := fakeagent.Step{Hopper: []string{"brief", "set", "--goal", "Rename x", "--status", "Rebase needs a decision", "--next", "Ask Ben"}}
-	d, task := openPRTask(t, fakeagent.Rule{When: "PR #1 now has merge conflicts", Steps: []fakeagent.Step{brief}})
+	d, task := openPRTask(t, fakeagent.Rule{When: "Use the `pr` skill for PR #1. It now has merge conflicts", Steps: []fakeagent.Step{brief}})
 
 	d.gh.UpdatePR(1, func(p *fakegh.PR) { p.Mergeable, p.MergeState = "CONFLICTING", "DIRTY" })
 	d.waitFor("the coder is sent the rebase", func() bool {
 		return slices.ContainsFunc(d.coderPrompts(task), func(p string) bool {
-			return strings.HasPrefix(p, "PR #1 now has merge conflicts with its base branch.")
+			return strings.HasPrefix(p, "Use the `pr` skill for PR #1. It now has merge conflicts with its base branch.")
 		})
 	})
 	conflict := d.prCardOf(task, "question", "conflict")
@@ -247,7 +247,7 @@ func TestRebaseOnce(t *testing.T) {
 	time.Sleep(time.Second)
 	rebases := 0
 	for _, p := range d.coderPrompts(task) {
-		if strings.HasPrefix(p, "PR #1 now has merge conflicts") {
+		if strings.HasPrefix(p, "Use the `pr` skill for PR #1. It now has merge conflicts") {
 			rebases++
 		}
 	}

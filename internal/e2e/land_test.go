@@ -33,7 +33,7 @@ echo "landed $sq"
 // land command, tell hopper the commit, deploy from origin/main, write the
 // brief and say it is deployed.
 func landOnMain(land, deploy string) fakeagent.Rule {
-	return landsWhen("Ben approved the diff for ", land, deploy)
+	return landsWhen("Use the `land` skill for ", land, deploy)
 }
 
 func landsWhen(when, land, deploy string) fakeagent.Rule {
@@ -121,7 +121,7 @@ github: {poll: 250ms}
 	}
 	prompts := d.coderPrompts(task)
 	if !slices.ContainsFunc(prompts, func(p string) bool {
-		return strings.Contains(p, "lands on main, with no pull request") && strings.Contains(p, `sh `+land+` "ENG-2: Rename x"`)
+		return strings.HasPrefix(p, "Use the `land` skill for Linear issue ENG-2 (Rename x).") && strings.Contains(p, `sh `+land+` "ENG-2: Rename x"`)
 	}) {
 		t.Errorf("the coder was not sent the land command; prompts: %q", prompts)
 	}

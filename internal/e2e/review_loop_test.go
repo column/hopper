@@ -18,17 +18,17 @@ import (
 // re-review.
 func reviewLoopRules(reviewed fakeagent.Rule) []fakeagent.Rule {
 	brief := fakeagent.Step{Hopper: []string{"brief", "set", "--goal", "Rename x", "--status", "Renamed x to y", "--todo", "Open the PR"}}
-	reviewed.When = "The coder has answered your round "
+	reviewed.When, reviewed.Has = "Use the `review-loop` skill for ", "You are the reviewer agent"
 	return []fakeagent.Rule{
-		{When: "Implement ", Steps: []fakeagent.Step{
+		{When: "Use the `code` skill", Steps: []fakeagent.Step{
 			{Write: &fakeagent.Write{Path: "feature.txt", Text: "x\n"}},
 			brief,
 		}},
-		{When: "Review ", Steps: []fakeagent.Step{
+		{When: "Use the `review` skill", Steps: []fakeagent.Step{
 			{Write: &fakeagent.Write{Path: "../feedback.md", Text: "Rename x to y."}},
 			{Hopper: []string{"review-loop", "feedback", "-f", "../feedback.md"}},
 		}},
-		{When: "The reviewer's feedback on round ", Steps: []fakeagent.Step{
+		{When: "Use the `review-loop` skill for ", Has: "You are the coder agent", Steps: []fakeagent.Step{
 			{Write: &fakeagent.Write{Path: "feature.txt", Text: "y\n"}},
 			{Hopper: []string{"review-loop", "ready", "Renamed x to y"}},
 			brief,
@@ -161,14 +161,15 @@ func TestReviewLoop(t *testing.T) {
 		prompts := d.prompts()
 		coderPrompts, reviewerPrompts := prompts["fake-"+coder], prompts["fake-"+reviewer]
 		if len(coderPrompts) != 2 ||
-			!strings.HasPrefix(coderPrompts[0], "Implement e2e: review loop") ||
-			coderPrompts[1] != "The reviewer's feedback on round 1:\n\nRename x to y." {
+			!strings.HasPrefix(coderPrompts[0], "Use the `code` skill for e2e: review loop") ||
+			!strings.HasPrefix(coderPrompts[1], "Use the `review-loop` skill for e2e: review loop. You are the coder agent.") ||
+			!strings.HasSuffix(coderPrompts[1], "\n\nRename x to y.") {
 			t.Errorf("the coder was sent %q", coderPrompts)
 		}
 		if len(reviewerPrompts) != 2 ||
-			reviewerPrompts[0] != "Review e2e: review loop" ||
-			!strings.HasPrefix(reviewerPrompts[1], "The coder has answered your round 1 feedback") ||
-			!strings.HasSuffix(reviewerPrompts[1], "Their note:\n\nRenamed x to y") {
+			!strings.HasPrefix(reviewerPrompts[0], "Use the `review` skill for e2e: review loop.") ||
+			!strings.HasPrefix(reviewerPrompts[1], "Use the `review-loop` skill for e2e: review loop. You are the reviewer agent.") ||
+			!strings.HasSuffix(reviewerPrompts[1], "The coder's note:\n\nRenamed x to y") {
 			t.Errorf("the reviewer was sent %q", reviewerPrompts)
 		}
 		if t.Failed() {

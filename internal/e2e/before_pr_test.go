@@ -17,7 +17,7 @@ import (
 func beforePRRules() []fakeagent.Rule {
 	brief := fakeagent.Step{Hopper: []string{"brief", "set", "--goal", "Rename x", "--status", "Renamed x to y", "--todo", "Open the PR"}}
 	rules := []fakeagent.Rule{
-		{When: "Ben approved the diff for ", Steps: []fakeagent.Step{brief}},
+		{When: "Use the `pr` skill for e2e", Steps: []fakeagent.Step{brief}},
 		{When: "Ben reviewed the diff and sent comments", Steps: []fakeagent.Step{
 			{Write: &fakeagent.Write{Path: "redirect.txt", Text: "z\n"}},
 			brief,
@@ -160,7 +160,7 @@ repos:
 		d.http("POST", "/v1/requests/"+card.ID+"/answer", map[string]any{"option": 1}, nil)
 		d.waitFor("the coder to be sent to open the PR", func() bool {
 			prompts := d.coderPrompts(task)
-			return len(prompts) == 3 && strings.Contains(prompts[2], "Ben approved the diff for")
+			return len(prompts) == 3 && strings.HasPrefix(prompts[2], "Use the `pr` skill for ")
 		})
 		d.waitForEvent("the coder's pr turn to end", func(e event) bool {
 			return e.Task == task && e.Type == "session.turn_ended" && e.field("harness") == "claude" && e.field("turn") == "3"

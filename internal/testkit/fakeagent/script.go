@@ -41,6 +41,8 @@ type Script struct {
 type Rule struct {
 	// When matches text that starts with it; empty matches everything.
 	When string `json:"when"`
+	// Has, when set, must also appear in the text.
+	Has string `json:"has,omitempty"`
 	// Times is how often the rule may match; 0 is without limit.
 	Times int `json:"times,omitempty"`
 	// Drop loses the prompt: it is echoed, but no hook fires, as when the

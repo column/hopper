@@ -1,43 +1,51 @@
 ---
 name: review-loop
-description: Answer a round of hopper's agent review, as the coder or the reviewer. Use when hopper sends the reviewer's feedback, says the coder has answered your round, or asks for your verdict.
+description: Read and respond to hopper's structured review-loop events between the coder and reviewer agents. Use when hopper says "Use the `review-loop` skill".
 ---
 
-# The review loop
+# Review Loop
 
-A reviewer agent reviews the coder's work in the same worktree, a round at a time, until it approves. Every turn should move the work closer to approval. Do not send chatter.
+You have a structured review-loop event for the Linear issue named in hopper's message.
 
-## If you are the coder
+The goal is to converge on reviewer approval quickly. Do not send chatter; every event should move the task closer to approval.
 
-Your message starts "The reviewer's feedback on round".
+## 1. Read your event
 
-1. Apply the fixes you agree with. Where you disagree, leave the code alone and say why.
-2. Run the tests and the linter for what you changed.
-3. Say you are ready, with a note of what changed and why you left anything, at most 1000 characters:
-   ```
-   hopper review-loop ready "Renamed x to y and added the empty-list test. Kept the retry: the API is flaky under load."
-   ```
-4. Rewrite the brief (`hopper brief set`), then end your turn.
+hopper's message carries the event: it says which agent you are, `coder` or `reviewer`, names the event and its round, and puts the event's text after it: the reviewer's feedback for the coder, or the coder's note for the reviewer.
 
-## If you are the reviewer
+## 2. Act on the event
 
-Your message starts "The coder has answered your round".
+### If you are the `coder` agent
 
-1. Re-read the changes: `git status --short`, `git diff`, and new files in full. The coder may have acted on your feedback or explained why not.
-2. Change nothing in the worktree, and do not post comments.
-3. Give one verdict. There is no third option.
-   - **Blocking issues remain:** write them to a file outside the worktree, at most 8000 characters, and send it. Flag only what should block the merge; drop the nits.
-     ```
-     hopper review-loop feedback -f "$TMPDIR/feedback.md"
-     ```
-   - **Ready for Ben:** approve, with a summary of at most 400 characters that he reads on his review card.
-     ```
-     hopper review-loop approve "Looks good: <one-line summary>"
-     ```
-4. End your turn.
+- **Received feedback:** Apply the fixes you agree with. For suggestions you disagree with, leave the code alone and explain why. Run the tests and linter for what you changed. Then send exactly one ready event, at most 1000 characters:
+  ```
+  hopper review-loop ready "Addressed X and Y. Disagreed on Z because <reason>."
+  ```
+  Rewrite the brief (`hopper brief set`), then end your turn. hopper sends the work back to the reviewer.
 
-Lean toward approval in later rounds. If the coder addressed your earlier concerns, approve even if you now notice smaller issues: raising the bar each round is how loops get stuck. hopper asks Ben after five rounds of feedback.
+### If you are the `reviewer` agent
+
+Re-read the current diff with `git diff`, `git status --short` (for new files) plus `git diff main...HEAD` before judging. The coder agent may have acted on prior feedback. Change nothing in the worktree.
+
+Decide approve-or-feedback. There is no third option.
+
+- **Blocking issues remain:** send focused feedback, at most 8000 characters, from a file outside the worktree. Only flag issues that should actually block merge; drop nits you would normally leave for a human PR comment.
+  ```
+  hopper review-loop feedback -f "$TMPDIR/feedback.md"
+  ```
+- **Code is ready for Ben's review:** approve, with a summary of at most 400 characters that he reads on his review card.
+  ```
+  hopper review-loop approve "Code looks good. <one-line summary>"
+  ```
+
+Then end your turn.
+
+Bias toward approval on later rounds. If the coder agent addressed your prior concerns, approve even if you now notice minor issues. Raising the bar each round is how loops get stuck.
+
+## Reopening an approved loop
+
+If you are the coder agent and Ben asks for additional changes after approval, make them and end your turn: hopper sends the work back for review by itself, so there is no command to reopen the loop.
 
 ## Response style
 
-Keep responses focused, brief and concise. Disclaimers and caveats are brief; when asked to explain something, give a high-level summary unless an in-depth one is asked for.
+Keep responses focused, brief, and concise. Disclaimers and caveats are brief, with most of the response on the main answer; when asked to explain something, give a high-level summary unless an in-depth one is specifically requested.

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"slices"
 
 	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/store"
@@ -53,32 +52,6 @@ func agentReviewTurnedOnSinceBen(ctx context.Context, tx store.Tx, taskID string
 		return false, err
 	}
 	return last.Seq > answered, nil
-}
-
-// threadsReplied keeps the coder's turn going when a sent comment of Ben's
-// has no reply, once for each such comment: a coder that still does not
-// reply is let go, and the threads stay open on the page.
-func (s *Service) threadsReplied(ctx context.Context, sess *store.Session) (string, error) {
-	if sess.Role != store.SessionRoleMain {
-		return "", nil
-	}
-	var block string
-	err := s.store.InTx(ctx, func(tx store.Tx) error {
-		threads, comments, err := unanswered(ctx, tx, sess.TaskID)
-		if err != nil || len(comments) == 0 {
-			return err
-		}
-		blocked, err := tx.BlockedComments(ctx, sess.TaskID)
-		if err != nil {
-			return err
-		}
-		if !slices.ContainsFunc(comments, func(id string) bool { return !blocked[id] }) {
-			return nil
-		}
-		block = threadsUnanswered(threads)
-		return tx.MarkThreadsBlocked(ctx, sess.TaskID, sess.ID, sess.Turn, threads, comments)
-	})
-	return block, err
 }
 
 // nextRound takes the work back to Ben once the coder's turn answering his

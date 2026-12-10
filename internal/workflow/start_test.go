@@ -16,7 +16,6 @@ import (
 	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/task"
-	"github.com/column/hopper/internal/testkit/fakelinear"
 	"github.com/column/hopper/internal/testkit/gitorigin"
 	"github.com/column/hopper/internal/validate"
 )
@@ -421,45 +420,8 @@ func TestTheCoderGetsOneKickoffThroughAFailedStart(t *testing.T) {
 		t.Fatalf("messages = %+v, want one kickoff for the coder", msgs)
 	}
 	body := msgs[0].Body
-	if !strings.HasPrefix(body, "Implement ENG-1: Fix the thing\n") || strings.Contains(body, "skill") {
+	if body != "Use the `code` skill for Linear issue ENG-1 (Fix the thing). Follow that skill exactly." {
 		t.Errorf("kickoff = %q", body)
-	}
-}
-
-func (r *startRig) kickoff(taskID string) string {
-	r.t.Helper()
-	msgs, err := r.store.ListMessages(r.ctx, store.MessageFilter{TaskID: taskID})
-	if err != nil {
-		r.t.Fatalf("list messages: %v", err)
-	}
-	if len(msgs) != 1 || msgs[0].Kind != store.MessageKickoff {
-		r.t.Fatalf("messages = %+v, want one kickoff", msgs)
-	}
-	return msgs[0].Body
-}
-
-func TestTheKickoffCarriesTheTicketFromLinear(t *testing.T) {
-	t.Parallel()
-	r := newStartRig(t, "")
-	fake := r.withLinear()
-	fake.AddIssue(fakelinear.Issue{Identifier: "ENG-1", Title: "Fix the thing properly", Description: "  The thing breaks on Tuesdays.\n\nFix it.  "})
-	fake.AddIssue(fakelinear.Issue{Identifier: "ENG-3", Title: "Long", Description: strings.Repeat("é", KickoffTextLimit+1)})
-	known := r.queue("ENG-1", "Fix the thing")
-	missing := r.queue("ENG-2", "Not in Linear")
-	long := r.queue("ENG-3", "Long")
-	r.poll()
-
-	want := "Implement ENG-1: Fix the thing properly\nhttps://linear.app/fake/issue/ENG-1\n\nThe thing breaks on Tuesdays.\n\nFix it.\n"
-	if got := r.kickoff(known.ID); !strings.HasPrefix(got, want) {
-		t.Errorf("kickoff = %q\nwant it to start %q", got, want)
-	}
-	if got := r.kickoff(missing.ID); got != "Implement ENG-2: Not in Linear\n" {
-		t.Errorf("a ticket Linear could not read: kickoff = %q, want the title alone", got)
-	}
-	got := r.kickoff(long.ID)
-	if !strings.Contains(got, strings.Repeat("é", KickoffTextLimit)+"\n\n[The description is cut here; `hopper ticket` prints all of it.]") ||
-		strings.Contains(got, strings.Repeat("é", KickoffTextLimit+1)) {
-		t.Errorf("a long description was not cut at %d characters", KickoffTextLimit)
 	}
 }
 

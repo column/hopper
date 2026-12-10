@@ -122,67 +122,18 @@ func TestAskAndAnswerRefuseWhatTheyCannotRecord(t *testing.T) {
 	}
 }
 
-func TestAnUnansweredQuestionKeepsTheCodersTurnGoingOnce(t *testing.T) {
+func TestAnUnansweredQuestionLetsTheCodersTurnEnd(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	h.started(h.sess.ID)
-	h.startTurn(h.sess.ID)
-	q := h.ask("Which region is the bucket in?")
-
-	// The coder is mid-turn: the question has not reached it, so that turn
-	// ends freely and the question goes out after it.
-	h.setBrief(brief.Fields{Goal: "g", Status: "s"})
-	if block := h.beforeTurnEnd(); block != "" {
-		t.Errorf("a turn the question never reached was kept going: %q", block)
-	}
-	h.setTurn(h.sess.ID, store.TurnIdle)
+	h.ask("Which region is the bucket in?")
 	if err := h.deliver(); err != nil {
 		t.Fatalf("deliver: %v", err)
 	}
-
-	block := h.turnEnds()
-	for _, want := range []string{"answer Ben's question", q.ID + ": Which region is the bucket in?", "hopper answer <id> --body-file"} {
-		if !strings.Contains(block, want) {
-			t.Errorf("reminder does not say %q:\n%s", want, block)
-		}
-	}
-	if block := h.beforeTurnEnd(); block != "" {
-		t.Errorf("reminded twice: %q", block)
-	}
-	if block := h.turnEnds(); block != "" {
-		t.Errorf("a later turn was reminded again: %q", block)
+	if block := h.turnEnds(); strings.Contains(block, "question") {
+		t.Errorf("an unanswered question held the turn: %q", block)
 	}
 	if got := h.questions()[0].State; got != QuestionAsked {
-		t.Errorf("state after the reminder = %q, want still asked", got)
-	}
-
-	answered := h.ask("And its retention?")
-	h.setTurn(h.sess.ID, store.TurnIdle)
-	if err := h.deliver(); err != nil {
-		t.Fatalf("deliver: %v", err)
-	}
-	h.startTurn(h.sess.ID)
-	if _, err := h.flow.AnswerQuestion(h.ctx, h.sess.ID, answered.ID, "30 days"); err != nil {
-		t.Fatal(err)
-	}
-	h.setBrief(brief.Fields{Goal: "g", Status: "s"})
-	if block := h.beforeTurnEnd(); block != "" {
-		t.Errorf("an answered question kept the turn going: %q", block)
-	}
-}
-
-func TestTheReviewerIsNeverRemindedOfBensQuestions(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t)
-	h.started(h.sess.ID)
-	h.ask("Is the reviewer asked?")
-	if err := h.deliver(); err != nil {
-		t.Fatal(err)
-	}
-	rev := h.newSession(store.SessionRoleReview)
-	h.startTurn(rev.ID)
-	block, err := h.flow.questionsAnswered(h.ctx, rev)
-	if err != nil || block != "" {
-		t.Errorf("reviewer: block %q, err %v; want neither", block, err)
+		t.Errorf("state = %q, want still asked", got)
 	}
 }

@@ -41,7 +41,7 @@ func TestAgentReviewOffMidRoundAndBackOn(t *testing.T) {
 	gate := filepath.Join(t.TempDir(), "go")
 	rules := beforePRRules()
 	for i, r := range rules {
-		if r.When == "Review " {
+		if r.When == "Use the `review` skill" {
 			// The reviewer works until the test lets it go on.
 			rules[i].Steps = append([]fakeagent.Step{{Run: []string{"sh", "-c", fmt.Sprintf("until [ -e %q ]; do sleep 0.1; done", gate)}}}, r.Steps...)
 		}
@@ -96,7 +96,7 @@ func TestBeforePROffOpensThePRWithoutACard(t *testing.T) {
 
 	d.waitFor("the coder to be sent to open the PR", func() bool {
 		prompts := d.coderPrompts(task)
-		return len(prompts) == 3 && strings.Contains(prompts[2], "Ben approved the diff for")
+		return len(prompts) == 3 && strings.HasPrefix(prompts[2], "Use the `pr` skill for ")
 	})
 	auto := d.waitForEvent("the step to be recorded", func(e event) bool {
 		return e.Task == task && e.Type == "checkpoint.auto"

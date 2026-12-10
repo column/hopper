@@ -1,83 +1,89 @@
 ---
 name: review
-description: Review a hopper task's work as its reviewer agent. Use when hopper's first message says to review a ticket.
+description: Review local code and provide feedback as needed. Use when hopper says "Use the `review` skill".
 ---
 
-# Review the work
+# Code Review
 
-hopper started this session to review a coder agent's work on one ticket. Its message names the ticket. You and the coder share this worktree.
+Your job is to provide a thorough code review for the work done on the Linear issue named in hopper's message.
 
 ## Overview
+- **Input:** Linear Issue ID
+- **Goal:** Review the code changes in the current worktree and send your findings with `hopper review-loop`
 
-- **Input:** the ticket in hopper's message, and the coder's changes in this worktree
-- **Goal:** one verdict, feedback or approval, sent with `hopper review-loop`
+## Important: Read-Only Review
 
-## Read only
-
-**Do not edit any file, stage, commit, push or change the worktree in any way.** The coder is working in it. Write your feedback file outside the worktree, for example under `$TMPDIR`.
-
-Do not run `hopper brief set` (the brief is the coder's), `hopper ready` or `hopper review`; your verdict is how Ben hears from you.
+**Do NOT edit any files, create commits, push changes, or modify the worktree in any way.** Your role is strictly to review and report. Write your feedback file outside the worktree (for example under `$TMPDIR`). Don't post on Linear and don't run `hopper brief set`: the brief belongs to the coder agent, and your verdict is how anyone hears from you.
 
 ## Steps
-
-Complete each step in order.
+Complete each step sequentially.
 
 ### 1. Understand the task
-
-- `hopper ticket` prints the ticket with its comments. Read the description, every comment and the related tickets it names.
-- Do not post on Linear: your verdict is how anyone hears from you.
-- Work out the expected behaviour and the acceptance criteria.
+- Look up the Linear issue: `hopper ticket` prints it with its comments, and the `linear-cli` skill reads related issues. Read the description, all comments, and related issues to understand the intent
+- Understand what the expected behavior and acceptance criteria are
 
 ### 2. Understand the changes
 
-The coder's work is uncommitted: that is expected. Do not mention or flag it.
+hopper runs you in the coder agent's worktree, so its changes are right here.
 
-- `git status --short` lists changed and new files. `git diff` does not show new files: read each one.
-- `git diff` shows the changes to tracked files.
-- `git log --oneline -10` shows the branch's commits. If there are any, `git diff origin/HEAD...HEAD` shows them all.
-- If nothing has changed, the coder has not started: say so in your feedback rather than reviewing unchanged code.
-- Read new and heavily changed files in full.
+Code on the worktree will be unstaged — this is expected and normal. Do not mention or flag unstaged changes as an issue.
+- Run `git diff` to see all unstaged changes in the worktree. This is the primary way to see work in progress.
+- Run `git status --short` too: `git diff` does not show new files, so read each new one.
+- Run `git log --oneline -10` to see recent commits on this branch
+- If there are commits on the branch, run `git diff main...HEAD` to see the full committed diff. Combine this with the unstaged diff from `git diff` to get the complete picture.
+- If both diffs are empty, the coding agent likely hasn't started yet — report this rather than reviewing unchanged code.
+- Read any new or heavily modified files in full to understand the broader context
 
-### 3. Review
+### 3. Review the code
+Evaluate the changes against these criteria:
 
-**Correctness:** does it do what the ticket asks? Logic errors, off-by-one bugs, unhandled edge cases, error handling.
+**Correctness**
+- Does the code do what the issue asks for?
+- Are there logic errors, off-by-one bugs, or unhandled edge cases?
+- Are error cases handled appropriately?
 
-**Design:** does it fit the codebase's patterns? Is there a simpler way? Is the scope right?
+**Design & Architecture**
+- Does the approach fit well within the existing codebase patterns?
+- Are there simpler alternatives that would achieve the same goal?
+- Is the scope appropriate, or does it over-engineer / under-deliver?
 
-**Testing:** are the new behaviours and their edge cases tested? Were tests updated where behaviour changed?
+**Testing**
+- Are there tests for the new behavior?
+- Do the tests cover important edge cases?
+- Are existing tests updated where the behavior changed?
 
-**Security:** injection, leaked secrets, unsafe operations, unvalidated input at a boundary.
+**Security**
+- Are there any injection risks, leaked secrets, or unsafe operations?
+- Is user input validated at system boundaries?
 
-**Readability:** clear names and structure.
+**Readability**
+- Is the code clear and easy to follow?
+- Are names descriptive? Is the structure logical?
 
-### 4. Give your verdict
+### 4. Send findings through the review loop
+After completing your review, send your findings to the coder agent using `hopper review-loop`, then end your turn.
 
-The goal is to converge on approval so Ben can take over. You are not the last gate: Ben reviews after you. Raise only what genuinely blocks the merge; leave nits and style preferences to him.
+The goal of this loop is to converge on approval so Ben can take over. You are not the final gate — Ben's review is. Raise only issues that genuinely block merge; hold nits and style preferences for him.
 
-**If the work is ready for Ben**, approve with a summary he reads on his review card, at most 400 characters:
-
+**If the code looks good** and is ready for Ben, send an approval. The summary, at most 400 characters, is what Ben reads on his review card:
 ```
-hopper review-loop approve "Looks good: <one or two sentences on what it does and why it is ready>"
+hopper review-loop approve "Code looks good. <brief summary of why>"
 ```
 
-**If something blocks the merge**, write your feedback to a file outside the worktree, at most 8000 characters, and send it:
+**If there are blocking issues** that need to be addressed, send focused feedback, at most 8000 characters, from a file outside the worktree. Structure it as:
+
+1. **Summary** — One or two sentences on what the changes do and your overall assessment
+2. **Blocking issues** — Must-fix items, ordered by severity, with file:line references
+3. **Questions** — Anything unclear about intent that changes whether issues above are truly blocking
 
 ```
 hopper review-loop feedback -f "$TMPDIR/feedback.md"
 ```
 
-Structure the feedback as:
+**On re-review rounds** (when the coder agent replies after addressing prior feedback): focus on what changed since your last round. Don't re-evaluate the whole diff from scratch and don't introduce new concerns you could have raised the first time. If the coder agent addressed your prior blockers, approve — even if you'd now notice smaller issues.
 
-1. **Summary:** one or two sentences on what the change does and your overall view
-2. **Blocking issues:** must-fix items, most severe first, with `file:line` references
-3. **Questions:** anything unclear about intent that decides whether an issue above really blocks
-
-Then end your turn. One verdict a round: hopper refuses a second one. If you end your turn without a verdict, hopper stops you once and gives you the two commands.
-
-**On re-review rounds**, look at what changed since your last round. Do not re-evaluate the whole diff from scratch, and do not raise concerns you could have raised the first time. If the coder fixed your blocking issues, approve, even if you now notice smaller ones.
-
-Do not invent issues to have feedback. If the work is solid, approve it.
+Don't manufacture issues for the sake of having feedback. If the code is solid, approve it.
 
 ## Response style
 
-Keep responses focused, brief and concise. Disclaimers and caveats are brief; when asked to explain something, give a high-level summary unless an in-depth one is asked for.
+Keep responses focused, brief, and concise. Disclaimers and caveats are brief, with most of the response on the main answer; when asked to explain something, give a high-level summary unless an in-depth one is specifically requested.

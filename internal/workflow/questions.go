@@ -122,61 +122,6 @@ func (s *Service) Questions(ctx context.Context, taskID string) ([]QuestionView,
 	return views, nil
 }
 
-// questionsAnswered keeps the coder's turn going when a question of Ben's
-// that reached it has no answer, once for each such question: a coder that
-// still does not answer is let go, and the question keeps waiting on the page.
-func (s *Service) questionsAnswered(ctx context.Context, sess *store.Session) (string, error) {
-	if sess.Role != store.SessionRoleMain {
-		return "", nil
-	}
-	events, err := s.store.QuestionEvents(ctx, sess.TaskID)
-	if err != nil || len(events) == 0 {
-		return "", err
-	}
-	var due []task.Question
-	for _, q := range task.FoldQuestions(questionChanges(events)) {
-		if q.Answered() || q.Reminded {
-			continue
-		}
-		reached, err := s.questionReached(ctx, q, sess)
-		if err != nil {
-			return "", err
-		}
-		if reached {
-			due = append(due, q)
-		}
-	}
-	if len(due) == 0 {
-		return "", nil
-	}
-	err = s.store.InTx(ctx, func(tx store.Tx) error {
-		for _, q := range due {
-			if err := tx.RemindQuestion(ctx, sess.TaskID, store.QuestionChange{ID: q.ID, SessionID: sess.ID, Turn: sess.Turn}); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return "", err
-	}
-	slog.Info("kept the coder's turn going for Ben's questions", "task", sess.TaskID, "session", sess.ID, "questions", len(due))
-	return questionsUnanswered(due), nil
-}
-
-// questionReached reports whether the question's message reached the coder:
-// it is delivered, or its send is what started sess's turn.
-func (s *Service) questionReached(ctx context.Context, q task.Question, sess *store.Session) (bool, error) {
-	if s.startedTurn(q.MessageID, sess) {
-		return true, nil
-	}
-	m, err := s.store.GetMessage(ctx, q.MessageID)
-	if err != nil {
-		return false, err
-	}
-	return m.State == store.MessageDelivered, nil
-}
-
 func questionChanges(events []store.QuestionEvent) []task.QuestionChange {
 	kinds := map[store.EventType]task.QuestionEventKind{
 		store.EventQuestionAsked:    task.QuestionAsked,

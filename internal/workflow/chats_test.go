@@ -219,7 +219,7 @@ func TestAChatKeepsABriefButIsNotReviewed(t *testing.T) {
 		t.Fatal(err)
 	}
 	sess := r.liveSession(chat.ID)
-	block, err := r.flow.BeforeTurnEnd(r.ctx, sess.ID, nil)
+	block, err := r.flow.BeforeTurnEnd(r.ctx, sess.ID)
 	if err != nil || !strings.Contains(block, "hopper brief set --goal") {
 		t.Errorf("before turn end with no brief: %q, %v; want the brief command", block, err)
 	}
@@ -227,7 +227,7 @@ func TestAChatKeepsABriefButIsNotReviewed(t *testing.T) {
 	if _, err := r.flow.SetBrief(r.ctx, sess.ID, f); err != nil {
 		t.Fatal(err)
 	}
-	if block, err := r.flow.BeforeTurnEnd(r.ctx, sess.ID, nil); err != nil || block != "" {
+	if block, err := r.flow.BeforeTurnEnd(r.ctx, sess.ID); err != nil || block != "" {
 		t.Errorf("before turn end with the brief written: %q, %v", block, err)
 	}
 	if err := r.flow.AfterTurnEnd(r.ctx, sess.ID); err != nil {

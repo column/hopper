@@ -581,7 +581,7 @@ func (s *Service) queueKickoff(ctx context.Context, t store.Task) error {
 	if err != nil || queued {
 		return err
 	}
-	body := coderKickoff(s.kickoffTicket(ctx, t))
+	body := coderKickoff(s.ticketFor(ctx, t))
 	err = s.store.InTx(ctx, func(tx store.Tx) error {
 		queued, err := tx.HasMessage(ctx, t.ID, store.SessionRoleMain, store.MessageKickoff)
 		if err != nil || queued {

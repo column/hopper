@@ -90,7 +90,7 @@ func (h *harness) startTurn(id string) {
 
 func (h *harness) beforeTurnEnd() string {
 	h.t.Helper()
-	block, err := h.flow.BeforeTurnEnd(h.ctx, h.sess.ID, nil)
+	block, err := h.flow.BeforeTurnEnd(h.ctx, h.sess.ID)
 	if err != nil {
 		h.t.Fatalf("before turn end: %v", err)
 	}
@@ -160,7 +160,7 @@ func TestOnlyTheMainSessionIsHeldToTheBrief(t *testing.T) {
 	h := newHarness(t)
 	reviewer := h.newSession(store.SessionRoleReview)
 	h.startTurn(reviewer.ID)
-	block, err := h.flow.BeforeTurnEnd(h.ctx, reviewer.ID, nil)
+	block, err := h.flow.BeforeTurnEnd(h.ctx, reviewer.ID)
 	if err != nil || block != "" {
 		t.Errorf("review session: block %q, err %v; want neither", block, err)
 	}
@@ -253,8 +253,8 @@ func TestReviewAnswersApproveOrRedirect(t *testing.T) {
 		answer request.Answer
 		want   string
 	}{
-		{request.Review{Summary: "s", Next: "open the PR"}, request.Answer{Option: 1}, "and the next step you proposed: open the PR"},
-		{request.Review{Summary: "s"}, request.Answer{Option: 1}, "Ben approved your review"},
+		{request.Review{Summary: "s", Next: "open the PR"}, request.Answer{Option: 1}, "Go ahead with your proposed next step: open the PR"},
+		{request.Review{Summary: "s"}, request.Answer{Option: 1}, "Carry on with the next step in your brief."},
 		{request.Review{Summary: "s"}, request.Answer{Text: "add a test first"}, "Ben replied to your review r-"},
 	} {
 		raised, err := h.flow.Review(h.ctx, h.sess.ID, tt.review)

@@ -166,15 +166,10 @@ type fakeGate struct {
 	blocks []string
 	before int
 	after  int
-	// said is what each turn end said, as the gate read it.
-	said []string
 }
 
-func (g *fakeGate) BeforeTurnEnd(_ context.Context, _ string, said func() (string, error)) (string, error) {
+func (g *fakeGate) BeforeTurnEnd(context.Context, string) (string, error) {
 	g.before++
-	if text, err := said(); err == nil {
-		g.said = append(g.said, text)
-	}
 	if len(g.blocks) == 0 {
 		return "", nil
 	}
@@ -332,9 +327,6 @@ func TestACodexContinuationIsNeverBlocked(t *testing.T) {
 	}
 	if got.NativeID != "019a-thread" || got.Turn != 1 || got.TurnState != store.TurnIdle {
 		t.Errorf("session = %+v, want native 019a-thread, turn 1 idle", got)
-	}
-	if len(gate.said) == 0 || gate.said[0] != "Shall I?" {
-		t.Errorf("the gate read %q, want the turn's last message", gate.said)
 	}
 	if gate.before != 2 || gate.after != 1 || countOf(runner.observed, harness.SignalTurnEnded) != 1 {
 		t.Errorf("gate before %d after %d, runner turn ends %d; want 2, 1, 1", gate.before, gate.after, countOf(runner.observed, harness.SignalTurnEnded))

@@ -77,7 +77,7 @@ func TestAnApprovedGrantTellsTheAgentHowToUseIt(t *testing.T) {
 	for _, want := range []string{
 		"approved your grant request " + req.ID + " as grant grant-abc",
 		"kubectl rollout or scale on deployment by name in namespace api of context eks-staging, on the bastion",
-		"10m0s from now", "up to 5 runs", "less than you asked for", "now runs without asking",
+		"10m0s from now", "up to 5 runs", "less than you asked for", "hopper run --wait",
 	} {
 		if !strings.Contains(h.sent[0], want) {
 			t.Errorf("message %q lacks %q", h.sent[0], want)

@@ -18,7 +18,7 @@ var errAlreadyEnded = errors.New("session already ended")
 // TurnGate decides what happens around the end of a turn. BeforeTurnEnd
 // returns a reason to keep the turn going, or "" to let it end.
 type TurnGate interface {
-	BeforeTurnEnd(ctx context.Context, sessionID string, said func() (string, error)) (string, error)
+	BeforeTurnEnd(ctx context.Context, sessionID string) (string, error)
 	AfterTurnEnd(ctx context.Context, sessionID string) error
 }
 
@@ -220,7 +220,7 @@ func (s *Service) Hook(
 		return "", nil
 	}
 	said := sync.OnceValues(func() (string, error) { return s.reply(sig) })
-	if block := s.maybeBlockTurnEnd(ctx, id, sig, said); block != "" {
+	if block := s.maybeBlockTurnEnd(ctx, id, sig); block != "" {
 		out, err := kind.StopBlock(block)
 		if err != nil {
 			return "", err
@@ -279,12 +279,11 @@ func (s *Service) maybeBlockTurnEnd(
 	ctx context.Context,
 	id string,
 	sig harness.Signal,
-	said func() (string, error),
 ) string {
 	if sig.Kind != harness.SignalTurnEnded || !sig.CanBlock || s.gate == nil {
 		return ""
 	}
-	block, err := s.gate.BeforeTurnEnd(ctx, id, said)
+	block, err := s.gate.BeforeTurnEnd(ctx, id)
 	if err != nil {
 		slog.Error("check before turn end", "session", id, "err", err)
 		return ""

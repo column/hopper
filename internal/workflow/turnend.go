@@ -2,7 +2,6 @@ package workflow
 
 import (
 	"context"
-	"log/slog"
 	"strings"
 
 	"github.com/column/hopper/internal/store"
@@ -21,15 +20,13 @@ type afterStep func(ctx context.Context, sess *store.Session) (bool, error)
 func (s *Service) beforeTurnEndSteps() []beforeStep {
 	return []beforeStep{
 		s.briefWritten,
-		s.verdictGiven,
-		s.threadsReplied,
-		s.questionsAnswered,
 	}
 }
 
 func (s *Service) afterTurnEndSteps() []afterStep {
 	return []afterStep{
 		s.deliverNext,
+		s.reviewerSilent,
 		s.loopNext,
 		s.nextRound,
 		s.startReview,
@@ -38,8 +35,8 @@ func (s *Service) afterTurnEndSteps() []afterStep {
 }
 
 // BeforeTurnEnd returns a reason to keep the session's turn going, or "" to
-// let it end. said reads what the turn said last; nil when it is not known.
-func (s *Service) BeforeTurnEnd(ctx context.Context, sessionID string, said func() (string, error)) (string, error) {
+// let it end.
+func (s *Service) BeforeTurnEnd(ctx context.Context, sessionID string) (string, error) {
 	sess, err := s.store.GetSession(ctx, sessionID)
 	if err != nil {
 		return "", err
@@ -56,15 +53,6 @@ func (s *Service) BeforeTurnEnd(ctx context.Context, sessionID string, said func
 		if block != "" {
 			blocks = append(blocks, block)
 		}
-	}
-	// What the turn said is read from outside hopper's store; failing to read
-	// it skips this check alone, so the others' reasons still stand.
-	block, err := s.proseQuestion(ctx, sess, said)
-	if err != nil {
-		slog.Warn("check the turn's last message for a question to Ben", "session", sess.ID, "err", err)
-	}
-	if block != "" {
-		blocks = append(blocks, block)
 	}
 	return strings.Join(blocks, "\n\n"), nil
 }

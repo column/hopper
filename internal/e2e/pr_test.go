@@ -150,7 +150,7 @@ func todoToMerged(t *testing.T, coder fakeagent.Dialect) {
 		agents = "agents:\n  coder: {harness: codex}\n"
 	}
 	d := startDaemonWith(t, setup{
-		rules:  append([]fakeagent.Rule{openPR("Ben approved the diff for ")}, beforePRRules()...),
+		rules:  append([]fakeagent.Rule{openPR("Use the `pr` skill for Linear issue ENG-2")}, beforePRRules()...),
 		config: prConfig(worktrees, origin.Clone, agents),
 		args:   []string{"--linear-url", linear.URL()},
 		env:    []string{"LINEAR_API_KEY=lin_api_fake"},
@@ -281,8 +281,9 @@ func TestPRNoneAndFailedCIGoBackToTheCoder(t *testing.T) {
 	worktrees := filepath.Join(t.TempDir(), "worktrees")
 	brief := fakeagent.Step{Hopper: []string{"brief", "set", "--goal", "Rename x", "--status", "Looking at CI", "--todo", "Fix it"}}
 	rules := append([]fakeagent.Rule{
-		openPR("Your branch for "),
-		{When: "CI failed on PR #", Steps: []fakeagent.Step{brief}},
+		{When: "Use the `pr` skill for e2e", Times: 1, Steps: []fakeagent.Step{brief}},
+		openPR("Use the `pr` skill for e2e"),
+		{When: "Use the `pr` skill for PR #", Has: "CI failed", Steps: []fakeagent.Step{brief}},
 	}, beforePRRules()...)
 	d := startDaemonWith(t, setup{rules: rules, config: prConfig(worktrees, origin.Clone, "")})
 	task := d.queueTask("e2e: pr questions")
@@ -306,7 +307,7 @@ func TestPRNoneAndFailedCIGoBackToTheCoder(t *testing.T) {
 	d.answer(task, failed, map[string]any{"option": 1})
 	d.waitFor("the coder is sent the failing check", func() bool {
 		prompts := d.coderPrompts(task)
-		return len(prompts) > 0 && strings.HasPrefix(prompts[len(prompts)-1], "CI failed on PR #1 (https://github.com/column/hopper/pull/1):\n- build: ")
+		return len(prompts) > 0 && strings.HasPrefix(prompts[len(prompts)-1], "Use the `pr` skill for PR #1 (https://github.com/column/hopper/pull/1). CI failed:\n- build: ")
 	})
 	d.waitForEvent("the coder's CI turn ends", func(e event) bool {
 		return e.Task == task && e.Type == "session.turn_ended" && e.field("harness") == "claude" && e.field("turn") == "5"
@@ -325,7 +326,7 @@ func TestPRNoneAndFailedCIGoBackToTheCoder(t *testing.T) {
 	}
 	prompts := d.coderPrompts(task)
 	if !slices.ContainsFunc(prompts, func(p string) bool {
-		return strings.HasPrefix(p, "Your branch for e2e: pr questions has no open pull request.")
+		return p == "Use the `pr` skill for e2e: pr questions. Follow that skill exactly. The branch has no open pull request."
 	}) {
 		t.Errorf("the coder was sent %q", prompts)
 	}

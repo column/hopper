@@ -96,12 +96,15 @@ func (h *harness) reviewerTurn(rev *store.Session) {
 
 func (h *harness) reviewerTurnEnds(rev *store.Session) string {
 	h.t.Helper()
-	block, err := h.flow.BeforeTurnEnd(h.ctx, rev.ID, nil)
+	block, err := h.flow.BeforeTurnEnd(h.ctx, rev.ID)
 	if err != nil {
 		h.t.Fatalf("before the reviewer's turn ends: %v", err)
 	}
 	if block == "" {
 		h.setTurn(rev.ID, store.TurnIdle)
+		if err := h.flow.AfterTurnEnd(h.ctx, rev.ID); err != nil {
+			h.t.Fatalf("after the reviewer's turn ends: %v", err)
+		}
 	}
 	return block
 }
@@ -146,7 +149,8 @@ func TestFeedbackGoesToTheCoderAndEndsTheRound(t *testing.T) {
 		t.Errorf("loop = %+v, want round 2 waiting on the coder", l)
 	}
 	pending := h.pending(store.SessionRoleMain)
-	if len(pending) != 1 || pending[0].Kind != MessageLoopFeedback || pending[0].Body != "The reviewer's feedback on round 1:\n\nRename x to y." {
+	if len(pending) != 1 || pending[0].Kind != MessageLoopFeedback || pending[0].Body != "Use the `review-loop` skill for t. You are the coder agent. Read the new review-loop event (feedback, round 1), "+
+		"act exactly as the skill instructs, and respond with the appropriate `hopper review-loop` command.\n\nRename x to y." {
 		t.Errorf("messages for the coder = %+v", pending)
 	}
 	_, err = h.flow.Feedback(h.ctx, rev.ID, "and another thing")
@@ -177,8 +181,8 @@ func TestTheCodersTurnEndSendsTheWorkBackForReReview(t *testing.T) {
 	}
 	pending := h.pending(store.SessionRoleReview)
 	if len(pending) != 1 || pending[0].Kind != MessageLoopRereview ||
-		!strings.HasPrefix(pending[0].Body, "The coder has answered your round 1 feedback") ||
-		!strings.HasSuffix(pending[0].Body, "Their note:\n\nRenamed it.") {
+		!strings.HasPrefix(pending[0].Body, "Use the `review-loop` skill for t. You are the reviewer agent. Read the new review-loop event (ready, round 2)") ||
+		!strings.HasSuffix(pending[0].Body, "This is round 2 of 5. The coder's note:\n\nRenamed it.") {
 		t.Errorf("messages for the reviewer = %+v", pending)
 	}
 	if open := h.open(); len(open) != 0 {
@@ -325,22 +329,14 @@ func TestApproveSendsTheWorkToBenWithTheSummary(t *testing.T) {
 	}
 }
 
-func TestAReviewerWithoutAVerdictIsHeldOnceThenBenIsAsked(t *testing.T) {
+func TestAReviewerWithoutAVerdictAsksBen(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	rev := h.inAgentReview()
 	h.reviewerTurn(rev)
 
-	block := h.reviewerTurnEnds(rev)
-	if !strings.HasPrefix(block, "Do not end your turn yet: give your verdict on round 1.") ||
-		!strings.Contains(block, "hopper review-loop feedback -f <file>") || !strings.Contains(block, `hopper review-loop approve "<summary>"`) {
-		t.Errorf("first miss = %q, want a block with both commands", block)
-	}
-	if len(h.open()) != 0 {
-		t.Error("the first miss asked Ben")
-	}
 	if block := h.reviewerTurnEnds(rev); block != "" {
-		t.Errorf("second miss blocked again: %q", block)
+		t.Errorf("a reviewer without a verdict was held: %q", block)
 	}
 	open := h.open()
 	if len(open) != 1 || payloadOf[request.Question](t, open[0]).Action != request.ActionReviewerSilent {
@@ -349,13 +345,11 @@ func TestAReviewerWithoutAVerdictIsHeldOnceThenBenIsAsked(t *testing.T) {
 
 	h.answer(open[0].ID, 1)
 	pending := h.pending(store.SessionRoleReview)
-	if len(pending) != 1 || pending[0].Kind != MessageLoopNudge || !strings.HasPrefix(pending[0].Body, "Ben asks for your verdict on round 1.") {
+	if len(pending) != 1 || pending[0].Kind != MessageLoopNudge ||
+		!strings.HasPrefix(pending[0].Body, "Use the `review-loop` skill for t. You are the reviewer agent. Read the new review-loop event (Ben asks for your verdict, round 1)") {
 		t.Fatalf("messages for the reviewer = %+v", pending)
 	}
 	h.reviewerTurn(rev)
-	if block := h.reviewerTurnEnds(rev); block == "" {
-		t.Error("a new turn without a verdict was not held")
-	}
 	h.reviewerTurnEnds(rev)
 	open = h.open()
 	if len(open) != 1 {
@@ -377,8 +371,8 @@ func TestAReviewerThatGaveItsVerdictIsNotHeld(t *testing.T) {
 	if block := h.reviewerTurnEnds(rev); block != "" {
 		t.Errorf("held a reviewer that gave feedback: %q", block)
 	}
-	if block, err := h.flow.BeforeTurnEnd(h.ctx, h.sess.ID, nil); err != nil || strings.Contains(block, "verdict") {
-		t.Errorf("the coder's turn end = %q, %v; only a reviewer is held for a verdict", block, err)
+	if open := h.open(); len(open) != 0 {
+		t.Errorf("open = %+v; a reviewer that gave its verdict asks Ben nothing", open)
 	}
 }
 
@@ -425,7 +419,7 @@ func TestAFinishedCoderTurnStartsTheAgentReview(t *testing.T) {
 		t.Errorf("loop = %+v, want round 1 with the reviewer", l)
 	}
 	pending := h.pending(store.SessionRoleReview)
-	if len(pending) != 1 || pending[0].Kind != MessageReviewKickoff || pending[0].Body != "Review t" {
+	if len(pending) != 1 || pending[0].Kind != MessageReviewKickoff || !strings.HasPrefix(pending[0].Body, "Use the `review` skill for t. Follow that skill exactly.") {
 		t.Errorf("messages for the reviewer = %+v", pending)
 	}
 	if open := h.open(); len(open) != 0 {
@@ -550,12 +544,13 @@ func TestAReviewerTurnIsNotHeldForARoundItWasNotSent(t *testing.T) {
 	if len(h.pending(store.SessionRoleReview)) != 0 {
 		t.Fatal("the re-review was not delivered")
 	}
-	if block := h.reviewerTurnEnds(rev); !strings.HasPrefix(block, "Do not end your turn yet: give your verdict on round 2.") {
-		t.Errorf("the turn that got round 2 ended without a verdict: block = %q", block)
+	h.reviewerTurnEnds(rev)
+	if open := h.open(); len(open) != 1 || payloadOf[request.Question](t, open[0]).Action != request.ActionReviewerSilent {
+		t.Errorf("open = %+v; the turn that got round 2 ended without a verdict, want Ben asked", open)
 	}
 }
 
-func TestAReviewerTurnStartedByARoundIsHeldBeforeItsDeliveryIsRecorded(t *testing.T) {
+func TestAReviewerTurnStartedByARoundAsksBenBeforeItsDeliveryIsRecorded(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	rev := h.inAgentReview()
@@ -569,20 +564,16 @@ func TestAReviewerTurnStartedByARoundIsHeldBeforeItsDeliveryIsRecorded(t *testin
 
 	// The reviewer takes the re-review, works and stops before the outbox
 	// records the delivery.
-	var block string
 	h.duringSend = func() {
 		h.duringSend = nil
 		h.startTurn(rev.ID)
-		var err error
-		if block, err = h.flow.BeforeTurnEnd(h.ctx, rev.ID, nil); err != nil {
-			t.Errorf("before the reviewer's turn ends: %v", err)
-		}
+		h.reviewerTurnEnds(rev)
 	}
 	if err := h.deliver(); err != nil {
 		t.Fatalf("deliver: %v", err)
 	}
-	if !strings.HasPrefix(block, "Do not end your turn yet: give your verdict on round 2.") {
-		t.Errorf("block = %q, want the turn the re-review started held for its verdict", block)
+	if open := h.open(); len(open) != 1 || payloadOf[request.Question](t, open[0]).Action != request.ActionReviewerSilent {
+		t.Errorf("open = %+v, want Ben asked about the turn the re-review started", open)
 	}
 }
 

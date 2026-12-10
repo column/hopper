@@ -32,11 +32,11 @@ const (
 // GrantDecision is Ben's decision on a grant request as the laptop reports
 // it: the grant it keeps, or why he denied it. It is the request's answer.
 type GrantDecision struct {
-	Decision  GrantDecisionKind `json:"decision"`
-	RunGrantID   string            `json:"run_grant_id,omitempty"`
-	ExpiresAt time.Time         `json:"expires_at,omitzero"`
-	MaxRuns   int               `json:"max_runs,omitempty"`
-	Reason    string            `json:"reason,omitempty"`
+	Decision   GrantDecisionKind `json:"decision"`
+	RunGrantID string            `json:"run_grant_id,omitempty"`
+	ExpiresAt  time.Time         `json:"expires_at,omitzero"`
+	MaxRuns    int               `json:"max_runs,omitempty"`
+	Reason     string            `json:"reason,omitempty"`
 }
 
 func (d GrantDecision) validate() error {

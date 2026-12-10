@@ -16,7 +16,7 @@ import (
 func reviewRoundsRules() []fakeagent.Rule {
 	brief := fakeagent.Step{Hopper: []string{"brief", "set", "--goal", "Rename x", "--status", "Renamed x to y", "--todo", "Open the PR"}}
 	rules := []fakeagent.Rule{
-		{When: "Implement ", Steps: []fakeagent.Step{
+		{When: "Use the `code` skill", Steps: []fakeagent.Step{
 			{Write: &fakeagent.Write{Path: "feature.txt", Text: "x\n"}},
 			{Write: &fakeagent.Write{Path: "../plan.md", Text: "# Plan\n\nRename x to y.\n"}},
 			{Hopper: []string{"show", "../plan.md", "--title", "Plan"}},
@@ -26,9 +26,6 @@ func reviewRoundsRules() []fakeagent.Rule {
 			{Write: &fakeagent.Write{Path: "feature.txt", Text: "z\n"}},
 			{Hopper: []string{"thread", "reply", "{{comment1}}", "Renamed it to z."}},
 			brief,
-		}},
-		{When: "Ben's threads ", Steps: []fakeagent.Step{
-			{Hopper: []string{"thread", "reply", "{{comment1}}", "The plan still holds."}},
 		}},
 	}
 	return append(rules, beforePRRules()...)
@@ -115,24 +112,24 @@ repos:
 		Threads []thread `json:"threads"`
 	}
 	d.http("GET", "/v1/tasks/"+task, nil, &detail)
-	replies := map[string]string{onDiff.ID: "Renamed it to z.", onPlan.ID: "The plan still holds."}
 	if len(detail.Threads) != 2 {
 		t.Fatalf("threads = %+v", detail.Threads)
 	}
 	for _, th := range detail.Threads {
 		c := th.Comments
-		if th.Round != 1 || len(c) != 2 || c[0].Author != "ben" || c[0].State != "answered" ||
-			c[1].Author != "coder" || c[1].Body != replies[th.ID] {
+		answered := th.ID == onDiff.ID
+		if th.Round != 1 || c[0].Author != "ben" || (c[0].State == "answered") != answered ||
+			(answered && (len(c) != 2 || c[1].Author != "coder" || c[1].Body != "Renamed it to z.")) || (!answered && len(c) != 1) {
 			t.Errorf("thread %s = %+v", th.ID, th)
 		}
 	}
 
 	events := d.events()
-	if n := countTask(events, task, "loop.threads_blocked"); n != 1 {
-		t.Errorf("%d blocks for unanswered threads, want 1", n)
+	if n := countTask(events, task, "loop.threads_blocked"); n != 0 {
+		t.Errorf("%d blocks for unanswered threads, want none", n)
 	}
 	wantInOrder(t, events, task, "request.raised", "comment.updated", "message.queued", "request.answered",
-		"comment.created", "loop.threads_blocked", "comment.created", "request.raised")
+		"comment.created", "request.raised")
 	if n := countTask(events, task, "doc.added"); n != 3 {
 		t.Errorf("%d docs added, want the plan and one diff per round", n)
 	}
@@ -140,6 +137,6 @@ repos:
 	d.http("POST", "/v1/requests/"+second.ID+"/answer", map[string]any{"option": 1}, nil)
 	d.waitFor("the coder to be sent to open the PR", func() bool {
 		prompts := d.coderPrompts(task)
-		return strings.Contains(prompts[len(prompts)-1], "Ben approved the diff for")
+		return strings.HasPrefix(prompts[len(prompts)-1], "Use the `pr` skill for e2e")
 	})
 }

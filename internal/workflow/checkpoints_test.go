@@ -91,7 +91,7 @@ func TestBenApprovesAndTheCoderOpensThePR(t *testing.T) {
 		t.Errorf("stage = %s, want pr", got)
 	}
 	pending := h.pending(store.SessionRoleMain)
-	if len(pending) != 1 || pending[0].Kind != MessageOpenPR || !strings.Contains(pending[0].Body, "Ben approved the diff for") {
+	if len(pending) != 1 || pending[0].Kind != MessageOpenPR || !strings.HasPrefix(pending[0].Body, "Use the `pr` skill for ") {
 		t.Fatalf("pending = %+v, want the pr message", pending)
 	}
 	if got, _ := h.store.GetRequest(h.ctx, card.ID); got.State != store.RequestAnswered {
@@ -358,10 +358,10 @@ func TestACheckpointAnswerIsCheckedInItsTransaction(t *testing.T) {
 func TestApprovingDoesNotHandBensNextStepToTheAgent(t *testing.T) {
 	t.Parallel()
 	if got := reviewApproved("r-1", "Ben: Move ENG-1 to Done in Linear"); strings.Contains(got, "Move ENG-1") ||
-		got != "Ben approved your review r-1." {
+		!strings.Contains(got, "Carry on with the next step in your brief") {
 		t.Errorf("approved with Ben's step: %q", got)
 	}
-	if got := reviewApproved("r-1", "Open the PR"); !strings.HasSuffix(got, "and the next step you proposed: Open the PR") {
+	if got := reviewApproved("r-1", "Open the PR"); !strings.HasSuffix(got, "Go ahead with your proposed next step: Open the PR") {
 		t.Errorf("approved with the agent's step: %q", got)
 	}
 }

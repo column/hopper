@@ -281,7 +281,7 @@ func (a *agent) match(text string) (*Rule, string) {
 			continue
 		}
 		after, found := strings.CutPrefix(text, r.When)
-		if !found {
+		if !found || !strings.Contains(text, r.Has) {
 			continue
 		}
 		a.matched[i]++

@@ -46,8 +46,7 @@ func TestBenAsksTheCoder(t *testing.T) {
 		}},
 		fakeagent.Rule{When: "Ben asks", Times: 1, Steps: append(answer(region), brief)},
 		fakeagent.Rule{When: "Ben asks", Times: 1, Steps: append(answer(retention), brief)},
-		fakeagent.Rule{When: "Ben asks", Steps: []fakeagent.Step{brief}},
-		fakeagent.Rule{When: "Before you end your turn, answer Ben's question", Steps: answer(owner)},
+		fakeagent.Rule{When: "Ben asks", Steps: append(answer(owner), brief)},
 		fakeagent.Rule{When: "Do not end your turn yet: rewrite the task brief", Steps: []fakeagent.Step{brief}},
 	)
 	created := d.hopper("task", "new", "--title", "e2e: questions", "--dir", dir)
@@ -123,27 +122,9 @@ func TestBenAsksTheCoder(t *testing.T) {
 		"question.asked " + second.ID,
 		"question.answered " + second.ID,
 		"question.asked " + third.ID,
-		"question.reminded " + third.ID,
 		"question.answered " + third.ID,
 	}
 	if !slices.Equal(events, wantEvents) {
 		t.Errorf("question events:\n%s\nwant:\n%s", strings.Join(events, "\n"), strings.Join(wantEvents, "\n"))
-	}
-
-	entries, err := fakeagent.ReadLog(d.agentLog)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var reminders int
-	for _, e := range entries {
-		if e.Event == "blocked" && strings.Contains(e.Text, "answer Ben's question") {
-			reminders++
-			if !strings.Contains(e.Text, third.ID+": Who owns it?") {
-				t.Errorf("reminder does not name the question:\n%s", e.Text)
-			}
-		}
-	}
-	if reminders != 1 {
-		t.Errorf("the coder was reminded %d times, want once", reminders)
 	}
 }
