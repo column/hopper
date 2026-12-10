@@ -114,11 +114,7 @@ export function TerminalPane({ tabs, tab, taskId, output, onTab, onOutput, aside
             {t.label}
           </button>
         ))}
-        {(tabs.length > 1 || current.kind === "xterm") && (
-          <span className="ml-1 text-[11px] text-muted-foreground/70">
-            {[tabs.length > 1 && "{ } switch tabs", ask && "q asks", current.kind === "xterm" && !focused && "⌘b enters the terminal"].filter(Boolean).join(" · ")}
-          </span>
-        )}
+        {tabs.length > 1 && <span className="ml-1 text-[11px] text-muted-foreground/70">{"{ }"} switch tabs{ask ? " · q asks" : ""}</span>}
         <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-3">
           {current.kind === "xterm" && status && <TermStatusLine status={status} />}
           {aside?.(current)}
@@ -140,11 +136,7 @@ export function TerminalPane({ tabs, tab, taskId, output, onTab, onOutput, aside
       {tabs.some((t) => t.kind === "ask") && <AskTab taskId={taskId} active={current.kind === "ask"} focusToken={focusToken} onEmptyHeight={compact} />}
       {current.kind === "runs" && <RunsTab taskId={taskId} output={output} onOutput={onOutput} />}
       {current.kind === "none" && <p className="m-auto text-[13px] text-muted-foreground">{current.note}</p>}
-      {(focused || status?.state === "closed") && (
-        <p className="mt-1.5 text-[12px] text-muted-foreground">
-          {[focused && "⌘b leaves the terminal", status?.state === "closed" && "enter reconnects"].filter(Boolean).join(" · ")}
-        </p>
-      )}
+      {status?.state === "closed" && <p className="mt-1.5 text-[12px] text-muted-foreground">enter reconnects</p>}
     </section>
   );
 }
