@@ -36,9 +36,9 @@ func chatPromoted(ticket string) string {
 const noBriefSummary = "The turn ended with nothing asked, and the task has no brief yet."
 
 // briefMissing is the reason a Stop hook gives when it blocks a turn from
-// ending. The command is filled in with the current brief so the agent edits
-// it rather than starting over.
-func briefMissing(current brief.Fields) string {
+// ending. The command is filled in with the current brief, and a chat's
+// title, so the agent edits it rather than starting over.
+func briefMissing(current brief.Fields, chat bool) string {
 	var cmd strings.Builder
 	cmd.WriteString("hopper brief set")
 	flag := func(name, value, placeholder string) {
@@ -54,6 +54,9 @@ func briefMissing(current brief.Fields) string {
 		for _, v := range values {
 			flag(name, v, placeholder)
 		}
+	}
+	if chat {
+		flag("title", current.Title, "<what this chat is about, in a few words>")
 	}
 	flag("goal", current.Goal, "- <what the ticket changes>\n- <why>")
 	flag("status", current.Status, "- <where things stand>\n- <what is next>")

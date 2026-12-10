@@ -1,8 +1,9 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { promote, type Row } from "~/api/client";
 import { keys, useParents } from "~/api/queries";
+import { BarRow } from "~/components/action/bar";
 import { Action, Actions, ErrorText } from "~/components/requests/common";
 import { useKeys } from "~/lib/keys";
 import { Field, ParentSelect, submitKeys } from "./fields";
@@ -12,28 +13,24 @@ function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-// ChatActions makes a chat a ticket; Ben writes to its agent in the
-// conversation. Its t leaves a question card's t alone.
-export function ChatActions({ row }: { row: Row }) {
-  const [promoting, setPromoting] = useState(false);
-  const carded = row.requests.length > 0;
+// ChatActions makes a chat a ticket, from the pane's action bar, while no
+// card holds it; Ben writes to its agent in the conversation. onPromoting
+// says the form is open, so the bar shows only it.
+export function ChatActions({ row, shown, onPromoting }: { row: Row; shown: boolean; onPromoting: (promoting: boolean) => void }) {
+  const [promoting, setPromotingState] = useState(false);
+  const setPromoting = (v: boolean) => {
+    setPromotingState(v);
+    onPromoting(v);
+  };
+  useEffect(() => () => onPromoting(false), []);
   useKeys((e) => {
-    if (e.key !== "t" || promoting || carded) return false;
+    if (e.key !== "t" || promoting || !shown) return false;
     setPromoting(true);
     return true;
   });
-  return (
-    <div className="grid gap-6 px-6 pt-5 pb-6">
-      {promoting ? (
-        <PromoteForm row={row} onCancel={() => setPromoting(false)} />
-      ) : (
-        <div className="flex items-center gap-3">
-          <Action keyLabel={carded ? undefined : "t"} label="Make it a ticket" onClick={() => setPromoting(true)} />
-          <p className="text-[13px] text-muted-foreground">File it in Linear and carry on here as a task</p>
-        </div>
-      )}
-    </div>
-  );
+  if (promoting) return <PromoteForm row={row} onCancel={() => setPromoting(false)} />;
+  if (!shown) return null;
+  return <BarRow button={<Action keyLabel="t" label="Make it a ticket" onClick={() => setPromoting(true)} />}>File it in Linear and carry on here as a task</BarRow>;
 }
 
 function PromoteForm({ row, onCancel }: { row: Row; onCancel: () => void }) {
@@ -61,7 +58,7 @@ function PromoteForm({ row, onCancel }: { row: Row; onCancel: () => void }) {
   };
 
   return (
-    <div className="grid gap-3 rounded-lg border p-4">
+    <div className="grid gap-3">
       <p className="text-[13px] text-muted-foreground">
         Files the issue In Progress, checks out its branch in this chat's worktree, and makes the chat a task in coding. The agent is told
         to carry on with the code skill.

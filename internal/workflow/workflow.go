@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -438,15 +439,55 @@ func (s *Service) SetBrief(
 	if sess.Role != store.SessionRoleMain {
 		return nil, validate.Errorf("only the main session writes the brief; %s is a %s session", sess.ID, sess.Role)
 	}
+	title := strings.TrimSpace(f.Title)
+	if title != "" {
+		if err := validate.Text("title", title, maxTitleLength); err != nil {
+			return nil, err
+		}
+	}
 	now := s.now()
-	return s.store.UpdateBrief(ctx, sess.TaskID, store.EventBriefUpdated, func(b *store.Brief) error {
-		b.Goal, b.Status = f.Goal, f.Status
-		b.Todo, b.Done = f.Todo, f.Done
-		b.SessionID, b.Turn = sess.ID, sess.Turn
-		b.Stale = false
-		b.UpdatedAt = now
+	var written *store.Brief
+	err = s.store.InTx(ctx, func(tx store.Tx) error {
+		if title != "" {
+			if err := retitleChat(ctx, tx, sess.TaskID, title); err != nil {
+				return err
+			}
+		}
+		var err error
+		written, err = tx.UpdateBrief(ctx, sess.TaskID, store.EventBriefUpdated, func(b *store.Brief) error {
+			b.Goal, b.Status = f.Goal, f.Status
+			b.Todo, b.Done = f.Todo, f.Done
+			b.SessionID, b.Turn = sess.ID, sess.Turn
+			b.Stale = false
+			b.UpdatedAt = now
+			return nil
+		})
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return written, nil
+}
+
+// retitleChat names the chat as its agent's brief says. A task takes its
+// title from its ticket, so a title for one is refused.
+func retitleChat(ctx context.Context, tx store.Tx, taskID, title string) error {
+	t, err := tx.GetTask(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	if t.Kind != store.TaskKindChat {
+		return validate.Errorf("task %s takes its title from its ticket; --title is for a chat", t.ID)
+	}
+	if t.Title == title {
+		return nil
+	}
+	_, err = tx.UpdateTask(ctx, taskID, func(t *store.Task) error {
+		t.Title = title
 		return nil
 	})
+	return err
 }
 
 type TaskView struct {

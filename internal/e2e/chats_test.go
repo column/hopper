@@ -88,7 +88,7 @@ func (d *daemon) allPrompts() []string {
 
 // TestChats: a spare chat waits ready; `hopper chat new` claims it and
 // another spare starts. Ben's text from the page reaches the chat's agent,
-// which names the chat and then promotes it: the issue is filed In Progress
+// which names the chat in its brief and then promotes it: the issue is filed In Progress
 // in fake Linear, the chat's worktree gets the ticket's branch, the chat is a
 // task in coding, and the agent is told to carry on with the code skill.
 func TestChats(t *testing.T) {
@@ -96,7 +96,9 @@ func TestChats(t *testing.T) {
 	fake := fakelinear.New(t)
 	fake.AddIssue(fakelinear.Issue{Identifier: "ENG-1", Title: "Phase 1", State: "In Progress"})
 	d, origin, worktrees := startLinearDaemon(t, fake, "spare: {repo: hopper}\n",
-		fakeagent.Rule{When: "name it ", Steps: []fakeagent.Step{{Hopper: []string{"chat", "title", "{{rest}}"}}}, Reply: "Named it {{rest}}."},
+		fakeagent.Rule{When: "name it ", Steps: []fakeagent.Step{{Hopper: []string{
+			"brief", "set", "--title", "{{rest}}", "--goal", "- Find the flaky test", "--status", "- Looking",
+		}}}, Reply: "Named it {{rest}}."},
 		fakeagent.Rule{When: "promote it", Steps: []fakeagent.Step{{Hopper: []string{
 			"chat", "promote", "--title", "Speed up CI", "--parent", "ENG-1",
 		}}}},

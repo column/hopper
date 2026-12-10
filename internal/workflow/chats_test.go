@@ -220,8 +220,8 @@ func TestAChatKeepsABriefButIsNotReviewed(t *testing.T) {
 	}
 	sess := r.liveSession(chat.ID)
 	block, err := r.flow.BeforeTurnEnd(r.ctx, sess.ID)
-	if err != nil || !strings.Contains(block, "hopper brief set --goal") {
-		t.Errorf("before turn end with no brief: %q, %v; want the brief command", block, err)
+	if err != nil || !strings.Contains(block, "hopper brief set --title") {
+		t.Errorf("before turn end with no brief: %q, %v; want the brief command with a title", block, err)
 	}
 	f := brief.Fields{Goal: "- Find why the e2e job is slow\n- So CI stops timing out", Status: "- The job waits on tmux\n- Next: time it"}
 	if _, err := r.flow.SetBrief(r.ctx, sess.ID, f); err != nil {
@@ -238,7 +238,12 @@ func TestAChatKeepsABriefButIsNotReviewed(t *testing.T) {
 	}
 }
 
-func TestTitleChatAndSay(t *testing.T) {
+// briefTitled is a valid brief that names the chat title.
+func briefTitled(title string) brief.Fields {
+	return brief.Fields{Title: title, Goal: "- g", Status: "- s"}
+}
+
+func TestBriefTitlesChatAndSay(t *testing.T) {
 	t.Parallel()
 	r := newChatRig(t, "default_repo: hopper\n")
 	chat, err := r.flow.NewChat(r.ctx, "")
@@ -246,12 +251,23 @@ func TestTitleChatAndSay(t *testing.T) {
 		t.Fatal(err)
 	}
 	sess := r.liveSession(chat.ID)
-	titled, err := r.flow.TitleChat(r.ctx, sess.ID, "  Why is CI slow?  ")
-	if err != nil || titled.Title != "Why is CI slow?" {
-		t.Errorf("titled = %+v, %v", titled, err)
+	if _, err := r.flow.SetBrief(r.ctx, sess.ID, briefTitled("  Why is CI slow?  ")); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := r.flow.TitleChat(r.ctx, sess.ID, " "); !errors.Is(err, validate.ErrInvalid) {
-		t.Errorf("empty title: %v", err)
+	if got := r.task(chat.ID).Title; got != "Why is CI slow?" {
+		t.Errorf("title after the brief named it = %q", got)
+	}
+	if _, err := r.flow.SetBrief(r.ctx, sess.ID, briefTitled(" ")); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.task(chat.ID).Title; got != "Why is CI slow?" {
+		t.Errorf("a brief with no title renamed the chat %q", got)
+	}
+	if _, err := r.flow.SetBrief(r.ctx, sess.ID, briefTitled(strings.Repeat("x", maxTitleLength+1))); !errors.Is(err, validate.ErrInvalid) {
+		t.Errorf("a title over the limit: %v", err)
+	}
+	if got := r.task(chat.ID).Title; got != "Why is CI slow?" {
+		t.Errorf("a refused brief renamed the chat %q", got)
 	}
 
 	if _, err := r.flow.Say(r.ctx, chat.ID, "look at the e2e job"); err != nil {
@@ -271,8 +287,11 @@ func TestTitleChatAndSay(t *testing.T) {
 	queued := r.queue("ENG-1", "x")
 	r.poll()
 	other := r.liveSession(queued.ID)
-	if _, err := r.flow.TitleChat(r.ctx, other.ID, "renamed"); !errors.Is(err, validate.ErrInvalid) {
+	if _, err := r.flow.SetBrief(r.ctx, other.ID, briefTitled("renamed")); !errors.Is(err, validate.ErrInvalid) {
 		t.Errorf("titling a task: %v", err)
+	}
+	if b, err := r.store.GetBrief(r.ctx, queued.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("a refused title still wrote the task's brief: %+v, %v", b, err)
 	}
 }
 
@@ -709,7 +728,7 @@ func TestAChatIsTitledFromBensFirstMessageUntilItsAgentNamesIt(t *testing.T) {
 	if got := r.task(chat.ID).Title; got != "Why is the e2e job slow?" {
 		t.Errorf("a second message retitled the chat %q", got)
 	}
-	if _, err := r.flow.TitleChat(r.ctx, r.liveSession(chat.ID).ID, "Speed up the e2e job"); err != nil {
+	if _, err := r.flow.SetBrief(r.ctx, r.liveSession(chat.ID).ID, briefTitled("Speed up the e2e job")); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.task(chat.ID).Title; got != "Speed up the e2e job" {

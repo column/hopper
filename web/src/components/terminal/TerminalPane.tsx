@@ -39,7 +39,7 @@ interface PaneProps {
   onCompactHeight?: (px: number) => void;
 }
 
-// TerminalPane is the bottom of the task: questions to its coder, its agents'
+// TerminalPane is the middle of the task: questions to its coder, its agents'
 // terminals, a shell, and run output. A terminal stays connected once opened, until the task changes.
 export function TerminalPane({ tabs, tab, taskId, output, onTab, onOutput, aside, onCompactHeight }: PaneProps) {
   const current = tabs.find((t) => t.id === tab) ?? tabs[0];

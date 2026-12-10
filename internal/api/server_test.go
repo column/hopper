@@ -276,7 +276,6 @@ func TestCallErrorsCarryACode(t *testing.T) {
 		{"newest event limit too big", "event.list", map[string]any{"newest": true, "limit": 5000}, api.CodeInvalidParams},
 		{"newest events after a seq", "event.list", map[string]any{"newest": true, "after": 3}, api.CodeInvalidParams},
 		{"chat.new in a repo not configured", "chat.new", map[string]string{"repo": "nope"}, api.CodeInvalidParams},
-		{"chat.title without a session", "chat.title", map[string]string{"title": "x"}, api.CodeInvalidParams},
 		{"task.promote naming no chat", "task.promote", map[string]string{"title": "x", "parent": "ENG-1"}, api.CodeInvalidParams},
 		{"task.promote naming two", "task.promote", map[string]string{"task_id": "t-1", "session_id": "s-1"}, api.CodeInvalidParams},
 		{"task.say without a task", "task.say", map[string]string{"text": "hi"}, api.CodeInvalidParams},

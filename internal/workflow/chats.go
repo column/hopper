@@ -440,33 +440,9 @@ func firstOr(names []string) string {
 	return names[0]
 }
 
-// TitleChat names the chat of the session's task, as its agent does once it
-// knows what the chat is about.
-func (s *Service) TitleChat(ctx context.Context, sessionID, title string) (*store.Task, error) {
-	title = strings.TrimSpace(title)
-	if err := validate.Text("title", title, maxTitleLength); err != nil {
-		return nil, err
-	}
-	sess, err := s.liveSession(ctx, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	t, err := s.store.UpdateTask(ctx, sess.TaskID, func(t *store.Task) error {
-		if t.Kind != store.TaskKindChat {
-			return validate.Errorf("task %s is not a chat; a task takes its title from its ticket", t.ID)
-		}
-		t.Title = title
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return t, nil
-}
-
 // Say queues Ben's text for the task's main session, delivered once it is
 // idle. A chat still called "New chat" takes its title from the text, until
-// its agent names it.
+// its agent names it in its brief.
 func (s *Service) Say(ctx context.Context, taskID, text string) (*store.Task, error) {
 	if err := validate.Text("text", text, maxSayLength); err != nil {
 		return nil, err

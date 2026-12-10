@@ -34,6 +34,8 @@ const HowToWrite = "Write the goal and status for Ben as if he has not read the 
 	"Status: where things stand and what is next, in - bullets."
 
 type Fields struct {
+	// Title names a chat; a task's comes from its ticket. Empty keeps it.
+	Title  string   `json:"title,omitempty"`
 	Goal   string   `json:"goal"`
 	Status string   `json:"status"`
 	Todo   []string `json:"todo"`

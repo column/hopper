@@ -19,13 +19,15 @@ var briefSetCmd = &cobra.Command{
 	Use:   "set",
 	Short: "Rewrite this session's task brief (run every turn)",
 	Long: "Rewrite the whole brief of this session's task. " + brief.HowToWrite + " Limits: " + brief.Limits() +
-		". Pass a multi-line value in one quoted argument. Repeat --todo and --done once per item.",
+		". Pass a multi-line value in one quoted argument. Repeat --todo and --done once per item. " +
+		"In a chat, --title names it: a few words for what it is about, changed whenever the topic moves.",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		flags := cmd.Flags()
 		if err := oldBriefFlags(cmd); err != nil {
 			return err
 		}
+		title, _ := flags.GetString("title")
 		goal, _ := flags.GetString("goal")
 		status, _ := flags.GetString("status")
 		todo, _ := flags.GetStringArray("todo")
@@ -39,7 +41,7 @@ var briefSetCmd = &cobra.Command{
 			return err
 		}
 		params := map[string]any{
-			"session_id": sessionID, "goal": goal, "status": status,
+			"session_id": sessionID, "title": title, "goal": goal, "status": status,
 			"todo": todo, "done": done,
 		}
 		var b store.Brief
@@ -132,6 +134,7 @@ func fieldText(s string) string {
 
 func init() {
 	f := briefSetCmd.Flags()
+	f.String("title", "", "A chat's title: what it is about, in a few words (a task takes its title from its ticket)")
 	f.String("goal", "", fmt.Sprintf("What the ticket changes and why, for a reader new to it, in - bullets (at most %d characters)", brief.GoalLimit))
 	f.String("status", "", fmt.Sprintf("Where things stand and what is next, in - bullets (at most %d characters)", brief.StatusLimit))
 	f.StringArray("todo", nil, fmt.Sprintf("A step still to do, most immediate first (repeat, up to %d, at most %d characters each)", brief.MaxTodo, brief.ItemLimit))

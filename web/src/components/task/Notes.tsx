@@ -14,21 +14,19 @@ const quietTitle: Partial<Record<Note["state"], string>> = {
   info: "For your information; nothing to do",
 };
 
-const passedTitle = "CI has passed since";
-
 // Notes are what reached the task from outside, newest first (the daemon lists
-// them oldest first). A nudged or info note is greyed: the agent reads it in
-// its ticket, or it asks nothing, so Ben need not act on it. So is a failed
-// check once the PR's CI passes.
-export function Notes({ notes, now, ci }: { notes: Note[]; now: number; ci?: string }) {
-  if (notes.length === 0) return null;
-  const newest = [...notes].reverse();
+// them oldest first), but CI's, which the CI section shows. A nudged or info
+// note is greyed: the agent reads it in its ticket, or it asks nothing, so Ben
+// need not act on it.
+export function Notes({ notes, now }: { notes: Note[]; now: number }) {
+  const newest = notes.filter((n) => n.source !== "ci_failed").reverse();
+  if (newest.length === 0) return null;
   return (
-    <div className="mt-6">
+    <div>
       <h3 className="mb-1.5 text-[12px] text-muted-foreground">Notes</h3>
       <ul className="grid gap-3">
         {newest.map((n) => {
-          const title = n.source === "ci_failed" && ci === "passing" ? passedTitle : quietTitle[n.state];
+          const title = quietTitle[n.state];
           return (
           <li key={n.id} title={title} className={cn("text-[13px]", title && "text-muted-foreground")}>
             <p className="text-[12px] text-muted-foreground">
@@ -41,7 +39,7 @@ export function Notes({ notes, now, ci }: { notes: Note[]; now: number; ci?: str
                 meta(n, now)
               )}
             </p>
-            {n.source === "ci_failed" ? <p className="mt-0.5 [overflow-wrap:anywhere]">{n.body} failed</p> : <NoteBody note={n} />}
+            <NoteBody note={n} />
           </li>
           );
         })}
@@ -73,12 +71,9 @@ function NoteBody({ note }: { note: Note }) {
   );
 }
 
-const sourceNames: Record<string, string> = { ci_failed: "CI", pr_comments: "GitHub", linear: "Linear" };
+const sourceNames: Record<string, string> = { pr_comments: "GitHub", linear: "Linear" };
 
-// meta is who a note is from and when. A failed check is from CI, with the
-// app that ran it.
+// meta is who a note is from and when.
 function meta(n: Note, now: number) {
-  const source = sourceNames[n.source] ?? n.source;
-  const who = n.source === "ci_failed" ? (n.author ? `CI · ${n.author}` : "CI") : n.author || source;
-  return `${who} · ${age(n.created_at, now)}`;
+  return `${n.author || (sourceNames[n.source] ?? n.source)} · ${age(n.created_at, now)}`;
 }

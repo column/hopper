@@ -54,27 +54,55 @@ func (s *Store) UpdateBrief(
 ) (*Brief, error) {
 	var updated *Brief
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		if _, err := getTask(ctx, tx, taskID); err != nil {
-			return fmt.Errorf("update brief: %w", err)
-		}
-		b, err := getBrief(ctx, tx, taskID)
-		if errors.Is(err, ErrNotFound) {
-			b = &Brief{TaskID: taskID}
-		} else if err != nil {
-			return err
-		}
-		if err := update(b); err != nil {
-			return err
-		}
-		if b.TaskID != taskID {
-			return fmt.Errorf("update brief %s: the task ID cannot change", taskID)
-		}
-		b.UpdatedAt = storedTime(b.UpdatedAt)
-		values, err := briefValues(b)
-		if err != nil {
-			return err
-		}
-		_, err = tx.ExecContext(ctx, `
+		var err error
+		updated, err = updateBrief(ctx, tx, s.now(), taskID, eventType, update)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return updated, nil
+}
+
+// UpdateBrief changes the task's brief in tx, creating it on its first write.
+func (tx Tx) UpdateBrief(
+	ctx context.Context,
+	taskID string,
+	eventType EventType,
+	update func(*Brief) error,
+) (*Brief, error) {
+	return updateBrief(ctx, tx.tx, tx.now, taskID, eventType, update)
+}
+
+func updateBrief(
+	ctx context.Context,
+	tx *sql.Tx,
+	now time.Time,
+	taskID string,
+	eventType EventType,
+	update func(*Brief) error,
+) (*Brief, error) {
+	if _, err := getTask(ctx, tx, taskID); err != nil {
+		return nil, fmt.Errorf("update brief: %w", err)
+	}
+	b, err := getBrief(ctx, tx, taskID)
+	if errors.Is(err, ErrNotFound) {
+		b = &Brief{TaskID: taskID}
+	} else if err != nil {
+		return nil, err
+	}
+	if err := update(b); err != nil {
+		return nil, err
+	}
+	if b.TaskID != taskID {
+		return nil, fmt.Errorf("update brief %s: the task ID cannot change", taskID)
+	}
+	b.UpdatedAt = storedTime(b.UpdatedAt)
+	values, err := briefValues(b)
+	if err != nil {
+		return nil, err
+	}
+	_, err = tx.ExecContext(ctx, `
 INSERT INTO brief (`+briefColumns+`)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (task_id) DO UPDATE SET
@@ -88,16 +116,13 @@ ON CONFLICT (task_id) DO UPDATE SET
     stop_blocked_session = excluded.stop_blocked_session,
     stop_blocked_turn = excluded.stop_blocked_turn,
     updated_at = excluded.updated_at`, values...)
-		if err != nil {
-			return fmt.Errorf("write brief %s: %w", taskID, err)
-		}
-		updated = b
-		return appendBriefEvent(ctx, tx, s.now(), eventType, b)
-	})
 	if err != nil {
+		return nil, fmt.Errorf("write brief %s: %w", taskID, err)
+	}
+	if err := appendBriefEvent(ctx, tx, now, eventType, b); err != nil {
 		return nil, err
 	}
-	return updated, nil
+	return b, nil
 }
 
 func getBrief(

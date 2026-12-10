@@ -17,20 +17,6 @@ func (srv *Server) chatNew(ctx context.Context, params json.RawMessage) (any, er
 	return srv.flow.NewChat(ctx, p.Repo)
 }
 
-func (srv *Server) chatTitle(ctx context.Context, params json.RawMessage) (any, error) {
-	var p struct {
-		SessionID string `json:"session_id"`
-		Title     string `json:"title"`
-	}
-	if err := decode(params, &p); err != nil {
-		return nil, err
-	}
-	if err := required("session_id", p.SessionID); err != nil {
-		return nil, err
-	}
-	return srv.flow.TitleChat(ctx, p.SessionID, p.Title)
-}
-
 // chatClose closes a chat by hand: its sessions stop, and its worktree and
 // row go.
 func (srv *Server) chatClose(ctx context.Context, params json.RawMessage) (any, error) {

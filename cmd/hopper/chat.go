@@ -13,7 +13,7 @@ import (
 
 var chatCmd = &cobra.Command{
 	Use:   "chat",
-	Short: "Start, name, promote and close chats",
+	Short: "Start, promote and close chats",
 }
 
 var chatNewCmd = &cobra.Command{
@@ -38,28 +38,6 @@ Otherwise the daemon makes the worktree and starts the session first.`,
 			return err
 		}
 		fmt.Printf("Chat %s in %s (repo %s)\n", t.ID, t.Worktree, t.Repo)
-		return nil
-	},
-}
-
-var chatTitleCmd = &cobra.Command{
-	Use:   "title <title>",
-	Short: "Name this chat (run by the chat's agent)",
-	Args:  cobra.ExactArgs(1),
-	RunE: func(cmd *cobra.Command, args []string) error {
-		sessionID, err := agentSession("chat title")
-		if err != nil {
-			return err
-		}
-		c, err := daemonClient()
-		if err != nil {
-			return err
-		}
-		var t store.Task
-		if err := c.Call(cmd.Context(), "chat.title", map[string]string{"session_id": sessionID, "title": args[0]}, &t); err != nil {
-			return err
-		}
-		fmt.Printf("Chat %s is now %q\n", t.ID, t.Title)
 		return nil
 	},
 }
@@ -141,6 +119,6 @@ func init() {
 	chatCloseCmd.Flags().Bool("keep-worktree", false, "Leave the worktree on disk")
 	chatCloseCmd.Flags().Bool("discard", false, "Remove the worktree even with unpushed work in it")
 	chatCloseCmd.MarkFlagsMutuallyExclusive("keep-worktree", "discard")
-	chatCmd.AddCommand(chatNewCmd, chatTitleCmd, chatCloseCmd, chatPromoteCmd)
+	chatCmd.AddCommand(chatNewCmd, chatCloseCmd, chatPromoteCmd)
 	rootCmd.AddCommand(chatCmd)
 }
