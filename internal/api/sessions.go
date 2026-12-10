@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	"github.com/column/hopper/internal/store"
 )
@@ -85,9 +86,10 @@ func (srv *Server) sessionList(ctx context.Context, params json.RawMessage) (any
 
 func (srv *Server) eventList(ctx context.Context, params json.RawMessage) (any, error) {
 	var p struct {
-		After  int64 `json:"after"`
-		Limit  int   `json:"limit"`
-		Newest bool  `json:"newest"`
+		After  int64   `json:"after"`
+		Limit  int     `json:"limit"`
+		Newest bool    `json:"newest"`
+		Task   *string `json:"task"`
 	}
 	if err := decode(params, &p); err != nil {
 		return nil, err
@@ -101,15 +103,16 @@ func (srv *Server) eventList(ctx context.Context, params json.RawMessage) (any, 
 	if p.Newest && p.After != 0 {
 		return nil, invalidf("newest and after cannot be used together")
 	}
-	var (
-		events []store.Event
-		err    error
-	)
-	if p.Newest {
-		events, err = srv.store.LatestEvents(ctx, p.Limit)
-	} else {
-		events, err = srv.store.EventsAfter(ctx, p.After, p.Limit)
+	var taskID string
+	if p.Task != nil {
+		if taskID = strings.TrimSpace(*p.Task); taskID == "" {
+			return nil, invalidf("task must not be blank; omit it to list every task's events")
+		}
+		if _, err := srv.store.GetTask(ctx, taskID); err != nil {
+			return nil, err
+		}
 	}
+	events, err := srv.listEvents(ctx, taskID, p.Newest, p.After, p.Limit)
 	if err != nil {
 		return nil, err
 	}
@@ -117,4 +120,23 @@ func (srv *Server) eventList(ctx context.Context, params json.RawMessage) (any, 
 		events = []store.Event{}
 	}
 	return events, nil
+}
+
+func (srv *Server) listEvents(
+	ctx context.Context,
+	taskID string,
+	newest bool,
+	after int64,
+	limit int,
+) ([]store.Event, error) {
+	switch {
+	case taskID != "" && newest:
+		return srv.store.LatestTaskEvents(ctx, taskID, limit)
+	case taskID != "":
+		return srv.store.TaskEventsAfter(ctx, taskID, after, limit)
+	case newest:
+		return srv.store.LatestEvents(ctx, limit)
+	default:
+		return srv.store.EventsAfter(ctx, after, limit)
+	}
 }

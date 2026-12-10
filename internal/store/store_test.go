@@ -140,6 +140,62 @@ func TestLatestEventsReturnsTheNewestOldestFirst(t *testing.T) {
 	}
 }
 
+func TestTaskEventsKeepsOneTasksEvents(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t, filepath.Join(t.TempDir(), "hopper.db"))
+	t.Cleanup(func() { closeTestStore(t, s) })
+	for _, e := range []Event{
+		{TaskID: "t-a", Type: "test.a1"},
+		{TaskID: "t-b", Type: "test.b1"},
+		{Type: "test.none"},
+		{TaskID: "t-a", Type: "test.a2"},
+		{TaskID: "t-b", Type: "test.b2"},
+		{TaskID: "t-a", Type: "test.a3"},
+	} {
+		if _, err := s.AppendEvent(ctx, e); err != nil {
+			t.Fatalf("append event: %v", err)
+		}
+	}
+	seqs := func(events []Event) []int64 {
+		var out []int64
+		for _, e := range events {
+			out = append(out, e.Seq)
+		}
+		return out
+	}
+
+	tests := []struct {
+		name string
+		list func() ([]Event, error)
+		want []int64
+	}{
+		{"after 0", func() ([]Event, error) { return s.TaskEventsAfter(ctx, "t-a", 0, 100) }, []int64{1, 4, 6}},
+		{"first page", func() ([]Event, error) { return s.TaskEventsAfter(ctx, "t-a", 0, 2) }, []int64{1, 4}},
+		{"next page", func() ([]Event, error) { return s.TaskEventsAfter(ctx, "t-a", 4, 2) }, []int64{6}},
+		{"past the end", func() ([]Event, error) { return s.TaskEventsAfter(ctx, "t-a", 6, 2) }, nil},
+		{"latest 2", func() ([]Event, error) { return s.LatestTaskEvents(ctx, "t-a", 2) }, []int64{4, 6}},
+		{"latest all", func() ([]Event, error) { return s.LatestTaskEvents(ctx, "t-b", 100) }, []int64{2, 5}},
+		{"unknown task", func() ([]Event, error) { return s.LatestTaskEvents(ctx, "t-nope", 100) }, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			events, err := tt.list()
+			if err != nil {
+				t.Fatalf("list: %v", err)
+			}
+			if got := seqs(events); !slices.Equal(got, tt.want) {
+				t.Errorf("seqs = %v, want %v", got, tt.want)
+			}
+		})
+	}
+	if _, err := s.TaskEventsAfter(ctx, "", 0, 10); err == nil {
+		t.Error("task events with no task id: want an error")
+	}
+	if _, err := s.LatestTaskEvents(ctx, "t-a", 0); err == nil {
+		t.Error("latest task events limit 0: want an error")
+	}
+}
+
 func TestTaskRoundTripAndEvents(t *testing.T) {
 	ctx := context.Background()
 	s := openTestStore(t, filepath.Join(t.TempDir(), "hopper.db"))

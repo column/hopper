@@ -42,15 +42,59 @@ func (s *Store) EventsAfter(
 	seq int64,
 	limit int,
 ) ([]Event, error) {
+	return s.eventsAfter(ctx, "", seq, limit)
+}
+
+func (s *Store) TaskEventsAfter(
+	ctx context.Context,
+	taskID string,
+	seq int64,
+	limit int,
+) ([]Event, error) {
+	if taskID == "" {
+		return nil, errors.New("task events: missing task id")
+	}
+	return s.eventsAfter(ctx, taskID, seq, limit)
+}
+
+// LatestEvents returns the newest limit events, oldest first.
+func (s *Store) LatestEvents(ctx context.Context, limit int) ([]Event, error) {
+	return s.latestEvents(ctx, "", limit)
+}
+
+// LatestTaskEvents returns one task's newest limit events, oldest first.
+func (s *Store) LatestTaskEvents(
+	ctx context.Context,
+	taskID string,
+	limit int,
+) ([]Event, error) {
+	if taskID == "" {
+		return nil, errors.New("latest task events: missing task id")
+	}
+	return s.latestEvents(ctx, taskID, limit)
+}
+
+func (s *Store) eventsAfter(
+	ctx context.Context,
+	taskID string,
+	seq int64,
+	limit int,
+) ([]Event, error) {
 	if limit <= 0 {
 		return nil, fmt.Errorf("events after %d: limit must be positive, got %d", seq, limit)
 	}
+	where, args := taskFilter(taskID, "seq > ?", seq)
 	rows, err := s.db.QueryContext(ctx, `
-SELECT seq, task_id, type, payload, at
+SELECT
+    seq,
+    task_id,
+    type,
+    payload,
+    at
 FROM event
-WHERE seq > ?
+WHERE `+where+`
 ORDER BY seq
-LIMIT ?`, seq, limit)
+LIMIT ?`, append(args, limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("query events after %d: %w", seq, err)
 	}
@@ -61,11 +105,15 @@ LIMIT ?`, seq, limit)
 	return events, nil
 }
 
-// LatestEvents returns the newest limit events, oldest first.
-func (s *Store) LatestEvents(ctx context.Context, limit int) ([]Event, error) {
+func (s *Store) latestEvents(
+	ctx context.Context,
+	taskID string,
+	limit int,
+) ([]Event, error) {
 	if limit <= 0 {
 		return nil, fmt.Errorf("latest events: limit must be positive, got %d", limit)
 	}
+	where, args := taskFilter(taskID, "1 = 1")
 	rows, err := s.db.QueryContext(ctx, `
 SELECT
     seq,
@@ -81,10 +129,11 @@ FROM (
         payload,
         at
     FROM event
+    WHERE `+where+`
     ORDER BY seq DESC
     LIMIT ?
 )
-ORDER BY seq`, limit)
+ORDER BY seq`, append(args, limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("query latest events: %w", err)
 	}
@@ -93,6 +142,18 @@ ORDER BY seq`, limit)
 		return nil, fmt.Errorf("read latest events: %w", err)
 	}
 	return events, nil
+}
+
+// taskFilter adds the task condition as a separate clause rather than
+// "? = ” OR task_id = ?", so SQLite can use the (task_id, seq) index.
+func taskFilter(
+	taskID, cond string,
+	args ...any,
+) (string, []any) {
+	if taskID == "" {
+		return cond, args
+	}
+	return cond + " AND task_id = ?", append(args, taskID)
 }
 
 func scanEvents(rows *sql.Rows) ([]Event, error) {

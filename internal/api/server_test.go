@@ -363,6 +363,71 @@ func TestEventListPagesTheLog(t *testing.T) {
 	}
 }
 
+func TestEventListFiltersByTask(t *testing.T) {
+	ctx := context.Background()
+	c := client.New(startServer(t))
+	var ids []string
+	for _, title := range []string{"a", "b"} {
+		var created api.TaskCreated
+		if err := c.Call(ctx, "task.create", map[string]string{"title": title, "dir": t.TempDir()}, &created); err != nil {
+			t.Fatalf("task.create: %v", err)
+		}
+		ids = append(ids, created.Task.ID)
+	}
+	list := func(params map[string]any) []store.Event {
+		t.Helper()
+		var events []store.Event
+		if err := c.Call(ctx, "event.list", params, &events); err != nil {
+			t.Fatalf("event.list %v: %v", params, err)
+		}
+		return events
+	}
+	onlyTask := func(name string, events []store.Event, id string) {
+		t.Helper()
+		if len(events) == 0 {
+			t.Fatalf("%s: no events", name)
+		}
+		for _, e := range events {
+			if e.TaskID != id {
+				t.Errorf("%s: event %d belongs to %q, want %q", name, e.Seq, e.TaskID, id)
+			}
+		}
+	}
+
+	all := list(map[string]any{"task": ids[0], "limit": 1000})
+	onlyTask("after", all, ids[0])
+	page := list(map[string]any{"task": ids[0], "after": all[0].Seq, "limit": 1})
+	onlyTask("next page", page, ids[0])
+	if len(all) < 2 || len(page) != 1 || page[0].Seq != all[1].Seq {
+		t.Errorf("page after %d = %+v, want seq %d", all[0].Seq, page, all[1].Seq)
+	}
+	newest := list(map[string]any{"task": ids[0], "newest": true, "limit": 1})
+	onlyTask("newest", newest, ids[0])
+	if len(newest) != 1 || newest[0].Seq != all[len(all)-1].Seq {
+		t.Errorf("newest = %+v, want seq %d", newest, all[len(all)-1].Seq)
+	}
+
+	if got := list(map[string]any{"limit": 1000}); len(got) <= len(all) {
+		t.Errorf("no task filter returned %d events, want more than task %s's %d", len(got), ids[0], len(all))
+	}
+
+	for _, tt := range []struct {
+		name   string
+		params map[string]any
+		want   api.ErrorCode
+	}{
+		{"unknown task", map[string]any{"task": "t-nope"}, api.CodeNotFound},
+		{"empty task", map[string]any{"task": "", "after": 0}, api.CodeInvalidParams},
+		{"blank task", map[string]any{"task": "  ", "newest": true}, api.CodeInvalidParams},
+	} {
+		err := c.Call(ctx, "event.list", tt.params, nil)
+		var apiErr *api.Error
+		if !errors.As(err, &apiErr) || apiErr.Code != tt.want {
+			t.Errorf("%s: got %v, want %s", tt.name, err, tt.want)
+		}
+	}
+}
+
 func TestRequestAndBriefMethods(t *testing.T) {
 	ctx := context.Background()
 	sock, sessions := startServerWithSessions(t)

@@ -1,9 +1,12 @@
 package main
 
 import (
+	"maps"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/spf13/cobra"
 
 	"github.com/column/hopper/internal/store"
 )
@@ -27,6 +30,37 @@ func TestPrintEventsShowsTheDateOnlyAcrossDays(t *testing.T) {
 			}
 			if got := strings.Contains(out.String(), "2026-12-09 12:00:00"); got != tt.wantDate {
 				t.Errorf("date shown = %t, want %t:\n%s", got, tt.wantDate, out.String())
+			}
+		})
+	}
+}
+
+func TestEventListParamsPassesTheTask(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		want    map[string]any
+		wantErr bool
+	}{
+		{"newest", nil, map[string]any{"limit": 200, "newest": true}, false},
+		{"task newest", []string{"--task", "t-abc", "--limit", "5"}, map[string]any{"limit": 5, "newest": true, "task": "t-abc"}, false},
+		{"task after", []string{"--task", "t-abc", "--after", "0"}, map[string]any{"limit": 200, "after": int64(0), "task": "t-abc"}, false},
+		{"empty task", []string{"--task", "", "--after", "0"}, nil, true},
+		{"blank task", []string{"--task", "  "}, nil, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := &cobra.Command{}
+			addEventsFlags(cmd)
+			if err := cmd.ParseFlags(tt.args); err != nil {
+				t.Fatalf("parse flags: %v", err)
+			}
+			got, err := eventListParams(cmd)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, want error %t", err, tt.wantErr)
+			}
+			if !maps.Equal(got, tt.want) {
+				t.Errorf("params = %v, want %v", got, tt.want)
 			}
 		})
 	}

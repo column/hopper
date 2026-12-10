@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -23,20 +24,17 @@ var eventsCmd = &cobra.Command{
 
 With no --after, prints the newest --limit events. With --after N, prints the
 --limit events after sequence number N, so you can page forward from the start
-(--after 0) or from the last SEQ a previous page printed.`,
+(--after 0) or from the last SEQ a previous page printed. With --task ID, prints
+only that task's events, paging the same way.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		after, _ := cmd.Flags().GetInt64("after")
-		limit, _ := cmd.Flags().GetInt("limit")
 		c, err := daemonClient()
 		if err != nil {
 			return err
 		}
-		params := map[string]any{"limit": limit}
-		if cmd.Flags().Changed("after") {
-			params["after"] = after
-		} else {
-			params["newest"] = true
+		params, err := eventListParams(cmd)
+		if err != nil {
+			return err
 		}
 		var events []store.Event
 		if err := c.Call(cmd.Context(), "event.list", params, &events); err != nil {
@@ -44,6 +42,26 @@ With no --after, prints the newest --limit events. With --after N, prints the
 		}
 		return printEvents(os.Stdout, events)
 	},
+}
+
+func eventListParams(cmd *cobra.Command) (map[string]any, error) {
+	flags := cmd.Flags()
+	after, _ := flags.GetInt64("after")
+	limit, _ := flags.GetInt("limit")
+	task, _ := flags.GetString("task")
+	params := map[string]any{"limit": limit}
+	if flags.Changed("after") {
+		params["after"] = after
+	} else {
+		params["newest"] = true
+	}
+	if flags.Changed("task") {
+		if task = strings.TrimSpace(task); task == "" {
+			return nil, errors.New("--task needs a task ID; leave it out to print every task's events")
+		}
+		params["task"] = task
+	}
+	return params, nil
 }
 
 func printEvents(out io.Writer, events []store.Event) error {
@@ -259,8 +277,13 @@ func sessionDetail(payload json.RawMessage) string {
 	return detail
 }
 
+func addEventsFlags(cmd *cobra.Command) {
+	cmd.Flags().Int64("after", 0, "Print the events after this sequence number instead of the newest (--after 0 starts at the oldest)")
+	cmd.Flags().Int("limit", 200, "Most events to print (at most 1000)")
+	cmd.Flags().String("task", "", "Print only this task's events")
+}
+
 func init() {
-	eventsCmd.Flags().Int64("after", 0, "Print the events after this sequence number instead of the newest (--after 0 starts at the oldest)")
-	eventsCmd.Flags().Int("limit", 200, "Most events to print (at most 1000)")
+	addEventsFlags(eventsCmd)
 	rootCmd.AddCommand(eventsCmd)
 }
