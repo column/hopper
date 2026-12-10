@@ -44,7 +44,7 @@ export function RunsTab({ taskId, output, onOutput }: Props) {
         return (
           <li key={key} data-step={key} className="text-[13px]">
             <p className="font-medium">{title(step)}</p>
-            <StepCommand step={step} steps={run.steps} />
+            <StepCommand step={step} />
             <Withheld step={step} />
             {!started(step) ? (
               <p className="mt-1.5 text-[12px] text-muted-foreground">approved, waiting to start</p>

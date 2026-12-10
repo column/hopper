@@ -22,6 +22,7 @@ import { byteSize, segments, unusual } from "~/lib/text";
 import { BarRow, InBar } from "~/components/action/bar";
 import { Action, BarActions, ErrorText, Status, TextBox } from "./common";
 import { blocked, pending, toggle } from "./selection";
+import { target } from "./target";
 
 // A denial's reason is at most this long.
 const denyReasonLimit = 300;
@@ -120,7 +121,6 @@ export function Run({ request, active, onExecuting, onOpen, onDecided }: Props) 
             <Step
               key={s.step}
               step={s}
-              steps={status.steps}
               choosing={choosing}
               selected={selected.has(s.step)}
               onToggle={choosing ? () => flip(s.step) : undefined}
@@ -246,7 +246,6 @@ export function stateTone(state: StepState): string | undefined {
 
 interface StepProps {
   step: StepStatus;
-  steps: StepStatus[];
   choosing: boolean;
   selected: boolean;
   onToggle?: () => void;
@@ -255,7 +254,7 @@ interface StepProps {
 
 // Step is the step's title over its command. While Ben decides, a click or
 // its number selects it or skips it.
-function Step({ step, steps, choosing, selected, onToggle, onOpen }: StepProps) {
+function Step({ step, choosing, selected, onToggle, onOpen }: StepProps) {
   const skipped = choosing && !selected;
   return (
     <li
@@ -276,7 +275,7 @@ function Step({ step, steps, choosing, selected, onToggle, onOpen }: StepProps) 
           {skipped ? "skip" : stateLabels[step.state]}
         </span>
       </div>
-      <StepCommand step={step} steps={steps} />
+      <StepCommand step={step} />
       <Outcome step={step} onOpen={onOpen} />
     </li>
   );
@@ -284,7 +283,7 @@ function Step({ step, steps, choosing, selected, onToggle, onOpen }: StepProps) 
 
 // StepCommand is what the step runs, exactly: its command line, its http
 // call, or its script and the files beside it.
-export function StepCommand({ step, steps = [] }: { step: StepStatus; steps?: StepStatus[] }) {
+export function StepCommand({ step }: { step: StepStatus }) {
   const marked = unusual(
     [
       ...(step.argv ?? []),
@@ -298,27 +297,11 @@ export function StepCommand({ step, steps = [] }: { step: StepStatus; steps?: St
   return (
     <>
       {step.http ? <Call http={step.http} /> : step.argv && <Command argv={step.argv} />}
-      {step.resolved && !step.http && !step.script && <Lands tool={step.tool} resolved={step.resolved} argv={step.argv ?? []} />}
+      {step.resolved && !step.http && !step.script && <Target tool={step.tool} resolved={step.resolved} />}
       {step.script && <Script script={step.script} />}
-      <Bindings step={step} steps={steps} />
       {marked.length > 0 && <p className="mt-1.5 text-[12px] text-yellow-700 dark:text-yellow-500">Not plain ASCII: {marked.join(", ")}</p>}
     </>
   );
-}
-
-// Bindings are the values a step captures and the ones it uses, each with
-// the JSON path it is read from, since a later step's target can hang on it.
-function Bindings({ step, steps }: { step: StepStatus; steps: StepStatus[] }) {
-  const lines: string[] = Object.entries(step.capture ?? {}).map(([name, path]) => `captures {{${name}}} from ${path}`);
-  for (const name of step.uses ?? []) {
-    const from = steps.filter((s) => s.step < step.step && s.capture && name in s.capture).at(-1);
-    if (from) lines.push(`uses {{${name}}} from step ${from.step}: ${from.capture![name]}`);
-  }
-  return lines.map((line) => (
-    <p key={line} className="mt-1 font-mono text-[11px] text-muted-foreground [overflow-wrap:anywhere]">
-      <Marked text={line} />
-    </p>
-  ));
 }
 
 // Withheld says the agent was told only that the step's output was withheld;
@@ -366,21 +349,14 @@ export function duration(ms: number): string {
   return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
 
-// Lands is where the step's profile or context resolves on this site, past
-// what its command line already says: the account and role, or the cluster,
-// its API server and namespace. The digest covers it, so a change after Ben
-// approves stops the step.
-function Lands({ tool, resolved: r, argv }: { tool: string; resolved: Resolved; argv: string[] }) {
-  const parts =
-    tool === "aws"
-      ? [r.account_name && r.account_id ? `${r.account_name} ${r.account_id}` : (r.account_name ?? r.account_id), r.role, r.region]
-      : [r.cluster, r.server, r.namespace && `namespace ${r.namespace}`];
-  const said = new Set(argv);
-  const text = parts.filter((p) => p && !said.has(p.replace(/^namespace /, ""))).join(" · ");
-  if (!text) return null;
+// Target is where the step lands. The digest covers it, so a change after
+// Ben approves stops the step.
+function Target({ tool, resolved }: { tool: string; resolved: Resolved }) {
+  const to = target(tool, resolved);
+  if (!to) return null;
   return (
     <p className="mt-1 font-mono text-[11px] text-muted-foreground [overflow-wrap:anywhere]">
-      <Marked text={text} />
+      → <Marked text={to} />
     </p>
   );
 }
