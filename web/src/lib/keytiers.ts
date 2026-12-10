@@ -1,5 +1,7 @@
 // A key handler returns true when it used the key. Keys typed into a text box or
-// a select, held with a modifier, or used by another handler are left alone.
+// a select, held with a modifier, or used by another handler are left alone,
+// and so is Enter on keyboardFocus, a button or link Ben tabbed to, which
+// Enter presses instead. One focused by a click still lets Enter through.
 export type Handler = (e: KeyboardEvent) => boolean;
 
 // Handlers run tier by tier, and in the order they mounted within a tier:
@@ -31,10 +33,11 @@ export function register(tier: Tier, handler: { current: Handler }): () => void 
 }
 
 // dispatch offers a key to the handlers of tiers, in order, until one uses it.
-export function dispatch(e: KeyboardEvent, tiers: Tier[]) {
+export function dispatch(e: KeyboardEvent, tiers: Tier[], keyboardFocus: unknown = null) {
   if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
   const target = e.target as { tagName?: string } | null;
   if (target?.tagName && ["TEXTAREA", "INPUT", "SELECT"].includes(target.tagName)) return;
+  if (e.key === "Enter" && target === keyboardFocus && ["BUTTON", "A"].includes(target?.tagName ?? "")) return;
   const modal = entries.findLast((x) => x.tier === "modal");
   for (const tier of tiers) {
     if (modal && tier !== "modal") return;

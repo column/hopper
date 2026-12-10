@@ -4,10 +4,10 @@ import { test } from "node:test";
 import { bubblePhase, capturePhase, dispatch, register } from "../../.test-out/lib/keytiers.js";
 
 // press offers a key the way the page does: the capture phase, then the bubble.
-function press(key, target = { tagName: "BODY" }) {
+function press(key, target = { tagName: "BODY" }, keyboardFocus = null) {
   const e = { key, target, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
-  dispatch(e, capturePhase);
-  dispatch(e, bubblePhase);
+  dispatch(e, capturePhase, keyboardFocus);
+  dispatch(e, bubblePhase, keyboardFocus);
   return e;
 }
 
@@ -66,6 +66,19 @@ test("keys typed into a text box or held with a modifier are left alone", () => 
   dispatch(e, bubblePhase);
   off();
   assert.deepEqual(log, []);
+});
+
+test("enter on a button or link reached by keyboard presses it, not a shortcut", () => {
+  const log = [];
+  const off = on("normal", "card", ["Enter"], log);
+  const tabbed = { tagName: "BUTTON" };
+  const link = { tagName: "A" };
+  press("Enter", tabbed, tabbed);
+  press("Enter", link, link);
+  press("Enter", { tagName: "BUTTON" }, tabbed);
+  press("Enter");
+  off();
+  assert.deepEqual(log, ["card:Enter", "card:Enter"]);
 });
 
 test("a removed handler sees no more keys", () => {

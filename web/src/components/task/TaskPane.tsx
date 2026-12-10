@@ -241,11 +241,12 @@ function ActionColumn({ row, detail, now, cards, activeId, notice, term, onActiv
   const [bar, setBar] = useState<HTMLElement | null>(null);
   const [confirming, setConfirming] = useState(false);
   const active = cards.find((r) => r.id === activeId) ?? cards[0];
-  // [ and ] move between the task's cards, so one sitting below is reachable.
+  // { and } move between the task's cards, so one sitting below is reachable;
+  // [ and ] are the bottom tabs'.
   const sections = useRef(new Map<string, HTMLElement>());
   useKeys((e) => {
-    if (cards.length < 2 || (e.key !== "[" && e.key !== "]")) return false;
-    const next = cards[(cards.indexOf(active) + (e.key === "]" ? 1 : cards.length - 1)) % cards.length];
+    if (cards.length < 2 || (e.key !== "{" && e.key !== "}")) return false;
+    const next = cards[(cards.indexOf(active) + (e.key === "}" ? 1 : cards.length - 1)) % cards.length];
     onActivate(next.id);
     sections.current.get(next.id)?.scrollIntoView({ block: "nearest" });
     return true;
@@ -304,7 +305,7 @@ function ActionColumn({ row, detail, now, cards, activeId, notice, term, onActiv
         {acting && (
           <div className="sticky bottom-0 shrink-0 border-t bg-gray-25 px-6 py-3.5 dark:bg-white/[0.03]">
             {notice && <ErrorText className="mt-0 mb-2">Not sent: {notice}</ErrorText>}
-            {cards.length > 1 && !confirming && <p className="mb-2 text-[12px] text-muted-foreground">Answering {cards.indexOf(active) + 1} of {cards.length}; [ and ] switch cards</p>}
+            {cards.length > 1 && !confirming && <p className="mb-2 text-[12px] text-muted-foreground">Answering {cards.indexOf(active) + 1} of {cards.length}; {"{ and }"} switch cards</p>}
             {need && <TaskBastion need={need} />}
             {cards.length === 0 && !need && row.state === "needs you" && <p className={cn("text-[13px]", closeShown && "mb-2.5")}>Needs you: {row.reason}</p>}
             {closes && (

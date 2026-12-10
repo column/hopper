@@ -2,12 +2,24 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 import { bubblePhase, capturePhase, dispatch, type Handler, register, type Tier } from "./keytiers";
 
 let listening = false;
+// keyboardFocus is the element focus moved to after a key, not a click.
+let keyboardFocus: EventTarget | null = null;
+let lastInput: "key" | "pointer" = "pointer";
 
 function listen() {
   if (listening) return;
   listening = true;
-  window.addEventListener("keydown", (e) => dispatch(e, capturePhase), { capture: true });
-  window.addEventListener("keydown", (e) => dispatch(e, bubblePhase));
+  window.addEventListener("pointerdown", () => (lastInput = "pointer"), { capture: true });
+  window.addEventListener("focusin", (e) => (keyboardFocus = lastInput === "key" ? e.target : null), { capture: true });
+  window.addEventListener(
+    "keydown",
+    (e) => {
+      lastInput = "key";
+      dispatch(e, capturePhase, keyboardFocus);
+    },
+    { capture: true },
+  );
+  window.addEventListener("keydown", (e) => dispatch(e, bubblePhase, keyboardFocus));
 }
 
 // useKeys registers a key handler; with first it sees keys before the others,
