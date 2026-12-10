@@ -18,7 +18,6 @@ import { DocList } from "~/review/DocList";
 import { DocView } from "~/review/DocView";
 import { Brief } from "./Brief";
 import { Links } from "./Links";
-import { loopLine } from "./loop";
 import { Notes } from "./Notes";
 import { CloseTask } from "./CloseTask";
 import { SkipReview } from "./SkipReview";
@@ -144,7 +143,6 @@ function BriefColumn({ row, docId, error, now, cards, loaded }: Props & { loaded
   return (
     <div className="no-scrollbar h-full overflow-y-auto px-6 pt-5 pb-8">
       <h2 className="text-[20px] leading-[1.2] font-medium tracking-[-0.022em] text-blue-800 [overflow-wrap:anywhere] dark:text-white">{row.title}</h2>
-      {row.loop && <p className="mt-1.5 text-[13px] text-muted-foreground">{loopLine(row.loop)}</p>}
       {error && <ErrorText>{error}</ErrorText>}
       {loaded && (
         <div className="mt-4">

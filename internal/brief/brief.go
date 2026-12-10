@@ -8,11 +8,14 @@ import (
 	"github.com/column/hopper/internal/validate"
 )
 
-// The limits keep a brief readable in a few seconds: one line of goal, two
-// of status, and a handful of short items.
+// The goal and status are written for Ben coming to the task cold: a few
+// markdown bullets each, which the page renders. Goal holds about four
+// bullets of a sentence each. Status is the summary of the review hopper
+// raises from the brief, so it stops at that summary's limit and is never
+// cut there. The lists stay a handful of short items.
 const (
-	GoalLimit   = 120
-	StatusLimit = 120
+	GoalLimit   = 500
+	StatusLimit = 400
 	MaxTodo     = 3
 	MaxDone     = 3
 	ItemLimit   = 100
@@ -20,9 +23,15 @@ const (
 
 // Limits states every limit in one sentence, for the agent and the CLI.
 func Limits() string {
-	return fmt.Sprintf("goal %d characters; status %d; up to %d --todo and %d --done, each %d",
+	return fmt.Sprintf("goal %d characters and status %d, each a few markdown bullets on their own lines; up to %d --todo and %d --done, each %d",
 		GoalLimit, StatusLimit, MaxTodo, MaxDone, ItemLimit)
 }
+
+// HowToWrite is how to write the goal and status, for the agent: Ben reads
+// them knowing nothing of the ticket.
+const HowToWrite = "Write the goal and status for Ben as if he has not read the ticket, simple and high level. " +
+	"Goal: what the ticket changes and why, in a few - bullets, or one sentence only for a truly tiny ticket. " +
+	"Status: where things stand and what is next, in - bullets."
 
 type Fields struct {
 	Goal   string   `json:"goal"`
@@ -39,10 +48,10 @@ type list struct {
 }
 
 func (f Fields) Validate() error {
-	if err := text("goal", f.Goal, GoalLimit, "name the outcome, not the steps"); err != nil {
+	if err := text("goal", f.Goal, GoalLimit, "keep the few points a reader new to the ticket needs"); err != nil {
 		return err
 	}
-	if err := text("status", f.Status, StatusLimit, "say where it stands now; what is finished goes in --done"); err != nil {
+	if err := text("status", f.Status, StatusLimit, "say where things stand and what is next; what is finished goes in --done"); err != nil {
 		return err
 	}
 	lists := []list{

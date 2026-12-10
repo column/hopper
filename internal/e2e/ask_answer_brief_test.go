@@ -13,10 +13,14 @@ import (
 // turn ends without a brief, is blocked once and marked stale, and with
 // nothing left open the daemon raises a review.
 func TestAskAnswerBrief(t *testing.T) {
+	const (
+		goal   = "- Settle on tabs or spaces for indentation\n- So every file in the repo is indented the same way"
+		status = "- Asked Ben whether to use tabs or spaces\n- Next: apply his answer to every file"
+	)
 	d := startDaemon(t,
 		fakeagent.Rule{When: "ask ", Steps: []fakeagent.Step{{Hopper: []string{"ask", "{{rest}}", "-o", "Tabs", "-o", "Spaces"}}}},
 		fakeagent.Rule{When: "Do not end your turn yet: rewrite the task brief", Times: 1, Steps: []fakeagent.Step{{Hopper: []string{
-			"brief", "set", "--goal", "Settle indentation", "--status", "Asked Ben about tabs", "--todo", "Apply his answer",
+			"brief", "set", "--goal", goal, "--status", status, "--todo", "Apply his answer",
 		}}}},
 	)
 
@@ -76,6 +80,20 @@ func TestAskAnswerBrief(t *testing.T) {
 	}
 	if last := lastOf(events, task); last.Seq != review.Seq {
 		t.Errorf("last event is %v, want the review %v", last, review)
+	}
+
+	var detail struct {
+		Brief struct {
+			Goal   string `json:"goal"`
+			Status string `json:"status"`
+		} `json:"brief"`
+	}
+	d.http("GET", "/v1/tasks/"+task, nil, &detail)
+	if detail.Brief.Goal != goal || detail.Brief.Status != status {
+		t.Errorf("brief = %+v, want the multi-line goal and status as written", detail.Brief)
+	}
+	if shown := d.hopper("brief", "show", task); !strings.Contains(shown, "Goal:\n"+goal+"\n\nStatus:\n"+status+"\n") {
+		t.Errorf("hopper brief show printed:\n%s", shown)
 	}
 
 	var view struct {

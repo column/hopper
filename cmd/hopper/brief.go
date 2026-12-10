@@ -18,8 +18,8 @@ var briefCmd = &cobra.Command{
 var briefSetCmd = &cobra.Command{
 	Use:   "set",
 	Short: "Rewrite this session's task brief (run every turn)",
-	Long: "Rewrite the whole brief of this session's task, in short plain sentences. Limits: " + brief.Limits() +
-		". Repeat --todo and --done once per item.",
+	Long: "Rewrite the whole brief of this session's task. " + brief.HowToWrite + " Limits: " + brief.Limits() +
+		". Pass a multi-line value in one quoted argument. Repeat --todo and --done once per item.",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		flags := cmd.Flags()
@@ -105,7 +105,7 @@ func briefText(b *store.Brief) string {
 	if b.Stale {
 		out.WriteString(" (STALE: a turn ended without rewriting it)")
 	}
-	fmt.Fprintf(&out, "\n\nGoal: %s\n\nStatus: %s\n", b.Goal, b.Status)
+	fmt.Fprintf(&out, "\n\nGoal:%s\n\nStatus:%s\n", fieldText(b.Goal), fieldText(b.Status))
 	for _, list := range []struct {
 		name  string
 		items []string
@@ -121,10 +121,19 @@ func briefText(b *store.Brief) string {
 	return out.String()
 }
 
+// fieldText puts a one-line field after its label and a multi-line one
+// below it.
+func fieldText(s string) string {
+	if strings.Contains(s, "\n") {
+		return "\n" + s
+	}
+	return " " + s
+}
+
 func init() {
 	f := briefSetCmd.Flags()
-	f.String("goal", "", fmt.Sprintf("What the task is for (at most %d characters)", brief.GoalLimit))
-	f.String("status", "", fmt.Sprintf("Where it stands now (at most %d characters)", brief.StatusLimit))
+	f.String("goal", "", fmt.Sprintf("What the ticket changes and why, for a reader new to it, in - bullets (at most %d characters)", brief.GoalLimit))
+	f.String("status", "", fmt.Sprintf("Where things stand and what is next, in - bullets (at most %d characters)", brief.StatusLimit))
 	f.StringArray("todo", nil, fmt.Sprintf("A step still to do, most immediate first (repeat, up to %d, at most %d characters each)", brief.MaxTodo, brief.ItemLimit))
 	f.StringArray("done", nil, fmt.Sprintf("Something finished (repeat, up to %d, at most %d characters each)", brief.MaxDone, brief.ItemLimit))
 	for _, old := range []string{"next", "decided"} {

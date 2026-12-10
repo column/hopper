@@ -55,8 +55,8 @@ func briefMissing(current brief.Fields) string {
 			flag(name, v, placeholder)
 		}
 	}
-	flag("goal", current.Goal, "<what this task is for>")
-	flag("status", current.Status, "<where it stands now, in prose>")
+	flag("goal", current.Goal, "- <what the ticket changes>\n- <why>")
+	flag("status", current.Status, "- <where things stand>\n- <what is next>")
 	flags("todo", current.Todo, "<a step still to do>")
 	flags("done", current.Done, "<something finished>")
 
@@ -64,8 +64,8 @@ func briefMissing(current brief.Fields) string {
 
 %s
 
-Limits: %s. Write short, plain sentences, with no history or hedging. Repeat --todo and --done once per item. Then end your turn.`,
-		cmd.String(), brief.Limits(),
+%s Leave out history and hedging. Limits: %s. Repeat --todo and --done once per item. Then end your turn.`,
+		cmd.String(), brief.HowToWrite, brief.Limits(),
 	)
 }
 

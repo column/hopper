@@ -127,7 +127,7 @@ func TestTurnEndIsBlockedOnceWithoutABriefThenMarkedStale(t *testing.T) {
 	h.startTurn(h.sess.ID)
 
 	block := h.beforeTurnEnd()
-	if !strings.Contains(block, "hopper brief set --goal '<what this task is for>' --status '<where it stands now, in prose>'") {
+	if !strings.Contains(block, "hopper brief set --goal '- <what the ticket changes>\n- <why>' --status '- <where things stand>\n- <what is next>'") {
 		t.Errorf("first miss should block with the command; got %q", block)
 	}
 	if block := h.beforeTurnEnd(); block != "" {

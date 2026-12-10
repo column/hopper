@@ -17,7 +17,7 @@ func TestFieldLimits(t *testing.T) {
 		return out
 	}
 	full := Fields{
-		Goal: strings.Repeat("g", 120), Status: strings.Repeat("s", 120),
+		Goal: strings.Repeat("g", 500), Status: strings.Repeat("s", 400),
 		Todo: items(3, 100), Done: items(3, 100),
 	}
 	tests := []struct {
@@ -27,11 +27,15 @@ func TestFieldLimits(t *testing.T) {
 	}{
 		{"everything at its limit", func(*Fields) {}, ""},
 		{"no lists", func(f *Fields) { f.Todo, f.Done = nil, nil }, ""},
-		{"limits count characters, not bytes", func(f *Fields) { f.Status = strings.Repeat("é", 120) }, ""},
+		{"bulleted lines", func(f *Fields) {
+			f.Goal = "- Brief goal and status read by someone new to the ticket\n- So Ben can pick a task up cold"
+			f.Status = "- Limits raised and the page renders markdown\n- Next: the skills"
+		}, ""},
+		{"limits count characters, not bytes", func(f *Fields) { f.Status = strings.Repeat("é", 400) }, ""},
 		{"missing goal", func(f *Fields) { f.Goal = "" }, "goal is required"},
 		{"missing status", func(f *Fields) { f.Status = " " }, "status is required"},
-		{"long goal", func(f *Fields) { f.Goal += "g" }, "goal is 121 characters; the limit is 120. Cut 1: name the outcome"},
-		{"long status", func(f *Fields) { f.Status += strings.Repeat("s", 60) }, "status is 180 characters; the limit is 120. Cut 60: say where it stands now"},
+		{"long goal", func(f *Fields) { f.Goal += "g" }, "goal is 501 characters; the limit is 500. Cut 1: keep the few points"},
+		{"long status", func(f *Fields) { f.Status += strings.Repeat("s", 60) }, "status is 460 characters; the limit is 400. Cut 60: say where things stand"},
 		{"four done items", func(f *Fields) { f.Done = items(4, 1) }, "4 done items; the limit is 3. Drop 1: keep what a fresh session must not redo"},
 		{"long done item", func(f *Fields) { f.Done[2] += "xx" }, "done item 3 is 102 characters; the limit is 100. Cut 2: one plain clause"},
 		{"blank done item", func(f *Fields) { f.Done[0] = "" }, "done item 1 is required"},

@@ -19,7 +19,7 @@ Your message starts "The reviewer's feedback on round".
    ```
    hopper review-loop ready "Renamed x to y and added the empty-list test. Kept the retry: the API is flaky under load."
    ```
-4. Rewrite the brief (`hopper brief set`), then end your turn. hopper sends the work back for re-review when it ends.
+4. Rewrite the brief (`hopper brief set`), with the goal and status written for Ben as if he has not read the ticket, in `- ` bullets (the `hopper` skill has the format), then end your turn. hopper sends the work back for re-review when it ends.
 
 Do not commit or push: the `pr` skill does that after Ben approves.
 

@@ -7,6 +7,10 @@ description: How to work inside a hopper session (HOPPER_SESSION is set). Use it
 
 hopper runs this session for Ben. He is not watching the terminal. He sees each task's state, its brief and the requests you raise, and he answers them in hopper. The `hopper` CLI is the only way to reach him.
 
+## Tools on the box
+
+Node 20, npm and Playwright 1.65.2 are installed in `~/.local/bin`, with Chromium in `~/.cache/ms-playwright`. Chromium's system libraries still wait on Ben to install them with admin rights, so headless Chromium may not start yet. Do not download Node, browsers or other toolchains into a scratchpad or the worktree: if a tool you need is missing or does not run, tell Ben in your brief or with `hopper ask`, and carry on with what you can do.
+
 ## Read your ticket
 
 This session has no Linear tool. `hopper ticket` prints your task's Linear ticket: its title, state, description and people's comments, oldest first. `hopper ticket ENG-123` prints another one, such as a blocker. Read your ticket before you start, and again when you are told it has new comments.
@@ -193,20 +197,28 @@ The brief is what Ben reads in the queue, and all a fresh session gets if this o
 
 ```
 hopper brief set \
-  --goal "Inbox cards answered from the queue (ENG-39225)" \
-  --status "Brief limits and the relay cap are in. The inbox renders; focus after an answer is next." \
+  --goal '- Inbox cards can be answered from the queue, without opening the task
+- Ben clears most cards in a few seconds, so opening each task slows him down
+- Also caps relay reads at 5s so one slow agent cannot stall the queue' \
+  --status '- Cards render in the queue and answering works
+- Next: move focus to the next card after an answer, then screenshots' \
   --todo "Move focus to the next card after an answer" --todo "Screenshots for the report" \
-  --done "Brief limits, with tests" --done "Relay reads capped at 5s"
+  --done "Inbox cards answered in place, with tests" --done "Relay reads capped at 5s"
 ```
+
+Write the goal and status for Ben as if he has not read the ticket: simple and high level, in plain words, with no ticket jargon. Each is a few markdown `- ` bullets, one per line, in one quoted argument; the page renders them.
+
+- **Goal:** what the ticket changes and why. A few bullets; one sentence only when the ticket is truly tiny.
+- **Status:** where things stand and what is next, in bullets.
 
 | Field | Limit |
 |---|---|
-| `--goal` | 120 characters: the outcome, not the steps |
-| `--status` | 120 characters: where it stands now, in one line |
+| `--goal` | 500 characters |
+| `--status` | 400 characters; it becomes the summary of the review hopper raises from the brief |
 | `--todo` | up to 3, each 100 characters, most immediate first; the first shows in Ben's queue |
 | `--done` | up to 3, each 100 characters: what a fresh session must not redo |
 
-Write short, plain sentences. Leave out history, hedging and anything already in the code or the ticket. Replace old items rather than adding to them. Repeat `--todo` and `--done` once per item. Each `brief set` replaces the whole brief; `hopper brief show` prints it.
+Leave out history, hedging and anything already in the code. Replace old items rather than adding to them. Repeat `--todo` and `--done` once per item. Each `brief set` replaces the whole brief; `hopper brief show` prints it.
 
 A brief over a limit is refused, with what to cut. Cut it and run the command again.
 

@@ -88,7 +88,7 @@ func GetInfrastructureEndpointTxn(
 
 **Do not commit, push or open a PR**, even if the repo's CLAUDE.md or AGENTS.md says to. The `pr` skill does that, once Ben has approved the work.
 
-Write the brief (`hopper brief set`); for UI work its status says the app is linked and what to try there. Then end your turn. Do not run `hopper review`: when your turn ends with the work in the worktree and nothing asked, hopper sends it to a reviewer agent, and once the reviewer approves, to Ben.
+Write the brief (`hopper brief set`), then end your turn. Write its goal and status for Ben as if he has not read the ticket: the goal says what the ticket changes and why, and the status where things stand and what is next, each in a few `- ` bullets; the `hopper` skill has the format and limits. For UI work the status also says the app is linked and what to try there. Do not run `hopper review`: when your turn ends with the work in the worktree and nothing asked, hopper sends it to a reviewer agent, and once the reviewer approves, to Ben.
 
 ## Ask Ben
 

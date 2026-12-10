@@ -1,15 +1,23 @@
 import { Check, Circle } from "lucide-react";
 import type { Brief as BriefShape } from "~/api/client";
+import { BlockView } from "~/review/Blocks";
+import { splitBlocks } from "~/review/markdown";
 
 const ITEM = "flex gap-2 [overflow-wrap:anywhere]";
 const ICON = "mt-[3px] size-3.5 shrink-0 text-gray-400";
 
+// Text is a goal or status: a few markdown bullets, rendered with the review
+// surface's safe reader, so no HTML an agent writes reaches the page.
 function Text({ title, children }: { title: string; children: string }) {
   if (!children) return null;
   return (
     <div className="mt-4 first:mt-0">
       <h3 className="mb-1 text-[12px] text-muted-foreground">{title}</h3>
-      <p className="text-[14px] whitespace-pre-wrap [overflow-wrap:anywhere]">{children}</p>
+      <div className="grid gap-1 text-[14px] [overflow-wrap:anywhere]">
+        {splitBlocks(children).map((b) => (
+          <BlockView key={b.from} block={b} />
+        ))}
+      </div>
     </div>
   );
 }
