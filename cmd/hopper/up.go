@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -47,7 +48,8 @@ Pair first with the daemon's address and a token from 'hopper pair':
   hopper up --pair http://127.0.0.1:7467 <token>
 
 That writes $HOPPER_HOME/client.json (mode 0600). While one hopper up runs,
-another only opens its window again.`,
+another only opens its window again. The page keeps its port and key across
+restarts ($HOPPER_HOME/page.json), so a window left open reconnects.`,
 	Args: func(cmd *cobra.Command, args []string) error {
 		if pair, _ := cmd.Flags().GetBool("pair"); pair {
 			return cobra.ExactArgs(2)(cmd, args)
@@ -97,6 +99,7 @@ type upState struct {
 	URL string `json:"url"`
 }
 
+// runUp serves the page at addr, or with addr empty on the last run's port.
 func runUp(
 	ctx context.Context,
 	home, addr string,
@@ -122,7 +125,7 @@ func runUp(
 		}
 	}()
 
-	ln, err := listenLoopback(addr)
+	ln, page, err := listenPage(home, addr)
 	if err != nil {
 		return err
 	}
@@ -143,7 +146,7 @@ func runUp(
 		ln.Close()
 		return err
 	}
-	srv, err := web.New(ln.Addr().String(), daemon.Relay, runs, daemon.DialTerm, bastion, hub, assets)
+	srv, err := web.New(ln.Addr().String(), page.Key, daemon.Relay, runs, daemon.DialTerm, bastion, hub, assets)
 	if err != nil {
 		ln.Close()
 		return err
@@ -267,6 +270,46 @@ func reopenWindow(ctx context.Context, home string) error {
 	return web.OpenWindow(ctx, state.URL)
 }
 
+// listenPage listens where the page should be served and returns the page
+// to keep for next time. With no addr it reuses the last run's port and key,
+// so a window left open reconnects; if that port is taken it takes another
+// and says so, and that window needs the new link.
+func listenPage(home, addr string) (net.Listener, client.Page, error) {
+	page, err := client.LoadPage(home)
+	if err != nil {
+		slog.Warn("starting the page afresh", "err", err)
+		page = client.Page{}
+	}
+	if page.Key == "" {
+		if page.Key, err = web.NewKey(); err != nil {
+			return nil, page, err
+		}
+	}
+	var ln net.Listener
+	switch {
+	case addr != "":
+		ln, err = listenLoopback(addr)
+	case page.Port != 0:
+		ln, err = listenLoopback(net.JoinHostPort("127.0.0.1", strconv.Itoa(page.Port)))
+		if err != nil {
+			slog.Warn("the page's last port is taken; serving it on another", "port", page.Port, "err", err)
+			fmt.Printf("Port %d, where the page was last time, is taken. Open the new link below; a window on the old port will not reconnect.\n", page.Port)
+			ln, err = listenLoopback(defaultPageAddr)
+		}
+	default:
+		ln, err = listenLoopback(defaultPageAddr)
+	}
+	if err != nil {
+		return nil, page, err
+	}
+	page.Port = ln.Addr().(*net.TCPAddr).Port
+	if err := client.SavePage(home, page); err != nil {
+		ln.Close()
+		return nil, page, err
+	}
+	return ln, page, nil
+}
+
 func listenLoopback(addr string) (net.Listener, error) {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -284,7 +327,7 @@ func listenLoopback(addr string) (net.Listener, error) {
 
 func init() {
 	upCmd.Flags().Bool("pair", false, "Save the daemon's URL and pairing token: hopper up --pair <url> <token>")
-	upCmd.Flags().String("listen", defaultPageAddr, "Serve the page at this loopback address")
+	upCmd.Flags().String("listen", "", "Serve the page at this loopback address (default: the port it had last time, else a free one)")
 	upCmd.Flags().Bool("no-window", false, "Print the page link without opening a window")
 	rootCmd.AddCommand(upCmd)
 }

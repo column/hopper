@@ -57,7 +57,11 @@ func newHarness(t *testing.T) *harness {
 		"index.html":    {Data: []byte("<!doctype html><title>hopper</title>")},
 		"assets/app.js": {Data: []byte("console.log('hopper')")},
 	}
-	srv, err := New(ts.Listener.Addr().String(), h.relay, h.runs, h.dial, h.bastion, h.hub, assets)
+	key, err := NewKey()
+	if err != nil {
+		t.Fatalf("new key: %v", err)
+	}
+	srv, err := New(ts.Listener.Addr().String(), key, h.relay, h.runs, h.dial, h.bastion, h.hub, assets)
 	if err != nil {
 		t.Fatalf("new server: %v", err)
 	}
@@ -443,5 +447,29 @@ func TestHubDropsASubscriberThatFallsBehind(t *testing.T) {
 	}
 	if n != subscriberBuffer {
 		t.Errorf("read %d events before the channel closed, want %d", n, subscriberBuffer)
+	}
+}
+
+func TestAKeptKeyLetsTheOpenPageBackIn(t *testing.T) {
+	g, err := newGuard("127.0.0.1:57888", "short")
+	if err == nil {
+		t.Errorf("a short key was taken: %+v", g)
+	}
+	first := newHarness(t)
+	restarted, err := newGuard("127.0.0.1:57888", first.srv.guard.secret)
+	if err != nil {
+		t.Fatalf("guard with the kept key: %v", err)
+	}
+	r, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1:57888/api/view", nil)
+	r.AddCookie(first.cookie)
+	if !restarted.hasSession(r) {
+		t.Error("the cookie from before the restart was refused")
+	}
+	other, err := NewKey()
+	if err != nil {
+		t.Fatalf("new key: %v", err)
+	}
+	if other == first.srv.guard.secret {
+		t.Error("two keys are the same")
 	}
 }

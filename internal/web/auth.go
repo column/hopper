@@ -17,7 +17,8 @@ const (
 
 // guard keeps the page's server to the page hopper up opened. The launch URL
 // carries a secret made for this run; the first load trades it for an
-// HttpOnly, SameSite=Strict cookie. Every request must name this server as its
+// HttpOnly, SameSite=Strict cookie. hopper up keeps the secret and its port
+// across restarts, so an open page reconnects with the cookie it has. Every request must name this server as its
 // Host, which defeats DNS rebinding, and every write must come from this
 // server's own Origin.
 type guard struct {
@@ -26,12 +27,21 @@ type guard struct {
 	secret string
 }
 
-func newGuard(host string) (*guard, error) {
+// NewKey makes a launch key. hopper up keeps it across restarts, so a window
+// left open keeps its cookie.
+func NewKey() (string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
-		return nil, fmt.Errorf("make launch secret: %w", err)
+		return "", fmt.Errorf("make launch key: %w", err)
 	}
-	return &guard{host: host, origin: "http://" + host, secret: base64.RawURLEncoding.EncodeToString(b)}, nil
+	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+func newGuard(host, key string) (*guard, error) {
+	if len(key) < 32 {
+		return nil, fmt.Errorf("the launch key is %d characters; want at least 32", len(key))
+	}
+	return &guard{host: host, origin: "http://" + host, secret: key}, nil
 }
 
 func (g *guard) launchURL() string {

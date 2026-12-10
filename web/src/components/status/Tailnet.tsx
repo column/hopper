@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { confirmSwitch, type Link, setSwitchMode, type TailnetView } from "~/api/client";
+import { confirmSwitch, type Link, type PageLink, setSwitchMode, type TailnetView } from "~/api/client";
 import { Action } from "~/components/requests/common";
 import { BAD, BANNER, BANNER_ACTIONS, MUTED } from "./classes";
 
@@ -82,8 +82,9 @@ export function SwitchModeToggle({ view }: { view: TailnetView | null }) {
 
 // Connection says why the daemon is unreachable: being on another tailnet is
 // not the daemon being down.
-export function Connection({ pageLive, link, tailnet }: { pageLive: boolean; link: Link; tailnet: TailnetView | null }) {
-  if (!pageLive) return <span className={BAD}>hopper up stopped</span>;
+export function Connection({ page, link, tailnet }: { page: PageLink; link: Link; tailnet: TailnetView | null }) {
+  if (page === "down") return <span>reconnecting to hopper up</span>;
+  if (page === "refused") return <span className={BAD}>this window is from an earlier hopper up; open its new link</span>;
   if (link.connected) return <span className="inline-flex items-center gap-1.5"><span className="size-1.5 rounded-full bg-seafoam-600" />live</span>;
   if (offHome(tailnet)) return <span className={BAD}>daemon unreachable on {tailnet.current}</span>;
   return (

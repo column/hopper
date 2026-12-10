@@ -1,6 +1,6 @@
 import { type QueryClient, type QueryKey, useQueryClient } from "@tanstack/react-query";
 import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
-import { type BastionStatus, getBastion, type Link, subscribe, type TailnetView } from "./client";
+import { type BastionStatus, getBastion, type Link, type PageLink, subscribe, type TailnetView } from "./client";
 import { keys } from "./queries";
 
 // Changes arrive in bursts; one refresh follows the burst, and a long burst
@@ -9,13 +9,13 @@ const refreshDelay = 50;
 const refreshMaxDelay = 250;
 
 export interface Live {
-  pageLive: boolean;
+  page: PageLink;
   link: Link;
   tailnet: TailnetView | null;
   bastion: BastionStatus | null;
 }
 
-const LiveContext = createContext<Live>({ pageLive: true, link: { connected: false }, tailnet: null, bastion: null });
+const LiveContext = createContext<Live>({ page: "live", link: { connected: false }, tailnet: null, bastion: null });
 
 export function useLive(): Live {
   return useContext(LiveContext);
@@ -34,7 +34,7 @@ function refetch(client: QueryClient, queryKey: QueryKey) {
 // pushes and refreshes the queries a change touches.
 export function LiveProvider({ children }: { children: ReactNode }) {
   const client = useQueryClient();
-  const [live, setLive] = useState<Live>({ pageLive: true, link: { connected: false }, tailnet: null, bastion: null });
+  const [live, setLive] = useState<Live>({ page: "live", link: { connected: false }, tailnet: null, bastion: null });
 
   useEffect(() => {
     const update = (patch: Partial<Live>) => setLive((l) => ({ ...l, ...patch }));
@@ -55,7 +55,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
     };
     const unsubscribe = subscribe({
       open: () => {
-        update({ pageLive: true });
+        update({ page: "live" });
         getBastion().then(
           (bastion) => update({ bastion }),
           () => update({ bastion: null }),
@@ -63,7 +63,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
         refreshRuns();
         refreshSoon();
       },
-      closed: () => update({ pageLive: false }),
+      closed: (page) => update({ page }),
       link: (link) => {
         update({ link });
         if (link.connected) refreshSoon();

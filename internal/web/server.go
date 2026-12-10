@@ -58,9 +58,10 @@ type Server struct {
 	lateRelay     time.Duration
 }
 
-// New makes the server for the page at host, the listener's 127.0.0.1:port.
+// New makes the server for the page at host, the listener's 127.0.0.1:port,
+// opened with key (see NewKey).
 func New(
-	host string,
+	host, key string,
 	relay RelayFunc,
 	runs Runs,
 	dial DialFunc,
@@ -68,7 +69,7 @@ func New(
 	hub *Hub,
 	assets fs.FS,
 ) (*Server, error) {
-	g, err := newGuard(host)
+	g, err := newGuard(host, key)
 	if err != nil {
 		return nil, err
 	}

@@ -319,9 +319,13 @@ export function setSwitchMode(mode: SwitchMode): Promise<TailnetView> {
   return call<TailnetView>("/api/tailnet/mode", { method: "POST", body: JSON.stringify({ mode }) });
 }
 
+// PageLink is whether the page reaches hopper up: down while it restarts,
+// refused when it no longer takes this page's cookie.
+export type PageLink = "live" | "down" | "refused";
+
 export interface StreamHandlers {
   open: () => void;
-  closed: () => void;
+  closed: (why: PageLink) => void;
   link: (l: Link) => void;
   change: (c: Change) => void;
   bastion: (b: BastionStatus) => void;
@@ -329,14 +333,54 @@ export interface StreamHandlers {
   tailnet: (t: TailnetView) => void;
 }
 
+const firstRetry = 1000;
+const maxRetry = 10_000;
+
+// subscribe follows the event stream across restarts of hopper up. The browser
+// retries a dropped stream by itself, but gives up on one that comes back
+// with an error status (hopper up starting, or refusing the cookie), so that
+// one is opened again here.
 export function subscribe(h: StreamHandlers): () => void {
-  const source = new EventSource("/api/events");
-  source.onopen = h.open;
-  source.onerror = h.closed;
-  source.addEventListener("link", (e) => h.link(JSON.parse((e as MessageEvent).data)));
-  source.addEventListener("change", (e) => h.change(JSON.parse((e as MessageEvent).data)));
-  source.addEventListener("bastion", (e) => h.bastion(JSON.parse((e as MessageEvent).data)));
-  source.addEventListener("runs", h.runs);
-  source.addEventListener("tailnet", (e) => h.tailnet(JSON.parse((e as MessageEvent).data)));
-  return () => source.close();
+  let source: EventSource | null = null;
+  let timer: number | undefined;
+  let delay = firstRetry;
+  let stopped = false;
+
+  const retry = async () => {
+    const refused = await fetch("/api/tailnet").then(
+      (r) => r.status === 401,
+      () => false,
+    );
+    if (stopped) return;
+    h.closed(refused ? "refused" : "down");
+    timer = window.setTimeout(connect, delay);
+    delay = Math.min(delay * 2, maxRetry);
+  };
+  const connect = () => {
+    const s = new EventSource("/api/events");
+    source = s;
+    s.onopen = () => {
+      delay = firstRetry;
+      h.open();
+    };
+    s.onerror = () => {
+      if (s.readyState !== EventSource.CLOSED) {
+        h.closed("down");
+        return;
+      }
+      s.close();
+      void retry();
+    };
+    s.addEventListener("link", (e) => h.link(JSON.parse((e as MessageEvent).data)));
+    s.addEventListener("change", (e) => h.change(JSON.parse((e as MessageEvent).data)));
+    s.addEventListener("bastion", (e) => h.bastion(JSON.parse((e as MessageEvent).data)));
+    s.addEventListener("runs", h.runs);
+    s.addEventListener("tailnet", (e) => h.tailnet(JSON.parse((e as MessageEvent).data)));
+  };
+  connect();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+    source?.close();
+  };
 }
