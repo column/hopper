@@ -13,12 +13,14 @@ interface Props {
   onAnswer: (request: Request, a: Answer) => Promise<void>;
   onExecuting: (target: OutputTarget) => void;
   onOpen: (target: OutputTarget) => void;
-  // Called once a run has nothing left to approve.
+  // Called once a run has nothing left to approve: onApproved when Ben
+  // approved the rest, else onDecided.
   onDecided?: () => void;
+  onApproved?: () => void;
 }
 
 // RequestCard is one request, answered with its keys while active.
-export function RequestCard({ request, active, onAnswer, onExecuting, onOpen, onDecided }: Props) {
+export function RequestCard({ request, active, onAnswer, onExecuting, onOpen, onDecided, onApproved }: Props) {
   const submit = (a: Answer) => onAnswer(request, a);
   switch (request.type) {
     case "question":
@@ -36,7 +38,7 @@ export function RequestCard({ request, active, onAnswer, onExecuting, onOpen, on
     case "problem":
       return <ProblemNotice request={request} active={active} submit={submit} />;
     case "run":
-      return <Run request={request} active={active} onExecuting={onExecuting} onOpen={onOpen} onDecided={onDecided} />;
+      return <Run request={request} active={active} onExecuting={onExecuting} onOpen={onOpen} onDecided={onDecided} onApproved={onApproved} />;
     default:
       return <CardText>{request.title}</CardText>;
   }

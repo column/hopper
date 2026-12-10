@@ -20,12 +20,17 @@ const started = (s: StepStatus) => s.state === "running" || (finalState(s.state)
 const keyOf = (runId: string, step: number) => `${runId}-${step}`;
 
 // RunsTab is every step Ben approved for the task, in order: its title and
-// the command exactly as it ran. One step streams its output: the one picked,
+// the command exactly as it ran. A step he left out of a run he approved is
+// listed where it was, as left out, so the run reads whole. One step streams its output: the one picked,
 // else the one running, else the latest; the others show their state, so the
 // page holds one output stream open at most.
 export function RunsTab({ taskId, output, onOutput }: Props) {
   const runs = useTaskRuns(taskId).data ?? [];
-  const items: Item[] = runs.flatMap((run) => run.steps.filter((s) => s.state === "approved" || started(s)).map((step) => ({ run, step })));
+  const items: Item[] = runs.flatMap((run) => {
+    const shown = run.steps.filter((s) => s.state === "approved" || started(s));
+    if (shown.length === 0) return [];
+    return run.steps.filter((s) => shown.includes(s) || s.state === "omitted").map((step) => ({ run, step }));
+  });
   const list = useRef<HTMLOListElement>(null);
   const fallback = items.find((i) => i.step.state === "running") ?? items.filter((i) => started(i.step)).at(-1);
   const shown = output ? keyOf(output.runId, output.step) : fallback ? keyOf(fallback.run.id, fallback.step.step) : "";
@@ -41,6 +46,14 @@ export function RunsTab({ taskId, output, onOutput }: Props) {
     <ol ref={list} className="no-scrollbar grid min-h-0 flex-1 content-start gap-4 overflow-y-auto pr-1">
       {items.map(({ run, step }) => {
         const key = keyOf(run.id, step.step);
+        if (step.state === "omitted") {
+          return (
+            <li key={key} data-step={key} className="text-[13px] text-muted-foreground">
+              <p className="font-medium">{title(step)}</p>
+              <p className="mt-1 text-[12px]">left out: you approved the run without this step, so it never ran</p>
+            </li>
+          );
+        }
         return (
           <li key={key} data-step={key} className="text-[13px]">
             <p className="font-medium">{title(step)}</p>

@@ -37,11 +37,13 @@ interface Props {
   active: boolean;
   onExecuting: (target: OutputTarget) => void;
   onOpen: (target: OutputTarget) => void;
-  // Called once a decision leaves nothing to approve.
+  // Called once a decision leaves nothing to approve; onApproved instead
+  // when that decision approved what is left, so the run can be watched.
   onDecided?: () => void;
+  onApproved?: () => void;
 }
 
-export function Run({ request, active, onExecuting, onOpen, onDecided }: Props) {
+export function Run({ request, active, onExecuting, onOpen, onDecided, onApproved }: Props) {
   const client = useQueryClient();
   const run = useRun(request.id);
   const status = run.data ?? null;
@@ -64,13 +66,13 @@ export function Run({ request, active, onExecuting, onOpen, onDecided }: Props) 
 
   // A refused decision shows the run as it is now, so a run that changed
   // since it was shown must be read and decided again.
-  const decide = async (call: () => Promise<RunStatus>) => {
+  const decide = async (call: () => Promise<RunStatus>, approving: boolean) => {
     setSending(true);
     setError("");
     try {
       const decided = await call();
       client.setQueryData(keys.run(request.id), decided);
-      if (pending(decided.steps).length === 0) onDecided?.();
+      if (pending(decided.steps).length === 0) (approving && onApproved ? onApproved : onDecided)?.();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       void client.invalidateQueries({ queryKey: keys.run(request.id) });
@@ -84,7 +86,7 @@ export function Run({ request, active, onExecuting, onOpen, onDecided }: Props) 
   const stuck = status ? status.problem || blocked(status.steps, selected) : "";
   const approve = () => {
     if (!status || chosen.length === 0 || stuck) return;
-    void decide(() => approveRun(status.id, status.digest ?? "", chosen));
+    void decide(() => approveRun(status.id, status.digest ?? "", chosen), true);
   };
 
   useKeys((e) => {
@@ -138,7 +140,7 @@ export function Run({ request, active, onExecuting, onOpen, onDecided }: Props) 
               onCancel={() => setDenying(false)}
               onSend={(text) => {
                 setDenying(false);
-                void decide(() => denyRun(status.id, text));
+                void decide(() => denyRun(status.id, text), false);
               }}
             />
           ) : waiting ? (

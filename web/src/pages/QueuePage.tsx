@@ -44,6 +44,7 @@ export function QueuePage({ review = false }: { review?: boolean }) {
   const [sent, setSent] = useState<ReadonlySet<string>>(new Set());
   const [activeId, setActiveId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [watched, setWatched] = useState<Request | null>(null);
   const [composing, setComposing] = useState(false);
 
   const tasks = useMemo(() => orderTasks(view.data?.rows ?? []), [view.data]);
@@ -53,6 +54,7 @@ export function QueuePage({ review = false }: { review?: boolean }) {
   const cards = row ? openCards(row, sent) : [];
   const select = (id: string) => {
     setActiveId(null);
+    setWatched(null);
     setNotice(null);
     navigate(`/tasks/${id}`, { replace: true });
   };
@@ -97,6 +99,12 @@ export function QueuePage({ review = false }: { review?: boolean }) {
     if (req.task_id !== taskId || (row && openCards(row, after).length > 0)) return;
     const next = nextWaiting(tasks, req.task_id, after);
     if (next) select(next.id);
+  };
+
+  // Approving a run stays on it, to watch it run; it is no longer a card.
+  const watch = (req: Request) => {
+    markSent(req.id, true);
+    setWatched(req);
   };
 
   const onAnswer = async (req: Request, a: Answer) => {
@@ -158,6 +166,8 @@ export function QueuePage({ review = false }: { review?: boolean }) {
               onActivate={setActiveId}
               onAnswer={onAnswer}
               onDecided={moveOn}
+              watched={watched}
+              onApproved={watch}
               onClosing={() => closing(row.id)}
             />
           )}

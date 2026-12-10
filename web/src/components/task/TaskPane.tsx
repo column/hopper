@@ -39,6 +39,10 @@ interface Props {
   onActivate: (requestId: string) => void;
   onAnswer: (request: Request, a: Answer) => Promise<void>;
   onDecided: (request: Request) => void;
+  // watched is the run Ben just approved, shown while it runs though it no
+  // longer waits on him.
+  watched: Request | null;
+  onApproved: (request: Request) => void;
   // onClosing is Ben confirming the task's close, before it leaves the queue.
   onClosing: () => void;
 }
@@ -231,18 +235,28 @@ function BriefAndWork({ row, now, cards, loaded }: { row: Row; now: number; card
 
 // ActionColumn is what the task asks of Ben: its open cards, with the active
 // card's actions pinned at the bottom, each saying what it does.
-function ActionColumn({ row, detail, now, cards, activeId, notice, term, onActivate, onAnswer, onDecided, onClosing }: Props) {
+function ActionColumn({ row, detail, now, cards, activeId, notice, term, onActivate, onAnswer, onDecided, watched, onApproved, onClosing }: Props) {
   const [bar, setBar] = useState<HTMLElement | null>(null);
   const active = cards.find((r) => r.id === activeId) ?? cards[0];
   const skippable = cards.length === 0 && row.actions.includes("skip-review");
   const need = useBastionNeed(row.id);
   const closes = row.kind === "chat" || (row.kind === "task" && row.stage !== "closed");
   const closeShown = closes && cards.length === 0 && !need;
+  const watching = watched?.task_id === row.id && !cards.some((c) => c.id === watched.id) ? watched : null;
   const acting = cards.length > 0 || row.state === "needs you" || skippable || closeShown || need !== null || notice !== null;
   return (
     <BarTarget.Provider value={bar}>
       <div className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto">
-        {cards.length === 0 && !need && row.kind !== "chat" && <p className="px-6 pt-5 text-[13px] text-muted-foreground">Nothing waiting on you</p>}
+        {cards.length === 0 && !need && !watching && row.kind !== "chat" && <p className="px-6 pt-5 text-[13px] text-muted-foreground">Nothing waiting on you</p>}
+        {watching && (
+          <section className="border-b px-6 pt-5 pb-6">
+            <p className="mb-2 flex items-center gap-2 text-[12px] text-muted-foreground">
+              <TypeIcon type="run" className="size-3.5" />
+              Run · approved
+            </p>
+            <RequestCard request={watching} active={false} onAnswer={onAnswer} onExecuting={term.onExecuting} onOpen={term.showOutput} />
+          </section>
+        )}
         {cards.map((r) => (
           <section
             key={r.id}
@@ -261,6 +275,7 @@ function ActionColumn({ row, detail, now, cards, activeId, notice, term, onActiv
               onExecuting={term.onExecuting}
               onOpen={term.showOutput}
               onDecided={() => onDecided(r)}
+              onApproved={() => onApproved(r)}
             />
           </section>
         ))}
