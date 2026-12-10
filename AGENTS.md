@@ -25,7 +25,7 @@ Try a change on a scratch daemon, never on the live one. The `hopper` unit on `d
 
 `make land` is the only way to put a change on main. Rebase onto `origin/main` first, then run `make land TITLE="ENG-123: What the change does"`. It lands HEAD as one squash commit on top of `origin/main`, with the Co-Authored-By trailer, and pushes it to main without force. It refuses when you have uncommitted or untracked files, when HEAD is not on top of `origin/main` (the squash takes HEAD's whole tree, so it would undo whatever landed since), or when the squash changes nothing. Check the `git diff --stat` it prints: it should list only your ticket's files. If the push is rejected, rebase and run it again. Afterwards your branch is the squash, so `make land TITLE="..." && make deploy` ships it. If something you landed breaks, fix it forward at once. TITLE goes through make, so write a `$` in it as `$$`.
 
-`make deploy` refuses unless the checkout is clean and its commit is on origin/main. `FORCE=1 make deploy` skips that check; use it only for an emergency rollback.
+`make deploy` refuses unless the checkout is clean and its commit is on origin/main. A change that adds a config key ships before anyone uses it: land and deploy the code, then edit `~/.config/hopper/config.yaml` on the box. The daemon stops on a key it doesn't know, and a deploy refuses a build that cannot read the box's config. `FORCE=1 make deploy` skips that check; use it only for an emergency rollback.
 
 ## Dependencies
 

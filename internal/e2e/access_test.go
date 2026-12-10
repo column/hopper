@@ -211,4 +211,20 @@ func TestInstallWritesTheBoxConfigs(t *testing.T) {
 	if access := read(".config/hopper/access.yaml"); !strings.Contains(access, "must_fail:") {
 		t.Errorf("access.yaml:\n%s", access)
 	}
+
+	// A build that cannot read the config is refused before it replaces the
+	// installed one, so the running daemon keeps going.
+	refusing := "#!/bin/sh\n[ \"$2\" = --check-config ] && { echo 'line 1: unknown key repos' >&2; exit 1; }\necho new-hopper\n"
+	if err := os.WriteFile(filepath.Join(src, "hopper"), []byte(refusing), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", filepath.Join(src, "install.sh"), "ben@example.com")
+	cmd.Env = append(scrubbedEnv(), "HOME="+home, "USER=ben", "PATH="+fakes+":/usr/bin:/bin")
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "cannot read the config") || !strings.Contains(string(out), "unknown key repos") {
+		t.Errorf("install.sh with a build that cannot read the config: %v\n%s", err, out)
+	}
+	if installed, _ := os.ReadFile(filepath.Join(home, ".local", "bin", "hopper")); strings.Contains(string(installed), "new-hopper") {
+		t.Error("the refused build replaced the installed one")
+	}
 }

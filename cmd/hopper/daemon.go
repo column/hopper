@@ -78,6 +78,14 @@ With spare.repos set in the config, one chat in each of those repos is kept
 started and idle, so 'hopper chat new' (or the page) opens it at once.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
+		if check, _ := cmd.Flags().GetBool("check-config"); check {
+			configPath, _ := cmd.Flags().GetString("config")
+			if _, err := config.Load(configPath); err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "%s: ok\n", configPath)
+			return nil
+		}
 		listen, _ := cmd.Flags().GetString("listen")
 		dev, _ := cmd.Flags().GetBool("dev")
 		owner, _ := cmd.Flags().GetString("owner")
@@ -386,6 +394,7 @@ func init() {
 	daemonCmd.Flags().String("listen", "", "Also serve the HTTP API at this host:port")
 	daemonCmd.Flags().Bool("dev", false, "Serve the HTTP API on localhost without the tailnet check")
 	daemonCmd.Flags().String("owner", "", "Tailnet login allowed to call the HTTP API")
+	daemonCmd.Flags().Bool("check-config", false, "Check the config file this build would read, then exit")
 	daemonCmd.Flags().String("config", config.DefaultPath, "Config file: repos, the concurrency cap and the rest (missing means the defaults)")
 	daemonCmd.Flags().StringArray("harness", nil, "Replace a harness's command: <name>=<command> (repeatable)")
 	daemonCmd.Flags().String("tmux-server", tmuxSocket, "Name of the tmux server sessions run on (tmux -L)")

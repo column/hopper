@@ -34,6 +34,13 @@ install -d -m 700 "$config"
 new=$(mktemp "$bin/.hopper.XXXXXX")
 cp "$src/hopper" "$new"
 chmod 0755 "$new"
+# A config the new build cannot read would stop its daemon from starting, so
+# refuse before anything changes and leave the running daemon as it is.
+if ! check=$("$new" daemon --check-config 2>&1); then
+	rm -f "$new"
+	echo "DEPLOY FAILED: this build cannot read the config; the running daemon is unchanged: $check" >&2
+	exit 1
+fi
 mv -f "$new" "$bin/hopper"
 [ -x "$bin/hopper" ] || fail "$bin/hopper is not executable"
 # The laptop build of the same commit, which the daemon serves to hopper up.
