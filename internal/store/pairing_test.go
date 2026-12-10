@@ -54,3 +54,19 @@ func TestPairingTokenIsHashedAndANewOneRevokesTheOld(t *testing.T) {
 		}
 	}
 }
+
+func TestPairingTokensNeverStartWithADash(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t, filepath.Join(t.TempDir(), "hopper.db"))
+	t.Cleanup(func() { closeTestStore(t, s) })
+
+	for range 2000 {
+		p, err := s.CreatePairing(ctx)
+		if err != nil {
+			t.Fatalf("create pairing: %v", err)
+		}
+		if strings.HasPrefix(p.Token, "-") {
+			t.Fatalf("token %q starts with a dash, so `hopper up --pair <url> <token>` reads it as a flag", p.Token)
+		}
+	}
+}

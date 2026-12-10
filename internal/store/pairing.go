@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -22,13 +21,14 @@ type Pairing struct {
 }
 
 // CreatePairing makes a new pairing token and revokes any earlier one. Only a
-// hash is stored, so the returned token is the only copy.
+// hash is stored, so the returned token is the only copy. The token is hex so
+// it never starts with a dash, which a command line would read as a flag.
 func (s *Store) CreatePairing(ctx context.Context) (*Pairing, error) {
 	secret := make([]byte, 32)
 	if _, err := rand.Read(secret); err != nil {
 		return nil, fmt.Errorf("generate pairing token: %w", err)
 	}
-	p := Pairing{Token: base64.RawURLEncoding.EncodeToString(secret), CreatedAt: storedTime(s.now())}
+	p := Pairing{Token: hex.EncodeToString(secret), CreatedAt: storedTime(s.now())}
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `
 INSERT INTO pairing (id, token_hash, created_at)

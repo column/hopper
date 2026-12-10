@@ -42,7 +42,7 @@ func startPageLaptop(t *testing.T, d *daemon, env ...string) *pageLaptop {
 		t.Fatal(err)
 	}
 	upEnv := append(append(scrubbedEnv(), "HOPPER_HOME="+home, "HOME="+userHome), env...)
-	pair := exec.Command(hopperBin, "up", "--pair", "http://"+d.addr, d.token)
+	pair := exec.Command(hopperBin, "up", "--pair", "http://"+d.addr, "--", d.token)
 	pair.Env = upEnv
 	if out, err := pair.CombinedOutput(); err != nil {
 		t.Fatalf("hopper up --pair: %s: %v", out, err)

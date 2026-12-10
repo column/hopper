@@ -46,3 +46,17 @@ func TestListenPageKeepsItsPortAndKey(t *testing.T) {
 		t.Error("listening off loopback was allowed")
 	}
 }
+
+func TestThePrintedPairCommandTakesATokenThatStartsWithADash(t *testing.T) {
+	t.Cleanup(func() { _ = upCmd.Flags().Set("pair", "false") })
+	if err := upCmd.ParseFlags([]string{"--pair", "http://127.0.0.1:7467", "--", "-t3HKSMRo"}); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	args := upCmd.Flags().Args()
+	if err := upCmd.Args(upCmd, args); err != nil {
+		t.Fatalf("args %q: %v", args, err)
+	}
+	if args[1] != "-t3HKSMRo" {
+		t.Errorf("token is %q; want -t3HKSMRo", args[1])
+	}
+}

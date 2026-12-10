@@ -90,7 +90,7 @@ The snapshot is crash-consistent; SQLite recovers its write-ahead log on open. t
 The laptop calls the daemon with a pairing token, saved in `~/.hopper/client.json` on the laptop; the daemon keeps only its hash. Rotate it when the laptop is replaced or the token may have leaked. A new token replaces the old one at once.
 
 ```
-hopper up --pair http://devbox-bdoyle.tail3d4e4.ts.net:7467 "$(ssh devbox-bdoyle '~/.local/bin/hopper pair' | head -1)"
+hopper up --pair http://devbox-bdoyle.tail3d4e4.ts.net:7467 -- "$(ssh devbox-bdoyle '~/.local/bin/hopper pair' | head -1)"
 ```
 
 Restart `hopper up` if it is running. `make deploy` also pairs, but only when the saved token stops working.

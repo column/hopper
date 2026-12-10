@@ -47,7 +47,7 @@ page on 127.0.0.1 and open it as an app window. SIGINT or SIGTERM stops it.
 
 Pair first with the daemon's address and a token from 'hopper pair':
 
-  hopper up --pair http://127.0.0.1:7467 <token>
+  hopper up --pair http://127.0.0.1:7467 -- <token>
 
 That writes $HOPPER_HOME/client.json (mode 0600). While one hopper up runs,
 another only opens its window again. The page keeps its port and key across
@@ -109,7 +109,7 @@ func runUp(
 ) error {
 	cfg, err := client.LoadConfig(home)
 	if errors.Is(err, client.ErrNotPaired) {
-		return fmt.Errorf("%w; run `hopper pair` on the daemon's machine, then `hopper up --pair <daemon url> <token>` here", err)
+		return fmt.Errorf("%w; run `hopper pair` on the daemon's machine, then `hopper up --pair <daemon url> -- <token>` here", err)
 	}
 	if err != nil {
 		return err
@@ -355,7 +355,7 @@ func listenLoopback(addr string) (net.Listener, error) {
 }
 
 func init() {
-	upCmd.Flags().Bool("pair", false, "Save the daemon's URL and pairing token: hopper up --pair <url> <token>")
+	upCmd.Flags().Bool("pair", false, "Save the daemon's URL and pairing token: hopper up --pair <url> -- <token>")
 	upCmd.Flags().String("listen", "", "Serve the page at this loopback address (default: the port it had last time, else a free one)")
 	upCmd.Flags().Bool("no-window", false, "Print the page link without opening a window")
 	rootCmd.AddCommand(upCmd)

@@ -31,7 +31,7 @@ if [ "$status" != 200 ]; then
 	echo "laptop: pairing with $url (the saved token got $status)"
 	# shellcheck disable=SC2088 # the devbox's shell expands ~
 	token=$(ssh "$host" '~/.local/bin/hopper pair' | head -1)
-	HOPPER_HOME=$laptop_home "$laptop_bin" up --pair "$url" "$token"
+	HOPPER_HOME=$laptop_home "$laptop_bin" up --pair "$url" -- "$token"
 else
 	echo "laptop: already paired with $url"
 fi
