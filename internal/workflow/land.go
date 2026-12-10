@@ -21,9 +21,10 @@ const MessageLand store.MessageKind = "land"
 var commitID = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
 
 // landRepo is the task's repo when it lands on main rather than through a PR.
+// A task with a PR goes through it, whatever its repo.
 func (s *Service) landRepo(t store.Task) (config.Repo, bool) {
 	repo, ok := s.cfg.Repo(cmp.Or(t.Repo, s.cfg.DefaultRepo))
-	return repo, ok && repo.Land == config.LandMain
+	return repo, ok && repo.Land == config.LandMain && t.PRURL == ""
 }
 
 // defaultOptions are Ben's choices on a card for stage when the agent names

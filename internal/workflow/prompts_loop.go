@@ -183,3 +183,7 @@ func benRedirect(tk Ticket, text string, repo config.Repo) string {
 	}
 	return msg + "."
 }
+
+func prAdoptedMessage(tk Ticket, url string) string {
+	return fmt.Sprintf("hopper took %s as the PR of %s and moved the task to stage pr. hopper now watches it and brings Ben its CI, reviewers and merge cards, so stop polling it yourself. Fix what hopper sends you about it, such as failing CI or review comments.", url, tk.name())
+}

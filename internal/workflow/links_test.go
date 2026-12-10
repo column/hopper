@@ -119,6 +119,13 @@ func TestLinkRefusals(t *testing.T) {
 func TestThePRLeadsTheLinksWithoutTheAgentAddingIt(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
+	// In landing, a PR link is not adopted as the task's PR.
+	if _, err := h.store.UpdateTask(h.ctx, h.task.ID, func(t *store.Task) error {
+		t.Stage = store.StageLanding
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	pr := "https://github.com/column/hopper/pull/42"
 	if _, err := h.flow.SetLink(h.ctx, h.sess.ID, pr, "my PR"); err != nil {
 		t.Fatal(err)

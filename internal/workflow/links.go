@@ -42,12 +42,20 @@ func (s *Service) SetLink(ctx context.Context, sessionID, raw, label string) (ta
 		if err != nil {
 			return err
 		}
+		have := false
 		for _, l := range task.FoldLinks(linkChanges(events)) {
 			if l.URL == u && l.Text == task.LinkText(u, label) {
-				return nil
+				have = true
 			}
 		}
-		return tx.SetLink(ctx, sess.TaskID, store.LinkChange{URL: u, Label: label, SessionID: sess.ID})
+		if !have {
+			if err := tx.SetLink(ctx, sess.TaskID, store.LinkChange{URL: u, Label: label, SessionID: sess.ID}); err != nil {
+				return err
+			}
+		}
+		// Linking the PR again adopts one linked before adoption existed.
+		_, err = s.adoptPR(ctx, tx, sess.TaskID, u)
+		return err
 	})
 	if err != nil {
 		return task.Link{}, err

@@ -148,7 +148,7 @@ func (w *Watcher) failed(ctx context.Context, taskID string, err error) error {
 }
 
 // ref is the task's PR: the one recorded, unless it was closed without
-// merging, else the one its branch has now. A branch with none is a zero
+// merging, else the one hopper adopted, else the one its branch has now. A branch with none is a zero
 // number.
 func (w *Watcher) ref(ctx context.Context, t store.Task, repo workflow.PRRepo) (pr.Ref, error) {
 	p, err := w.store.GetPR(ctx, t.ID)
@@ -160,6 +160,10 @@ func (w *Watcher) ref(ctx context.Context, t store.Task, repo workflow.PRRepo) (
 	}
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return pr.Ref{}, err
+	}
+	// A PR the agent opened on another branch, which hopper adopted.
+	if ref, ok := pr.ParseURL(t.PRURL); ok && err != nil {
+		return ref, nil
 	}
 	found, err := pr.Find(ctx, w.gh, repo.GitHub, repo.Branch)
 	if errors.Is(err, pr.ErrNoPR) {

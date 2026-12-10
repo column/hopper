@@ -741,7 +741,14 @@ func (s *Service) makeTask(ctx context.Context, id, ticket, title, branch, paren
 		if err := tx.DeleteChat(ctx, id); err != nil {
 			return err
 		}
-		return s.Queue(ctx, tx, store.Message{TaskID: id, Role: store.SessionRoleMain, Kind: MessagePromoted, Body: chatPromoted(ticket)})
+		if err := s.Queue(ctx, tx, store.Message{TaskID: id, Role: store.SessionRoleMain, Kind: MessagePromoted, Body: chatPromoted(ticket)}); err != nil {
+			return err
+		}
+		if err := s.adoptLinkedPR(ctx, tx, id); err != nil {
+			return err
+		}
+		promoted, err = tx.GetTask(ctx, id)
+		return err
 	})
 	return promoted, err
 }

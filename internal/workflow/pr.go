@@ -37,6 +37,9 @@ type PRRepo struct {
 // PRRepoOf is the task's repo on GitHub and its branch, or false when the
 // task's repo names none in the config.
 func (s *Service) PRRepoOf(t store.Task) (PRRepo, bool) {
+	if ref, ok := pr.ParseURL(t.PRURL); ok {
+		return PRRepo{GitHub: ref.Repo, Branch: t.Branch}, true
+	}
 	name := t.Repo
 	if name == "" {
 		name = s.cfg.DefaultRepo
@@ -60,7 +63,7 @@ func (s *Service) ApplyPR(ctx context.Context, taskID string, now pr.Status) err
 	if t.Stage != store.StagePR || !t.ClosedAt.IsZero() {
 		return nil
 	}
-	repo, _ := s.cfg.Repo(cmp.Or(t.Repo, s.cfg.DefaultRepo))
+	repo := s.prRepo(*t)
 	policy := pr.Policy{SkipReviewers: repo.Reviewers == config.ReviewersSkip, Reviewbot: repo.Reviewbot}
 	if err := s.countIdlePoll(ctx, t.ID, now); err != nil {
 		return err

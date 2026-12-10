@@ -190,3 +190,24 @@ func TestAFailedLookIsHandedToTheWorkflow(t *testing.T) {
 		t.Errorf("applied %+v, failed %v; want the task with no PR applied as usual", flow.applied, flow.failed)
 	}
 }
+
+func TestAnAdoptedPRIsReadByItsURLNotLookedForByBranch(t *testing.T) {
+	st, ctx := setup(t)
+	task, err := st.CreateTask(ctx, store.Task{Title: "adopted", Repo: "hopper", Branch: "eng-1-a", Stage: store.StagePR,
+		PRURL: "https://github.com/column/hopper/pull/5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeGH{prs: map[string]int{"eng-1-a": 9}}
+	flow := &fakeFlow{}
+	w := New(Deps{Store: st, Flow: flow, GH: f, Interval: time.Hour})
+	if err := w.Poll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"api graphql"}; !slices.Equal(f.calls, want) {
+		t.Errorf("gh calls = %v, want %v", f.calls, want)
+	}
+	if want := []applied{{task: task.ID, number: 5}}; !slices.Equal(flow.applied, want) {
+		t.Errorf("applied %+v, want %+v", flow.applied, want)
+	}
+}
