@@ -29,5 +29,5 @@ Some turn ends are held once with a reminder: a brief that was not rewritten, a 
 
 1. `hopper answer` any question Ben asked you.
 2. `hopper brief set`.
-3. `hopper ask`, `hopper run -f` or `hopper review` if you need Ben.
+3. `hopper ask`, `hopper run -f` or `hopper ready` if you need Ben.
 4. End your turn.
