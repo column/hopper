@@ -105,6 +105,9 @@ type Service struct {
 	// commentMu keeps a look at comments from landing while a posted comment
 	// is not yet recorded as hopper's.
 	commentMu sync.Mutex
+	// withdrawMu keeps a send from being withdrawn once the outbox has
+	// started to deliver it.
+	withdrawMu sync.Mutex
 
 	mu        sync.Mutex
 	answering map[string]bool

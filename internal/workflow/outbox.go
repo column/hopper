@@ -166,8 +166,16 @@ func (s *Service) deliverMessage(ctx context.Context, id string) error {
 	// Until the delivery is recorded, deliverNext must not hold the turn this
 	// message starts for it. It still holds the turn that was ending when the
 	// send began: the outbox can wake between a turn's end and its steps.
+	// Marked and read again under withdrawMu, so a send withdrawn meanwhile
+	// is not typed.
+	s.withdrawMu.Lock()
 	s.markSending(m.ID, sending{sessionID: sess.ID, fromTurn: sess.Turn})
-	defer s.unmarkSending(m.ID)
+	m, err = s.store.GetMessage(ctx, id)
+	s.withdrawMu.Unlock()
+	defer s.unmarkSending(id)
+	if err != nil || m.State != store.MessagePending {
+		return err
+	}
 	attempts, sendErr := s.send(ctx, sess.ID, m.Body)
 	if sendErr != nil && ctx.Err() != nil {
 		return nil

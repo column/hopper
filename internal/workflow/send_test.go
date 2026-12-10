@@ -63,3 +63,29 @@ func TestASendIsDeliveredWhenTheSessionIsIdle(t *testing.T) {
 		}
 	}
 }
+
+// A send whose delivery has started cannot be withdrawn: the text is being
+// typed, so it is recorded as delivered.
+func TestASendBeingDeliveredIsNotWithdrawn(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.started(h.sess.ID)
+	err := h.store.InTx(h.ctx, func(tx store.Tx) error {
+		return h.flow.Queue(h.ctx, tx, store.Message{TaskID: h.task.ID, Role: store.SessionRoleMain, Kind: MessageSend, Body: "hi"})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := h.messages()[0].ID
+	var withdrawErr error
+	h.duringSend = func() { withdrawErr = h.flow.withdraw(h.ctx, id, context.Canceled) }
+	if err := h.deliver(); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(withdrawErr, context.Canceled) {
+		t.Errorf("withdraw during the send: %v", withdrawErr)
+	}
+	if ms := h.messages(); ms[0].State != store.MessageDelivered || len(h.sent) != 1 {
+		t.Errorf("message %+v, sent %q; want it delivered once", ms[0], h.sent)
+	}
+}

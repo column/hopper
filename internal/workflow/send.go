@@ -66,9 +66,15 @@ func (s *Service) Send(ctx context.Context, id, text string) (int, error) {
 	}
 }
 
-// withdraw marks a send's message failed if it is still pending, and returns
-// cause with whatever went wrong doing so.
+// withdraw marks a send's message failed if it is still pending and the
+// outbox has not started to deliver it, and returns cause with whatever went
+// wrong doing so. One already being typed is left to be delivered.
 func (s *Service) withdraw(ctx context.Context, id string, cause error) error {
+	s.withdrawMu.Lock()
+	defer s.withdrawMu.Unlock()
+	if s.isSending(id) {
+		return fmt.Errorf("%w; its delivery had already started", cause)
+	}
 	_, err := s.store.UpdateMessage(context.WithoutCancel(ctx), id, store.EventMessageSendFailed, func(m *store.Message) error {
 		if m.State != store.MessagePending {
 			return errNotPending
@@ -84,4 +90,11 @@ func (s *Service) withdraw(ctx context.Context, id string, cause error) error {
 		return errors.Join(cause, err)
 	}
 	return cause
+}
+
+func (s *Service) isSending(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.sending[id]
+	return ok
 }
