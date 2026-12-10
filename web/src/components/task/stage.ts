@@ -75,11 +75,14 @@ function prSub(pr: PRView, mergeCard: boolean): [string, ChipTone] {
   if (waits.has("merge")) return ["merging", "plain"];
   if (pr.ci === "unknown") return ["CI unknown: hopper can't read the checks", "warn"];
   if (pr.ci === "pending" || waits.has("ci")) return ["CI running", "plain"];
-  if (pr.review === "CHANGES_REQUESTED") return ["changes requested", "bad"];
+  // Past this point CI is passing or there is none; passing is said beside
+  // whoever has to act.
+  const ci = pr.ci === "passing" ? " · CI passed" : "";
+  if (pr.review === "CHANGES_REQUESTED") return ["changes requested" + ci, "bad"];
   if (mergeCard) return ["ready to merge", "good"];
-  if (waits.has("reviewers")) return ["waiting on reviewers", "plain"];
-  if (pr.review === "APPROVED") return ["approved", "good"];
-  if (pr.review === "REVIEW_REQUIRED") return ["needs a reviewer", "warn"];
+  if (waits.has("reviewers")) return ["waiting on reviewers" + ci, "plain"];
+  if (pr.review === "APPROVED") return ["approved" + ci, "good"];
+  if (pr.review === "REVIEW_REQUIRED") return ["needs a reviewer" + ci, "warn"];
   if (pr.ci === "passing") return ["CI passed", "plain"];
   return ["open", "plain"];
 }

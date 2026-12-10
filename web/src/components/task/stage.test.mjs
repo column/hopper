@@ -41,9 +41,13 @@ test("an open PR says what it waits on, the most pressing first", () => {
   assert.equal(label(row({ pr: pr({ ci: "passing", waits: [], mergeable: "conflict" }) })), "PR #40242 · merge conflict");
   assert.equal(label(row({ pr: pr({ ci: "unknown", waits: [] }) })), "PR #40242 · CI unknown: hopper can't read the checks");
   assert.equal(label(row({ pr: pr({ ci: "unknown", waits: ["ci"] }) })), "PR #40242 · CI unknown: hopper can't read the checks");
-  assert.equal(label(row({ pr: pr({ ci: "passing", waits: ["reviewers"] }) })), "PR #40242 · waiting on reviewers");
-  assert.equal(label(row({ pr: pr({ ci: "passing", waits: [], review: "APPROVED" }) })), "PR #40242 · approved");
-  assert.equal(label(row({ pr: pr({ ci: "passing", waits: [], review: "CHANGES_REQUESTED" }) })), "PR #40242 · changes requested");
+  assert.equal(label(row({ pr: pr({ ci: "passing", waits: ["reviewers"] }) })), "PR #40242 · waiting on reviewers · CI passed");
+  assert.equal(label(row({ pr: pr({ ci: "none", waits: ["reviewers"] }) })), "PR #40242 · waiting on reviewers");
+  assert.equal(label(row({ pr: pr({ ci: "failing", waits: ["reviewers"] }) })), "PR #40242 · CI failed");
+  assert.equal(label(row({ pr: pr({ ci: "unknown", waits: ["reviewers"] }) })), "PR #40242 · CI unknown: hopper can't read the checks");
+  assert.equal(label(row({ pr: pr({ ci: "passing", waits: [], review: "REVIEW_REQUIRED" }) })), "PR #40242 · needs a reviewer · CI passed");
+  assert.equal(label(row({ pr: pr({ ci: "passing", waits: [], review: "APPROVED" }) })), "PR #40242 · approved · CI passed");
+  assert.equal(label(row({ pr: pr({ ci: "passing", waits: [], review: "CHANGES_REQUESTED" }) })), "PR #40242 · changes requested · CI passed");
   assert.equal(label(row({ pr: pr({ ci: "passing", waits: [] }), requests: [{ type: "merge" }] })), "PR #40242 · ready to merge");
   assert.equal(label(row({ pr: pr({ ci: "passing", waits: ["merge"] }) })), "PR #40242 · merging");
 });
