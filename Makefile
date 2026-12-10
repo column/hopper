@@ -52,7 +52,7 @@ install: web
 deploy: export FORCE := $(FORCE)
 deploy:
 	scripts/deploy-check.sh
-	$(MAKE) build-all
+	$(MAKE) build-all VERSION=$(VERSION)
 	python3 deploy/with-lock.py "$(HOME)/.cache/hopper-deploy.lock" \
 		sh -c 'go install -ldflags "$(LDFLAGS)" ./cmd/hopper && deploy/deploy.sh $(HOST)'
 
