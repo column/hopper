@@ -89,7 +89,7 @@ export function Reviewers({ request, active, submit }: Props) {
   return (
     <div>
       <Overview>
-        PR #{c.pr.number} · {ciText(c.ci)} · {whyText(c.why)}
+        PR #{c.pr.number} · {whyText(c.why)}
       </Overview>
       <PRTitle pr={c.pr} />
       <ItemBox title={people.length > 0 ? "Who to ask" : "No suggestions: add someone with t"}>
