@@ -137,6 +137,9 @@ func (s *Service) SetSetting(ctx context.Context, c SettingChange) (task.Setting
 			if err := cancelLoopQuestions(ctx, tx, taskID); err != nil {
 				return err
 			}
+			if err := cancelReviewerRequests(ctx, tx, taskID); err != nil {
+				return err
+			}
 			return s.toBen(ctx, tx, taskID, l, coder, request.Review{Summary: skippedSummary(l.Round)}, diff)
 		case c.On && t.Stage == store.StageCoding && l != nil && l.Phase == store.LoopPhaseBen:
 			// A skip marked before the setting existed.
@@ -218,6 +221,37 @@ func cancelLoopQuestions(ctx context.Context, tx store.Tx, taskID string) error 
 	for _, r := range open {
 		var q request.Question
 		if json.Unmarshal(r.Payload, &q) != nil || (q.Action != request.ActionLoopCap && q.Action != request.ActionReviewerSilent) {
+			continue
+		}
+		if _, err := tx.UpdateRequest(ctx, r.ID, store.EventRequestCancelled, func(r *store.Request) error {
+			r.State = store.RequestCancelled
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// cancelReviewerRequests cancels what the task's reviewers raised and Ben has
+// not answered: once the reviewer is stopped, nothing would take the answer.
+func cancelReviewerRequests(ctx context.Context, tx store.Tx, taskID string) error {
+	sessions, err := tx.ListSessions(ctx, store.SessionFilter{TaskID: taskID, IncludeEnded: true})
+	if err != nil {
+		return err
+	}
+	reviewers := map[string]bool{}
+	for _, sess := range sessions {
+		if sess.Role == store.SessionRoleReview {
+			reviewers[sess.ID] = true
+		}
+	}
+	open, err := tx.ListRequests(ctx, store.RequestFilter{TaskID: taskID})
+	if err != nil {
+		return err
+	}
+	for _, r := range open {
+		if !reviewers[r.SessionID] {
 			continue
 		}
 		if _, err := tx.UpdateRequest(ctx, r.ID, store.EventRequestCancelled, func(r *store.Request) error {

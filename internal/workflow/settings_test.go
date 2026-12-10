@@ -401,6 +401,34 @@ func TestAgentReviewOffCancelsTheLoopsQuestions(t *testing.T) {
 	}
 }
 
+func TestAgentReviewOffCancelsTheStoppedReviewersAsks(t *testing.T) {
+	h := newHarness(t)
+	h.withDocs()
+	h.change(h.inWorktree())
+	rev := h.inAgentReview()
+	asked, err := h.flow.Ask(h.ctx, rev.ID, request.Question{Text: "Is the flag meant to default on?", Options: []string{"Yes", "No"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	coders, err := h.flow.Ask(h.ctx, h.sess.ID, request.Question{Text: "Tabs or spaces?", Options: []string{"Tabs", "Spaces"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h.set(task.SettingAgentReview, false)
+	h.wantCancelled(asked.ID)
+	var types []store.RequestType
+	for _, r := range h.open() {
+		types = append(types, r.Type)
+		if r.Type == store.RequestQuestion && r.ID != coders.ID {
+			t.Errorf("open question %s is not the coder's", r.ID)
+		}
+	}
+	if len(types) != 2 {
+		t.Errorf("open = %v, want Ben's review card and the coder's question", types)
+	}
+}
+
 func TestAgentReviewOnWhileTheCoderAnswersBenStartsAfterItsTurn(t *testing.T) {
 	h := newHarness(t)
 	onDiff, onDoc := h.commentedRound()
