@@ -35,10 +35,12 @@ var errRestart = errors.New("hopper up updated itself; restarting")
 // laptop build from CI, swaps it in and restarts hopper up, waiting while a
 // run is in flight. When it can't, the page says so and Ben restarts it.
 type updater struct {
-	own     api.Build
-	exe     string
-	daemon  func(context.Context) (api.Build, error)
-	busy    func() bool
+	own    api.Build
+	exe    string
+	daemon func(context.Context) (api.Build, error)
+	// quiesce stops runs from starting if none is running, and says whether
+	// it did; hopper up then restarts at once.
+	quiesce func() bool
 	fetch   func(ctx context.Context, commit, dir string) (string, error)
 	commit  func(ctx context.Context, binary string) (string, error)
 	show    func(*web.Update)
@@ -48,6 +50,8 @@ type updater struct {
 	failed    string
 	failedErr string
 	retryAt   time.Time
+	// installed is the commit swapped in, waiting for runs to end.
+	installed string
 }
 
 func (u *updater) Run(ctx context.Context) error {
@@ -81,15 +85,18 @@ func (u *updater) tick(ctx context.Context) bool {
 		u.show(&pending)
 		return false
 	}
-	if u.busy() {
-		pending.Error = "a run is in flight; hopper up updates itself once it ends"
-		u.show(&pending)
-		return false
+	if u.installed != b.Commit {
+		if err := u.install(ctx, b.Commit); err != nil {
+			slog.Warn("hopper up could not update itself to the daemon's build", "commit", b.Commit, "err", err)
+			u.failed, u.failedErr, u.retryAt = b.Commit, err.Error(), u.now().Add(updateRetry)
+			pending.Error = u.failedErr
+			u.show(&pending)
+			return false
+		}
+		u.installed = b.Commit
 	}
-	if err := u.install(ctx, b.Commit); err != nil {
-		slog.Warn("hopper up could not update itself to the daemon's build", "commit", b.Commit, "err", err)
-		u.failed, u.failedErr, u.retryAt = b.Commit, err.Error(), u.now().Add(updateRetry)
-		pending.Error = u.failedErr
+	if !u.quiesce() {
+		pending.Error = "a run is in flight; hopper up restarts into the update once it ends"
 		u.show(&pending)
 		return false
 	}

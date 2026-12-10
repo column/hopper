@@ -45,7 +45,7 @@ type stepJob struct {
 // start runs the request's approved steps in the background unless they are
 // already running. s.mu is held.
 func (s *Service) start(id string) {
-	if s.active[id] {
+	if s.active[id] || s.quiesced {
 		return
 	}
 	s.active[id] = true

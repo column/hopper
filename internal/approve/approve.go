@@ -167,6 +167,8 @@ type Service struct {
 	base   context.Context
 	held   map[string]workflow.RunView
 	active map[string]bool
+	// quiesced stops runs from starting while hopper up restarts.
+	quiesced bool
 }
 
 func New(cfg Config) *Service {
@@ -193,12 +195,17 @@ func New(cfg Config) *Service {
 }
 
 // Wake asks for the held runs to be read from the daemon again.
-// Busy reports whether a run is executing or holding the tailnet, which a
-// restart of hopper up would cut short.
-func (s *Service) Busy() bool {
+// Quiesce is for a restart of hopper up: when no run is executing (a run
+// holds its tailnet only while it executes), it stops any more from starting
+// and reports true. Otherwise it changes nothing.
+func (s *Service) Quiesce() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return len(s.active) > 0 || len(s.held) > 0
+	if len(s.active) > 0 {
+		return false
+	}
+	s.quiesced = true
+	return true
 }
 
 func (s *Service) Wake() {
@@ -335,6 +342,9 @@ func (s *Service) Approve(
 	defer s.mu.Unlock()
 	if s.base == nil {
 		return RunStatus{}, errors.New("runs cannot start until hopper up is running")
+	}
+	if s.quiesced {
+		return RunStatus{}, errors.New("hopper up is restarting into an update; approve again in a few seconds")
 	}
 	v := s.held[id]
 	st, err := s.status(ctx, v)

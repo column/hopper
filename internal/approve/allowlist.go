@@ -16,7 +16,7 @@ import (
 // held.
 func (s *Service) allowlist(ctx context.Context, id string) error {
 	v := s.held[id]
-	if !s.pciAllowlist || s.base == nil || v.Run.Site != run.SitePCI || !allAllowed(v.Run) {
+	if !s.pciAllowlist || s.base == nil || s.quiesced || v.Run.Site != run.SitePCI || !allAllowed(v.Run) {
 		return nil
 	}
 	st, err := s.status(ctx, v)

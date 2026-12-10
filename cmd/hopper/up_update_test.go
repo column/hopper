@@ -37,7 +37,7 @@ func newUpdateHarness(t *testing.T) *updateHarness {
 		daemon: func(context.Context) (api.Build, error) {
 			return h.daemonBuild, nil
 		},
-		busy: func() bool { return h.isBusy },
+		quiesce: func() bool { return !h.isBusy },
 		fetch: func(_ context.Context, commit, dir string) (string, error) {
 			h.fetched++
 			if h.fetchErr != nil {
@@ -88,15 +88,20 @@ func TestHopperUpUpdatesItselfToTheDaemonsBuild(t *testing.T) {
 	}
 }
 
-func TestHopperUpWaitsForARunBeforeUpdating(t *testing.T) {
+func TestHopperUpWaitsForARunBeforeRestarting(t *testing.T) {
 	h := newUpdateHarness(t)
 	h.daemonBuild = api.Build{Version: "2", Commit: "bbbb"}
+	h.builds = "bbbb"
 	h.isBusy = true
-	if h.tick(context.Background()) || h.fetched != 0 {
-		t.Fatal("updated during a run")
+	if h.tick(context.Background()) || h.restarted {
+		t.Fatal("restarted during a run")
 	}
 	if h.shown == nil || h.shown.Commit != "bbbb" || h.shown.Error == "" {
 		t.Errorf("shown %+v, want the pending build and why it waits", h.shown)
+	}
+	h.isBusy = false
+	if !h.tick(context.Background()) || h.fetched != 1 {
+		t.Errorf("restarted = %v after the run, fetched %d times; want a restart with no second fetch", h.restarted, h.fetched)
 	}
 }
 

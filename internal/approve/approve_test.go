@@ -907,3 +907,24 @@ func TestTheSitesWarningIsShownBeforeApproval(t *testing.T) {
 		t.Errorf("warning = %q", st.Warning)
 	}
 }
+
+func TestQuiesceWaitsForARunAndThenRefusesNewOnes(t *testing.T) {
+	h := newHarness(t)
+	if !h.svc.Quiesce() {
+		t.Fatal("quiesce with nothing running = false")
+	}
+	v := h.offer(clustersThenNodes())
+	if _, err := h.svc.Approve(h.ctx, v.ID, h.status(v.ID).Digest, nil); err == nil || !strings.Contains(err.Error(), "restarting") {
+		t.Errorf("approve while quiesced: %v; want it refused until hopper up restarts", err)
+	}
+	if ran := h.site.ran(); len(ran) != 0 {
+		t.Errorf("ran %q while quiesced", ran)
+	}
+	h.svc.mu.Lock()
+	h.svc.quiesced = false
+	h.svc.active[v.ID] = true
+	h.svc.mu.Unlock()
+	if h.svc.Quiesce() {
+		t.Error("quiesce with a run executing = true")
+	}
+}

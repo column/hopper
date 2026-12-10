@@ -216,7 +216,7 @@ func runUp(
 		own:     api.Build{Version: version, Commit: commit},
 		exe:     exe,
 		daemon:  daemon.Build,
-		busy:    runs.Busy,
+		quiesce: runs.Quiesce,
 		fetch:   fetchFromCI,
 		commit:  builtCommit,
 		show:    hub.SetUpdate,
