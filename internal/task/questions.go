@@ -31,7 +31,7 @@ type Question struct {
 	// MessageID is the outbox message that carries the question.
 	MessageID string `json:"-"`
 	// Reminded is set once a turn that ended with it unanswered was kept going.
-	Reminded bool `json:"-"`
+	Reminded bool `json:"reminded"`
 }
 
 func (q Question) Answered() bool { return !q.AnsweredAt.IsZero() }

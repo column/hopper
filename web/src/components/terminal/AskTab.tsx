@@ -1,86 +1,197 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
 import { ask, type TaskQuestion } from "~/api/client";
 import { keys, useTask } from "~/api/queries";
 import { ErrorText } from "~/components/requests/common";
 import { age } from "~/lib/time";
 import { BlockView } from "~/review/Blocks";
 import { splitBlocks } from "~/review/markdown";
-import { askKey, questionLimit, questionToSend, waitingText } from "./asking";
+import {
+  askKey,
+  firstLine,
+  move,
+  moveKey,
+  newestFirst,
+  questionLimit,
+  questionToSend,
+  type RowState,
+  rowState,
+  selected,
+  sentQuestion,
+  unread,
+  waitingText,
+} from "./asking";
 
-// AskTab is Ben's questions to the task's coder and its answers, newest last,
-// with a box to ask the next one. Answers are markdown, rendered as elements.
-// It stays mounted while another tab shows, so a question being written is
-// kept.
+const SEEN_KEY = "hopper-ask-seen";
+const SEEN_LIMIT = 500;
+
+// useSeen is the questions whose answers Ben has opened, kept in the
+// browser so a dot marks an answer until he opens it.
+function useSeen(): [ReadonlySet<string>, (id: string) => void] {
+  const [seen, setSeen] = useState<ReadonlySet<string>>(() => {
+    try {
+      return new Set(JSON.parse(localStorage.getItem(SEEN_KEY) ?? "[]") as string[]);
+    } catch {
+      return new Set();
+    }
+  });
+  const mark = (id: string) =>
+    setSeen((s) => {
+      if (s.has(id)) return s;
+      const next = [...s, id].slice(-SEEN_LIMIT);
+      localStorage.setItem(SEEN_KEY, JSON.stringify(next));
+      return new Set(next);
+    });
+  return [seen, mark];
+}
+
+// AskTab is Ben's questions to the task's coder: the ask box and the
+// questions, newest first, on the left, and the selected question with its
+// rendered answer on the right. It stays mounted while another tab shows, so
+// a question being written is kept.
 export function AskTab({ taskId, active }: { taskId: string; active: boolean }) {
   const detail = useTask(taskId).data;
-  const questions = detail?.task.id === taskId ? (detail.questions ?? []) : [];
-  const list = useRef<HTMLDivElement>(null);
-  const answeredCount = questions.filter((q) => q.state === "answered").length;
+  const list = useMemo(() => newestFirst(detail?.task.id === taskId ? (detail.questions ?? []) : []), [detail, taskId]);
+  const [pickedId, setPickedId] = useState<string | null>(null);
+  const [sent, setSent] = useState<{ before: ReadonlySet<string>; text: string } | null>(null);
+  const [seen, markSeen] = useSeen();
+  const current = selected(list, pickedId);
 
   useEffect(() => {
-    const el = list.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [questions.length, answeredCount, active]);
+    setPickedId(null);
+    setSent(null);
+  }, [taskId]);
 
-  const now = Date.now();
+  useEffect(() => {
+    if (!sent) return;
+    const q = sentQuestion(list, sent.before, sent.text);
+    if (!q) return;
+    setPickedId(q.id);
+    setSent(null);
+  }, [list, sent]);
+
+  useEffect(() => {
+    if (active && current?.state === "answered") markSeen(current.id);
+  }, [active, current?.id, current?.state]);
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col" hidden={!active}>
-      <div ref={list} className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-1">
-        {questions.length === 0 ? (
-          <p className="pt-6 text-center text-[13px] text-muted-foreground">
-            Ask the task's agent a question. It answers here, and carries on with its work.
-          </p>
+    <div className="flex min-h-0 flex-1 border-t" hidden={!active}>
+      <div className="flex w-[340px] min-w-[260px] shrink-0 flex-col border-r">
+        <AskBox taskId={taskId} onSent={(text) => setSent({ before: new Set(list.map((q) => q.id)), text })} />
+        <QuestionList list={list} current={current} seen={seen} onPick={setPickedId} />
+      </div>
+      <div className="no-scrollbar min-w-0 flex-1 overflow-y-auto px-5 py-3">
+        {current ? (
+          <QuestionView key={current.id} q={current} />
         ) : (
-          <ol className="grid gap-4 pb-3">
-            {questions.map((q) => (
-              <QA key={q.id} q={q} now={now} />
-            ))}
-          </ol>
+          <p className="pt-6 text-center text-[13px] text-muted-foreground">Ask the task's agent a question. It answers here, and carries on with its work.</p>
         )}
       </div>
-      <AskBox taskId={taskId} />
     </div>
   );
 }
 
-function QA({ q, now }: { q: TaskQuestion; now: number }) {
+const stateLabel: Record<RowState, string> = { waiting: "waiting", reminded: "reminded", answered: "answered" };
+const stateTone: Record<RowState, string> = {
+  waiting: "text-muted-foreground",
+  reminded: "text-yellow-700 dark:text-yellow-500",
+  answered: "text-green-700 dark:text-green-500",
+};
+
+function QuestionList({
+  list,
+  current,
+  seen,
+  onPick,
+}: {
+  list: TaskQuestion[];
+  current: TaskQuestion | undefined;
+  seen: ReadonlySet<string>;
+  onPick: (id: string) => void;
+}) {
+  const rowRef = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    rowRef.current?.scrollIntoView({ block: "nearest" });
+  }, [current?.id]);
+  if (list.length === 0) return null;
+  const now = Date.now();
   return (
-    <li className="grid gap-2">
-      <div className="ml-auto max-w-[85%] rounded-lg bg-gray-100 px-3 py-2 text-[13px] whitespace-pre-wrap [overflow-wrap:anywhere] dark:bg-white/[0.07]">
-        {q.text}
-        <span className="mt-1 block text-right text-[11px] text-muted-foreground">
-          {q.id} · {age(q.asked_at, now)}
-        </span>
+    <ol
+      aria-label="Questions"
+      tabIndex={0}
+      className="no-scrollbar min-h-0 flex-1 overflow-y-auto py-1 outline-none"
+      onKeyDown={(e) => {
+        const delta = moveKey(e.key);
+        if (delta === 0 || e.metaKey || e.ctrlKey || e.altKey) return;
+        e.preventDefault();
+        const id = move(list, current?.id, delta);
+        if (id) onPick(id);
+      }}
+    >
+      {list.map((q) => {
+        const state = rowState(q);
+        const isCurrent = q.id === current?.id;
+        return (
+          <li key={q.id} ref={isCurrent ? rowRef : undefined}>
+            <button
+              type="button"
+              aria-current={isCurrent || undefined}
+              className={cn(
+                "grid w-full cursor-pointer grid-cols-[8px_1fr_auto] items-baseline gap-x-2 px-3 py-1.5 text-left text-[13px]",
+                isCurrent ? "bg-gray-100 dark:bg-white/[0.07]" : "hover:bg-gray-50 dark:hover:bg-white/[0.03]",
+              )}
+              onClick={(e) => {
+                onPick(q.id);
+                // Safari does not focus a clicked button; j/k need the list focused.
+                e.currentTarget.closest("ol")?.focus();
+              }}
+            >
+              <span className={cn("size-1.5 self-center rounded-full", unread(q, seen) && "bg-blue-500")} aria-label={unread(q, seen) ? "unread answer" : undefined} />
+              <span className="truncate">{firstLine(q.text)}</span>
+              <span className="text-[11px] text-muted-foreground tabular-nums">{age(q.asked_at, now)}</span>
+              <span />
+              <span className={cn("text-[11px]", stateTone[state])}>{stateLabel[state]}</span>
+            </button>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function QuestionView({ q }: { q: TaskQuestion }) {
+  const blocks = useMemo(() => splitBlocks(q.answer ?? ""), [q.answer]);
+  const now = Date.now();
+  return (
+    <article className="grid max-w-[820px] gap-3">
+      <div>
+        <p className="mb-1 text-[11px] text-muted-foreground">
+          You asked · {age(q.asked_at, now)} · {q.id}
+        </p>
+        <p className="text-[14px] font-medium whitespace-pre-wrap [overflow-wrap:anywhere]">{q.text}</p>
       </div>
       {q.state === "answered" && q.answer ? (
-        <Answer text={q.answer} at={q.answered_at ? age(q.answered_at, now) : ""} />
+        <div className="text-[13px] leading-relaxed">
+          <p className="mb-1.5 text-[11px] text-muted-foreground">Agent answered{q.answered_at && ` · ${age(q.answered_at, now)}`}</p>
+          <div className="grid gap-2">
+            {blocks.map((b, i) => (
+              <BlockView key={i} block={b} />
+            ))}
+          </div>
+        </div>
       ) : (
         <p className="flex items-center gap-2 text-[13px] text-muted-foreground">
           <span className="size-1.5 animate-pulse rounded-full bg-blue-500" aria-hidden />
           {waitingText(q)}
         </p>
       )}
-    </li>
+    </article>
   );
 }
 
-function Answer({ text, at }: { text: string; at: string }) {
-  const blocks = useMemo(() => splitBlocks(text), [text]);
-  return (
-    <div className="max-w-[85%] text-[13px] leading-relaxed">
-      <div className="grid gap-1.5">
-        {blocks.map((b, i) => (
-          <BlockView key={i} block={b} />
-        ))}
-      </div>
-      {at && <p className="mt-1 text-[11px] text-muted-foreground">Agent · {at}</p>}
-    </div>
-  );
-}
-
-function AskBox({ taskId }: { taskId: string }) {
+function AskBox({ taskId, onSent }: { taskId: string; onSent: (text: string) => void }) {
   const client = useQueryClient();
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -99,6 +210,7 @@ function AskBox({ taskId }: { taskId: string }) {
     try {
       await ask(taskId, q);
       setText("");
+      onSent(q);
       void client.invalidateQueries({ queryKey: keys.task(taskId) });
       void client.invalidateQueries({ queryKey: keys.view });
     } catch (e) {
@@ -109,7 +221,7 @@ function AskBox({ taskId }: { taskId: string }) {
   };
 
   return (
-    <div className="shrink-0 border-t px-1 pt-2">
+    <div className="shrink-0 border-b px-3 pt-2.5 pb-2">
       <Textarea
         aria-label="Ask the agent"
         placeholder="Ask the agent a question"
@@ -127,7 +239,7 @@ function AskBox({ taskId }: { taskId: string }) {
           else e.currentTarget.blur();
         }}
       />
-      <p className="mt-1 text-[12px] text-muted-foreground">⏎ asks · ⇧⏎ new line · it reaches the agent when its turn is free</p>
+      <p className="mt-1 text-[11px] text-muted-foreground">⏎ asks · ⇧⏎ new line · j/k in the list moves</p>
       {error && <ErrorText>{error}</ErrorText>}
     </div>
   );

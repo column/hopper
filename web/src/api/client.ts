@@ -142,6 +142,9 @@ export interface TaskQuestion {
   answer?: string;
   answered_at?: string;
   state: "queued" | "asked" | "answered";
+  // reminded is set once a coder turn ended with the question unanswered and
+  // hopper kept it going.
+  reminded: boolean;
 }
 
 // TaskLink is a link on a task: its PR, or one an agent added. text is the label,
