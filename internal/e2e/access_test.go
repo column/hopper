@@ -100,7 +100,7 @@ func TestDoctorAccess(t *testing.T) {
 		"ok  read: internal_apps_db read through internalappsproxy",
 		"ok  must fail: secret value in prod",
 		"ok  must fail: terraform state object",
-		"ok  must fail: internalapps.column.com from the box",
+		"ok  must fail: internalapps.column.com app page from the box",
 	} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("output lacks %q:\n%s", want, stdout)

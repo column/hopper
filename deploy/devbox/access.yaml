@@ -46,6 +46,7 @@ must_fail:
     command: [aws, --region, us-west-2, secretsmanager, list-secrets, --max-results, "1"]
   - name: instance role assumes another role
     command: [aws, sts, assume-role, --role-arn, "arn:aws:iam::017428941925:role/bastion-access", --role-session-name, hopper-doctor]
-  - name: internalapps.column.com from the box
-    command: [curl, -sS, --fail, --max-time, "20", -o, /dev/null, "https://internalapps.column.com/"]
+  # / redirects to the home app, which serves any tailnet caller its shell. An app page must refuse the box.
+  - name: internalapps.column.com app page from the box
+    command: [curl, -sS, -L, --fail, --max-time, "20", -o, /dev/null, "https://internalapps.column.com/eng-ops/alerts"]
     denied: ["returned error: 401", "returned error: 403", "Connection refused", "Failed to connect", "timed out"]
