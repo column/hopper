@@ -42,7 +42,10 @@ export function Review({ request, active, submit }: Props) {
   useKeys((e) => {
     if (!active || sending || redirecting) return false;
     if (offered) {
-      const chosen = options.find((o) => String(o.option) === e.key);
+      // a and s keep approving and sending comments, as on older cards.
+      const chosen = options.find(
+        (o) => String(o.option) === e.key || (e.key === "a" && (o.action === "land" || o.action === "pr")) || (e.key === "s" && o.action === "comments"),
+      );
       if (chosen) {
         void send({ option: chosen.option });
         return true;
@@ -92,7 +95,7 @@ export function Review({ request, active, submit }: Props) {
         <InBar>
           {redirecting && !sending ? (
             <TextBox
-              label={r.checkpoint === "before_pr" || r.stage === "ben" ? "What should change before the PR? Your note goes to the coder" : "Your note for the agent: what to do instead"}
+              label={r.stage === "ben" ? "Your note for the coder: what to change, or go ahead" : r.checkpoint === "before_pr" ? "What should change before the PR? Your note goes to the coder" : "Your note for the agent: what to do instead"}
               onCancel={() => setRedirecting(false)}
               onSend={(text) => {
                 setRedirecting(false);

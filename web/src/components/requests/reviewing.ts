@@ -139,6 +139,9 @@ function plural(n: number, word: string): string {
 // redirect says what sending the work back does; with the task's agent review
 // off, the coder's changes come straight back to Ben.
 export function redirect(r: ReviewLike, agentReview = true): Choice {
+  if (r.stage === "ben") {
+    return { label: "Write a note", does: "The coder gets your note: what to change, or a go-ahead in your own words" };
+  }
   if (r.checkpoint === "before_pr") {
     const then = agentReview ? "the agent review runs again" : "the card comes back to you";
     return { label: "Ask for changes", does: `Write what to change; the coder makes the changes, then ${then}` };

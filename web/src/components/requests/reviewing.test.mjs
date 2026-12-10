@@ -81,5 +81,5 @@ test("a ready card's buttons are the agent's options", () => {
   assert.deepEqual(readyOptions({}, 3), []);
   assert.equal(stageTitle("merge"), "Ready to merge");
   assert.equal(stageTitle(undefined), null);
-  assert.equal(redirect({ stage: "ben" }).label, "Ask for changes");
+  assert.equal(redirect({ stage: "ben", checkpoint: "before_pr" }).label, "Write a note");
 });
