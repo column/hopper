@@ -5,7 +5,7 @@ endif
 HOST ?= devbox-bdoyle
 LDFLAGS := -X main.version=$(VERSION)
 
-.PHONY: build build-all test vet install web deploy proof
+.PHONY: build build-all test vet install web deploy proof land
 
 # The page is built into internal/web/dist/page and embedded in the binary.
 # Without npm (the devbox) hopper builds without it: the daemon does not need
@@ -51,3 +51,10 @@ deploy: build-all
 	python3 deploy/with-lock.py "$(HOME)/.cache/hopper-deploy.lock" \
 		sh -c 'go install -ldflags "$(LDFLAGS)" ./cmd/hopper && deploy/deploy.sh $(HOST)'
 
+
+# Lands this branch on main as one squash: make land TITLE="ENG-123: What it does"
+# WAIT=1 waits for CI on it. AGENTS.md has the rules.
+land: export TITLE := $(TITLE)
+land: export WAIT := $(WAIT)
+land:
+	scripts/land.sh "$$TITLE"
