@@ -289,6 +289,10 @@ export interface Review {
   checkpoint?: "before_pr";
   // Set on a before_pr card of a repo that lands on main with no PR.
   lands?: boolean;
+  // stage and options are set on a card the agent raised with hopper ready:
+  // the stage the task is ready for, and the choices Ben sees.
+  stage?: "coding" | "review" | "ben" | "merge" | "close";
+  options?: { label: string; action: string }[];
 }
 
 export interface Resolved {

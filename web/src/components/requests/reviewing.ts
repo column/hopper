@@ -4,6 +4,68 @@ export interface ReviewLike {
   next?: string;
   checkpoint?: string;
   lands?: boolean;
+  stage?: string;
+  options?: ReadyOption[];
+}
+
+// ReadyOption is one of the choices an agent's hopper ready card offers Ben.
+// The daemon acts on land, pr, merge and close; comments sends his draft
+// comments; any other action goes back to the agent as his choice.
+export interface ReadyOption {
+  label: string;
+  action: string;
+}
+
+// ShownOption is an option on the bar, with the 1-based number Ben's answer
+// sends and its key.
+export interface ShownOption extends Choice {
+  option: number;
+  action: string;
+}
+
+// readyOptions are the card's options as the bar shows them. Comments show
+// only once Ben has drafts to send; the others keep their numbers.
+export function readyOptions(r: ReviewLike, drafts: number): ShownOption[] {
+  return (r.options ?? []).flatMap((o, i) => {
+    if (o.action === "comments" && drafts === 0) return [];
+    return [{ option: i + 1, action: o.action, label: o.label, does: optionDoes(o.action, r, drafts) }];
+  });
+}
+
+function optionDoes(action: string, r: ReviewLike, drafts: number): string {
+  const unsent = drafts > 0 ? `. Your ${plural(drafts, "draft")} stay${drafts === 1 ? "s" : ""} unsent` : "";
+  switch (action) {
+    case "land":
+      return `Approve the diff: the coder lands it on main with no PR, then deploys it if the repo deploys${unsent}`;
+    case "pr":
+      return `Approve the diff: the coder commits, pushes and opens the pull request${unsent}`;
+    case "comments":
+      return commentsChoice(r, drafts).does;
+    case "merge":
+      return "Merge the pull request";
+    case "close":
+      return "Close the task";
+    default:
+      return `The agent gets your choice${unsent}`;
+  }
+}
+
+// stageTitle is what a ready card is for, by its stage.
+export function stageTitle(stage?: string): string | null {
+  switch (stage) {
+    case "review":
+      return "Ready for agent review";
+    case "ben":
+      return "Ready for your review";
+    case "merge":
+      return "Ready to merge";
+    case "close":
+      return "Ready to close";
+    case "coding":
+      return "Back to coding";
+    default:
+      return null;
+  }
 }
 
 // A next step addressed to Ben ("Ben: move ENG-1 to Done") is his to do;
@@ -47,7 +109,7 @@ function approvalOnly(r: ReviewLike): Choice {
 // as his answer.
 export function commentsChoice(r: ReviewLike, drafts: number): Choice {
   const label = "Send comments";
-  if (r.checkpoint === "before_pr") {
+  if (r.checkpoint === "before_pr" || r.stage === "ben") {
     return { label, does: `The coder gets your ${plural(drafts, "comment")} and replies in each thread, then you review the next round` };
   }
   return { label, does: `The agent gets your ${plural(drafts, "comment")} as your answer` };
