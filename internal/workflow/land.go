@@ -26,6 +26,20 @@ func (s *Service) landRepo(t store.Task) (config.Repo, bool) {
 	return repo, ok && repo.Land == config.LandMain
 }
 
+// defaultOptions are Ben's choices on a card for stage when the agent names
+// none. Only Ben's review of the diff has defaults: approving it lands the
+// work or opens the PR, as the repo is configured.
+func (s *Service) defaultOptions(t store.Task, stage request.ReadyStage) []request.Option {
+	if stage != request.StageBen {
+		return nil
+	}
+	approve := request.Option{Label: "Approve → open PR", Action: request.DoPR}
+	if _, ok := s.landRepo(t); ok {
+		approve = request.Option{Label: "Approve → land on main", Action: request.DoLand}
+	}
+	return []request.Option{approve, {Label: "Send comments", Action: request.DoComments}}
+}
+
 // approveWork is before_pr's act: the coder is sent to open the PR, or for a
 // repo that lands on main, to land the work.
 func (s *Service) approveWork(taskID string) checkpointStep {

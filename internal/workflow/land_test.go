@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -44,8 +45,18 @@ const (
 func (h *harness) toLanding() {
 	h.t.Helper()
 	card, _ := h.toBensCard()
-	if r := payloadOf[request.Review](h.t, card); r.Lands != (h.stageAfterApproval() == store.StageLanding) {
+	r := payloadOf[request.Review](h.t, card)
+	lands := h.stageAfterApproval() == store.StageLanding
+	if r.Lands != lands {
 		h.t.Errorf("Ben's card lands = %v, want it set only for a repo that lands on main", r.Lands)
+	}
+	approve := request.Option{Label: "Approve → open PR", Action: request.DoPR}
+	if lands {
+		approve = request.Option{Label: "Approve → land on main", Action: request.DoLand}
+	}
+	want := []request.Option{approve, {Label: "Send comments", Action: request.DoComments}}
+	if r.Stage != request.StageBen || !slices.Equal(r.Options, want) {
+		h.t.Errorf("Ben's card is stage %q with options %+v, want ben with %+v", r.Stage, r.Options, want)
 	}
 	h.answer(card.ID, 1)
 }

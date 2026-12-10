@@ -2,6 +2,7 @@ package request
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -221,5 +222,50 @@ func TestPRCards(t *testing.T) {
 	}
 	if got := (&Reviewers{PR: pr, Why: WhyDeferred}).Title(); got != "Pick reviewers for PR #7: reviewbot deferred to a person" {
 		t.Errorf("title = %q", got)
+	}
+}
+
+func TestAReviewsOptionsSayWhatAnAnswerDoes(t *testing.T) {
+	plain := &Review{Summary: "s"}
+	if !plain.Approved(Answer{Option: 1}) || !plain.SendsComments(Answer{Option: 2}) || plain.Approved(Answer{Text: "no"}) {
+		t.Error("a card with no options approves with 1 and sends comments with 2")
+	}
+	if a, ok := plain.CommentsAnswer(); !ok || a.Option != 2 {
+		t.Errorf("comments answer = %+v, %v; want option 2", a, ok)
+	}
+	ready := &Review{Summary: "s", Stage: StageBen, Options: []Option{
+		{Label: "Send comments", Action: DoComments},
+		{Label: "Approve → land on main", Action: DoLand},
+		{Label: "Try it on staging", Action: "staging"},
+	}}
+	if err := ready.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if got := ready.Choices(); !slices.Equal(got, []string{"Send comments", "Approve → land on main", "Try it on staging"}) {
+		t.Errorf("choices = %q", got)
+	}
+	if !ready.Approved(Answer{Option: 2}) || ready.Approved(Answer{Option: 3}) || !ready.SendsComments(Answer{Option: 1}) {
+		t.Error("the land option approves, the agent's own option does not, and comments sends comments")
+	}
+	if o, ok := ready.Chosen(Answer{Option: 3}); !ok || o.Action != "staging" {
+		t.Errorf("chosen = %+v, %v", o, ok)
+	}
+	if a, ok := ready.CommentsAnswer(); !ok || a.Option != 1 {
+		t.Errorf("comments answer = %+v, %v; want option 1", a, ok)
+	}
+	if _, ok := (&Review{Options: []Option{{Label: "Land", Action: DoLand}}}).CommentsAnswer(); ok {
+		t.Error("a card with no comments option has no comments answer")
+	}
+	for name, r := range map[string]Review{
+		"stage":      {Summary: "s", Stage: "deploy"},
+		"action":     {Summary: "s", Options: []Option{{Label: "x", Action: "Land It"}}},
+		"any":        {Summary: "s", Options: []Option{{Label: "x", Action: DoAny}}},
+		"label":      {Summary: "s", Options: []Option{{Label: "", Action: DoLand}}},
+		"too many":   {Summary: "s", Options: []Option{{"a", "a"}, {"b", "b"}, {"c", "c"}, {"d", "d"}, {"e", "e"}}},
+		"long label": {Summary: "s", Options: []Option{{Label: strings.Repeat("x", 41), Action: DoLand}}},
+	} {
+		if err := r.Validate(); !errors.Is(err, validate.ErrInvalid) {
+			t.Errorf("%s: Validate = %v, want a validation error", name, err)
+		}
 	}
 }

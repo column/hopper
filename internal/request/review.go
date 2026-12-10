@@ -56,8 +56,70 @@ type Review struct {
 	Round      int        `json:"round,omitempty"`
 	Checkpoint Checkpoint `json:"checkpoint,omitempty"`
 	// Lands is set on a before_pr card of a repo that lands on main, where
-	// approving lands the work rather than opening a PR.
+	// approving lands the work rather than opening a PR. Cards raised with
+	// Options say so in their approve option instead.
 	Lands bool `json:"lands,omitempty"`
+	// Stage is what the task is ready for; Options are Ben's choices on it.
+	// A card with no options offers Approve and Send comments.
+	Stage   ReadyStage `json:"stage,omitempty"`
+	Options []Option   `json:"options,omitempty"`
+}
+
+// ReadyStage is a stage an agent says its task is ready for.
+type ReadyStage string
+
+const (
+	StageCoding ReadyStage = "coding"
+	StageReview ReadyStage = "review"
+	StageBen    ReadyStage = "ben"
+	StageMerge  ReadyStage = "merge"
+	StageClose  ReadyStage = "close"
+)
+
+func (st ReadyStage) validate() error {
+	switch st {
+	case StageCoding, StageReview, StageBen, StageMerge, StageClose:
+		return nil
+	}
+	return validate.Errorf("unknown stage %q; use coding, review, ben, merge or close", st)
+}
+
+// OptionAction is what choosing an option does. land and pr grant that step
+// on the diff Ben saw, comments sends his draft comments, merge and close are
+// the daemon's; any other action only goes back to the agent with his choice.
+type OptionAction string
+
+const (
+	DoLand     OptionAction = "land"
+	DoPR       OptionAction = "pr"
+	DoComments OptionAction = "comments"
+	DoMerge    OptionAction = "merge"
+	DoClose    OptionAction = "close"
+	// DoAny is the grant a free-text answer gives: Ben's words say which step.
+	DoAny OptionAction = "any"
+)
+
+// Option is one of Ben's choices on a card.
+type Option struct {
+	Label  string       `json:"label"`
+	Action OptionAction `json:"action"`
+}
+
+const (
+	cardOptionLimit  = 4
+	optionLabelLimit = 40
+)
+
+var optionAction = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+
+func (o Option) validate() error {
+	if err := validate.Text("option label", o.Label, optionLabelLimit); err != nil {
+		return err
+	}
+	if o.Action == DoAny || !optionAction.MatchString(string(o.Action)) {
+		return validate.Errorf("option action %q is not a lowercase word like land, pr or comments", o.Action)
+	}
+	return nil
 }
 
 func (r *Review) Validate() error {
@@ -77,6 +139,19 @@ func (r *Review) Validate() error {
 	}
 	if r.Round < 0 {
 		return validate.Errorf("round %d is not a round", r.Round)
+	}
+	if r.Stage != "" {
+		if err := r.Stage.validate(); err != nil {
+			return err
+		}
+	}
+	if len(r.Options) > cardOptionLimit {
+		return validate.Errorf("a card has at most %d options, not %d", cardOptionLimit, len(r.Options))
+	}
+	for _, o := range r.Options {
+		if err := o.validate(); err != nil {
+			return err
+		}
 	}
 	switch r.Checkpoint {
 	case "", CheckpointBeforePR:
@@ -131,16 +206,54 @@ func (r *Review) FromDaemonOnly() string {
 
 func (r *Review) Title() string { return r.Summary }
 
-func (r *Review) Choices() []string { return reviewChoices }
+func (r *Review) Choices() []string {
+	if len(r.Options) == 0 {
+		return reviewChoices
+	}
+	labels := make([]string, len(r.Options))
+	for i, o := range r.Options {
+		labels[i] = o.Label
+	}
+	return labels
+}
 
-// Approved reports whether the answer approves rather than redirects.
-func (r *Review) Approved(a Answer) bool { return a.Text == "" && a.Option == 1 }
+// Chosen is the option the answer picks; a text answer picks none.
+func (r *Review) Chosen(a Answer) (Option, bool) {
+	if a.Text != "" || a.Option < 1 || a.Option > len(r.Choices()) {
+		return Option{}, false
+	}
+	if len(r.Options) == 0 {
+		return Option{Label: reviewChoices[a.Option-1], Action: [...]OptionAction{DoPR, DoComments}[a.Option-1]}, true
+	}
+	return r.Options[a.Option-1], true
+}
+
+// Approved reports whether the answer approves rather than redirects: it
+// picks an option that lands or opens the PR, or Approve on a card with none.
+func (r *Review) Approved(a Answer) bool {
+	o, ok := r.Chosen(a)
+	return ok && (o.Action == DoLand || o.Action == DoPR)
+}
 
 // SendsComments reports whether the answer sends Ben's draft comments.
-func (r *Review) SendsComments(a Answer) bool { return a.Text == "" && a.Option == commentsOption }
+func (r *Review) SendsComments(a Answer) bool {
+	o, ok := r.Chosen(a)
+	return ok && o.Action == DoComments
+}
 
-// CommentsAnswer is the answer that sends Ben's draft comments.
-func CommentsAnswer() Answer { return Answer{Option: commentsOption} }
+// CommentsAnswer is the answer that sends Ben's draft comments, if the card
+// has an option for it.
+func (r *Review) CommentsAnswer() (Answer, bool) {
+	if len(r.Options) == 0 {
+		return Answer{Option: commentsOption}, true
+	}
+	for i, o := range r.Options {
+		if o.Action == DoComments {
+			return Answer{Option: i + 1}, true
+		}
+	}
+	return Answer{}, false
+}
 
 // SummaryWithin shortens a summary written elsewhere, such as a brief's status,
 // to fit a review.

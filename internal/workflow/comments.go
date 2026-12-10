@@ -172,7 +172,16 @@ func (s *Service) SendComments(ctx context.Context, taskID string) (*store.Reque
 	if len(open) == 0 {
 		return nil, validate.Errorf("%s has no open review card; comments go with Ben's answer to one", taskID)
 	}
-	answered, _, err := s.Answer(ctx, open[len(open)-1].ID, request.CommentsAnswer())
+	card := open[len(open)-1]
+	var rv request.Review
+	if err := json.Unmarshal(card.Payload, &rv); err != nil {
+		return nil, fmt.Errorf("decode %s: %w", card.ID, err)
+	}
+	a, ok := rv.CommentsAnswer()
+	if !ok {
+		return nil, validate.Errorf("%s's review card %s has no option that sends comments", taskID, card.ID)
+	}
+	answered, _, err := s.Answer(ctx, card.ID, a)
 	return answered, err
 }
 

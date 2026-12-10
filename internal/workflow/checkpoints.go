@@ -96,6 +96,8 @@ func (s *Service) toBen(
 		return err
 	}
 	_, review.Lands = s.landRepo(*t)
+	review.Stage = request.StageBen
+	review.Options = s.defaultOptions(*t, request.StageBen)
 	return s.checkpoint(ctx, tx, taskID, request.CheckpointBeforePR, func(ctx context.Context, tx store.Tx) error {
 		return raiseBeforePR(ctx, tx, taskID, coder, review, diff)
 	}, s.approveWork(taskID))
