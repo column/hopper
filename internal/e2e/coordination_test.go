@@ -3,7 +3,6 @@ package e2e
 import (
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -12,8 +11,8 @@ import (
 	"github.com/column/hopper/internal/testkit/gitorigin"
 )
 
-// TestCoordination: task A comments on B's ticket and on its own, and only B
-// is nudged, once, without the comment. A comment from the key's own user
+// TestCoordination: task A signs comments on B's ticket and on its own, and
+// only B is nudged, once, without the comment. A comment from the key's own user
 // nudges B too. Alice's comment becomes a note and a card, and reaches B only
 // when Ben sends it. The fourth nudge in the hour becomes a note instead.
 func TestCoordination(t *testing.T) {
@@ -77,20 +76,10 @@ func TestCoordination(t *testing.T) {
 		d.waitFor("two more passes", func() bool { return commentReads() >= after })
 	}
 
-	out, err := d.runAs([]string{"HOPPER_SESSION=" + sessA}, "comment", "ENG-3", "A here: the schema changed")
-	if err != nil || !regexp.MustCompile(`^Commented on ENG-3 \(comment-\d+\)\.\n`).MatchString(out) {
-		t.Fatalf("hopper comment on ENG-3: %v\n%s", err, out)
-	}
-	if _, err := d.runAs([]string{"HOPPER_SESSION=" + sessA}, "comment", "ENG-2", "A's note to itself"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := d.runAs([]string{"HOPPER_SESSION=" + sessA}, "comment", "ENG-3", strings.Repeat("x", 2001)); err == nil ||
-		!strings.Contains(err.Error(), "comment is 2001 characters; the limit is 2000") {
-		t.Errorf("an over-long comment was not refused for its length: %v", err != nil)
-	}
-	if got := fake.Comments("ENG-3"); len(got) != 1 || !got[0].Mine || got[0].Body != "A here: the schema changed" {
-		t.Fatalf("ENG-3's comments in Linear = %+v", got)
-	}
+	// A posts straight to Linear with the key, as the linear-cli skill does,
+	// and signs with its session as the hopper skill says.
+	fake.AddComment("ENG-3", fakelinear.Comment{Body: "A here: the schema changed\n\n— hopper " + sessA, Mine: true})
+	fake.AddComment("ENG-2", fakelinear.Comment{Body: "A's note to itself\n\n— hopper " + sessA, Mine: true})
 	waitMessages("B is nudged", b, "nudge", "delivered", 1)
 	settle()
 	if n := messages(b, "nudge", "queued"); n != 1 {

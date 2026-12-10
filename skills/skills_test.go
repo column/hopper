@@ -45,7 +45,7 @@ func TestTheSkillsStateTheLimitsTheDaemonEnforces(t *testing.T) {
 func TestNoSkillReachesForToolsHopperReplaced(t *testing.T) {
 	for _, name := range []string{"hopper", "code", "review", "review-loop", "pr", "land"} {
 		body := read(t, name)
-		for _, gone := range []string{"tape ", "linear-cli", "gh run rerun", "gh workflow run"} {
+		for _, gone := range []string{"tape ", "hopper comment", "gh run rerun", "gh workflow run"} {
 			if strings.Contains(body, gone) {
 				t.Errorf("%s still mentions %q", name, gone)
 			}
@@ -53,9 +53,9 @@ func TestNoSkillReachesForToolsHopperReplaced(t *testing.T) {
 	}
 }
 
-func TestTheHopperSkillSaysLinearGoesThroughHopper(t *testing.T) {
+func TestTheHopperSkillSaysHowToSignLinearComments(t *testing.T) {
 	body := read(t, "hopper")
-	for _, want := range []string{"hopper ticket", "hopper comment", "never a raw Linear CLI"} {
+	for _, want := range []string{"hopper ticket", "`linear-cli` skill", "— hopper $HOPPER_SESSION", "hopper ticket state"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("hopper skill does not say %q", want)
 		}

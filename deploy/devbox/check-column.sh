@@ -74,6 +74,7 @@ else
 fi
 
 run "hopper ticket reads Linear through the daemon" hopper ticket "${CHECK_TICKET:-ENG-39216}"
+run "linear-cli reads Linear with the session's key" python3 "$column/.agents/skills/linear-cli/scripts/linear_cli.py" issue get "${CHECK_TICKET:-ENG-39216}"
 
 # skills_in dir counts column's skills linked into dir.
 skills_in() {

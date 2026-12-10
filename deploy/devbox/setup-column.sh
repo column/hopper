@@ -15,9 +15,6 @@ GO_VERSION=1.27.4
 GOLANGCI_VERSION=v2.15.0
 GOPLS_VERSION=v0.21.1
 
-# Skills hopper sessions must not see: hopper reads and writes Linear for them.
-SKIP_SKILLS=(linear-cli)
-
 config=${1:-$HOME/.config/hopper/config.yaml}
 column=$HOME/column
 gobin=$(go env GOPATH)/bin
@@ -107,7 +104,6 @@ link_skills() {
 	done
 	for src in "$column"/.agents/skills/*/; do
 		name=$(basename "$src")
-		[[ " ${SKIP_SKILLS[*]} " == *" $name "* ]] && continue
 		if [[ -e $dir/$name ]]; then
 			skip "$dir/$name exists and is not column's: left alone"
 			continue
@@ -116,6 +112,15 @@ link_skills() {
 	done
 	skip "$dir: $(find "$dir" -maxdepth 1 -type l -lname "$column/.agents/skills/*" | wc -l) of column's skills"
 }
+
+# linear-cli runs on the system python3 (3.9), with Amazon Linux's click and
+# requests: dnf patches them, and PyPI's fixed requests and urllib3 need 3.10.
+step "linear-cli's Python packages"
+if rpm -q python3-click python3-requests >/dev/null; then
+	skip "python3-click and python3-requests installed"
+else
+	sudo dnf install -y python3-click python3-requests
+fi
 
 step "Column skills for every session"
 link_skills "$HOME/.claude/skills"

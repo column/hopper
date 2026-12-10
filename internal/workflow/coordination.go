@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -13,15 +14,12 @@ import (
 	"github.com/column/hopper/internal/linear"
 	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/store"
-	"github.com/column/hopper/internal/validate"
 )
 
 const (
-	// CommentLimit is the most characters `hopper comment` posts.
-	CommentLimit = 2000
-	nudgeCap     = 3
-	nudgeWindow  = time.Hour
-	optionSend   = 1
+	nudgeCap    = 3
+	nudgeWindow = time.Hour
+	optionSend  = 1
 
 	MessageNudge store.MessageKind = "nudge"
 	MessageNote  store.MessageKind = "note"
@@ -85,8 +83,6 @@ type taskComments struct {
 func (s *Service) ApplyComments(ctx context.Context, seen CommentsSeen) error {
 	s.ingestMu.Lock()
 	defer s.ingestMu.Unlock()
-	s.commentMu.Lock()
-	defer s.commentMu.Unlock()
 	parent, err := s.store.GetParent(ctx, seen.Parent.ID)
 	if err != nil {
 		return err
@@ -128,7 +124,7 @@ func (s *Service) ApplyComments(ctx context.Context, seen CommentsSeen) error {
 		if done {
 			continue
 		}
-		postedBy, err := s.postedBy(ctx, c.ID)
+		postedBy, err := s.postedBy(ctx, c, seen.Viewer)
 		if err != nil {
 			return err
 		}
@@ -204,15 +200,44 @@ func holdsTask(r store.Request) bool {
 	return q.Action != request.ActionLinearComment
 }
 
-func (s *Service) postedBy(ctx context.Context, commentID string) (string, error) {
-	p, err := s.store.GetPosted(ctx, commentID)
+// postedBy is the task a comment was written for: one hopper posted itself,
+// or one an agent signed with its session. Only the key's own user can sign,
+// so nobody else's comment passes for an agent's.
+func (s *Service) postedBy(ctx context.Context, c linear.IssueComment, viewer string) (string, error) {
+	p, err := s.store.GetPosted(ctx, c.ID)
+	if err == nil {
+		return p.TaskID, nil
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		return "", err
+	}
+	session := signature(c.Body)
+	if session == "" || c.UserID == "" || c.UserID != viewer {
+		return "", nil
+	}
+	sess, err := s.store.GetSession(ctx, session)
 	if errors.Is(err, store.ErrNotFound) {
 		return "", nil
 	}
 	if err != nil {
 		return "", err
 	}
-	return p.TaskID, nil
+	return sess.TaskID, nil
+}
+
+// signaturePattern is the last line an agent ends its Linear comments with,
+// as the hopper skill tells it: "— hopper s-…", its HOPPER_SESSION.
+var signaturePattern = regexp.MustCompile(`^(?:—|--)\s*hopper\s+(s-[a-z0-9]+)$`)
+
+// signature is the session a comment's last line names, or "".
+func signature(body string) string {
+	lines := strings.Split(strings.TrimSpace(body), "\n")
+	last := strings.Trim(strings.TrimSpace(lines[len(lines)-1]), "_*")
+	m := signaturePattern.FindStringSubmatch(strings.TrimSpace(last))
+	if m == nil {
+		return ""
+	}
+	return m[1]
 }
 
 // applyTaskComments queues one nudge for the pass, unless the task is over
@@ -328,52 +353,6 @@ func (s *Service) answerLinearComment(ctx context.Context, req store.Request, op
 		}
 		return s.Queue(ctx, tx, store.Message{TaskID: t.ID, Role: store.SessionRoleMain, Kind: MessageNote, Body: notesSent(t.Ticket, sent)})
 	})
-}
-
-// CommentPost is a comment an agent posts on a ticket through the daemon.
-type CommentPost struct {
-	SessionID string
-	Ticket    string
-	Text      string
-}
-
-type PostedComment struct {
-	store.Posted
-	URL string `json:"url,omitempty"`
-}
-
-// PostComment posts a comment as the daemon and records it as the session's
-// task's, so reading it back nudges the agents of other tasks only. Ingest
-// waits while a post is being recorded, so it never reads one hopper has not
-// recorded yet.
-func (s *Service) PostComment(ctx context.Context, p CommentPost) (*PostedComment, error) {
-	ticket := strings.ToUpper(strings.TrimSpace(p.Ticket))
-	if !ticketPattern.MatchString(ticket) {
-		return nil, validate.Errorf("ticket %q is not a ticket ID like ENG-123", p.Ticket)
-	}
-	if err := validate.Text("comment", p.Text, CommentLimit); err != nil {
-		return nil, err
-	}
-	sess, err := s.liveSession(ctx, p.SessionID)
-	if err != nil {
-		return nil, err
-	}
-	if s.linear == nil {
-		return nil, errNoLinear
-	}
-	s.commentMu.Lock()
-	defer s.commentMu.Unlock()
-	lctx, cancel := context.WithTimeout(ctx, linearCallTimeout)
-	defer cancel()
-	posted, err := s.linear.CreateComment(lctx, ticket, p.Text)
-	if err != nil {
-		return nil, linearErr(err)
-	}
-	recorded, err := s.store.CreatePosted(ctx, store.Posted{LinearCommentID: posted.ID, TaskID: sess.TaskID, Ticket: ticket})
-	if err != nil {
-		return nil, fmt.Errorf("record comment %s, which is posted on %s: %w", posted.ID, ticket, err)
-	}
-	return &PostedComment{Posted: *recorded, URL: posted.URL}, nil
 }
 
 func commentAuthors(notes []store.Note) []string {

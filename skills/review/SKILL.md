@@ -25,7 +25,7 @@ Complete each step in order.
 ### 1. Understand the task
 
 - `hopper ticket` prints the ticket with its comments. Read the description, every comment and the related tickets it names.
-- Do not post with `hopper comment`: your verdict is how anyone hears from you.
+- Do not post on Linear: your verdict is how anyone hears from you.
 - Work out the expected behaviour and the acceptance criteria.
 
 ### 2. Understand the changes

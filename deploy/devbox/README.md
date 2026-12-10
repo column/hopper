@@ -87,7 +87,7 @@ deploy/devbox/setup-column.sh      # repos, Go tools, test DBs, column's skills 
 deploy/devbox/check-column.sh      # one PASS/FAIL/WARN line per check; paste the output on the ticket
 ```
 
-`setup-column.sh` is safe to rerun: it fast-forwards `~/column` (when clean, on main) and relinks column's skills into `~/.claude/skills` and `~/.agents/skills`, so a session gets them whatever repo its task runs in. It leaves out `linear-cli`: sessions use `hopper ticket` and `hopper comment`. It reads the repos from `~/.config/hopper/config.yaml`; pass another config, such as `deploy/devbox/config.yaml`, as its argument.
+`setup-column.sh` is safe to rerun: it fast-forwards `~/column` (when clean, on main) and relinks column's skills into `~/.claude/skills` and `~/.agents/skills`, so a session gets them whatever repo its task runs in. That includes `linear-cli`, which sessions use for Linear with the key they inherit; it runs on the system python3 with Amazon Linux's click and requests, which the script installs. It reads the repos from `~/.config/hopper/config.yaml`; pass another config, such as `deploy/devbox/config.yaml`, as its argument.
 
 The test databases' images come through prod's ECR. Until devbox-readonly in prod can get an ECR login token, the script says FALLBACK and pulls the same tags from Docker Hub's official images, through a compose override in `~/.cache/hopper`. A rerun leaves the databases alone when all are running, since column's local migrations drop and recreate each schema; `RESET_DBS=1` recreates them at column's latest.
 

@@ -328,51 +328,51 @@ func TestCommentsSinceStartsAtTrackingOrTheCursor(t *testing.T) {
 	}
 }
 
-func TestPostCommentRecordsItAsTheTasks(t *testing.T) {
+func TestSignature(t *testing.T) {
+	t.Parallel()
+	tests := []struct{ body, want string }{
+		{"The schema changed.\n\n— hopper s-0h2ex8n8", "s-0h2ex8n8"},
+		{"The schema changed.\n-- hopper s-0h2ex8n8\n\n", "s-0h2ex8n8"},
+		{"The schema changed.\n_— hopper s-0h2ex8n8_", "s-0h2ex8n8"},
+		{"— hopper s-0h2ex8n8\nBut then Ben wrote more.", ""},
+		{"As the agent said, — hopper s-0h2ex8n8", ""},
+		{"No signature", ""},
+		{"", ""},
+	}
+	for _, tt := range tests {
+		if got := signature(tt.body); got != tt.want {
+			t.Errorf("signature(%q) = %q, want %q", tt.body, got, tt.want)
+		}
+	}
+}
+
+// TestASignedCommentIsItsSessionsTasks: an agent posts with the key and signs
+// with its session, so its comment nudges the other task and not its own. A
+// signature from anyone but the key's user, or naming no session hopper knows,
+// is not an agent's.
+func TestASignedCommentIsItsSessionsTasks(t *testing.T) {
 	t.Parallel()
 	r := newCommentRig(t)
-	fake := fakelinear.New(t)
-	fake.AddIssue(fakelinear.Issue{Identifier: "ENG-1", Title: "Phase", State: "In Progress"})
-	fake.AddIssue(fakelinear.Issue{Identifier: "ENG-3", Title: "B", Parent: "ENG-1"})
 	sess, err := r.store.CreateSession(r.ctx, store.Session{TaskID: r.a.ID, Role: store.SessionRoleMain, Harness: "fake"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	post := CommentPost{SessionID: sess.ID, Ticket: "eng-3", Text: "The schema changed"}
-	if _, err := r.flow.PostComment(r.ctx, post); !errors.Is(err, validate.ErrInvalid) || !strings.Contains(err.Error(), "LINEAR_API_KEY") {
-		t.Errorf("without a key: %v", err)
-	}
-	client := linear.New("lin_api_test")
-	client.URL = fake.URL()
-	r.flow.linear = client
-	for _, bad := range []CommentPost{
-		{SessionID: sess.ID, Ticket: "ENG3", Text: "x"},
-		{SessionID: sess.ID, Ticket: "ENG-3", Text: " "},
-		{SessionID: sess.ID, Ticket: "ENG-3", Text: strings.Repeat("x", CommentLimit+1)},
-		{SessionID: sess.ID, Ticket: "ENG-404", Text: "x"},
-	} {
-		if _, err := r.flow.PostComment(r.ctx, bad); !errors.Is(err, validate.ErrInvalid) {
-			t.Errorf("post %q on %q: %v", bad.Text, bad.Ticket, err)
-		}
-	}
-	posted, err := r.flow.PostComment(r.ctx, post)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if posted.TaskID != r.a.ID || posted.Ticket != "ENG-3" || posted.URL == "" {
-		t.Errorf("posted = %+v", posted)
-	}
-	comments := fake.Comments("ENG-3")
-	if len(comments) != 1 || comments[0].ID != posted.LinearCommentID || comments[0].Body != post.Text || !comments[0].Mine {
-		t.Fatalf("ENG-3's comments = %+v", comments)
-	}
-	read, err := client.CommentsSince(r.ctx, "issue-eng-1", false, r.parent.TrackedAt.Add(-time.Minute))
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.apply(read...)
+	sign := "\n\n— hopper " + sess.ID
+	r.apply(
+		r.comment("ENG-3", "", "A here: the schema changed"+sign),
+		r.comment("ENG-2", "", "A's note to itself"+sign),
+	)
 	if len(r.messagesOf(r.b)) != 1 || len(r.messagesOf(r.a)) != 0 {
-		t.Errorf("B has %d messages, A %d; want B nudged and A not", len(r.messagesOf(r.b)), len(r.messagesOf(r.a)))
+		t.Fatalf("B has %d messages, A %d; want B nudged and A not", len(r.messagesOf(r.b)), len(r.messagesOf(r.a)))
+	}
+
+	r.apply(r.comment("ENG-2", "Alice", "Alice, pretending"+sign))
+	if got := r.cards(r.a); len(got) != 1 || len(r.messagesOf(r.a)) != 0 {
+		t.Errorf("Alice's signed comment on A: %d cards, %d messages; want a card for Ben", len(got), len(r.messagesOf(r.a)))
+	}
+	r.apply(r.comment("ENG-2", "", "Ben, with a stale signature\n— hopper s-gone"))
+	if got := len(r.messagesOf(r.a)); got != 1 {
+		t.Errorf("a signature naming no session: A has %d messages, want the nudge for Ben's own comment", got)
 	}
 }
 

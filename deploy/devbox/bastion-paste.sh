@@ -135,7 +135,7 @@ printf '[Slice]\nOOMScoreAdjust=250\n' > /etc/systemd/system/user-.slice.d/10-oo
 systemctl daemon-reload
 
 # --- System packages ---
-dnf install -y git make gcc tmux htop jq wget unzip socat nmap-ncat openssl mariadb105 python3 python3-pip docker
+dnf install -y git make gcc tmux htop jq wget unzip socat nmap-ncat openssl mariadb105 python3 python3-pip python3-click docker
 systemctl enable --now docker
 usermod -aG docker "$DEVUSER"
 
