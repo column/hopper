@@ -1,11 +1,11 @@
-import type { Question } from "../../api/client";
+import type { TaskQuestion } from "../../api/client";
 
 // questionLimit is the daemon's limit on a question.
 export const questionLimit = 4000;
 
 // waitingText is what a question without an answer says: whether it waits
 // for the coder's turn to end or for the coder to answer.
-export function waitingText(q: Question): string {
+export function waitingText(q: TaskQuestion): string {
   switch (q.state) {
     case "queued":
       return "Waiting for the agent; it reads the question when its turn ends";
@@ -34,6 +34,6 @@ export function questionToSend(text: string): string | null {
 }
 
 // waitingCount is how many questions the agent has not answered yet.
-export function waitingCount(questions: Question[]): number {
+export function waitingCount(questions: TaskQuestion[]): number {
   return questions.filter((q) => q.state !== "answered").length;
 }

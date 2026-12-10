@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useDefaultLayout } from "react-resizable-panels";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { cn } from "@/lib/utils";
-import type { Answer, Question, Request, Review, Row, Session, TaskDetail } from "~/api/client";
+import type { Answer, Request, Review, Row, Session, TaskDetail, TaskQuestion } from "~/api/client";
 import { ChatActions } from "~/chat/ChatActions";
 import { BarTarget } from "~/components/action/bar";
 import { TypeIcon } from "~/components/icons";
@@ -68,7 +68,7 @@ function newest(sessions: Session[], role: Session["role"]): Session | undefined
 // termTabs are the bottom of the task: Ben's questions to its coder, first and
 // shown by default, its two agents, attached live, a shell in its worktree,
 // and the output of the commands Ben approved for it.
-function termTabs(sessions: Session[], questions: Question[]): TermTab[] {
+function termTabs(sessions: Session[], questions: TaskQuestion[]): TermTab[] {
   const coder = newest(sessions, "main");
   const reviewer = newest(sessions, "review");
   const attach = (id: string, label: string, s: Session | undefined, shell: boolean): TermTab =>

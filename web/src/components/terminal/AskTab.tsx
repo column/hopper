@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Textarea } from "@/components/ui/textarea";
-import { ask, type Question } from "~/api/client";
+import { ask, type TaskQuestion } from "~/api/client";
 import { keys, useTask } from "~/api/queries";
 import { ErrorText } from "~/components/requests/common";
 import { age } from "~/lib/time";
@@ -45,7 +45,7 @@ export function AskTab({ taskId, active }: { taskId: string; active: boolean }) 
   );
 }
 
-function QA({ q, now }: { q: Question; now: number }) {
+function QA({ q, now }: { q: TaskQuestion; now: number }) {
   return (
     <li className="grid gap-2">
       <div className="ml-auto max-w-[85%] rounded-lg bg-gray-100 px-3 py-2 text-[13px] whitespace-pre-wrap [overflow-wrap:anywhere] dark:bg-white/[0.07]">

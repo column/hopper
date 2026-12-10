@@ -104,13 +104,13 @@ export interface TaskDetail {
   close_state?: string;
   close_removes?: boolean;
   threads?: Thread[];
-  questions?: Question[];
+  questions?: TaskQuestion[];
 }
 
-// Question is one of Ben's questions to the task's coder, asked from the Ask
-// tab: queued until the coder's turn is free, asked once it reached the
+// TaskQuestion is one of Ben's questions to the task's coder, asked from the
+// Ask tab: queued until the coder's turn is free, asked once it reached the
 // coder, then answered in markdown.
-export interface Question {
+export interface TaskQuestion {
   id: string;
   text: string;
   asked_at: string;
