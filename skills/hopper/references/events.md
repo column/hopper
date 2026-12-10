@@ -14,6 +14,7 @@ hopper tells you what happened. What to do next is your call; these are the usua
 | `Ben reviewed your work` · `Ben commented on your review` | Make the changes he asks for and reply to each thread. |
 | `Ben reviewed the diff and sent comments` | Do what he asks. Usually that's changes, then end your turn and hopper reviews again. If he asks for something else, like a commit, push or merge, do that. |
 | `Ben asks (question` | `hopper answer`, then carry on. |
+| `Ben chose` | Act on the option and his words; usually `hopper ready` again once it's done. |
 | `Ben answered your question` · `Ben approved your review` · `Ben replied to your review` | Carry on from his reply. |
 | `Your run` · `Ben denied your run` · `Ben stopped your run` | See `runs.md`: a denied run needs a change before you raise it again; an unknown step needs a read of the real state first. |
 | `This chat is now` | The chat is a ticket now; the `code` skill is a good default. |

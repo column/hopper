@@ -51,7 +51,7 @@ func TestAProseQuestionIsSentBackOnce(t *testing.T) {
 		}
 		return len(blocks) > 0
 	})
-	want := "You asked Ben something: raise it with `hopper ask`, or decide it yourself."
+	want := "You asked Ben something: raise it with `hopper ask` or `hopper ready` with options, or decide it yourself."
 	if len(blocks) != 1 || blocks[0] != want {
 		t.Errorf("block reasons = %q, want only %q", blocks, want)
 	}
