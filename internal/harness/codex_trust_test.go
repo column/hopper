@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -184,7 +185,7 @@ func TestTrustCodexWritesTheDirAndItsResolvedPath(t *testing.T) {
 	if err := os.Symlink(real, link); err != nil {
 		t.Fatal(err)
 	}
-	if err := TrustCodex(link); err != nil {
+	if err := TrustCodex(context.Background(), link); err != nil {
 		t.Fatal(err)
 	}
 	resolved, err := filepath.EvalSymlinks(link)

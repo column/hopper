@@ -9,7 +9,10 @@ import (
 	"time"
 )
 
-const EventAgentSet EventType = "agent.set"
+const (
+	EventAgentSet     EventType = "agent.set"
+	EventAgentUpdated EventType = "agent.updated"
+)
 
 // Agent is who holds a role on a task: the coder (role main) or the
 // reviewer (role review). The task's sessions in that role run its harness
@@ -58,7 +61,7 @@ ON CONFLICT (task_id, role) DO NOTHING`, a.TaskID, a.Role, a.Harness, a.Model, a
 				return fmt.Errorf("insert agent %s/%s: %w", a.TaskID, a.Role, err)
 			}
 			if inserted == 1 {
-				if err := appendAgentEvent(ctx, tx, now, &a); err != nil {
+				if err := appendAgentEvent(ctx, tx, now, EventAgentSet, &a); err != nil {
 					return err
 				}
 			}
@@ -161,12 +164,97 @@ func appendAgentEvent(
 	ctx context.Context,
 	q querier,
 	now time.Time,
+	eventType EventType,
 	a *Agent,
 ) error {
 	payload, err := json.Marshal(a)
 	if err != nil {
 		return fmt.Errorf("encode agent %s/%s: %w", a.TaskID, a.Role, err)
 	}
-	_, err = appendEvent(ctx, q, now, Event{TaskID: a.TaskID, Type: EventAgentSet, Payload: payload})
+	_, err = appendEvent(ctx, q, now, Event{TaskID: a.TaskID, Type: eventType, Payload: payload})
 	return err
+}
+
+// UpdateAgent reads and writes the task's role in one transaction.
+func (s *Store) UpdateAgent(
+	ctx context.Context,
+	taskID string,
+	role SessionRole,
+	update func(*Agent) error,
+) (*Agent, error) {
+	a, _, err := s.UpdateAgentRaising(ctx, taskID, role, func(a *Agent) (*Request, error) {
+		return nil, update(a)
+	})
+	return a, err
+}
+
+// UpdateAgentRaising is UpdateAgent that may also raise a request, in the
+// same transaction, when update returns one.
+func (s *Store) UpdateAgentRaising(
+	ctx context.Context,
+	taskID string,
+	role SessionRole,
+	update func(*Agent) (*Request, error),
+) (*Agent, *Request, error) {
+	var (
+		updated *Agent
+		raised  *Request
+	)
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		a, err := getAgent(ctx, tx, taskID, role)
+		if err != nil {
+			return err
+		}
+		if raised, err = update(a); err != nil {
+			return err
+		}
+		if a.TaskID != taskID || a.Role != role {
+			return fmt.Errorf("update agent %s/%s: the task and role cannot change", taskID, role)
+		}
+		if err := validAgent(*a); err != nil {
+			return err
+		}
+		now := s.now()
+		a.UpdatedAt = storedTime(now)
+		_, err = tx.ExecContext(ctx, `
+UPDATE agent
+SET
+    harness = ?,
+    model = ?,
+    fail_count = ?,
+    updated_at = ?
+WHERE task_id = ? AND role = ?`, a.Harness, a.Model, a.FailCount, formatTime(a.UpdatedAt), taskID, role)
+		if err != nil {
+			return fmt.Errorf("update agent %s/%s: %w", taskID, role, err)
+		}
+		if err := appendAgentEvent(ctx, tx, now, EventAgentUpdated, a); err != nil {
+			return err
+		}
+		updated = a
+		if raised == nil {
+			return nil
+		}
+		raised.TaskID = taskID
+		return insertRequest(ctx, tx, now, raised, nil)
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return updated, raised, nil
+}
+
+// InAgentReview reports whether the task's review loop is in its agent
+// phase, when the reviewer session works.
+func (s *Store) InAgentReview(ctx context.Context, taskID string) (bool, error) {
+	var found bool
+	err := s.db.QueryRowContext(ctx, `
+SELECT EXISTS (
+    SELECT 1
+    FROM loop
+    WHERE task_id = ? AND phase = 'agent'
+)`, taskID).Scan(&found)
+	if err != nil {
+		return false, fmt.Errorf("read the review loop of %s: %w", taskID, err)
+	}
+	return found, nil
 }

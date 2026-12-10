@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -40,6 +41,16 @@ func New(socket string) *Tmux {
 
 func (t *Tmux) Socket() string {
 	return t.socket
+}
+
+// SocketPath is where the tmux server's socket lives: TMUX_TMPDIR (or /tmp)
+// under tmux-<uid>, as tmux itself resolves -L.
+func (t *Tmux) SocketPath() string {
+	dir := os.Getenv("TMUX_TMPDIR")
+	if dir == "" {
+		dir = "/tmp"
+	}
+	return filepath.Join(dir, fmt.Sprintf("tmux-%d", os.Getuid()), t.socket)
 }
 
 func (t *Tmux) NewSession(ctx context.Context, s Session) error {

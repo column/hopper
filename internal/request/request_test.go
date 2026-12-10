@@ -35,6 +35,9 @@ func TestLimitsNameTheLimit(t *testing.T) {
 		{"a daemon action", &Question{Text: "q?", Options: options(2), Action: ActionStartFailed}, ""},
 		{"an unknown action", &Question{Text: "q?", Options: options(2), Action: "launch"}, `unknown question action "launch"`},
 		{"good review", &Review{Summary: "done", Next: "open the PR"}, ""},
+		{"good error", &Error{What: "w", Tried: "t", Role: "main"}, ""},
+		{"error with no role", &Error{What: "w", Tried: "t"}, `role is main or review, got ""`},
+		{"error with nothing tried", &Error{What: "w", Role: "review"}, "what was tried is required"},
 		{"long summary", &Review{Summary: strings.Repeat("x", 401)}, "summary is 401 characters; the limit is 400"},
 		{"long next step", &Review{Summary: "s", Next: strings.Repeat("x", 161)}, "next step is 161 characters; the limit is 160"},
 		{"a daemon card", &Review{Summary: "s", Round: 2, Checkpoint: CheckpointBeforePR, Items: []Item{

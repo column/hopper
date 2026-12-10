@@ -228,7 +228,12 @@ func runDaemon(
 		return fmt.Errorf("find hopper binary: %w", err)
 	}
 	tm := tmux.New(sessionCfg.tmuxServer)
-	runner := session.NewTmuxRunner(tm, home, hopperBin).WithCommands(sessionCfg.commands)
+	var repos []string
+	for _, name := range cfg.RepoNames() {
+		r, _ := cfg.Repo(name)
+		repos = append(repos, r.Path)
+	}
+	runner := session.NewTmuxRunner(tm, home, hopperBin).WithCommands(sessionCfg.commands).WithRepos(repos)
 	var sessions *session.Service
 	flow := workflow.New(workflow.Deps{
 		Store: st,
@@ -250,13 +255,16 @@ func runDaemon(
 		StopSessions: func(ctx context.Context, taskID string) error {
 			return sessions.StopTask(ctx, taskID)
 		},
+		ReplaceSession: func(ctx context.Context, taskID string, role store.SessionRole, reason string) (*store.Session, error) {
+			return sessions.Replace(ctx, taskID, role, reason)
+		},
 		Linear:   lin,
 		GH:       gh.CLI{},
 		HTTPPort: portOf(httpAddr),
 		DocsDir:  filepath.Join(home, "docs"),
 		Config:   cfg,
 	})
-	sessions = session.NewService(st, runner, flow)
+	sessions = session.NewService(st, runner, flow).WithSupervision(flow, cfg.Supervisor)
 
 	if err := flow.RecoverComments(ctx); err != nil {
 		slog.Warn("recover comments being sent", "err", err)
@@ -299,7 +307,7 @@ func runDaemon(
 	}
 
 	sock := filepath.Join(home, "hopper.sock")
-	slog.Info("daemon started", "version", version, "pid", os.Getpid(), "db", dbPath, "socket", sock, "tmux_socket", sessionCfg.tmuxServer,
+	slog.Info("daemon started", "version", version, "pid", os.Getpid(), "db", dbPath, "socket", sock, "tmux_socket", sessionCfg.tmuxServer, "tmux_socket_path", tm.SocketPath(),
 		"repos", cfg.RepoNames(), "concurrency", cfg.Concurrency, "worktrees", cfg.WorktreesDir, "linear", lin != nil)
 	status := api.DaemonStatus{Version: version, PID: os.Getpid(), DB: dbPath, Listen: httpAddr}
 	if err := api.New(st, sessions, flow).WithStatus(status).Serve(ctx, sock); err != nil {

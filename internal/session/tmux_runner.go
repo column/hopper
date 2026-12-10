@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -30,8 +31,10 @@ type TmuxRunner struct {
 	// commands replaces a harness's command, by harness name.
 	commands map[string][]string
 
+	// repos are the main checkouts of the configured repos.
+	repos          []string
 	lookup         func(name string) (harness.Kind, error)
-	trust          func(kind harness.Kind, dir string) error
+	trust          func(ctx context.Context, kind harness.Kind, dir string) error
 	confirmTimeout time.Duration
 	pasteSettle    time.Duration
 	pollInterval   time.Duration
@@ -65,7 +68,7 @@ func NewTmuxRunner(
 		hopperBin:      hopperBin,
 		commands:       map[string][]string{},
 		lookup:         harness.Lookup,
-		trust:          func(kind harness.Kind, dir string) error { return kind.Trust(dir) },
+		trust:          func(ctx context.Context, kind harness.Kind, dir string) error { return kind.Trust(ctx, dir) },
 		confirmTimeout: defaultConfirmTimeout,
 		pasteSettle:    defaultPasteSettle,
 		pollInterval:   defaultPollInterval,
@@ -81,6 +84,62 @@ func (r *TmuxRunner) WithCommands(commands map[string][]string) *TmuxRunner {
 		r.commands[name] = slices.Clone(argv)
 	}
 	return r
+}
+
+// WithRepos sets the main checkouts of the configured repos, the only
+// repositories whose folders hopper marks trusted.
+func (r *TmuxRunner) WithRepos(paths []string) *TmuxRunner {
+	r.repos = slices.Clone(paths)
+	return r
+}
+
+// trustFolders marks the session's folders trusted before its harness
+// starts. Claude Code asks before it loads an --add-dir it has not seen, as
+// it does for the working folder, so the skills root is trusted too.
+func (r *TmuxRunner) trustFolders(ctx context.Context, kind harness.Kind, dir, skillsRoot string) error {
+	for _, d := range append(r.trustedDirs(ctx, kind, dir), skillsRoot) {
+		if d == "" {
+			continue
+		}
+		if err := r.trust(ctx, kind, d); err != nil {
+			return fmt.Errorf("trust %s: %w", d, err)
+		}
+	}
+	return nil
+}
+
+// trustedDirs are the folders a session in dir is trusted in. Codex keeps
+// trust per folder, so dir is. Claude Code, for a worktree, asks about the
+// folder and its repository and keeps the answer on the main checkout's
+// entry, so for it dir and that main checkout are trusted, found from dir's
+// git common dir, and only when the main checkout is a configured repo. A
+// folder outside them is left for Claude Code to ask about.
+func (r *TmuxRunner) trustedDirs(ctx context.Context, kind harness.Kind, dir string) []string {
+	if dir == "" {
+		return nil
+	}
+	if kind.Name != harness.Claude {
+		return []string{dir}
+	}
+	root := harness.MainCheckout(ctx, dir)
+	if root == "" || !slices.ContainsFunc(r.repos, func(repo string) bool { return samePath(repo, root) }) {
+		slog.Info("left a folder outside the configured repos untrusted", "dir", dir, "repository", root)
+		return nil
+	}
+	if samePath(dir, root) {
+		return []string{dir}
+	}
+	return []string{dir, root}
+}
+
+func samePath(a, b string) bool {
+	resolve := func(p string) string {
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			return real
+		}
+		return filepath.Clean(p)
+	}
+	return resolve(a) == resolve(b)
 }
 
 func (r *TmuxRunner) CreateWorkspace(_ context.Context, spec WorkspaceSpec) (Workspace, error) {
@@ -104,14 +163,8 @@ func (r *TmuxRunner) StartSession(ctx context.Context, spec Spec) (Ref, error) {
 	if err != nil {
 		return Ref{}, err
 	}
-	// Claude Code asks before it loads an --add-dir it has not seen, as it does for the working folder.
-	for _, dir := range []string{spec.Dir, launch.SkillsRoot} {
-		if dir == "" {
-			continue
-		}
-		if err := r.trust(kind, dir); err != nil {
-			return Ref{}, fmt.Errorf("trust %s: %w", dir, err)
-		}
+	if err := r.trustFolders(ctx, kind, spec.Dir, launch.SkillsRoot); err != nil {
+		return Ref{}, err
 	}
 	launch.Command = r.commands[kind.Name]
 	launch.Model = spec.Model
@@ -142,7 +195,7 @@ func (r *TmuxRunner) StartSession(ctx context.Context, spec Spec) (Ref, error) {
 	}
 	r.markLaunched(ref.ID)
 	r.configure(ctx, ref.TmuxName)
-	slog.Info("session launched", "session", ref.ID, "harness", kind.Name, "dir", spec.Dir, "tmux_socket", r.tmux.Socket())
+	slog.Info("session launched", "session", ref.ID, "harness", kind.Name, "bin", argv[0], "dir", spec.Dir, "tmux_socket", r.tmux.Socket())
 	return ref, nil
 }
 

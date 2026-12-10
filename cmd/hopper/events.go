@@ -182,7 +182,11 @@ func eventDetail(e store.Event) string {
 		if err := json.Unmarshal(e.Payload, &a); err != nil {
 			return ""
 		}
-		return fmt.Sprintf("role=%s harness=%s model=%s", a.Role, a.Harness, a.Model)
+		detail := fmt.Sprintf("role=%s harness=%s model=%s", a.Role, a.Harness, a.Model)
+		if e.Type == store.EventAgentUpdated {
+			detail += fmt.Sprintf(" fail_count=%d", a.FailCount)
+		}
+		return detail
 	}
 	return ""
 }
@@ -212,6 +216,9 @@ func sessionDetail(payload json.RawMessage) string {
 	detail := fmt.Sprintf("session=%s harness=%s turn=%d state=%s", s.ID, s.Harness, s.Turn, s.TurnState)
 	if s.NativeID != "" {
 		detail += " native_id=" + s.NativeID
+	}
+	if s.ResumedFrom != "" {
+		detail += " resumed_from=" + s.ResumedFrom
 	}
 	if s.Ended() {
 		detail += " ended"

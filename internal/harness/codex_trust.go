@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -16,7 +17,7 @@ var ErrCodexConfigUnsafe = errors.New("hopper cannot safely edit this Codex conf
 // TrustCodex marks dir as trusted in $CODEX_HOME/config.toml, as tape does,
 // so Codex does not stop at its directory trust screen before SessionStart.
 // The resolved path is trusted too when dir runs through a symlink.
-func TrustCodex(dir string) error {
+func TrustCodex(_ context.Context, dir string) error {
 	codexHome, err := CodexHome()
 	if err != nil {
 		return err

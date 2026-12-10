@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -314,7 +315,7 @@ func TestARelativeCodexHomeIsTheSamePlaceForPrepTrustAndLaunch(t *testing.T) {
 		t.Errorf("CODEX_HOME = %s (%v), want %s", got, err, want)
 	}
 
-	if err := TrustCodex(t.TempDir()); err != nil {
+	if err := TrustCodex(context.Background(), t.TempDir()); err != nil {
 		t.Fatalf("trust: %v", err)
 	}
 	for _, name := range []string{"hooks.json", "config.toml"} {

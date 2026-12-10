@@ -310,6 +310,27 @@ func TestTaskWritesAreRelayed(t *testing.T) {
 	}
 }
 
+func TestTaskActionsAreRelayed(t *testing.T) {
+	h := newHarness(t)
+	h.reply = client.Reply{Status: http.StatusOK, Body: []byte(`{}`)}
+	write := map[string]string{"Origin": h.origin()}
+	h.do(call{method: "POST", path: "/api/tasks/t-1/actions/skip-review", cookie: h.cookie, header: write})
+	h.do(call{method: "POST", path: "/api/tasks/t-1/actions/agent", body: `{"role":"main","harness":"codex"}`, cookie: h.cookie, header: write})
+	h.do(call{method: "POST", path: "/api/tasks/t%2F1/actions/restart", cookie: h.cookie, header: write})
+	resp, _ := h.do(call{method: "POST", path: "/api/tasks/t-1/actions/restart", cookie: h.cookie})
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("a restart without the page's Origin: %d", resp.StatusCode)
+	}
+	want := []relayCall{
+		{"POST", "/v1/tasks/t-1/actions/skip-review", ""},
+		{"POST", "/v1/tasks/t-1/actions/agent", `{"role":"main","harness":"codex"}`},
+		{"POST", "/v1/tasks/t%2F1/actions/restart", ""},
+	}
+	if got := h.relayed(); !slices.Equal(got, want) {
+		t.Errorf("relayed %+v, want %+v", got, want)
+	}
+}
+
 func TestRelayReportsAnUnreachableDaemon(t *testing.T) {
 	h := newHarness(t)
 	h.relayErr = errors.New("reach the daemon at http://127.0.0.1:7467: connection refused")

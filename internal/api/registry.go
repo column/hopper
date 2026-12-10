@@ -35,6 +35,8 @@ func (srv *Server) registerMethods() map[string]Handler {
 		"chat.new":       srv.chatNew,
 		"chat.title":     srv.chatTitle,
 		"task.close":     srv.taskClose,
+		"task.agent":     srv.taskAgent,
+		"task.restart":   srv.taskRestart,
 		"session.event":  srv.sessionEvent,
 		"session.send":   srv.sessionSend,
 		"session.list":   srv.sessionList,

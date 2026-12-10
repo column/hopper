@@ -65,6 +65,9 @@ func (s *Service) AfterTurnEnd(ctx context.Context, sessionID string) error {
 	if err != nil {
 		return err
 	}
+	if err := s.turnCompleted(ctx, sess); err != nil {
+		return err
+	}
 	for _, step := range s.afterTurnEndSteps() {
 		handled, err := step(ctx, sess)
 		if err != nil || handled {

@@ -92,6 +92,13 @@ export function QueuePage() {
     } catch (e) {
       markSent(req.id, false);
       select(req.task_id);
+      // A card the daemon closed meanwhile (answered elsewhere, or withdrawn)
+      // is gone from a fresh view; say so rather than show its refusal.
+      const fresh = await view.refetch();
+      if (fresh.data && !fresh.data.rows.some((r) => r.requests.some((q) => q.id === req.id))) {
+        setNotice("that card closed before your answer arrived");
+        return;
+      }
       setActiveId(req.id);
       setNotice(e instanceof Error ? e.message : String(e));
       throw e;

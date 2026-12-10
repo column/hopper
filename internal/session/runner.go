@@ -55,4 +55,6 @@ type Runner interface {
 	// Find reports the session StartSession launched for id, if it is still
 	// running. A daemon that stopped before recording it left it untracked.
 	Find(ctx context.Context, id string) (Ref, bool, error)
+	// Screen is what the session's terminal shows.
+	Screen(ctx context.Context, ref Ref) (string, error)
 }

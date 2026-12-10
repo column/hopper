@@ -710,3 +710,38 @@ func (h *harness) clearReviewers() {
 		}
 	}
 }
+
+func TestSwitchingTheReviewerMidReviewDoesNotSendTheWorkToBen(t *testing.T) {
+	h := newHarness(t)
+	rev := h.inAgentReview()
+	h.flow.startReviewer = func(context.Context, string) (*store.Session, error) {
+		t.Error("the poll started a reviewer while one was being switched in")
+		return nil, errors.New("not here")
+	}
+	var midway []store.Request
+	h.flow.restart = func(ctx context.Context, taskID string, role store.SessionRole, _ string) (*store.Session, error) {
+		if _, err := h.store.UpdateSession(ctx, rev.ID, store.EventSessionEnded, func(s *store.Session) error {
+			s.EndedAt = h.flow.now()
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+		if err := h.flow.PollReviewers(ctx); err != nil {
+			return nil, err
+		}
+		midway = h.open()
+		return h.store.CreateSession(ctx, store.Session{TaskID: taskID, Role: role, Harness: "claude", TmuxName: "hopper-new"})
+	}
+	if _, err := h.flow.SwitchAgent(h.ctx, AgentSwitch{TaskID: h.task.ID, Role: store.SessionRoleReview, Harness: "claude"}); err != nil {
+		t.Fatalf("switch: %v", err)
+	}
+	if err := h.flow.PollReviewers(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(midway) != 0 || len(h.open()) != 0 {
+		t.Errorf("open midway %+v, after %+v; want no card for Ben", midway, h.open())
+	}
+	if l := h.loop(); l.Phase != store.LoopPhaseAgent {
+		t.Errorf("loop = %+v, want the agent review going on", l)
+	}
+}

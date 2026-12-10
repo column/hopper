@@ -166,3 +166,14 @@ func evalDir(dir string) (string, error) {
 	}
 	return strings.TrimSpace(string(out)), nil
 }
+
+func TestSocketPathFollowsTMUXTMPDIR(t *testing.T) {
+	t.Setenv("TMUX_TMPDIR", "/scratch/t")
+	if got, want := New("hopper").SocketPath(), fmt.Sprintf("/scratch/t/tmux-%d/hopper", os.Getuid()); got != want {
+		t.Errorf("SocketPath() = %q, want %q", got, want)
+	}
+	t.Setenv("TMUX_TMPDIR", "")
+	if got, want := New("hopper").SocketPath(), fmt.Sprintf("/tmp/tmux-%d/hopper", os.Getuid()); got != want {
+		t.Errorf("SocketPath() = %q, want %q", got, want)
+	}
+}

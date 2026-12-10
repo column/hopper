@@ -61,6 +61,8 @@ func Decode(typ store.RequestType, payload json.RawMessage) (Shape, error) {
 		shape = &Merge{}
 	case store.RequestClose:
 		shape = &Close{}
+	case store.RequestError:
+		shape = &Error{}
 	default:
 		return nil, fmt.Errorf("unknown request type %q", typ)
 	}
@@ -82,6 +84,9 @@ func ValidateAnswer(shape Shape, a Answer) error {
 	}
 	if _, isRun := shape.(*Run); isRun {
 		return validate.Errorf("a run is approved or denied on the laptop, which composes the exact commands; it cannot be answered here")
+	}
+	if _, isError := shape.(*Error); isError && a.Text != "" {
+		return validate.Errorf("the daemon acts on an error's options; answer with an option number")
 	}
 	if q, ok := shape.(*Question); ok && q.Action != "" && a.Text != "" {
 		return validate.Errorf("the daemon acts on this question's options; answer with an option number")

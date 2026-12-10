@@ -55,6 +55,10 @@ type TaskDetail struct {
 	// nowhere. CloseRemoves says closing removes the worktree hopper made.
 	CloseState   string `json:"close_state,omitempty"`
 	CloseRemoves bool   `json:"close_removes"`
+	// Agents is who holds each role, and its session's state. Harnesses are
+	// the ones a role can be switched to.
+	Agents    []workflow.AgentView `json:"agents"`
+	Harnesses []string             `json:"harnesses"`
 }
 
 var stateOrder = map[task.State]int{task.NeedsYou: 0, task.Working: 1, task.Waiting: 2}
@@ -134,6 +138,10 @@ func (srv *Server) taskDetail(ctx context.Context, r *http.Request) (any, error)
 	if err != nil {
 		return nil, err
 	}
+	agents, err := srv.flow.Agents(ctx, t.ID)
+	if err != nil {
+		return nil, err
+	}
 	p, err := srv.store.GetPR(ctx, t.ID)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return nil, err
@@ -157,7 +165,7 @@ func (srv *Server) taskDetail(ctx context.Context, r *http.Request) (any, error)
 	return TaskDetail{
 		Seq: seq, Task: row, Brief: b, Sessions: sessions, Links: links, Notes: notes, Docs: docs, Threads: threads, PR: p, Waits: waits,
 		Questions:  questions,
-		CloseState: closeState, CloseRemoves: closeRemoves,
+		CloseState: closeState, CloseRemoves: closeRemoves, Agents: agents, Harnesses: srv.flow.Harnesses(),
 	}, nil
 }
 

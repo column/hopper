@@ -1,10 +1,12 @@
 package harness
 
 import (
+	"context"
 	"fmt"
 	"os/exec"
 	"path/filepath"
 
+	"github.com/column/hopper/internal/git"
 	"github.com/column/hopper/skills"
 )
 
@@ -27,12 +29,25 @@ func PrepareClaude(home, hopperBin string) (Launch, error) {
 	return l, nil
 }
 
-func TrustClaude(dir string) error {
+func TrustClaude(_ context.Context, dir string) error {
 	path, err := ClaudeConfigPath()
 	if err != nil {
 		return err
 	}
 	return TrustClaudeFolder(path, dir)
+}
+
+// MainCheckout is the main working tree of the repository dir is in, from
+// its git common dir, or "" when dir is in none or its repository is bare.
+func MainCheckout(ctx context.Context, dir string) string {
+	common, err := git.Output(ctx, dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return ""
+	}
+	if filepath.Base(common) != ".git" {
+		return ""
+	}
+	return filepath.Dir(common)
 }
 
 // ClaudeCommand runs Claude Code interactively in bypass-permissions mode (the

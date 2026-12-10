@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -29,7 +30,7 @@ type Kind struct {
 	// skills) under the daemon's home, and returns a Launch that points at it.
 	Prepare func(home, hopperBin string) (Launch, error)
 	// Trust marks a folder as trusted so a session opened there does not stop at a dialog.
-	Trust     func(dir string) error
+	Trust     func(ctx context.Context, dir string) error
 	Command   func(Launch) ([]string, error)
 	ParseHook func(event string, payload []byte) (Signal, error)
 	// StopBlock is what the hook prints to keep a turn going, with reason as what to do next.

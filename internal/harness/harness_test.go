@@ -163,6 +163,16 @@ func TestTrustClaudeFolderCreatesAMissingConfig(t *testing.T) {
 	}
 }
 
+func TestDialogOnScreenKnowsClaudesTrustDialog(t *testing.T) {
+	screen := "/home/bdoyle/worktrees/column/ENG-39256\n\n> 1. Yes, I trust this folder and its repository\n"
+	if got := DialogOnScreen(screen); got != "Claude Code's folder trust dialog" {
+		t.Errorf("trust dialog screen = %q", got)
+	}
+	if got := DialogOnScreen("> \n  ? for shortcuts"); got != "" {
+		t.Errorf("prompt screen = %q, want none", got)
+	}
+}
+
 func TestClaudeStopBlockIsClaudesBlockDecision(t *testing.T) {
 	out, err := ClaudeStopBlock("run `hopper brief set` first")
 	if err != nil {

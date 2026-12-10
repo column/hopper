@@ -18,6 +18,12 @@ type recordingRunner struct {
 	watched  []Ref
 	stopped  []Ref
 	events   chan Event
+	// screens is what each session's terminal shows, by tmux name.
+	screens map[string]string
+}
+
+func (f *recordingRunner) Screen(_ context.Context, ref Ref) (string, error) {
+	return f.screens[ref.TmuxName], nil
 }
 
 func (f *recordingRunner) CreateWorkspace(_ context.Context, spec WorkspaceSpec) (Workspace, error) {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/column/hopper/internal/harness"
@@ -26,6 +27,7 @@ type Service struct {
 	runner Runner
 	gate   TurnGate
 	now    func() time.Time
+	supervision
 }
 
 // NewService takes a nil gate when turn ends need no checks.
@@ -34,7 +36,9 @@ func NewService(
 	runner Runner,
 	gate TurnGate,
 ) *Service {
-	return &Service{store: st, runner: runner, gate: gate, now: time.Now}
+	s := &Service{store: st, runner: runner, gate: gate, now: time.Now}
+	s.sleep = sleepCtx
+	return s
 }
 
 // Start describes a session to start. Every session starts through it,
@@ -67,6 +71,13 @@ func (s *Service) startInWorktree(
 	taskID string,
 	role store.SessionRole,
 ) (*store.Session, error) {
+	// A switch or restart of the role holds the same claim, so it never ends
+	// this session's row while its launch is still under way.
+	release, err := s.claimRole(ctx, roleKey{taskID, role})
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	task, err := s.store.GetTask(ctx, taskID)
 	if err != nil {
 		return nil, err
@@ -309,7 +320,18 @@ func (s *Service) Stop(ctx context.Context, id, reason string) error {
 }
 
 // StopTask stops every live session of the task and records each as ended.
+// The supervisor replaces none of them: the task is closing. It holds each
+// role's claim while it stops them, so a replacement under way finishes
+// first and is stopped too.
 func (s *Service) StopTask(ctx context.Context, taskID string) error {
+	s.setClosing(taskID, true)
+	for _, role := range []store.SessionRole{store.SessionRoleMain, store.SessionRoleReview} {
+		release, err := s.claimRole(ctx, roleKey{taskID, role})
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
 	live, err := s.store.ListSessions(ctx, store.SessionFilter{TaskID: taskID})
 	if err != nil {
 		return err
@@ -323,7 +345,7 @@ func (s *Service) StopTask(ctx context.Context, taskID string) error {
 }
 
 // Run adopts the sessions an earlier daemon left running, then records the
-// sessions the runner sees end.
+// sessions the runner sees end. With supervision on, it supervises them too.
 func (s *Service) Run(ctx context.Context) error {
 	live, err := s.store.ListSessions(ctx, store.SessionFilter{})
 	if err != nil {
@@ -334,6 +356,11 @@ func (s *Service) Run(ctx context.Context) error {
 			continue
 		}
 		s.runner.Watch(Ref{ID: sess.ID, TmuxName: sess.TmuxName}, sess.TurnState == store.TurnRunning)
+	}
+	if s.sup != nil {
+		var supervising sync.WaitGroup
+		defer supervising.Wait()
+		supervising.Go(func() { s.runSupervisor(ctx) })
 	}
 	for {
 		select {
@@ -356,7 +383,8 @@ func (s *Service) end(
 		if sess.Ended() {
 			return errAlreadyEnded
 		}
-		sess.TurnState = store.TurnIdle
+		// The turn state stays as it was, so the supervisor can tell a
+		// session that died mid-turn.
 		sess.EndedAt = now
 		sess.LastEventAt = now
 		return nil

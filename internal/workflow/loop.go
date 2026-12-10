@@ -465,6 +465,9 @@ func (s *Service) maybeStartReviewer(ctx context.Context, taskID string) error {
 		return nil
 	}
 	if len(launched) > 0 {
+		if s.isReplacing(taskID) {
+			return nil
+		}
 		return s.reviewerExited(ctx, taskID)
 	}
 	// A daemon that stopped between launching a reviewer and recording it

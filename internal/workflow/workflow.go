@@ -42,6 +42,8 @@ type Deps struct {
 	// StopSession kills a session and records that it ended, as a spare chat
 	// that is replaced is.
 	StopSession func(ctx context.Context, sessionID, reason string) error
+	// ReplaceSession restarts a role's session for a switch or a restart.
+	ReplaceSession ReplaceFunc
 	// Linear is nil on a daemon without a Linear key: nothing is ingested and
 	// tickets are not moved.
 	Linear *linear.Client
@@ -69,6 +71,7 @@ type Service struct {
 	startSession  StartFunc
 	startReviewer StartFunc
 	adoptSession  func(ctx context.Context, sessionID string) (bool, error)
+	restart       ReplaceFunc
 	linear        *linear.Client
 	httpPort      int
 	lookupIP      func(ctx context.Context, host string) ([]net.IPAddr, error)
@@ -116,6 +119,9 @@ type Service struct {
 	// idlePolls counts, per task, the PR polls in a row that found no PR
 	// while the coder was idle.
 	idlePolls map[string]int
+	// replacing counts each task's sessions being replaced, whose reviewer
+	// is not missing while it is swapped for a new one.
+	replacing map[string]int
 }
 
 func New(d Deps) *Service {
@@ -125,8 +131,10 @@ func New(d Deps) *Service {
 		startSession:   d.StartSession,
 		startReviewer:  d.StartReviewer,
 		reviewerStarts: map[string]int{},
+		replacing:      map[string]int{},
 		adoptSession:   d.AdoptSession,
 		stopSession:    d.StopSession,
+		restart:        d.ReplaceSession,
 		linear:         d.Linear,
 		httpPort:       d.HTTPPort,
 		lookupIP:       net.DefaultResolver.LookupIPAddr,
@@ -314,14 +322,23 @@ func (s *Service) Answer(
 		return answered, 0, nil
 	}
 	handled := ok && q.Action != ""
-	if handled {
+	if e, ok := shape.(*request.Error); ok {
+		handled = true
+		if err := s.answerError(ctx, *req, *e, a.Option); err != nil {
+			return nil, 0, fmt.Errorf("act on the answer to %s (it is still open): %w", id, err)
+		}
+	} else if handled {
 		if err := s.act(ctx, *req, q.Action, a); err != nil {
 			return nil, 0, fmt.Errorf("act on the answer to %s (it is still open): %w", id, err)
 		}
 	} else {
-		attempts, err = s.send(ctx, req.SessionID, answerMessage(req.ID, shape, a))
+		target, err := s.answerTarget(ctx, *req)
 		if err != nil {
-			return nil, 0, fmt.Errorf("deliver the answer to %s (%s is still open): %w", req.SessionID, id, err)
+			return nil, 0, err
+		}
+		attempts, err = s.send(ctx, target, answerMessage(req.ID, shape, a))
+		if err != nil {
+			return nil, 0, fmt.Errorf("deliver the answer to %s (%s is still open): %w", target, id, err)
 		}
 	}
 	answer, err := json.Marshal(a)

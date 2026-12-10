@@ -93,19 +93,13 @@ func (s *Service) Deliver(ctx context.Context) error {
 		return err
 	}
 	var (
-		seen = map[outboxKey]bool{}
 		wg   sync.WaitGroup
 		mu   sync.Mutex
 		errs []error
 	)
-	for _, m := range pending {
-		key := outboxKey{taskID: m.TaskID, role: m.Role}
-		if seen[key] {
-			continue
-		}
+	for _, m := range nextMessages(pending) {
 		// A message that could not be sent holds back the ones after it, so
 		// a replacement session reads them in order.
-		seen[key] = true
 		if m.Attempts >= maxSendAttempts {
 			continue
 		}
@@ -119,6 +113,30 @@ func (s *Service) Deliver(ctx context.Context) error {
 	}
 	wg.Wait()
 	return errors.Join(errs...)
+}
+
+// nextMessages is the message each task's role reads next: its oldest
+// pending one, or the handoff or interrupted note a replacement session
+// reads before anything queued for its predecessor.
+func nextMessages(pending []store.Message) []store.Message {
+	next := map[outboxKey]int{}
+	var out []store.Message
+	for _, m := range pending {
+		key := outboxKey{taskID: m.TaskID, role: m.Role}
+		i, ok := next[key]
+		switch {
+		case !ok:
+			next[key] = len(out)
+			out = append(out, m)
+		case !opensSession(out[i]) && opensSession(m):
+			out[i] = m
+		}
+	}
+	return out
+}
+
+func opensSession(m store.Message) bool {
+	return m.Kind == MessageHandoff || m.Kind == MessageInterrupted
 }
 
 func (s *Service) deliverMessage(ctx context.Context, id string) error {

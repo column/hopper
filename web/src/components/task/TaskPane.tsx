@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useDefaultLayout } from "react-resizable-panels";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { cn } from "@/lib/utils";
-import type { Answer, Request, Review, Row, Session, TaskDetail, TaskQuestion } from "~/api/client";
+import type { Answer, Request, Review, Role, Row, Session, TaskDetail, TaskQuestion } from "~/api/client";
 import { ChatActions } from "~/chat/ChatActions";
 import { BarTarget } from "~/components/action/bar";
 import { TypeIcon } from "~/components/icons";
@@ -10,6 +10,7 @@ import { RequestCard } from "~/components/requests/Card";
 import { ErrorText } from "~/components/requests/common";
 import { TaskBastion, useBastionNeed } from "~/components/status/Bastion";
 import { waitingCount } from "~/components/terminal/asking";
+import { AgentControls } from "~/components/terminal/AgentControls";
 import { type TermTab, TerminalPane } from "~/components/terminal/TerminalPane";
 import type { TerminalState } from "~/components/terminal/useTerminal";
 import { age } from "~/lib/time";
@@ -38,6 +39,8 @@ interface Props {
 }
 
 const HANDLE = "after:w-2 hover:bg-ring focus-visible:ring-0 focus-visible:bg-ring aria-[orientation=horizontal]:after:h-2";
+// The terminal tabs that are an agent, and the role each holds.
+const agentRole: Record<string, Role | undefined> = { coder: "main", reviewer: "review" };
 const cardLabels: Record<Request["type"], string> = {
   question: "Question",
   review: "Review",
@@ -45,6 +48,7 @@ const cardLabels: Record<Request["type"], string> = {
   reviewers: "Reviewers",
   merge: "Merge",
   close: "Close",
+  error: "Agent stopped",
 };
 
 // shownInCards is the text an open review already shows, so the brief does
@@ -112,6 +116,19 @@ export function TaskPane(props: Props) {
           output={term.output}
           onTab={term.show}
           onOutput={term.showOutput}
+          aside={(t) => {
+            const role = agentRole[t.id];
+            if (!loaded || !role) return null;
+            return (
+              <AgentControls
+                key={`${row.id}-${t.id}`}
+                taskId={row.id}
+                role={role}
+                agent={loaded.agents?.find((a) => a.role === role)}
+                harnesses={loaded.harnesses ?? []}
+              />
+            );
+          }}
         />
       </ResizablePanel>
     </ResizablePanelGroup>
@@ -149,7 +166,7 @@ function ActionColumn({ row, detail, now, cards, activeId, notice, term, onActiv
   const skippable = cards.length === 0 && row.actions.includes("skip-review");
   const need = useBastionNeed(row.id);
   const closable = cards.length === 0 && !need && row.actions.includes("close");
-  const acting = cards.length > 0 || row.state === "needs you" || skippable || closable || need !== null;
+  const acting = cards.length > 0 || row.state === "needs you" || skippable || closable || need !== null || notice !== null;
   return (
     <BarTarget.Provider value={bar}>
       <div className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto">

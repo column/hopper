@@ -1,14 +1,14 @@
 import { FitAddon } from "@xterm/addon-fit";
 import { type ITheme, Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import type { OutputTarget } from "~/components/requests/Run";
 import { AskTab } from "~/components/terminal/AskTab";
 import { connectTerm, type TermStatus } from "~/components/terminal/connection";
 import { RunsTab } from "~/components/terminal/RunsTab";
 
-const STATUS = "ml-auto truncate text-[12px] text-muted-foreground";
+const STATUS = "truncate text-[12px] text-muted-foreground";
 const DOWN = "text-yellow-700 dark:text-yellow-500";
 
 // A tab is Ben's questions to the coder, a terminal on a session (its agent,
@@ -29,11 +29,13 @@ interface PaneProps {
   output: OutputTarget | null;
   onTab: (id: string) => void;
   onOutput: (target: OutputTarget) => void;
+  // aside sits at the right of the tabs, for the tab shown.
+  aside?: (tab: TermTab) => ReactNode;
 }
 
 // TerminalPane is the bottom of the task: questions to its coder, its agents'
 // terminals, a shell, and run output. A terminal stays connected once opened, until the task changes.
-export function TerminalPane({ tabs, tab, taskId, output, onTab, onOutput }: PaneProps) {
+export function TerminalPane({ tabs, tab, taskId, output, onTab, onOutput, aside }: PaneProps) {
   const current = tabs.find((t) => t.id === tab) ?? tabs[0];
   const [opened, setOpened] = useState<Set<string>>(() => new Set([current.id]));
   const [focused, setFocused] = useState(false);
@@ -48,7 +50,7 @@ export function TerminalPane({ tabs, tab, taskId, output, onTab, onOutput }: Pan
   const status = statuses[current.id];
   return (
     <section className={cn("flex h-full min-h-0 flex-col px-3 pt-2 pb-2", focused && "shadow-[inset_0_2px_0_var(--color-ring)]")}>
-      <nav className="flex items-center gap-1 pb-2">
+      <nav className="flex flex-wrap items-center gap-1 pb-2">
         {tabs.map((t) => (
           <button
             key={t.id}
@@ -65,7 +67,10 @@ export function TerminalPane({ tabs, tab, taskId, output, onTab, onOutput }: Pan
             {t.label}
           </button>
         ))}
-        {current.kind === "xterm" && status && <TermStatusLine status={status} />}
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-3">
+          {current.kind === "xterm" && status && <TermStatusLine status={status} />}
+          {aside?.(current)}
+        </div>
       </nav>
       {tabs
         .filter((t): t is Extract<TermTab, { kind: "xterm" }> => t.kind === "xterm" && opened.has(t.id))

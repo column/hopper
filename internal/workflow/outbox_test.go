@@ -104,6 +104,25 @@ func TestDeliverSendsTheOldestMessageForEachRoleOnePerPass(t *testing.T) {
 	}
 }
 
+func TestAReplacementReadsItsHandoffBeforeWhatWasQueued(t *testing.T) {
+	h := newHarness(t)
+	h.started(h.sess.ID)
+	h.queue(store.SessionRoleMain, "feedback")
+	if err := h.flow.Replacing(h.ctx, h.task.ID, store.SessionRoleMain, true, false); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := h.deliver(); err != nil {
+		t.Fatalf("deliver: %v", err)
+	}
+	if len(h.sent) != 1 || strings.Contains(h.sent[0], "feedback") {
+		t.Fatalf("sent %q, want the handoff first", h.sent)
+	}
+	if m := h.messages(); m[0].State != store.MessagePending || m[1].Kind != MessageHandoff || m[1].State != store.MessageDelivered {
+		t.Errorf("messages = %+v, want the handoff delivered and the feedback still pending", m)
+	}
+}
+
 func TestDeliverWaitsForTheHarnessToStartAndTheTurnToEnd(t *testing.T) {
 	h := newHarness(t)
 	h.queue(store.SessionRoleMain, "hello")

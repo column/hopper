@@ -9,6 +9,10 @@ import (
 
 // Find reports the tmux session StartSession made for id, which it names
 // after the session ID.
+func (r *TmuxRunner) Screen(ctx context.Context, ref Ref) (string, error) {
+	return r.tmux.CapturePane(ctx, ref.TmuxName)
+}
+
 func (r *TmuxRunner) Find(ctx context.Context, id string) (Ref, bool, error) {
 	ref := Ref{ID: id, TmuxName: id}
 	ok, err := r.tmux.HasSession(ctx, ref.TmuxName)

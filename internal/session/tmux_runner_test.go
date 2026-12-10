@@ -140,12 +140,12 @@ func newRig(t *testing.T, rules ...fakeagent.Rule) *rig {
 	r := &rig{home: home, store: st, tmux: tm, runner: runner, svc: svc, flow: flow, task: task, log: filepath.Join(home, "fakeagent.log")}
 	// Claude's trust entries would go to the user's ~/.claude.json, so they
 	// are only recorded; Codex's go to the scratch CODEX_HOME.
-	runner.trust = func(kind harness.Kind, dir string) error {
+	runner.trust = func(ctx context.Context, kind harness.Kind, dir string) error {
 		r.mu.Lock()
 		r.trusted = append(r.trusted, dir)
 		r.mu.Unlock()
 		if kind.Name == harness.Codex {
-			return kind.Trust(dir)
+			return kind.Trust(ctx, dir)
 		}
 		return nil
 	}
@@ -340,8 +340,8 @@ func TestAskAnswerAndTheBriefThroughTheHooks(t *testing.T) {
 	trusted := slices.Clone(r.trusted)
 	r.mu.Unlock()
 	skillsRoot := filepath.Join(r.home, "claude")
-	if !slices.Equal(trusted, []string{r.task.Worktree, skillsRoot}) {
-		t.Errorf("trusted %q, want the worktree and the skills root", trusted)
+	if !slices.Equal(trusted, []string{skillsRoot}) {
+		t.Errorf("trusted %q, want only the skills root: the worktree is in no configured repo", trusted)
 	}
 	if _, err := os.Stat(filepath.Join(skillsRoot, ".claude", "skills", "hopper", "SKILL.md")); err != nil {
 		t.Errorf("hopper skill not installed: %v", err)

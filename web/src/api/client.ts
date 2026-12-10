@@ -2,7 +2,7 @@ import type { Anchor } from "~/review/anchors";
 
 export type State = "needs you" | "working" | "waiting";
 
-export type RequestType = "question" | "review" | "run" | "reviewers" | "merge" | "close";
+export type RequestType = "question" | "review" | "run" | "reviewers" | "merge" | "close" | "error";
 
 export interface Request {
   id: string;
@@ -105,6 +105,8 @@ export interface TaskDetail {
   close_removes?: boolean;
   threads?: Thread[];
   questions?: TaskQuestion[];
+  agents?: Agent[];
+  harnesses?: string[];
 }
 
 // TaskQuestion is one of Ben's questions to the task's coder, asked from the
@@ -177,6 +179,25 @@ export interface Thread {
   round: number;
   state: CommentState;
   comments: Comment[];
+}
+
+export type Role = Session["role"];
+
+export type AgentState = "starting" | "working" | "idle" | "stopped" | "gave_up";
+
+// Agent is who holds a task's role, and where its session stands.
+export interface Agent {
+  role: Role;
+  harness: string;
+  model?: string;
+  state: AgentState;
+}
+
+// ErrorShape is the daemon saying it stopped restarting a role's session.
+export interface ErrorShape {
+  what: string;
+  tried: string;
+  role: Role;
 }
 
 export interface Question {
@@ -485,6 +506,17 @@ export async function getDocRaw(id: string, signal?: AbortSignal): Promise<strin
     // Not JSON; keep the text.
   }
   throw new ApiError(resp.status, "error", message);
+}
+
+export function switchAgent(taskId: string, role: Role, harness: string, model: string): Promise<unknown> {
+  return call(`/api/tasks/${encodeURIComponent(taskId)}/actions/agent`, {
+    method: "POST",
+    body: JSON.stringify({ role, harness, model }),
+  });
+}
+
+export function restartTask(taskId: string): Promise<unknown> {
+  return call(`/api/tasks/${encodeURIComponent(taskId)}/actions/restart`, { method: "POST" });
 }
 
 export function getBastion(signal?: AbortSignal): Promise<BastionStatus> {
