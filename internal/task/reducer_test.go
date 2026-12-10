@@ -129,6 +129,11 @@ func TestReduce(t *testing.T) {
 			wantState: Waiting, wantReason: "Idle", wantSince: t0.Add(2 * time.Minute),
 		},
 		{
+			rule: 3, name: "a working chat shows its first todo with no stage before it",
+			in:        Input{Kind: "chat", CreatedAt: created, Sessions: running, BriefTodo: []string{"read the logs"}},
+			wantState: Working, wantReason: "read the logs", wantSince: t0.Add(time.Minute),
+		},
+		{
 			rule: 6, name: "idle with nothing asked",
 			in:        Input{Stage: "coding", CreatedAt: created, Sessions: idle},
 			wantState: NeedsYou, wantReason: "idle, nothing asked", wantSince: t0.Add(2 * time.Minute),

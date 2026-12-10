@@ -8,13 +8,10 @@ import (
 
 // briefWritten blocks the main session's turn from ending when the brief was
 // not rewritten during it. It blocks once per turn; the second time the turn
-// ends and the brief is marked stale. A chat has no brief.
+// ends and the brief is marked stale. A chat keeps a brief as a task does.
 func (s *Service) briefWritten(ctx context.Context, sess *store.Session) (string, error) {
 	if sess.Role != store.SessionRoleMain {
 		return "", nil
-	}
-	if chat, err := s.isChat(ctx, sess); err != nil || chat {
-		return "", err
 	}
 	current, err := s.briefOrEmpty(ctx, sess.TaskID)
 	if err != nil {

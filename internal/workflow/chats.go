@@ -470,8 +470,8 @@ func (s *Service) ListTasks(ctx context.Context, filter store.TaskFilter) ([]sto
 	return slices.DeleteFunc(tasks, func(t store.Task) bool { return spare[t.ID] }), nil
 }
 
-// isChat reports whether the session's task is a chat, which never has its
-// stop held for a brief or a review raised.
+// isChat reports whether the session's task is a chat, which never has a
+// review raised when a turn ends with nothing asked.
 func (s *Service) isChat(ctx context.Context, sess *store.Session) (bool, error) {
 	t, err := s.store.GetTask(ctx, sess.TaskID)
 	if err != nil {

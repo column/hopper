@@ -124,8 +124,11 @@ func lastEvent(created time.Time, sessions []Session) time.Time {
 }
 
 func workingReason(stage string, todo []string) string {
-	if len(todo) == 0 {
+	switch {
+	case len(todo) == 0:
 		return stage
+	case stage == "":
+		return todo[0]
 	}
 	return stage + ": " + todo[0]
 }

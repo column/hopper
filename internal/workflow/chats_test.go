@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/column/hopper/internal/brief"
 	"github.com/column/hopper/internal/linear"
 	"github.com/column/hopper/internal/run"
 	"github.com/column/hopper/internal/store"
@@ -205,7 +206,10 @@ func TestAChatThatDoesNotStartIsDropped(t *testing.T) {
 	}
 }
 
-func TestAChatIsNeitherHeldToABriefNorReviewed(t *testing.T) {
+// TestAChatKeepsABriefButIsNotReviewed: a chat's turn is held once for its
+// brief, as a task's is, but a turn that ends with nothing asked raises no
+// review.
+func TestAChatKeepsABriefButIsNotReviewed(t *testing.T) {
 	t.Parallel()
 	r := newChatRig(t, "default_repo: hopper\n")
 	chat, err := r.flow.NewChat(r.ctx, "")
@@ -213,8 +217,16 @@ func TestAChatIsNeitherHeldToABriefNorReviewed(t *testing.T) {
 		t.Fatal(err)
 	}
 	sess := r.liveSession(chat.ID)
+	block, err := r.flow.BeforeTurnEnd(r.ctx, sess.ID)
+	if err != nil || !strings.Contains(block, "hopper brief set --goal") {
+		t.Errorf("before turn end with no brief: %q, %v; want the brief command", block, err)
+	}
+	f := brief.Fields{Goal: "- Find why the e2e job is slow\n- So CI stops timing out", Status: "- The job waits on tmux\n- Next: time it"}
+	if _, err := r.flow.SetBrief(r.ctx, sess.ID, f); err != nil {
+		t.Fatal(err)
+	}
 	if block, err := r.flow.BeforeTurnEnd(r.ctx, sess.ID); err != nil || block != "" {
-		t.Errorf("before turn end: %q, %v", block, err)
+		t.Errorf("before turn end with the brief written: %q, %v", block, err)
 	}
 	if err := r.flow.AfterTurnEnd(r.ctx, sess.ID); err != nil {
 		t.Fatal(err)
@@ -330,6 +342,10 @@ func TestPromoteFilesInProgressAndBranchesInPlace(t *testing.T) {
 		t.Fatal(err)
 	}
 	sess := r.liveSession(chat.ID)
+	written := brief.Fields{Goal: "- Speed up the e2e job\n- It holds every merge", Status: "- Found the slow step", Todo: []string{"Cache the build"}}
+	if _, err := r.flow.SetBrief(r.ctx, sess.ID, written); err != nil {
+		t.Fatal(err)
+	}
 
 	for _, p := range []Promotion{
 		{SessionID: sess.ID, Title: "x"},
@@ -370,6 +386,10 @@ func TestPromoteFilesInProgressAndBranchesInPlace(t *testing.T) {
 	if err != nil || len(pending) != 1 || pending[0].Kind != MessagePromoted || !strings.Contains(pending[0].Body, "ENG-2") ||
 		!strings.Contains(pending[0].Body, "`code` skill") {
 		t.Errorf("pending = %+v, %v", pending, err)
+	}
+	if b, err := r.store.GetBrief(r.ctx, chat.ID); err != nil || b.Goal != written.Goal || b.Status != written.Status ||
+		!slices.Equal(b.Todo, written.Todo) {
+		t.Errorf("the promoted task's brief = %+v, %v; want the chat's", b, err)
 	}
 	if a, err := r.store.GetAgent(r.ctx, chat.ID, store.SessionRoleReview); err != nil || a.Harness != "codex" {
 		t.Errorf("reviewer = %+v, %v", a, err)

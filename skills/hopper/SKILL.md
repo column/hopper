@@ -234,7 +234,7 @@ If a turn ends without a new brief, hopper stops it once with the command to run
 
 ## In a chat
 
-A chat is Ben talking to you in a worktree with no branch, at origin/HEAD. It has no ticket and no brief, and a turn that ends with nothing asked raises no review. His messages arrive as plain text.
+A chat is Ben talking to you in a worktree with no branch, at origin/HEAD. It keeps a brief exactly as a task does: write it every turn, as above, for Ben coming to the chat cold. What differs: a chat has no ticket, so there is none to read, and a turn that ends with nothing asked raises no review. His messages arrive as plain text.
 
 - Once you know what the chat is about, name it, at most 200 characters: `hopper chat title "Why the e2e job is slow"`.
 - When Ben asks to make it a ticket, promote it:
@@ -244,7 +244,7 @@ hopper chat promote --title "Speed up the e2e job" --parent ENG-123
 hopper chat promote --title "Speed up the e2e job" --project "Infra"
 ```
 
-`--project` is a tracked project's title, or a project's URL or slug ID. hopper files the issue In Progress, checks out its branch here with your changes kept, and makes the chat a task. You are then told `This chat is now ENG-...`: carry on with the `code` skill, and from then on the brief and review rules above apply.
+`--project` is a tracked project's title, or a project's URL or slug ID. hopper files the issue In Progress, checks out its branch here with your changes kept, and makes the chat a task, which keeps the chat's brief. You are then told `This chat is now ENG-...`: carry on with the `code` skill, and from then on the review rules above apply too.
 
 ## Order at the end of a turn
 
