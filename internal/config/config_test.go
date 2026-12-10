@@ -211,7 +211,7 @@ func TestGitHubApp(t *testing.T) {
 
 func TestARepoLandsOnMainWithItsCommands(t *testing.T) {
 	cfg, err := parse([]byte(`repos:
-  hopper: {path: ~/hopper, land: main, land_command: 'WAIT=1 make land TITLE="{title}"', deploy_command: make deploy-local}
+  hopper: {path: ~/hopper, land: main, land_command: 'make land TITLE="{title}"', deploy_command: make deploy-local}
   tape: {path: ~/tape, land: main, land_command: make land}
   column: {path: ~/column}
   site: {path: ~/site, land_command: make land}
@@ -220,7 +220,7 @@ func TestARepoLandsOnMainWithItsCommands(t *testing.T) {
 		t.Fatalf("parse: %v", err)
 	}
 	hopper, _ := cfg.Repo("hopper")
-	if hopper.Land != LandMain || hopper.LandCommand != `WAIT=1 make land TITLE="{title}"` || hopper.DeployCommand != "make deploy-local" {
+	if hopper.Land != LandMain || hopper.LandCommand != `make land TITLE="{title}"` || hopper.DeployCommand != "make deploy-local" {
 		t.Errorf("hopper: %+v", hopper)
 	}
 	if tape, _ := cfg.Repo("tape"); tape.Land != LandMain || tape.DeployCommand != "" {

@@ -27,11 +27,10 @@ Resolve any conflicts, and rerun the tests if the rebase brought in changes.
 
 Run the land command from the worktree's root, exactly as given. Check how it quotes the title: a `"`, `` ` `` or `$` needs escaping, and make wants `$` written as `$$`.
 
-It lists the files the commit changes, which should be only your ticket's, prints the commit it landed (`landed <commit>`), and with `WAIT=1` waits for CI on it.
+It lists the files the commit changes, which should be only your ticket's, and prints the commit it landed (`landed <commit>`).
 
 - **It refuses** (uncommitted files, HEAD not on top of origin/main, a push rejected because main moved): fix that and go back to step 2.
-- **CI fails because of your change:** the commit is on main already, so fix forward: read the failure (`gh run view <run> --log-failed`), commit the fix, then steps 2 and 3 again. The fix's commit is the one you report.
-- **CI fails for anything else** (a flake, infrastructure, unclear): ask Ben with `hopper ask`, with the failing job and its link, and end your turn.
+- **Something you landed breaks:** it is on main already, so fix forward: commit the fix, then steps 2 and 3 again. The fix's commit is the one you report.
 - **Stuck after two tries:** ask Ben with `hopper ask`, with what you ran and what it printed, and end your turn.
 
 ### 4. Tell hopper it landed

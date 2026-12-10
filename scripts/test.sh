@@ -5,7 +5,7 @@
 # names packages outright. On macOS it skips -race and uses Apple's git:
 # the race runtime crashes or spins in forked children there, and Apple's git
 # is about twice as fast as Homebrew's; RACE=1 adds -race back. Elsewhere
-# -race stays on unless RACE=0. CI runs everything with -race on Linux.
+# -race stays on unless RACE=0. There is no CI: this is the gate.
 set -eu
 
 race=""

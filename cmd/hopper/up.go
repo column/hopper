@@ -222,7 +222,7 @@ func runUp(
 		exe:     exe,
 		daemon:  daemon.Build,
 		quiesce: runs.Quiesce,
-		fetch:   fetchFromCI,
+		fetch:   fetchFromDaemon(daemon),
 		commit:  builtCommit,
 		show:    hub.SetUpdate,
 		restart: func() { restarting.Store(true); cancel() },

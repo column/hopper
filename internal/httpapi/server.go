@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/column/hopper/internal/api"
@@ -38,6 +39,9 @@ type Config struct {
 	Owner string
 	// Build is the daemon's own version, which GET /v1/version reports.
 	Build api.Build
+	// LaptopBuild is the darwin/arm64 build of the same commit, with the
+	// page, which GET /v1/laptop-build serves to hopper up to update itself.
+	LaptopBuild string
 }
 
 type Server struct {
@@ -49,6 +53,7 @@ type Server struct {
 	termKeepAlive time.Duration
 	crit          Critic
 	build         api.Build
+	laptopBuild   string
 }
 
 func New(
@@ -68,6 +73,7 @@ func New(
 		heartbeat:     heartbeatInterval,
 		termKeepAlive: termKeepAlive,
 		build:         cfg.Build,
+		laptopBuild:   cfg.LaptopBuild,
 	}, nil
 }
 
@@ -75,6 +81,7 @@ func (srv *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/view", serveJSON(srv.view))
 	mux.HandleFunc("GET /v1/version", serveJSON(func(context.Context, *http.Request) (any, error) { return srv.build, nil }))
+	mux.HandleFunc("GET /v1/laptop-build", srv.serveLaptopBuild)
 	mux.HandleFunc("GET /v1/tasks/{id}", serveJSON(srv.taskDetail))
 	mux.HandleFunc("POST /v1/tasks", serveJSON(srv.createTask))
 	mux.HandleFunc("POST /v1/tasks/{id}/actions/{name}", serveJSON(srv.taskAction))
@@ -212,4 +219,17 @@ func httpStatus(code api.ErrorCode) int {
 	default:
 		return http.StatusInternalServerError
 	}
+}
+
+func (srv *Server) serveLaptopBuild(w http.ResponseWriter, r *http.Request) {
+	if srv.laptopBuild == "" {
+		http.Error(w, "this daemon keeps no laptop build", http.StatusNotFound)
+		return
+	}
+	if _, err := os.Stat(srv.laptopBuild); err != nil {
+		http.Error(w, "no laptop build at "+srv.laptopBuild+": deploy again", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	http.ServeFile(w, r, srv.laptopBuild)
 }

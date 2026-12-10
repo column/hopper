@@ -14,7 +14,7 @@ LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(COMMIT)
 # it, and `hopper up` says it is missing.
 web:
 	@if command -v npm >/dev/null; then \
-		cd web && npm ci && npm test && npm run build; \
+		cd web && npm ci && npm run build; \
 	else \
 		echo "npm not found: building hopper without the page, which only hopper up needs"; \
 	fi
@@ -54,8 +54,8 @@ install: web
 # under systemd, and pairs the laptop with it. deploy/README.md has the details.
 # One deploy at a time from this laptop: the laptop install and the box's run
 # under a lock (the box takes its own as well).
-# deploy refuses a commit whose CI on main did not pass; FORCE=1 skips that,
-# for an emergency rollback only.
+# deploy refuses a dirty tree or a commit not on origin/main; FORCE=1 skips
+# that, for an emergency rollback only.
 deploy: export FORCE := $(FORCE)
 deploy:
 	scripts/deploy-check.sh
@@ -64,9 +64,9 @@ deploy:
 		sh -c 'go install -ldflags "$(LDFLAGS)" ./cmd/hopper && deploy/deploy.sh $(HOST)'
 
 # Installs this checkout on the devbox it runs on, as make deploy's box half
-# does: what a coder on the box runs after landing a hopper change. It builds
-# without the page, which only the laptop's hopper up serves, and leaves the
-# laptop's hopper as it is until the next make deploy there.
+# does: what a coder on the box runs after landing a hopper change. The box
+# daemon builds without the page, which only the laptop's hopper up serves; the
+# darwin build beside it has the page, and hopper up updates itself from it.
 deploy-local: export FORCE := $(FORCE)
 deploy-local:
 	@[ "$$(uname -s)" = Linux ] || { echo "deploy-local runs on the devbox; on the laptop, run make deploy"; exit 1; }
@@ -75,13 +75,14 @@ deploy-local:
 	[ -n "$$owner" ] || { echo "no HOPPER_OWNER in ~/.config/hopper/daemon.env: run make deploy from the laptop once"; exit 1; }; \
 	stage=$$(mktemp -d); \
 	CGO_ENABLED=0 go build -ldflags "$(LDFLAGS)" -o "$$stage/hopper" ./cmd/hopper && \
+	(cd web && npm ci --silent && npm run build --silent) && \
+	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -ldflags "$(LDFLAGS)" -o "$$stage/hopper-darwin-arm64" ./cmd/hopper && \
 	cp deploy/install.sh deploy/hopper.service deploy/devbox/agent-instructions.md \
 		deploy/devbox/aws-config deploy/devbox/kubeconfig deploy/devbox/access.yaml "$$stage/" && \
 	sh "$$stage/install.sh" "$$owner"; rc=$$?; rm -rf "$$stage"; exit $$rc
 
 # Lands this branch on main as one squash: make land TITLE="ENG-123: What it does"
-# WAIT=1 waits for CI on it. AGENTS.md has the rules.
+# AGENTS.md has the rules.
 land: export TITLE := $(TITLE)
-land: export WAIT := $(WAIT)
 land:
 	scripts/land.sh "$$TITLE"

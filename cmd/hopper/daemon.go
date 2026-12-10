@@ -107,7 +107,7 @@ started and idle, so 'hopper chat new' (or the page) opens it at once.`,
 		sessions := sessionConfig{tmuxServer: tmuxServer, commands: commands}
 		linearURL, _ := cmd.Flags().GetString("linear-url")
 		lin := linearClient(os.Getenv("LINEAR_API_KEY"), linearURL)
-		return runDaemon(ctx, cfg, addr, httpapi.Config{Dev: dev, Owner: owner, Build: api.Build{Version: version, Commit: commit}}, sessions, lin)
+		return runDaemon(ctx, cfg, addr, httpapi.Config{Dev: dev, Owner: owner, Build: api.Build{Version: version, Commit: commit}, LaptopBuild: laptopBuildPath()}, sessions, lin)
 	},
 }
 
@@ -401,4 +401,14 @@ func portOf(addr string) int {
 	}
 	n, _ := strconv.Atoi(port)
 	return n
+}
+
+// laptopBuildPath is where deploy/install.sh puts the darwin/arm64 build of
+// the commit it installs, for hopper up to update itself from.
+func laptopBuildPath() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".local", "share", "hopper", "hopper-darwin-arm64")
 }

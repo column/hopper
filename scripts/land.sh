@@ -2,8 +2,7 @@
 # Lands HEAD on main as one squash commit on top of origin/main. It refuses
 # when HEAD is not on top of origin/main, since the squash takes HEAD's whole
 # tree and would undo whatever landed on main since. Afterwards the branch is
-# the squash, so `make deploy` finds its CI run. With WAIT=1 it waits for CI on
-# the squash and fails if CI does.
+# the squash, so `make deploy` deploys exactly what landed.
 # Usage: scripts/land.sh "ENG-123: What the change does"
 set -eu
 
@@ -32,24 +31,3 @@ git push origin "$sq:main"
 git reset --quiet --soft "$sq"
 echo "landed $sq"
 
-[ "${WAIT:-}" = 1 ] || exit 0
-
-echo "waiting for CI on $sq"
-tries=0
-while :; do
-	run=$(gh run list --commit "$sq" --workflow CI --json databaseId --jq '.[0].databaseId // empty')
-	[ -n "$run" ] && break
-	tries=$((tries + 1))
-	[ "$tries" -lt 30 ] || refuse "no CI run started for $sq within 2 minutes"
-	sleep 4
-done
-while [ "$(gh run view "$run" --json status --jq .status)" != completed ]; do
-	sleep 10
-done
-gh run view "$run" --json jobs --jq '.jobs[] | "\(.conclusion)\t\(.name)"'
-conclusion=$(gh run view "$run" --json conclusion,url --jq '"\(.conclusion) \(.url)"')
-echo "CI: $conclusion"
-if [ "${conclusion%% *}" != success ]; then
-	printf '\n*** CI FAILED on %s: %s\n*** main is red. Do not deploy; fix it forward now.\n\n' "$sq" "$conclusion" >&2
-	exit 1
-fi

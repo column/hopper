@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -16,15 +15,13 @@ import (
 	"time"
 
 	"github.com/column/hopper/internal/api"
+	"github.com/column/hopper/internal/client"
 	"github.com/column/hopper/internal/web"
 )
 
 const (
 	updateInterval = 2 * time.Minute
 	updateRetry    = 15 * time.Minute
-	// updateArtifact is the CI artifact that holds main's laptop build.
-	updateArtifact = "hopper-darwin-arm64"
-	updateRepo     = "column/hopper"
 )
 
 // errRestart ends hopper up so that it execs its updated binary.
@@ -32,7 +29,7 @@ var errRestart = errors.New("hopper up updated itself; restarting")
 
 // updater keeps hopper up on the daemon's build. A box-side deploy moves the
 // daemon on without the laptop; the updater then fetches the same commit's
-// laptop build from CI, swaps it in and restarts hopper up, waiting while a
+// laptop build from the daemon, swaps it in and restarts hopper up, waiting while a
 // run is in flight. When it can't, the page says so and Ben restarts it.
 type updater struct {
 	own    api.Build
@@ -133,41 +130,21 @@ func (u *updater) install(ctx context.Context, commit string) error {
 	return nil
 }
 
-// fetchFromCI downloads commit's laptop build from its CI run on main.
-func fetchFromCI(ctx context.Context, commit, dir string) (string, error) {
-	if runtime.GOOS+"/"+runtime.GOARCH != "darwin/arm64" {
-		return "", fmt.Errorf("CI builds hopper up for darwin/arm64 only, not %s/%s", runtime.GOOS, runtime.GOARCH)
+// fetchFromDaemon downloads the laptop build the daemon's deploy put beside
+// it. The updater then checks it is commit before swapping it in.
+func fetchFromDaemon(daemon *client.Daemon) func(ctx context.Context, commit, dir string) (string, error) {
+	return func(ctx context.Context, commit, dir string) (string, error) {
+		if runtime.GOOS+"/"+runtime.GOARCH != "darwin/arm64" {
+			return "", fmt.Errorf("the box keeps a darwin/arm64 build only, not %s/%s", runtime.GOOS, runtime.GOARCH)
+		}
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+		binary := filepath.Join(dir, "hopper")
+		if err := daemon.DownloadLaptopBuild(ctx, binary); err != nil {
+			return "", err
+		}
+		return binary, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
-	out, err := runGH(ctx, "run", "list", "-R", updateRepo, "--commit", commit, "--workflow", "CI", "--event", "push",
-		"--json", "databaseId,status,conclusion", "--jq", `.[0] // empty | "\(.databaseId) \(.status) \(.conclusion)"`)
-	if err != nil {
-		return "", err
-	}
-	run := strings.Fields(out)
-	switch {
-	case len(run) == 0:
-		return "", fmt.Errorf("no CI run on main for %s", short(commit))
-	case len(run) < 3 || run[1] != "completed":
-		return "", fmt.Errorf("CI on %s is still running", short(commit))
-	case run[2] != "success":
-		return "", fmt.Errorf("CI on %s concluded %s", short(commit), run[2])
-	}
-	if _, err := runGH(ctx, "run", "download", run[0], "-R", updateRepo, "-n", updateArtifact, "-D", dir); err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, "hopper"), nil
-}
-
-func runGH(ctx context.Context, args ...string) (string, error) {
-	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, "gh", args...)
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("gh %s: %w: %s", args[0]+" "+args[1], err, strings.TrimSpace(stderr.String()))
-	}
-	return strings.TrimSpace(stdout.String()), nil
 }
 
 // builtCommit asks a hopper binary which commit it was built from.

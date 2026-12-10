@@ -36,6 +36,15 @@ cp "$src/hopper" "$new"
 chmod 0755 "$new"
 mv -f "$new" "$bin/hopper"
 [ -x "$bin/hopper" ] || fail "$bin/hopper is not executable"
+# The laptop build of the same commit, which the daemon serves to hopper up.
+if [ -f "$src/hopper-darwin-arm64" ]; then
+	share=$HOME/.local/share/hopper
+	install -d "$share"
+	newmac=$(mktemp "$share/.hopper-darwin-arm64.XXXXXX")
+	cp "$src/hopper-darwin-arm64" "$newmac"
+	chmod 0755 "$newmac"
+	mv -f "$newmac" "$share/hopper-darwin-arm64"
+fi
 printf 'HOPPER_OWNER=%s\n' "$owner" >"$config/daemon.env.tmp"
 mv -f "$config/daemon.env.tmp" "$config/daemon.env"
 install -m 644 "$src/hopper.service" "$units/hopper.service"

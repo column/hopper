@@ -19,6 +19,7 @@ url=${DEVBOX_URL:-http://$host.$suffix:7467}
 
 stage=$(ssh "$host" 'mktemp -d')
 scp -q bin/hopper-linux-amd64 "$host:$stage/hopper"
+scp -q bin/hopper-darwin-arm64 "$host:$stage/hopper-darwin-arm64"
 scp -q deploy/install.sh deploy/hopper.service deploy/devbox/agent-instructions.md \
 	deploy/devbox/aws-config deploy/devbox/kubeconfig deploy/devbox/access.yaml "$host:$stage/"
 echo "$host: installing $("$laptop_bin" version) for $owner"

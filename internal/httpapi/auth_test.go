@@ -2,7 +2,10 @@ package httpapi
 
 import (
 	"errors"
+	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -119,5 +122,24 @@ func TestTheVersionSaysWhichBuildTheDaemonRuns(t *testing.T) {
 	h.getJSON("/v1/version", &got)
 	if got != want {
 		t.Errorf("version = %+v, want %+v", got, want)
+	}
+}
+
+func TestTheDaemonServesTheLaptopBuildBesideIt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hopper-darwin-arm64")
+	h := newHarness(t, Config{Dev: true, LaptopBuild: path})
+	if resp := h.do(http.MethodGet, "/v1/laptop-build", h.token, ""); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("with no build yet: status %d, want 404", resp.StatusCode)
+	}
+	if err := os.WriteFile(path, []byte("binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	resp := h.do(http.MethodGet, "/v1/laptop-build", h.token, "")
+	got, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK || string(got) != "binary" {
+		t.Errorf("status %d, body %q; want the build", resp.StatusCode, got)
+	}
+	if resp := h.do(http.MethodGet, "/v1/laptop-build", "", ""); resp.StatusCode == http.StatusOK {
+		t.Error("served the build without a token")
 	}
 }

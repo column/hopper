@@ -23,7 +23,7 @@ repos:
     github: column/hopper
     reviewers: skip
     land: main
-    land_command: WAIT=1 make land TITLE="{title}"
+    land_command: make land TITLE="{title}"
     deploy_command: make deploy-local
   tape:    {path: ~/tape,    github: column/tape,    reviewers: skip}
   trellis: {path: ~/trellis, github: column/trellis}

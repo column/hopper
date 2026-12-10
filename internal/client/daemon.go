@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -325,4 +326,26 @@ func (d *Daemon) Build(ctx context.Context) (api.Build, error) {
 		return api.Build{}, fmt.Errorf("decode /v1/version: %w", err)
 	}
 	return b, nil
+}
+
+// DownloadLaptopBuild writes the laptop build the daemon serves to dest.
+func (d *Daemon) DownloadLaptopBuild(ctx context.Context, dest string) error {
+	resp, err := d.do(ctx, http.MethodGet, "/v1/laptop-build", nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return fmt.Errorf("get /v1/laptop-build: %s: %s", resp.Status, strings.TrimSpace(string(msg)))
+	}
+	f, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(f, resp.Body); err != nil {
+		f.Close()
+		return fmt.Errorf("download the laptop build: %w", err)
+	}
+	return f.Close()
 }
