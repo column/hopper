@@ -112,31 +112,31 @@ function termTabs(row: Row, detail: TaskDetail | null): TermTab[] {
   ];
 }
 
-// TaskPane is the selected task or chat: its terminals, or one of its docs
-// when one is open, beside everything Ben acts on or reads: its header, its
-// open cards, its brief, links and docs.
+// TaskPane is the selected task or chat: everything Ben acts on or reads (its
+// header, open cards, brief, links and docs) on the left, beside its
+// terminals, or one of its docs when one is open.
 export function TaskPane(props: Props) {
   const { row, detail, docId, term } = props;
   const loaded = detail?.task.id === row.id ? detail : null;
-  const cols = useDefaultLayout({ id: "hopper-chat-split", storage: localStorage });
+  const cols = useDefaultLayout({ id: "hopper-chat-split-v2", storage: localStorage });
   const doc = docId && loaded ? loaded.docs.find((d) => d.id === docId) : undefined;
   return (
-    <ResizablePanelGroup orientation="horizontal" defaultLayout={cols.defaultLayout} onLayoutChanged={cols.onLayoutChanged}>
-      <ResizablePanel id="terminals" defaultSize="64%" minSize="360px" className="flex min-h-0 flex-col">
-        {doc && loaded ? (
-          <DocView key={doc.id} taskId={row.id} doc={doc} docs={loaded.docs} threads={loaded.threads ?? []} />
-        ) : (
-          <Terminals row={row} loaded={loaded} term={term} tabs={termTabs(row, loaded)} />
-        )}
-      </ResizablePanel>
-      <ResizableHandle className={HANDLE} />
-      <ResizablePanel id="actions" defaultSize="36%" minSize="320px" className="flex min-h-0">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <div className="flex h-full min-h-0">
+      <ResizablePanelGroup orientation="horizontal" className="min-w-0 flex-1" defaultLayout={cols.defaultLayout} onLayoutChanged={cols.onLayoutChanged}>
+        <ResizablePanel id="actions" defaultSize="36%" minSize="320px" className="flex min-h-0 flex-col">
           <ActionColumn {...props} />
-        </div>
-        {row.kind !== "chat" && <TaskSettings key={row.id} row={row} />}
-      </ResizablePanel>
-    </ResizablePanelGroup>
+        </ResizablePanel>
+        <ResizableHandle className={HANDLE} />
+        <ResizablePanel id="terminals" defaultSize="64%" minSize="360px" className="flex min-h-0 flex-col">
+          {doc && loaded ? (
+            <DocView key={doc.id} taskId={row.id} doc={doc} docs={loaded.docs} threads={loaded.threads ?? []} />
+          ) : (
+            <Terminals row={row} loaded={loaded} term={term} tabs={termTabs(row, loaded)} />
+          )}
+        </ResizablePanel>
+      </ResizablePanelGroup>
+      {row.kind !== "chat" && <TaskSettings key={row.id} row={row} />}
+    </div>
   );
 }
 
