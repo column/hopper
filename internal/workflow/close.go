@@ -55,6 +55,16 @@ func (s *Service) CloseTask(ctx context.Context, taskID string, o CloseOptions) 
 	if err := s.checkNoOpenPR(ctx, *t); err != nil {
 		return nil, err
 	}
+	if !o.KeepWorktree {
+		unpushed, err := s.unpushed(ctx, *t)
+		if err != nil {
+			return nil, err
+		}
+		if unpushed != "" {
+			return nil, validate.Errorf("%s has %s, which closing would delete with its worktree; "+
+				"push it, or close with --keep-worktree (Keep worktree on the page) to leave the worktree and branch on disk", taskID, unpushed)
+		}
+	}
 	step, err := s.closeTask(ctx, taskID, closeOptions{CloseOptions: o})
 	if err != nil {
 		return nil, fmt.Errorf("close %s: %w", taskID, err)
@@ -73,6 +83,31 @@ func (s *Service) ClosePlan(t store.Task) (ticketState string, removesWorktree b
 	}
 	_, _, own := s.ownWorktree(t)
 	return ticketState, own
+}
+
+// Unpushed says what work closing the task by hand would delete with its
+// worktree, or "" when there is none or hopper did not make the worktree.
+func (s *Service) Unpushed(ctx context.Context, taskID string) (string, error) {
+	t, err := s.store.GetTask(ctx, taskID)
+	if err != nil {
+		return "", err
+	}
+	return s.unpushed(ctx, *t)
+}
+
+func (s *Service) unpushed(ctx context.Context, t store.Task) (string, error) {
+	_, wt, ok := s.ownWorktree(t)
+	if !ok {
+		return "", nil
+	}
+	u, err := worktree.FindUnpushed(ctx, wt)
+	if err != nil {
+		return "", fmt.Errorf("check %s for unpushed work before closing: %w", t.ID, err)
+	}
+	if !u.Any() {
+		return "", nil
+	}
+	return u.String(wt.Branch), nil
 }
 
 // checkNoOpenPR asks GitHub whether the task's branch has an open PR, since

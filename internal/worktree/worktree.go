@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -221,6 +222,77 @@ func Remove(ctx context.Context, w Worktree) error {
 		return nil
 	}
 	return deleteBranch(ctx, w.Repo, w.Branch)
+}
+
+// Unpushed is work in a worktree that removing it would lose: changed or
+// untracked files, and commits on its branch that no remote ref has.
+type Unpushed struct {
+	Changes int
+	Commits int
+}
+
+func (u Unpushed) Any() bool { return u.Changes > 0 || u.Commits > 0 }
+
+// String says what is unpushed, as "3 uncommitted changes and 2 commits on
+// eng-1-x not on any remote".
+func (u Unpushed) String(branch string) string {
+	var parts []string
+	if u.Changes > 0 {
+		parts = append(parts, plural(u.Changes, "uncommitted change"))
+	}
+	if u.Commits > 0 {
+		parts = append(parts, fmt.Sprintf("%s on %s not on any remote", plural(u.Commits, "commit"), branch))
+	}
+	return strings.Join(parts, " and ")
+}
+
+func plural(n int, what string) string {
+	if n == 1 {
+		return "1 " + what
+	}
+	return fmt.Sprintf("%d %ss", n, what)
+}
+
+// FindUnpushed reports what Remove would lose. A worktree or branch already
+// gone has nothing left to lose.
+func FindUnpushed(ctx context.Context, w Worktree) (Unpushed, error) {
+	if err := w.check(); err != nil {
+		return Unpushed{}, err
+	}
+	var u Unpushed
+	var heads []string
+	dir := w.Repo
+	if _, err := os.Stat(filepath.Join(w.Dir, ".git")); err == nil {
+		status, err := git.Output(ctx, w.Dir, "status", "--porcelain", "--untracked-files=all")
+		if err != nil {
+			return Unpushed{}, fmt.Errorf("look for uncommitted changes in %s: %w", w.Dir, err)
+		}
+		if status != "" {
+			u.Changes = len(strings.Split(status, "\n"))
+		}
+		heads = append(heads, "HEAD")
+		dir = w.Dir
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return Unpushed{}, fmt.Errorf("stat %s: %w", w.Dir, err)
+	}
+	ok, err := git.RefExists(ctx, w.Repo, "refs/heads/"+w.Branch)
+	if err != nil {
+		return Unpushed{}, err
+	}
+	if ok {
+		heads = append(heads, "refs/heads/"+w.Branch)
+	}
+	if len(heads) == 0 {
+		return u, nil
+	}
+	count, err := git.Output(ctx, dir, append(append([]string{"rev-list", "--count"}, heads...), "--not", "--remotes")...)
+	if err != nil {
+		return Unpushed{}, fmt.Errorf("look for unpushed commits on %s: %w", w.Branch, err)
+	}
+	if u.Commits, err = strconv.Atoi(count); err != nil {
+		return Unpushed{}, fmt.Errorf("count unpushed commits on %s: %q", w.Branch, count)
+	}
+	return u, nil
 }
 
 func removeDir(ctx context.Context, w Worktree) error {

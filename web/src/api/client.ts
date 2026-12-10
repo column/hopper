@@ -2,7 +2,7 @@ import type { Anchor } from "~/review/anchors";
 
 export type State = "needs you" | "working" | "waiting";
 
-export type RequestType = "question" | "review" | "run" | "reviewers" | "merge" | "close" | "error";
+export type RequestType = "question" | "review" | "run" | "reviewers" | "merge" | "close" | "error" | "problem";
 
 export interface Request {
   id: string;
@@ -356,6 +356,15 @@ export interface MergeCard {
   key: string;
 }
 
+// ProblemCard is the daemon saying what it cannot do without Ben, and what
+// would fix it. It closes itself once the problem is gone.
+export interface ProblemCard {
+  problem: string;
+  detail?: string;
+  fix?: string;
+  key: string;
+}
+
 export interface CloseCard {
   pr: PRLink;
   ticket?: string;
@@ -460,6 +469,12 @@ export function answer(requestId: string, a: Answer): Promise<unknown> {
     method: "POST",
     body: JSON.stringify(a),
   });
+}
+
+// getUnpushed says what work closing the task by hand would delete with its
+// worktree; empty when there is none.
+export function getUnpushed(taskId: string, signal?: AbortSignal): Promise<{ unpushed: string }> {
+  return call<{ unpushed: string }>(`/api/tasks/${encodeURIComponent(taskId)}/unpushed`, { signal });
 }
 
 // closeTask closes a task with no open PR, as its close card would.

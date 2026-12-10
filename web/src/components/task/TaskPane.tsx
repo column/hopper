@@ -50,6 +50,7 @@ const cardLabels: Record<Request["type"], string> = {
   merge: "Merge",
   close: "Close",
   error: "Agent stopped",
+  problem: "Problem",
 };
 
 // shownInCards is the text an open review already shows, so the brief does

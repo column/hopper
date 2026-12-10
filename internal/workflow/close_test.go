@@ -2,8 +2,11 @@ package workflow
 
 import (
 	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/column/hopper/internal/pr"
@@ -196,5 +199,72 @@ func TestWithin(t *testing.T) {
 	}
 	if within("", "/w/x") {
 		t.Error("an empty worktrees_dir holds everything")
+	}
+}
+
+func TestClosingByHandKeepsUnpushedWork(t *testing.T) {
+	commit := func(r *prRig) {
+		r.origin.Git(r.task.Worktree, "add", "-A")
+		r.origin.Git(r.task.Worktree, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "work")
+	}
+	for _, tt := range []struct {
+		name string
+		work func(r *prRig)
+		want string
+	}{
+		{"uncommitted changes", func(*prRig) {}, "has 1 uncommitted change, which closing would delete"},
+		{"a commit no remote has", commit, "has 1 commit on %s not on any remote"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newPRRig(t, "reviewers: skip")
+			if err := os.WriteFile(filepath.Join(r.task.Worktree, "work.txt"), []byte("x\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			tt.work(r)
+			want := tt.want
+			if strings.Contains(want, "%s") {
+				want = fmt.Sprintf(want, r.task.Branch)
+			}
+			if got, err := r.flow.Unpushed(r.ctx, r.task.ID); err != nil || !strings.Contains(want, got) {
+				t.Errorf("unpushed = %q, %v", got, err)
+			}
+			_, err := r.flow.CloseTask(r.ctx, r.task.ID, CloseOptions{})
+			if !errors.Is(err, validate.ErrInvalid) || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "--keep-worktree") {
+				t.Fatalf("close = %v, want a refusal naming the work and --keep-worktree", err)
+			}
+			if task := r.task0(r.task.ID); task.Stage == store.StageClosed || len(r.stopped) != 0 {
+				t.Errorf("task = %s, stopped %v; want it left alone", task.Stage, r.stopped)
+			}
+			if _, err := os.Stat(filepath.Join(r.task.Worktree, "work.txt")); err != nil {
+				t.Errorf("the work is gone: %v", err)
+			}
+
+			closed, err := r.flow.CloseTask(r.ctx, r.task.ID, CloseOptions{KeepWorktree: true})
+			if err != nil || closed.Stage != store.StageClosed {
+				t.Fatalf("close keeping the worktree = %+v, %v", closed, err)
+			}
+			if _, err := os.Stat(filepath.Join(r.task.Worktree, "work.txt")); err != nil {
+				t.Errorf("keeping the worktree lost the work: %v", err)
+			}
+		})
+	}
+}
+
+func TestClosingByHandRemovesPushedWork(t *testing.T) {
+	r := newPRRig(t, "reviewers: skip")
+	if err := os.WriteFile(filepath.Join(r.task.Worktree, "work.txt"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.origin.Git(r.task.Worktree, "add", "-A")
+	r.origin.Git(r.task.Worktree, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "work")
+	r.origin.Git(r.task.Worktree, "push", "-q", "origin", r.task.Branch)
+	if got, err := r.flow.Unpushed(r.ctx, r.task.ID); err != nil || got != "" {
+		t.Errorf("unpushed = %q, %v", got, err)
+	}
+	if _, err := r.flow.CloseTask(r.ctx, r.task.ID, CloseOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(r.task.Worktree); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("worktree still there: %v", err)
 	}
 }

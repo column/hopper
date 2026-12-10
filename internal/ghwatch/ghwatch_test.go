@@ -22,6 +22,8 @@ type fakeGH struct {
 	calls     []string
 	prs       map[string]int // branch -> PR number
 	rateLimit bool
+	// apiErr fails the PR status query.
+	apiErr string
 }
 
 func (f *fakeGH) Run(_ context.Context, _ string, args ...string) ([]byte, error) {
@@ -38,6 +40,8 @@ func (f *fakeGH) Run(_ context.Context, _ string, args ...string) ([]byte, error
 			return []byte(`[]`), nil
 		}
 		return []byte(`[{"number":` + strconv.Itoa(n) + `,"url":"https://github.com/column/hopper/pull/` + strconv.Itoa(n) + `","state":"OPEN"}]`), nil
+	case args[0] == "api" && f.apiErr != "":
+		return nil, &gh.Error{Args: args, Stderr: f.apiErr, Err: errors.New("exit status 1")}
 	case args[0] == "api":
 		return []byte(`{"data":{"p0":{"pullRequest":{"number":5,"url":"https://github.com/column/hopper/pull/5","state":"OPEN",
 			"headRefOid":"abc","mergeStateStatus":"BLOCKED","commits":{"nodes":[]}}}}}`), nil
@@ -53,6 +57,17 @@ type applied struct {
 type fakeFlow struct {
 	mu      sync.Mutex
 	applied []applied
+	failed  map[string]string
+}
+
+func (f *fakeFlow) GitHubFailed(_ context.Context, taskID string, err error) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failed == nil {
+		f.failed = map[string]string{}
+	}
+	f.failed[taskID] = err.Error()
+	return nil
 }
 
 func (f *fakeFlow) PRRepoOf(t store.Task) (workflow.PRRepo, bool) {
@@ -149,5 +164,29 @@ func TestRunPausesOnARateLimit(t *testing.T) {
 	defer f.mu.Unlock()
 	if len(f.calls) != 1 {
 		t.Errorf("%d gh calls in 200ms at a 10ms interval, want 1 before the pause", len(f.calls))
+	}
+}
+
+func TestAFailedLookIsHandedToTheWorkflow(t *testing.T) {
+	st, ctx := setup(t)
+	withPR, err := st.CreateTask(ctx, store.Task{Title: "has a PR", Repo: "hopper", Branch: "eng-1-a", Stage: store.StagePR})
+	if err != nil {
+		t.Fatal(err)
+	}
+	withoutPR, err := st.CreateTask(ctx, store.Task{Title: "no PR yet", Repo: "hopper", Branch: "eng-2-b", Stage: store.StagePR})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeGH{prs: map[string]int{"eng-1-a": 5}, apiErr: "GraphQL: Resource not accessible by personal access token"}
+	flow := &fakeFlow{}
+	w := New(Deps{Store: st, Flow: flow, GH: f, Interval: time.Hour})
+	if err := w.Poll(ctx); err == nil || !strings.Contains(err.Error(), "Resource not accessible") {
+		t.Errorf("Poll = %v", err)
+	}
+	if got := flow.failed[withPR.ID]; !strings.Contains(got, "Resource not accessible by personal access token") {
+		t.Errorf("failed = %v", flow.failed)
+	}
+	if !slices.Equal(flow.applied, []applied{{task: withoutPR.ID}}) || len(flow.failed) != 1 {
+		t.Errorf("applied %+v, failed %v; want the task with no PR applied as usual", flow.applied, flow.failed)
 	}
 }

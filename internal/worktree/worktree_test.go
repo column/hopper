@@ -410,3 +410,62 @@ func TestRemoveADetachedWorktree(t *testing.T) {
 		t.Error("Create made a worktree with no branch")
 	}
 }
+
+func TestFindUnpushedSeesChangesAndCommitsNoRemoteHas(t *testing.T) {
+	ctx := context.Background()
+	o := gitorigin.New(t)
+	w := newWorktree(t, o, "eng-1-fix-it")
+	if err := Create(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	find := func() Unpushed {
+		t.Helper()
+		u, err := FindUnpushed(ctx, w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	if u := find(); u.Any() {
+		t.Errorf("a new worktree: %+v", u)
+	}
+
+	if err := os.WriteFile(filepath.Join(w.Dir, "new.txt"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(w.Dir, "README.md"), []byte("changed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if u := find(); u != (Unpushed{Changes: 2}) || u.String(w.Branch) != "2 uncommitted changes" {
+		t.Errorf("uncommitted: %+v %q", u, u.String(w.Branch))
+	}
+
+	o.Git(w.Dir, "add", "-A")
+	o.Git(w.Dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "work")
+	if u := find(); u != (Unpushed{Commits: 1}) || u.String(w.Branch) != "1 commit on eng-1-fix-it not on any remote" {
+		t.Errorf("committed: %+v %q", u, u.String(w.Branch))
+	}
+
+	o.Git(w.Dir, "push", "-q", "origin", "eng-1-fix-it")
+	if u := find(); u.Any() {
+		t.Errorf("pushed: %+v", u)
+	}
+
+	o.Git(w.Dir, "checkout", "-q", "--detach")
+	if err := os.WriteFile(filepath.Join(w.Dir, "detached.txt"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	o.Git(w.Dir, "add", "-A")
+	o.Git(w.Dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "detached work")
+	if u := find(); u != (Unpushed{Commits: 1}) {
+		t.Errorf("a commit on a detached HEAD: %+v", u)
+	}
+	o.Git(w.Dir, "checkout", "-q", "eng-1-fix-it")
+
+	if err := Remove(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	if u := find(); u.Any() {
+		t.Errorf("removed: %+v", u)
+	}
+}

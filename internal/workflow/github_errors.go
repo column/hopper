@@ -1,0 +1,192 @@
+package workflow
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/column/hopper/internal/pr"
+	"github.com/column/hopper/internal/request"
+	"github.com/column/hopper/internal/store"
+)
+
+// githubProblem is a task's failing look at GitHub, since the first failure
+// in a row.
+type githubProblem struct {
+	message string
+	since   time.Time
+}
+
+const (
+	keyGitHubFailed     = "github:failed"
+	keyGitHubUnreadable = "github:unreadable:"
+)
+
+func (s *Service) githubProblem(taskID string) (githubProblem, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.github[taskID]
+	return p, ok
+}
+
+// GitHubFailed records that a look at the task's PR failed: the task waits
+// on GitHub, and Ben gets one error card saying what failed and what would
+// fix it, until a look works.
+func (s *Service) GitHubFailed(ctx context.Context, taskID string, failure error) error {
+	t, err := s.store.GetTask(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	if t.Stage != store.StagePR || !t.ClosedAt.IsZero() {
+		return nil
+	}
+	message := githubMessage(failure)
+	s.mu.Lock()
+	p, ok := s.github[taskID]
+	if !ok {
+		p.since = s.now()
+	}
+	p.message = message
+	s.github[taskID] = p
+	s.mu.Unlock()
+
+	number := 0
+	if stored, err := s.store.GetPR(ctx, taskID); err == nil {
+		number = stored.Number
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	card := failedCard(number, message)
+	return s.store.InTx(ctx, func(tx store.Tx) error {
+		return s.raiseGitHubCard(ctx, tx, taskID, card)
+	})
+}
+
+// githubLooked settles the task's error cards after a look at its PR that
+// worked: a failed look's card goes, and so does a card for a part GitHub
+// now shows; a part it still refuses keeps, or gets, its card.
+func (s *Service) githubLooked(ctx context.Context, tx store.Tx, taskID string, now pr.Status) error {
+	s.mu.Lock()
+	delete(s.github, taskID)
+	s.mu.Unlock()
+	wanted := map[string]request.Problem{}
+	for _, u := range now.Unreadable {
+		card := unreadableCard(now.Number, u)
+		wanted[card.Key] = card
+	}
+	cards, err := tx.ListRequests(ctx, store.RequestFilter{TaskID: taskID, Type: store.RequestProblem, IncludeClosed: true})
+	if err != nil {
+		return err
+	}
+	for _, r := range cards {
+		var e request.Problem
+		if json.Unmarshal(r.Payload, &e) != nil || !strings.HasPrefix(e.Key, "github:") {
+			continue
+		}
+		if _, still := wanted[e.Key]; still {
+			continue
+		}
+		switch {
+		case r.State == store.RequestOpen:
+			if _, err := tx.UpdateRequest(ctx, r.ID, store.EventRequestCancelled, func(r *store.Request) error {
+				r.State = store.RequestCancelled
+				return nil
+			}); err != nil {
+				return err
+			}
+			slog.Info("GitHub answers again; closed its error card", "task", taskID, "request", r.ID, "key", e.Key)
+		case r.State == store.RequestAnswered && !e.Gone:
+			e.Gone = true
+			payload, err := json.Marshal(&e)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.UpdateRequest(ctx, r.ID, store.EventRequestUpdated, func(r *store.Request) error {
+				r.Payload = payload
+				return nil
+			}); err != nil {
+				return err
+			}
+			slog.Info("GitHub answers again; a dismissed error card's problem is gone", "task", taskID, "request", r.ID, "key", e.Key)
+		}
+	}
+	for _, card := range wanted {
+		if err := s.raiseGitHubCard(ctx, tx, taskID, card); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// raiseGitHubCard raises card unless one with its key is open, or Ben
+// dismissed one whose problem has not gone away since.
+func (s *Service) raiseGitHubCard(ctx context.Context, tx store.Tx, taskID string, card request.Problem) error {
+	cards, err := tx.ListRequests(ctx, store.RequestFilter{TaskID: taskID, Type: store.RequestProblem, IncludeClosed: true})
+	if err != nil {
+		return err
+	}
+	for _, r := range cards {
+		var e request.Problem
+		if json.Unmarshal(r.Payload, &e) != nil || e.Key != card.Key {
+			continue
+		}
+		if r.State == store.RequestOpen || r.State == store.RequestAnswered && !e.Gone {
+			return nil
+		}
+	}
+	if err := raiseCard(taskID, store.RequestProblem, &card)(ctx, tx); err != nil {
+		return err
+	}
+	slog.Warn("raised a GitHub error card", "task", taskID, "key", card.Key, "problem", card.Problem)
+	return nil
+}
+
+// githubMessage is the failure as GitHub or gh put it, without the call.
+func githubMessage(err error) string {
+	return strings.TrimSpace(request.ProblemDetailWithin(err.Error()))
+}
+
+func prName(number int) string {
+	if number == 0 {
+		return "this task's PR"
+	}
+	return fmt.Sprintf("PR #%d", number)
+}
+
+// failedCard says why a look at the PR failed and what would fix it.
+func failedCard(number int, message string) request.Problem {
+	lower := strings.ToLower(message)
+	card := request.Problem{Key: keyGitHubFailed, Detail: message}
+	switch {
+	case strings.Contains(lower, "resource not accessible") || strings.Contains(lower, "forbidden") || strings.Contains(lower, "http 403"):
+		card.Problem = fmt.Sprintf("hopper can't read %s on GitHub: the token lacks a permission", prName(number))
+		card.Fix = "Give the token gh uses on the daemon's machine read access to this repo's Pull requests, Contents, Commit statuses " +
+			"and Actions (a fine-grained token), or the repo scope (a classic one). This card closes once a look at GitHub works."
+	case strings.Contains(lower, "bad credentials") || strings.Contains(lower, "http 401") || strings.Contains(lower, "gh auth login"):
+		card.Problem = "hopper can't reach GitHub: gh is not logged in"
+		card.Fix = "Run gh auth login on the daemon's machine. This card closes once a look at GitHub works."
+	default:
+		card.Problem = fmt.Sprintf("hopper can't read %s on GitHub", prName(number))
+		card.Fix = "hopper tries again at every poll; this card closes once a look at GitHub works."
+	}
+	return card
+}
+
+// unreadableCard asks for the permission that would show a part of the PR
+// GitHub refuses.
+func unreadableCard(number int, u pr.Unreadable) request.Problem {
+	problem := fmt.Sprintf("hopper can't read the %s of %s on GitHub", u.Part, prName(number))
+	if u.Part == pr.PartTeams {
+		problem = fmt.Sprintf("hopper can't see which team is asked to review %s", prName(number))
+	}
+	return request.Problem{
+		Problem: problem,
+		Detail:  request.ProblemDetailWithin(u.Err),
+		Fix:     "Grant the token gh uses on the daemon's machine " + u.Grant + ". Until then hopper treats it as unknown, never as passing.",
+		Key:     keyGitHubUnreadable + u.Part,
+	}
+}

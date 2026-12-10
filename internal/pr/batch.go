@@ -129,7 +129,31 @@ func contextsSelection(number int) string {
 type graphQLError struct {
 	Message string `json:"message"`
 	Type    string `json:"type"`
+	Path    []any  `json:"path"`
 }
+
+func (e graphQLError) rateLimited() bool {
+	return gh.IsRateLimitText(e.Message) || strings.EqualFold(e.Type, "RATE_LIMITED")
+}
+
+// alias is the PR alias ("p3") the error's path starts at, as its index, and
+// whether the path goes through field.
+func (e graphQLError) alias(field string) (int, bool, bool) {
+	if len(e.Path) == 0 {
+		return 0, false, false
+	}
+	first, _ := e.Path[0].(string)
+	i, err := strconv.Atoi(strings.TrimPrefix(first, "p"))
+	if !strings.HasPrefix(first, "p") || err != nil {
+		return 0, false, false
+	}
+	through := slices.ContainsFunc(e.Path[1:], func(p any) bool { s, _ := p.(string); return s == field })
+	return i, through, true
+}
+
+// forbidden is GitHub refusing the token a part of the reply; the rest of
+// the reply stands.
+func (e graphQLError) forbidden() bool { return strings.EqualFold(e.Type, "FORBIDDEN") }
 
 type contexts struct {
 	PageInfo struct {
@@ -141,20 +165,22 @@ type contexts struct {
 
 // rollupItem is the union of the CheckRun and StatusContext fields read.
 type rollupItem struct {
-	DatabaseID int64  `json:"databaseId"`
-	Name       string `json:"name"`
-	Context    string `json:"context"`
-	Status     string `json:"status"`
-	Conclusion string `json:"conclusion"`
-	State      string `json:"state"`
-	DetailsURL string `json:"detailsUrl"`
-	TargetURL  string `json:"targetUrl"`
-	Required   bool   `json:"isRequired"`
-	CheckSuite *struct {
-		App *struct {
-			Slug string `json:"slug"`
-		} `json:"app"`
-	} `json:"checkSuite"`
+	DatabaseID int64       `json:"databaseId"`
+	Name       string      `json:"name"`
+	Context    string      `json:"context"`
+	Status     string      `json:"status"`
+	Conclusion string      `json:"conclusion"`
+	State      string      `json:"state"`
+	DetailsURL string      `json:"detailsUrl"`
+	TargetURL  string      `json:"targetUrl"`
+	Required   bool        `json:"isRequired"`
+	CheckSuite *checkSuite `json:"checkSuite"`
+}
+
+type checkSuite struct {
+	App *struct {
+		Slug string `json:"slug"`
+	} `json:"app"`
 }
 
 func (it rollupItem) app() string {
@@ -225,7 +251,7 @@ type prNode struct {
 	} `json:"baseRef"`
 	ReviewRequests struct {
 		Nodes []struct {
-			RequestedReviewer struct {
+			RequestedReviewer *struct {
 				Login        string `json:"login"`
 				CombinedSlug string `json:"combinedSlug"`
 			} `json:"requestedReviewer"`
@@ -305,6 +331,15 @@ func (n *prNode) status() Status {
 	}
 	seen := map[string]bool{}
 	for _, rr := range n.ReviewRequests.Nodes {
+		if rr.RequestedReviewer == nil {
+			// GitHub hides a team from a token without the org's Members
+			// permission, but the request stands.
+			if !seen[UnreadableTeam] {
+				seen[UnreadableTeam] = true
+				st.Requested = append(st.Requested, UnreadableTeam)
+			}
+			continue
+		}
 		who := rr.RequestedReviewer.Login
 		if who == "" {
 			who = rr.RequestedReviewer.CombinedSlug
@@ -416,19 +451,27 @@ func summarize(items []rollupItem, required []string, head string) (CI, []Check)
 }
 
 // Fetch reads every PR in refs, BatchSize to a query. A PR GitHub no longer
-// has is left out of the result. A rate limit is gh.ErrRateLimit.
-func Fetch(ctx context.Context, g gh.Runner, refs []Ref) (map[Ref]Status, error) {
-	out := make(map[Ref]Status, len(refs))
+// has is left out of the result; one GitHub failed to read is in failed. A
+// part GitHub refused the token is left unknown and listed in the status's
+// Unreadable; check runs are then read from GitHub Actions. A rate limit is
+// gh.ErrRateLimit.
+func Fetch(ctx context.Context, g gh.Runner, refs []Ref) (statuses map[Ref]Status, failed map[Ref]error, err error) {
+	statuses, failed = make(map[Ref]Status, len(refs)), map[Ref]error{}
 	for start := 0; start < len(refs); start += BatchSize {
 		batch := refs[start:min(start+BatchSize, len(refs))]
-		if err := fetchBatch(ctx, g, batch, out); err != nil {
-			return nil, err
+		if err := fetchBatch(ctx, g, batch, statuses, failed); err != nil {
+			return nil, nil, err
 		}
 	}
-	return out, nil
+	return statuses, failed, nil
 }
 
-func fetchBatch(ctx context.Context, g gh.Runner, refs []Ref, out map[Ref]Status) error {
+// refused is what GitHub refused one PR's reply.
+type refused struct {
+	checks, teams string
+}
+
+func fetchBatch(ctx context.Context, g gh.Runner, refs []Ref, out map[Ref]Status, failed map[Ref]error) error {
 	var q strings.Builder
 	q.WriteString("query {\n")
 	for i, ref := range refs {
@@ -461,26 +504,183 @@ func fetchBatch(ctx context.Context, g gh.Runner, refs []Ref, out map[Ref]Status
 	if parseErr != nil {
 		return fmt.Errorf("parse github graphql reply: %w", parseErr)
 	}
+	refusals := map[int]*refused{}
+	broken := map[int]string{}
 	for _, e := range resp.Errors {
-		if gh.IsRateLimitText(e.Message) || strings.EqualFold(e.Type, "RATE_LIMITED") {
+		if e.rateLimited() {
 			return fmt.Errorf("github graphql: %s: %w", e.Message, gh.ErrRateLimit)
 		}
-		// A PR gone from GitHub can sit beside good answers for the others;
-		// any other failure, an isRequired one above all, must not read as
-		// passing checks.
-		if !strings.EqualFold(e.Type, "NOT_FOUND") {
+		// A PR gone from GitHub can sit beside good answers for the others.
+		if strings.EqualFold(e.Type, "NOT_FOUND") {
+			continue
+		}
+		i, checks, ok := e.alias("statusCheckRollup")
+		if !ok || i < 0 || i >= len(refs) {
 			return fmt.Errorf("github graphql: %s", e.Message)
+		}
+		_, teams, _ := e.alias("reviewRequests")
+		r := refusals[i]
+		if r == nil {
+			r = &refused{}
+			refusals[i] = r
+		}
+		switch {
+		case e.forbidden() && checks:
+			r.checks = e.Message
+		case e.forbidden() && teams:
+			r.teams = e.Message
+		default:
+			// Any other failure, an isRequired one above all, must not read
+			// as passing checks: the PR is not read this time.
+			broken[i] = e.Message
 		}
 	}
 	for i, ref := range refs {
+		if msg, ok := broken[i]; ok {
+			failed[ref] = fmt.Errorf("github graphql: %s", msg)
+			continue
+		}
 		entry := resp.Data[fmt.Sprintf("p%d", i)]
 		if entry == nil || entry.PullRequest == nil {
 			continue
 		}
-		if err := moreContexts(ctx, g, entry.PullRequest); err != nil {
-			return err
+		n := entry.PullRequest
+		r := refusals[i]
+		if r == nil || r.checks == "" {
+			if err := moreContexts(ctx, g, n); err != nil {
+				return err
+			}
 		}
-		out[ref] = entry.PullRequest.status()
+		st := n.status()
+		if r != nil && r.teams != "" {
+			st.Unreadable = append(st.Unreadable, Unreadable{Part: PartTeams, Grant: "Organization permissions: Members (read)", Err: r.teams})
+		}
+		if r != nil && r.checks != "" {
+			if err := checksFromActions(ctx, g, ref, n, &st); err != nil {
+				if errors.Is(err, gh.ErrRateLimit) {
+					return err
+				}
+				st.CI, st.Failing = CIUnknown, nil
+				st.Unreadable = append(st.Unreadable, Unreadable{Part: PartChecks,
+					Grant: "Repository permissions: Actions (read); fine-grained tokens cannot read check runs, so hopper reads CI from Actions",
+					Err:   err.Error()})
+			}
+		}
+		out[ref] = st
+	}
+	return nil
+}
+
+// checksFromActions reads CI from the GitHub Actions jobs at the PR's head,
+// for a token GitHub will not show check runs: each job stands for the check
+// run of its name. Status contexts come from the rollup as before. With no
+// required checks known, every job counts.
+func checksFromActions(ctx context.Context, g gh.Runner, ref Ref, n *prNode, st *Status) error {
+	if len(n.Commits.Nodes) == 0 || n.HeadRefOid == "" {
+		return nil
+	}
+	commit := n.Commits.Nodes[0].Commit
+	if commit.OID != n.HeadRefOid {
+		return nil
+	}
+	jobs, err := actionsJobs(ctx, g, ref.Repo, n.HeadRefOid)
+	if err != nil {
+		return err
+	}
+	required := n.requiredContexts()
+	var items []rollupItem
+	if commit.StatusCheckRollup != nil {
+		for _, it := range commit.StatusCheckRollup.Contexts.Nodes {
+			if it.Context != "" {
+				items = append(items, it)
+			}
+		}
+	}
+	for _, j := range jobs {
+		j.Required = len(required) == 0 || slices.Contains(required, j.Name)
+		items = append(items, j)
+	}
+	st.CI, st.Failing = summarize(items, required, commit.OID)
+	return nil
+}
+
+// actionsJobs are the latest attempt of each Actions job run at head, one
+// per job name, the newest kept.
+func actionsJobs(ctx context.Context, g gh.Runner, repo, head string) ([]rollupItem, error) {
+	runs, err := restPages[struct {
+		ID int64 `json:"id"`
+	}](ctx, g, fmt.Sprintf("repos/%s/actions/runs?head_sha=%s", repo, head), "workflow_runs")
+	if err != nil {
+		return nil, fmt.Errorf("read the Actions runs at %.7s: %w", head, err)
+	}
+	newest := map[string]rollupItem{}
+	for _, run := range runs {
+		jobs, err := restPages[struct {
+			ID         int64  `json:"id"`
+			Name       string `json:"name"`
+			Status     string `json:"status"`
+			Conclusion string `json:"conclusion"`
+			HTMLURL    string `json:"html_url"`
+		}](ctx, g, fmt.Sprintf("repos/%s/actions/runs/%d/jobs?filter=latest", repo, run.ID), "jobs")
+		if err != nil {
+			return nil, fmt.Errorf("read the jobs of Actions run %d: %w", run.ID, err)
+		}
+		for _, j := range jobs {
+			if cur, ok := newest[j.Name]; ok && cur.DatabaseID > j.ID {
+				continue
+			}
+			it := rollupItem{DatabaseID: j.ID, Name: j.Name, Status: strings.ToUpper(j.Status), Conclusion: strings.ToUpper(j.Conclusion),
+				DetailsURL: j.HTMLURL, CheckSuite: &checkSuite{}}
+			it.CheckSuite.App = &struct {
+				Slug string `json:"slug"`
+			}{Slug: "github-actions"}
+			newest[j.Name] = it
+		}
+	}
+	out := make([]rollupItem, 0, len(newest))
+	for _, it := range newest {
+		out = append(out, it)
+	}
+	slices.SortFunc(out, func(a, b rollupItem) int { return strings.Compare(a.Name, b.Name) })
+	return out, nil
+}
+
+// restMaxPages bounds a paged REST read; a list longer than this many pages
+// of 100 is an error, so CI is unknown rather than read from part of it.
+const restMaxPages = 20
+
+// restPages reads every page of a GitHub REST list: the items under field
+// of each page, until total_count of them are read.
+func restPages[T any](ctx context.Context, g gh.Runner, path, field string) ([]T, error) {
+	var all []T
+	for page := 1; page <= restMaxPages; page++ {
+		var body map[string]json.RawMessage
+		if err := ghJSON(ctx, g, &body, "api", fmt.Sprintf("%s&per_page=100&page=%d", path, page)); err != nil {
+			return nil, err
+		}
+		var total int
+		var items []T
+		if err := json.Unmarshal(body["total_count"], &total); err != nil {
+			return nil, fmt.Errorf("parse total_count of %s: %w", path, err)
+		}
+		if err := json.Unmarshal(body[field], &items); err != nil {
+			return nil, fmt.Errorf("parse %s of %s: %w", field, path, err)
+		}
+		all = append(all, items...)
+		if len(items) == 0 || len(all) >= total {
+			return all, nil
+		}
+	}
+	return nil, fmt.Errorf("%s has more than %d pages", path, restMaxPages)
+}
+
+func ghJSON(ctx context.Context, g gh.Runner, v any, args ...string) error {
+	out, err := g.Run(ctx, "", args...)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(out, v); err != nil {
+		return fmt.Errorf("parse gh %s: %w", strings.Join(args[:min(2, len(args))], " "), err)
 	}
 	return nil
 }
@@ -517,7 +717,7 @@ func moreContexts(ctx context.Context, g gh.Runner, n *prNode) error {
 			return fmt.Errorf("parse github check contexts: %w", err)
 		}
 		for _, e := range resp.Errors {
-			if gh.IsRateLimitText(e.Message) || strings.EqualFold(e.Type, "RATE_LIMITED") {
+			if e.rateLimited() {
 				return fmt.Errorf("github graphql: %s: %w", e.Message, gh.ErrRateLimit)
 			}
 			return fmt.Errorf("github graphql check contexts: %s", e.Message)

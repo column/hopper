@@ -7,6 +7,7 @@ package ghwatch
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -23,6 +24,9 @@ const DefaultPause = 5 * time.Minute
 type Flow interface {
 	PRRepoOf(t store.Task) (workflow.PRRepo, bool)
 	ApplyPR(ctx context.Context, taskID string, now pr.Status) error
+	// GitHubFailed is a look at the task's PR that failed, so Ben is told
+	// rather than left with a task that says nothing.
+	GitHubFailed(ctx context.Context, taskID string, err error) error
 }
 
 type Deps struct {
@@ -76,8 +80,8 @@ type watched struct {
 }
 
 // Poll takes one look at every task in stage pr. It stops at a rate limit,
-// which it returns as gh.ErrRateLimit; other failures are per task, logged,
-// and joined.
+// which it returns as gh.ErrRateLimit; other failures are per task, handed
+// to the workflow, logged, and joined.
 func (w *Watcher) Poll(ctx context.Context) error {
 	tasks, err := w.store.ListTasks(ctx, store.TaskFilter{})
 	if err != nil {
@@ -105,7 +109,7 @@ func (w *Watcher) Poll(ctx context.Context) error {
 			return err
 		}
 		if err != nil {
-			errs = append(errs, err)
+			errs = append(errs, w.failed(ctx, t.ID, err))
 			continue
 		}
 		items = append(items, watched{task: t, ref: ref})
@@ -113,17 +117,34 @@ func (w *Watcher) Poll(ctx context.Context) error {
 			refs = append(refs, ref)
 		}
 	}
-	statuses, err := pr.Fetch(ctx, w.gh, refs)
-	if err != nil {
+	statuses, failed, err := pr.Fetch(ctx, w.gh, refs)
+	if errors.Is(err, gh.ErrRateLimit) {
 		return err
 	}
 	for _, it := range items {
+		if it.ref.Number != 0 && err != nil {
+			errs = append(errs, w.failed(ctx, it.task.ID, err))
+			continue
+		}
+		if ferr := failed[it.ref]; ferr != nil {
+			errs = append(errs, w.failed(ctx, it.task.ID, ferr))
+			continue
+		}
 		if err := w.flow.ApplyPR(ctx, it.task.ID, statuses[it.ref]); err != nil {
 			slog.Error("apply a look at a PR", "task", it.task.ID, "pr", it.ref, "err", err)
 			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// failed hands a failed look to the workflow and returns it, for the log.
+func (w *Watcher) failed(ctx context.Context, taskID string, err error) error {
+	err = fmt.Errorf("look at the PR of %s: %w", taskID, err)
+	if ferr := w.flow.GitHubFailed(ctx, taskID, err); ferr != nil {
+		slog.Error("tell Ben a look at GitHub failed", "task", taskID, "err", ferr)
+	}
+	return err
 }
 
 // ref is the task's PR: the one recorded, unless it was closed without

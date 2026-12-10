@@ -1,7 +1,8 @@
 // Package fakegh is a gh executable that answers from a JSON state file,
 // for tests and scratch daemons that must never call GitHub. It knows the
 // calls hopper and an agent's pr skill make: pr create, pr list, pr edit
-// --add-reviewer, pr merge and api graphql for PR status. Every call is
+// --add-reviewer, pr merge, api graphql for PR status, and the Actions runs
+// and jobs a token that cannot read check runs is sent to. Every call is
 // recorded in the state, and a test plays GitHub by changing the state.
 package fakegh
 
@@ -10,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,28 +35,47 @@ type State struct {
 	Calls [][]string `json:"calls"`
 	// RateLimited makes that many calls fail as GitHub's rate limit does.
 	RateLimited int `json:"rate_limited,omitempty"`
+	// Forbid plays a token GitHub refuses parts of a reply.
+	Forbid Forbid `json:"forbid,omitzero"`
 }
+
+// Forbid is what GitHub refuses the token, as it does a fine-grained token
+// without the permission: a refused part comes back null beside the rest of
+// the data, with a FORBIDDEN error naming its path, and gh exits 1.
+type Forbid struct {
+	// PRs refuses each PR whole.
+	PRs bool `json:"prs,omitempty"`
+	// CheckRuns refuses check runs, which no fine-grained token can read.
+	CheckRuns bool `json:"check_runs,omitempty"`
+	// Teams refuses a team asked to review, which needs the org's Members.
+	Teams bool `json:"teams,omitempty"`
+	// Actions refuses the Actions runs and jobs.
+	Actions bool `json:"actions,omitempty"`
+}
+
+const forbiddenMessage = "Resource not accessible by personal access token"
 
 // PR is a pull request on the fake GitHub. State, MergeState,
 // ReviewDecision and Mergeable are spelled as GitHub spells them. Every
 // check is required.
 type PR struct {
-	Repo           string    `json:"repo"`
-	Number         int       `json:"number"`
-	Title          string    `json:"title"`
-	Body           string    `json:"body"`
-	Head           string    `json:"head"`
-	HeadSHA        string    `json:"head_sha"`
-	Author         string    `json:"author"`
-	State          string    `json:"state"`
-	MergeState     string    `json:"merge_state"`
-	ReviewDecision string    `json:"review_decision,omitempty"`
-	Mergeable      string    `json:"mergeable"`
-	Checks         []Check   `json:"checks,omitempty"`
-	Requested      []string  `json:"requested,omitempty"`
-	Reviews        []Review  `json:"reviews,omitempty"`
-	MergedAt       time.Time `json:"merged_at,omitzero"`
-	Comments       []Comment `json:"comments,omitempty"`
+	Repo           string  `json:"repo"`
+	Number         int     `json:"number"`
+	Title          string  `json:"title"`
+	Body           string  `json:"body"`
+	Head           string  `json:"head"`
+	HeadSHA        string  `json:"head_sha"`
+	Author         string  `json:"author"`
+	State          string  `json:"state"`
+	MergeState     string  `json:"merge_state"`
+	ReviewDecision string  `json:"review_decision,omitempty"`
+	Mergeable      string  `json:"mergeable"`
+	Checks         []Check `json:"checks,omitempty"`
+	// Requested are logins, and teams as "team:org/slug".
+	Requested []string  `json:"requested,omitempty"`
+	Reviews   []Review  `json:"reviews,omitempty"`
+	MergedAt  time.Time `json:"merged_at,omitzero"`
+	Comments  []Comment `json:"comments,omitempty"`
 }
 
 func (p PR) URL() string { return fmt.Sprintf("https://github.com/%s/pull/%d", p.Repo, p.Number) }
@@ -222,10 +243,16 @@ func Main(args []string, stdout, stderr io.Writer) int {
 			return write(path, s)
 		}
 		out, cmdErr := run(&s, args)
-		if cmdErr != nil {
+		var partial partialError
+		switch {
+		case errors.As(cmdErr, &partial):
+			stdout.Write(partial.out)
+			fmt.Fprintln(stderr, "gh: "+forbiddenMessage)
+			code = 1
+		case cmdErr != nil:
 			fmt.Fprintln(stderr, cmdErr)
 			code = 1
-		} else {
+		default:
 			stdout.Write(out)
 		}
 		return write(path, s)
@@ -254,8 +281,79 @@ func run(s *State, args []string) ([]byte, error) {
 	case "api graphql":
 		return graphql(s, flags["f"])
 	}
+	if args[0] == "api" && strings.Contains(args[1], "/actions/runs") {
+		return actions(s, args[1])
+	}
 	return nil, fmt.Errorf("fakegh: unsupported command %q", args)
 }
+
+// partialError is a reply gh prints with exit status 1: GraphQL data beside
+// errors.
+type partialError struct{ out []byte }
+
+func (e partialError) Error() string { return forbiddenMessage }
+
+var (
+	runsPath = regexp.MustCompile(`^repos/([^/]+/[^/]+)/actions/runs\?head_sha=([0-9a-zA-Z]+)`)
+	jobsPath = regexp.MustCompile(`^repos/([^/]+/[^/]+)/actions/runs/(\d+)/jobs`)
+)
+
+// actions answers the Actions runs at a head, one run per PR whose checks
+// are its jobs, and that run's jobs.
+func actions(s *State, path string) ([]byte, error) {
+	if s.Forbid.Actions {
+		return nil, errors.New("gh: " + forbiddenMessage + " (HTTP 403)")
+	}
+	if m := runsPath.FindStringSubmatch(path); m != nil {
+		runs := []any{}
+		for _, p := range s.PRs {
+			if p.Repo == m[1] && p.HeadSHA == m[2] && len(p.Checks) > 0 {
+				runs = append(runs, map[string]any{"id": runID(p)})
+			}
+		}
+		return json.Marshal(map[string]any{"total_count": len(runs), "workflow_runs": pageOf(runs, path)})
+	}
+	if m := jobsPath.FindStringSubmatch(path); m != nil {
+		id, _ := strconv.ParseInt(m[2], 10, 64)
+		for _, p := range s.PRs {
+			if p.Repo != m[1] || runID(p) != id {
+				continue
+			}
+			jobs := []any{}
+			for i, c := range p.Checks {
+				jobID := c.ID
+				if jobID == 0 {
+					jobID = id*100 + int64(i)
+				}
+				var conclusion any
+				if c.Conclusion != "" {
+					conclusion = strings.ToLower(c.Conclusion)
+				}
+				jobs = append(jobs, map[string]any{"id": jobID, "name": c.Name, "status": strings.ToLower(c.Status),
+					"conclusion": conclusion, "html_url": cmpOr(c.URL, p.URL()+"/checks")})
+			}
+			return json.Marshal(map[string]any{"total_count": len(jobs), "jobs": pageOf(jobs, path)})
+		}
+		return nil, errors.New("gh: Not Found (HTTP 404)")
+	}
+	return nil, fmt.Errorf("fakegh: unsupported Actions call %q", path)
+}
+
+// pageOf is the page of items a REST path's per_page and page ask for.
+func pageOf(items []any, path string) []any {
+	_, query, _ := strings.Cut(path, "?")
+	v, _ := url.ParseQuery(query)
+	per, _ := strconv.Atoi(v.Get("per_page"))
+	if per <= 0 {
+		per = 30
+	}
+	page, _ := strconv.Atoi(v.Get("page"))
+	page = max(page, 1)
+	start := min((page-1)*per, len(items))
+	return items[start:min(start+per, len(items))]
+}
+
+func runID(p PR) int64 { return int64(p.Number)*1000 + 1 }
 
 // parse reads --name value and -f k=v flags; --squash style flags are "".
 func parse(args []string) (map[string][]string, []string) {
@@ -424,20 +522,46 @@ func graphql(s *State, fields []string) ([]byte, error) {
 			errs = append(errs, map[string]any{"type": "NOT_FOUND", "message": "Could not resolve to a PullRequest with the number of " + m[4] + "."})
 			continue
 		}
-		data["p"+m[1]] = map[string]any{"pullRequest": node(s.PRs[i])}
+		if s.Forbid.PRs {
+			data["p"+m[1]] = nil
+			errs = append(errs, forbidden("p"+m[1]))
+			continue
+		}
+		n, refused := node(s.PRs[i], s.Forbid, "p"+m[1])
+		data["p"+m[1]] = map[string]any{"pullRequest": n}
+		errs = append(errs, refused...)
 	}
 	reply := map[string]any{"data": data}
 	if len(errs) > 0 {
 		reply["errors"] = errs
 	}
-	return json.Marshal(reply)
+	out, err := json.Marshal(reply)
+	if err != nil {
+		return nil, err
+	}
+	if slices.ContainsFunc(errs, func(e map[string]any) bool { return e["type"] == "FORBIDDEN" }) {
+		return nil, partialError{out: out}
+	}
+	return out, nil
 }
 
-func node(p PR) map[string]any {
+func forbidden(path ...any) map[string]any {
+	return map[string]any{"type": "FORBIDDEN", "message": forbiddenMessage, "path": path}
+}
+
+// node is the PR as GitHub answers it, with the errors for what forbid
+// refuses at alias.
+func node(p PR, forbid Forbid, alias string) (map[string]any, []map[string]any) {
+	var refused []map[string]any
 	var required []string
 	contexts := []any{}
-	for _, c := range p.Checks {
+	for i, c := range p.Checks {
 		required = append(required, c.Name)
+		if forbid.CheckRuns {
+			contexts = append(contexts, nil)
+			refused = append(refused, forbidden(alias, "pullRequest", "commits", "nodes", 0, "commit", "statusCheckRollup", "contexts", "nodes", i))
+			continue
+		}
 		check := map[string]any{"__typename": "CheckRun", "name": c.Name, "status": c.Status, "conclusion": c.Conclusion,
 			"detailsUrl": cmpOr(c.URL, p.URL()+"/checks"), "isRequired": true}
 		if c.ID != 0 {
@@ -453,8 +577,17 @@ func node(p PR) map[string]any {
 		comments = append(comments, commentNode(c, fmt.Sprintf("%s#issuecomment-%d", p.URL(), c.ID)))
 	}
 	requests := []any{}
-	for _, login := range p.Requested {
-		requests = append(requests, map[string]any{"requestedReviewer": map[string]any{"__typename": "User", "login": login}})
+	for i, login := range p.Requested {
+		team, isTeam := strings.CutPrefix(login, "team:")
+		switch {
+		case isTeam && forbid.Teams:
+			requests = append(requests, map[string]any{"requestedReviewer": nil})
+			refused = append(refused, forbidden(alias, "pullRequest", "reviewRequests", "nodes", i, "requestedReviewer"))
+		case isTeam:
+			requests = append(requests, map[string]any{"requestedReviewer": map[string]any{"__typename": "Team", "combinedSlug": team}})
+		default:
+			requests = append(requests, map[string]any{"requestedReviewer": map[string]any{"__typename": "User", "login": login}})
+		}
 	}
 	reviews := []any{}
 	for _, r := range p.Reviews {
@@ -494,7 +627,7 @@ func node(p PR) map[string]any {
 	if !p.MergedAt.IsZero() {
 		n["mergedAt"] = p.MergedAt.Format(time.RFC3339)
 	}
-	return n
+	return n, refused
 }
 
 func cmpOr(a, b string) string {

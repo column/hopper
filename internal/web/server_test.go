@@ -253,9 +253,11 @@ func TestRelayPassesTheDaemonReplyThrough(t *testing.T) {
 		t.Errorf("answer: %d %s", resp.StatusCode, body)
 	}
 	h.do(call{method: "GET", path: "/api/tasks/t1", cookie: h.cookie})
+	h.do(call{method: "GET", path: "/api/tasks/t1/unpushed", cookie: h.cookie})
 	want := []relayCall{
 		{"POST", "/v1/requests/r%2F1/answer", `{"option":9}`},
 		{"GET", "/v1/tasks/t1", ""},
+		{"GET", "/v1/tasks/t1/unpushed", ""},
 	}
 	got := h.relayed()
 	if len(got) != len(want) {

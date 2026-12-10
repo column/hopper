@@ -102,6 +102,9 @@ func (s *Service) ApplyPR(ctx context.Context, taskID string, now pr.Status) err
 		if _, err := tx.UpdateWaits(ctx, t.ID, prWaits(now, steps)); err != nil {
 			return err
 		}
+		if err := s.githubLooked(ctx, tx, t.ID, now); err != nil {
+			return err
+		}
 		for _, c := range cards {
 			if err := c(ctx, tx); err != nil {
 				return err

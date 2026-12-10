@@ -228,6 +228,22 @@ func (srv *Server) skipReview(ctx context.Context, r *http.Request) (any, error)
 	return srv.flow.SkipReview(ctx, r.PathValue("id"))
 }
 
+// Unpushed is the work closing the task by hand would delete with its
+// worktree; empty when there is none.
+type Unpushed struct {
+	Unpushed string `json:"unpushed"`
+}
+
+// unpushed is asked when Ben goes to close the task, not with every detail,
+// since it runs git status in the worktree.
+func (srv *Server) unpushed(ctx context.Context, r *http.Request) (any, error) {
+	u, err := srv.flow.Unpushed(ctx, r.PathValue("id"))
+	if err != nil {
+		return nil, err
+	}
+	return Unpushed{Unpushed: u}, nil
+}
+
 // closeTask closes the task by hand; the body is workflow.CloseOptions.
 func (srv *Server) closeTask(ctx context.Context, r *http.Request) (any, error) {
 	var o workflow.CloseOptions

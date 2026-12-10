@@ -272,6 +272,12 @@ func TestCloseTask(t *testing.T) {
 	question := h.ask(sess.ID, "Tabs or spaces?", "tabs", "spaces")
 	path := "/v1/tasks/" + tk.ID + "/actions/close"
 
+	var u Unpushed
+	h.getJSON("/v1/tasks/"+tk.ID+"/unpushed", &u)
+	if u.Unpushed != "" {
+		t.Errorf("unpushed = %q for a task with no worktree", u.Unpushed)
+	}
+	decodeResponse(t, h.do(http.MethodGet, "/v1/tasks/t-missing/unpushed", h.token, ""), http.StatusNotFound, nil)
 	decodeResponse(t, h.do(http.MethodPost, path, h.token, `{"keep_worktree":true,"force":true}`), http.StatusBadRequest, nil)
 	var closed store.Task
 	decodeResponse(t, h.do(http.MethodPost, path, h.token, `{"keep_worktree":true,"no_linear":true}`), http.StatusOK, &closed)

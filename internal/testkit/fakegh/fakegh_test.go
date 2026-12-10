@@ -3,6 +3,7 @@ package fakegh_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -48,11 +49,11 @@ func TestHoppersCallsAgainstTheFake(t *testing.T) {
 	ref := pr.Ref{Repo: "column/hopper", Number: 1}
 	status := func() pr.Status {
 		t.Helper()
-		got, err := pr.Fetch(ctx, cli, []pr.Ref{ref, {Repo: "column/hopper", Number: 9}})
+		got, failed, err := pr.Fetch(ctx, cli, []pr.Ref{ref, {Repo: "column/hopper", Number: 9}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(got) != 1 {
+		if len(got) != 1 || len(failed) != 0 {
 			t.Fatalf("Fetch = %+v", got)
 		}
 		return got[ref]
@@ -97,7 +98,7 @@ func TestHoppersCallsAgainstTheFake(t *testing.T) {
 	}
 
 	fake.Update(func(s *fakegh.State) { s.RateLimited = 1 })
-	if _, err := pr.Fetch(ctx, cli, []pr.Ref{ref}); !errors.Is(err, gh.ErrRateLimit) {
+	if _, _, err := pr.Fetch(ctx, cli, []pr.Ref{ref}); !errors.Is(err, gh.ErrRateLimit) {
 		t.Errorf("rate limited Fetch = %v", err)
 	}
 	if _, err := cli.Run(ctx, "", "pr", "merge", st.URL, "--squash", "--delete-branch"); err == nil {
@@ -106,5 +107,82 @@ func TestHoppersCallsAgainstTheFake(t *testing.T) {
 	calls := fake.State().Calls
 	if len(calls) < 10 || calls[0][0] != "pr" || calls[0][1] != "create" {
 		t.Errorf("calls = %q", calls)
+	}
+}
+
+// TestRefusedPartsAgainstTheFake reads PRs through the built fake playing a
+// fine-grained token: errors come back beside the data, and gh exits 1.
+func TestRefusedPartsAgainstTheFake(t *testing.T) {
+	dir := t.TempDir()
+	if err := fakegh.Build(dir); err != nil {
+		t.Fatal(err)
+	}
+	fake := fakegh.New(t, "column/hopper")
+	t.Setenv(fakegh.StateEnv, fake.Path)
+	cli := gh.CLI{Path: filepath.Join(dir, "gh")}
+	ctx := context.Background()
+	fake.Update(func(s *fakegh.State) {
+		s.PRs = append(s.PRs, fakegh.PR{Repo: "column/hopper", Number: 1, Head: "eng-1-x", HeadSHA: "abc123", Author: "ben", State: "OPEN",
+			MergeState: "BLOCKED", Mergeable: "MERGEABLE", Requested: []string{"alice", "team:column/eng"},
+			Checks: []fakegh.Check{{Name: "build", Status: "COMPLETED", Conclusion: "SUCCESS"}, {Name: "test", Status: "IN_PROGRESS"}}})
+	})
+	ref := pr.Ref{Repo: "column/hopper", Number: 1}
+	fetch := func() (pr.Status, error) {
+		t.Helper()
+		got, failed, err := pr.Fetch(ctx, cli, []pr.Ref{ref})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got[ref], failed[ref]
+	}
+
+	st, err := fetch()
+	if err != nil || st.CI != pr.CIPending || len(st.Unreadable) != 0 || !slices.Equal(st.Requested, []string{"alice", "column/eng"}) {
+		t.Errorf("with every permission: %+v, %v", st, err)
+	}
+
+	fake.Update(func(s *fakegh.State) { s.Forbid = fakegh.Forbid{CheckRuns: true, Teams: true} })
+	st, err = fetch()
+	if err != nil || st.CI != pr.CIPending || !slices.Equal(st.Requested, []string{"alice", pr.UnreadableTeam}) {
+		t.Errorf("check runs and teams refused: %+v, %v", st, err)
+	}
+	if len(st.Unreadable) != 1 || st.Unreadable[0].Part != pr.PartTeams || !strings.Contains(st.Unreadable[0].Grant, "Members") {
+		t.Errorf("unreadable = %+v, want the teams only: CI comes from Actions", st.Unreadable)
+	}
+	fake.UpdatePR(1, func(p *fakegh.PR) {
+		p.Checks[1] = fakegh.Check{Name: "test", Status: "COMPLETED", Conclusion: "FAILURE"}
+	})
+	if st, _ = fetch(); st.CI != pr.CIFailing || len(st.Failing) != 1 || st.Failing[0].Name != "test" || st.Failing[0].App != "github-actions" {
+		t.Errorf("a failed job: %+v", st)
+	}
+	fake.UpdatePR(1, func(p *fakegh.PR) { p.Checks[1].Conclusion = "SUCCESS" })
+	if st, _ = fetch(); st.CI != pr.CIPassing {
+		t.Errorf("every job passed: %+v", st)
+	}
+	fake.UpdatePR(1, func(p *fakegh.PR) {
+		for i := range 150 {
+			p.Checks = append(p.Checks, fakegh.Check{Name: fmt.Sprintf("shard-%03d", i), Status: "COMPLETED", Conclusion: "SUCCESS"})
+		}
+		p.Checks = append(p.Checks, fakegh.Check{Name: "last", Status: "COMPLETED", Conclusion: "FAILURE"})
+	})
+	if st, _ = fetch(); st.CI != pr.CIFailing || len(st.Failing) != 1 || st.Failing[0].Name != "last" {
+		t.Errorf("a failed job on the second page: %+v", st)
+	}
+	fake.UpdatePR(1, func(p *fakegh.PR) { p.Checks = p.Checks[:2] })
+
+	fake.Update(func(s *fakegh.State) { s.Forbid.Actions = true })
+	st, err = fetch()
+	if err != nil || st.CI != pr.CIUnknown || len(st.Failing) != 0 {
+		t.Errorf("Actions refused too: %+v, %v", st, err)
+	}
+	if !slices.ContainsFunc(st.Unreadable, func(u pr.Unreadable) bool {
+		return u.Part == pr.PartChecks && strings.Contains(u.Grant, "Actions (read)") && strings.Contains(u.Err, "Resource not accessible")
+	}) {
+		t.Errorf("unreadable = %+v, want the checks with Actions to grant", st.Unreadable)
+	}
+
+	fake.Update(func(s *fakegh.State) { s.Forbid = fakegh.Forbid{PRs: true} })
+	if _, err := fetch(); err == nil || !strings.Contains(err.Error(), "Resource not accessible by personal access token") {
+		t.Errorf("the PR refused whole: %v", err)
 	}
 }

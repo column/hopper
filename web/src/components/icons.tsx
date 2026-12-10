@@ -1,4 +1,4 @@
-import { CircleAlert, CircleCheck, CircleDashed, CircleDot, CircleHelp, Eye, GitMerge, type LucideIcon, SquareTerminal, TriangleAlert, Users } from "lucide-react";
+import { CircleAlert, CircleCheck, CircleDashed, CircleX, CircleDot, CircleHelp, Eye, GitMerge, type LucideIcon, SquareTerminal, TriangleAlert, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { RequestType, State } from "~/api/client";
 
@@ -16,6 +16,7 @@ const TYPE: Record<RequestType, { icon: LucideIcon; tone: string }> = {
   merge: { icon: GitMerge, tone: "text-seafoam-700 dark:text-seafoam-500" },
   close: { icon: CircleCheck, tone: "text-seafoam-700 dark:text-seafoam-500" },
   error: { icon: TriangleAlert, tone: "text-red-500 dark:text-red-400" },
+  problem: { icon: CircleX, tone: "text-red-600 dark:text-red-400" },
 };
 
 export function StateIcon({ state, className }: { state: State; className?: string }) {

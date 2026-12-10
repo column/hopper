@@ -19,6 +19,7 @@ const (
 	RequestMerge     RequestType = "merge"
 	RequestClose     RequestType = "close"
 	RequestError     RequestType = "error"
+	RequestProblem   RequestType = "problem"
 )
 
 type RequestState string

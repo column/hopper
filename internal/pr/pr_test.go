@@ -120,9 +120,9 @@ func TestFetch(t *testing.T) {
 		return []byte(batchReply), &gh.Error{Args: args, Err: errors.New("exit status 1")}
 	}}
 	refs := []Ref{{Repo: "column/hopper", Number: 7}, {Repo: "column/column", Number: 8}, {Repo: "column/hopper", Number: 9}}
-	got, err := Fetch(context.Background(), f, refs)
-	if err != nil {
-		t.Fatal(err)
+	got, failed, err := Fetch(context.Background(), f, refs)
+	if err != nil || len(failed) != 0 {
+		t.Fatal(err, failed)
 	}
 	query := f.calls[0][len(f.calls[0])-1]
 	for _, want := range []string{
@@ -183,11 +183,12 @@ func TestFetchFailures(t *testing.T) {
 		{name: "rate limited by stderr", err: &gh.Error{Args: []string{"api"}, Stderr: "API rate limit exceeded for user", Err: errors.New("exit status 1")}, want: "rate limit"},
 		{name: "rate limited in graphql", reply: `{"errors":[{"type":"RATE_LIMITED","message":"slow down"}]}`, want: "rate limit"},
 		{name: "another graphql error", reply: `{"data":{},"errors":[{"type":"FORBIDDEN","message":"no"}]}`, want: "github graphql: no"},
+		{name: "an error outside the PRs", reply: `{"data":{},"errors":[{"type":"INTERNAL","message":"oops","path":["viewer"]}]}`, want: "github graphql: oops"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f := &fakeRunner{answer: func([]string) ([]byte, error) { return []byte(tt.reply), tt.err }}
-			_, err := Fetch(context.Background(), f, []Ref{{Repo: "column/hopper", Number: 1}})
+			_, _, err := Fetch(context.Background(), f, []Ref{{Repo: "column/hopper", Number: 1}})
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("Fetch error = %v, want %q", err, tt.want)
 			}
@@ -198,6 +199,27 @@ func TestFetchFailures(t *testing.T) {
 	}
 }
 
+func TestFetchKeepsTheOtherPRsWhenOneFails(t *testing.T) {
+	reply := `{"data":{
+ "p0":{"pullRequest":{"number":1,"url":"https://github.com/column/hopper/pull/1","state":"OPEN","headRefOid":"abc","commits":{"nodes":[]}}},
+ "p1":null
+},"errors":[{"type":"FORBIDDEN","message":"Resource not accessible by personal access token","path":["p1"]}]}`
+	f := &fakeRunner{answer: func(args []string) ([]byte, error) {
+		return []byte(reply), &gh.Error{Args: args, Err: errors.New("exit status 1")}
+	}}
+	refs := []Ref{{Repo: "column/hopper", Number: 1}, {Repo: "column/secret", Number: 2}}
+	got, failed, err := Fetch(context.Background(), f, refs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got[refs[0]]; !ok || len(got) != 1 {
+		t.Errorf("got %+v, want PR 1", got)
+	}
+	if err := failed[refs[1]]; err == nil || !strings.Contains(err.Error(), "Resource not accessible") || len(failed) != 1 {
+		t.Errorf("failed = %v", failed)
+	}
+}
+
 func TestFetchBatches(t *testing.T) {
 	var queries int
 	f := &fakeRunner{answer: func([]string) ([]byte, error) { queries++; return []byte(`{"data":{}}`), nil }}
@@ -205,7 +227,7 @@ func TestFetchBatches(t *testing.T) {
 	for i := range refs {
 		refs[i] = Ref{Repo: "column/hopper", Number: i + 1}
 	}
-	if _, err := Fetch(context.Background(), f, refs); err != nil {
+	if _, _, err := Fetch(context.Background(), f, refs); err != nil {
 		t.Fatal(err)
 	}
 	if queries != 2 {

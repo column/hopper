@@ -116,6 +116,8 @@ type Service struct {
 	// started is when this daemon started; RecoverChats looks only at chats
 	// made before it.
 	started time.Time
+	// github is each stage-pr task's failing look at GitHub.
+	github map[string]githubProblem
 	// idlePolls counts, per task, the PR polls in a row that found no PR
 	// while the coder was idle.
 	idlePolls map[string]int
@@ -142,6 +144,7 @@ func New(d Deps) *Service {
 		gh:             d.GH,
 		stopSessions:   d.StopSessions,
 		idlePolls:      map[string]int{},
+		github:         map[string]githubProblem{},
 		cfg:            d.Config,
 		docsDir:        d.DocsDir,
 		now:            d.Now,
@@ -294,6 +297,12 @@ func (s *Service) Answer(
 		return nil, 0, err
 	}
 	switch shape.(type) {
+	case *request.Problem:
+		answered, err := s.recordAnswer(ctx, id, a, nil)
+		if err != nil {
+			return nil, 0, err
+		}
+		return answered, 0, nil
 	case *request.Reviewers, *request.Merge, *request.Close:
 		answered, err := s.answerPRCard(ctx, *req, shape, a)
 		if err != nil {
@@ -529,6 +538,10 @@ func (s *Service) taskView(ctx context.Context, t store.Task, q *startQueue) (Ta
 		if gaveUp(t) {
 			in.StartFailed = t.StartError
 		}
+	}
+	if p, ok := s.githubProblem(t.ID); ok && t.Stage == store.StagePR {
+		// What the last good look left waiting is out of date.
+		waits = []store.Wait{{Reason: "Waiting on GitHub: " + p.message, CreatedAt: p.since}}
 	}
 	for _, w := range waits {
 		if w.Kind == store.WaitBen {

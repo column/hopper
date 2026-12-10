@@ -36,6 +36,8 @@ const (
 	CIPending CI = "pending"
 	CIPassing CI = "passing"
 	CIFailing CI = "failing"
+	// CIUnknown is required checks hopper could not read: never passing.
+	CIUnknown CI = "unknown"
 )
 
 // Mergeable is GitHub's mergeable field, simplified.
@@ -94,7 +96,27 @@ type Status struct {
 	// Comments are what people and bots other than the PR's author wrote on
 	// it, oldest first.
 	Comments []Comment `json:"comments,omitempty"`
+	// Unreadable are the parts GitHub would not show hopper's token. Each is
+	// unknown, never taken as fine.
+	Unreadable []Unreadable `json:"unreadable,omitempty"`
 }
+
+// Unreadable is a part of a PR GitHub refused to show, with the permission
+// that would show it and what GitHub said.
+type Unreadable struct {
+	Part  string `json:"part"`
+	Grant string `json:"grant"`
+	Err   string `json:"err"`
+}
+
+// Unreadable parts.
+const (
+	PartChecks = "check runs"
+	PartTeams  = "requested teams"
+)
+
+// UnreadableTeam stands for a team asked to review that the token cannot see.
+const UnreadableTeam = "a team (hopper can't read which)"
 
 // Check is one failing required check. ID names this run of it, so a rerun
 // that fails again is a new ID. App is the GitHub app that ran it.
