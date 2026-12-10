@@ -5,6 +5,12 @@ import (
 	"encoding/json"
 )
 
+// Build is a hopper binary's version and the commit it was built from.
+type Build struct {
+	Version string `json:"version"`
+	Commit  string `json:"commit,omitempty"`
+}
+
 type DaemonStatus struct {
 	Version string `json:"version"`
 	PID     int    `json:"pid"`

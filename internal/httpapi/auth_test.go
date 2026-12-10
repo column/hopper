@@ -111,3 +111,13 @@ func TestWhoisIsCachedPerAddressForAShortTime(t *testing.T) {
 		t.Errorf("whois calls = %v after the cache expired, want a second call", calls)
 	}
 }
+
+func TestTheVersionSaysWhichBuildTheDaemonRuns(t *testing.T) {
+	want := api.Build{Version: "20261210-101010", Commit: "0123456789abcdef0123456789abcdef01234567"}
+	h := newHarness(t, Config{Dev: true, Build: want})
+	var got api.Build
+	h.getJSON("/v1/version", &got)
+	if got != want {
+		t.Errorf("version = %+v, want %+v", got, want)
+	}
+}

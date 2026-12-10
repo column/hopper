@@ -3,7 +3,9 @@ ifeq ($(origin VERSION),undefined)
 VERSION := $(shell date +%Y%m%d-%H%M%S)
 endif
 HOST ?= devbox-bdoyle
-LDFLAGS := -X main.version=$(VERSION)
+# COMMIT lets hopper up on the laptop see that the box runs another build.
+COMMIT ?= $(shell git rev-parse HEAD 2>/dev/null)
+LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(COMMIT)
 
 .PHONY: build build-all test vet install web deploy deploy-local proof land
 

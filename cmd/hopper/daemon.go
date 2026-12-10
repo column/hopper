@@ -107,7 +107,7 @@ idle, so 'hopper chat new' (or the page) opens it at once.`,
 		sessions := sessionConfig{tmuxServer: tmuxServer, commands: commands}
 		linearURL, _ := cmd.Flags().GetString("linear-url")
 		lin := linearClient(os.Getenv("LINEAR_API_KEY"), linearURL)
-		return runDaemon(ctx, cfg, addr, httpapi.Config{Dev: dev, Owner: owner}, sessions, lin)
+		return runDaemon(ctx, cfg, addr, httpapi.Config{Dev: dev, Owner: owner, Build: api.Build{Version: version, Commit: commit}}, sessions, lin)
 	},
 }
 

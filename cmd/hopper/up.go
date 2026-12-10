@@ -17,10 +17,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/column/hopper/internal/api"
 	"github.com/column/hopper/internal/approve"
 	"github.com/column/hopper/internal/client"
 	"github.com/column/hopper/internal/forward"
@@ -73,7 +76,15 @@ restarts ($HOPPER_HOME/page.json), so a window left open reconnects.`,
 		noWindow, _ := cmd.Flags().GetBool("no-window")
 		ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 		defer stop()
-		return runUp(ctx, home, addr, !noWindow)
+		err = runUp(ctx, home, addr, !noWindow)
+		if errors.Is(err, errRestart) {
+			exe, exeErr := upExecutable()
+			if exeErr != nil {
+				return exeErr
+			}
+			return reexec(exe)
+		}
+		return err
 	},
 }
 
@@ -195,7 +206,23 @@ func runUp(
 	}
 	defer os.Remove(statePath)
 
+	exe, err := upExecutable()
+	if err != nil {
+		return err
+	}
 	ctx, cancel := context.WithCancel(ctx)
+	var restarting atomic.Bool
+	updates := &updater{
+		own:     api.Build{Version: version, Commit: commit},
+		exe:     exe,
+		daemon:  daemon.Build,
+		busy:    runs.Busy,
+		fetch:   fetchFromCI,
+		commit:  builtCommit,
+		show:    hub.SetUpdate,
+		restart: func() { restarting.Store(true); cancel() },
+		now:     time.Now,
+	}
 	var running sync.WaitGroup
 	defer func() {
 		cancel()
@@ -209,6 +236,7 @@ func runUp(
 		"ask reporter":    asks.Run,
 		"bastion":         bastion.Run,
 		"box ports":       boxes.Run,
+		"updater":         updates.Run,
 	}
 	for name, run := range loops {
 		running.Go(func() {
@@ -228,8 +256,21 @@ func runUp(
 		}
 	}
 	<-ctx.Done()
+	if restarting.Load() {
+		return errRestart
+	}
 	slog.Info("hopper up stopping")
 	return nil
+}
+
+// upExecutable is the binary hopper up runs from, with links resolved, so
+// an update replaces the file itself.
+func upExecutable() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", fmt.Errorf("find hopper's binary: %w", err)
+	}
+	return filepath.EvalSymlinks(exe)
 }
 
 // openRuns sets up the laptop's runs: the approval and run log tables beside

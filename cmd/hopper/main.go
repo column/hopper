@@ -13,6 +13,9 @@ import (
 
 var version = "dev"
 
+// commit is the git commit the binary was built from, empty in a dev build.
+var commit = ""
+
 var rootCmd = &cobra.Command{
 	Use:           "hopper",
 	Short:         "Remote-first agent orchestrator",

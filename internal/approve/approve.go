@@ -193,6 +193,14 @@ func New(cfg Config) *Service {
 }
 
 // Wake asks for the held runs to be read from the daemon again.
+// Busy reports whether a run is executing or holding the tailnet, which a
+// restart of hopper up would cut short.
+func (s *Service) Busy() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.active) > 0 || len(s.held) > 0
+}
+
 func (s *Service) Wake() {
 	select {
 	case s.refresh <- struct{}{}:

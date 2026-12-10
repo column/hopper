@@ -36,6 +36,8 @@ type Config struct {
 	Dev bool
 	// Owner is the tailnet login allowed to call the daemon.
 	Owner string
+	// Build is the daemon's own version, which GET /v1/version reports.
+	Build api.Build
 }
 
 type Server struct {
@@ -46,6 +48,7 @@ type Server struct {
 	heartbeat     time.Duration
 	termKeepAlive time.Duration
 	crit          Critic
+	build         api.Build
 }
 
 func New(
@@ -64,12 +67,14 @@ func New(
 		auth:          newAuth(st, cfg, tailscale.New().WhoIs),
 		heartbeat:     heartbeatInterval,
 		termKeepAlive: termKeepAlive,
+		build:         cfg.Build,
 	}, nil
 }
 
 func (srv *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/view", serveJSON(srv.view))
+	mux.HandleFunc("GET /v1/version", serveJSON(func(context.Context, *http.Request) (any, error) { return srv.build, nil }))
 	mux.HandleFunc("GET /v1/tasks/{id}", serveJSON(srv.taskDetail))
 	mux.HandleFunc("POST /v1/tasks", serveJSON(srv.createTask))
 	mux.HandleFunc("POST /v1/tasks/{id}/actions/{name}", serveJSON(srv.taskAction))

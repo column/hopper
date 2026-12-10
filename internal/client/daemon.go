@@ -308,3 +308,21 @@ func (d *Daemon) LinkedBoxPorts(ctx context.Context, taskID string) ([]int, erro
 	}
 	return ports, nil
 }
+
+// Build is the daemon's version and the commit it was built from.
+func (d *Daemon) Build(ctx context.Context) (api.Build, error) {
+	ctx, cancel := context.WithTimeout(ctx, d.snapshotTimeout)
+	defer cancel()
+	reply, err := d.Relay(ctx, http.MethodGet, "/v1/version", nil)
+	if err != nil {
+		return api.Build{}, err
+	}
+	if err := reply.err(); err != nil {
+		return api.Build{}, fmt.Errorf("get /v1/version: %w", err)
+	}
+	var b api.Build
+	if err := json.Unmarshal(reply.Body, &b); err != nil {
+		return api.Build{}, fmt.Errorf("decode /v1/version: %w", err)
+	}
+	return b, nil
+}

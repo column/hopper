@@ -21,7 +21,18 @@ const (
 	// a step starting or ending, or its progress.
 	PageRuns    PageEventType = "runs"
 	PageTailnet PageEventType = "tailnet"
+	// PageUpdate tells the page the daemon runs a build this hopper up is not,
+	// and whether hopper up could update itself to it.
+	PageUpdate PageEventType = "update"
 )
+
+// Update is a daemon build this hopper up has not caught up with. Error says
+// why it could not update itself; the page then asks Ben to restart it.
+type Update struct {
+	Version string `json:"version"`
+	Commit  string `json:"commit"`
+	Error   string `json:"error,omitempty"`
+}
 
 // Change tells the page that the daemon recorded something, so it reads the
 // queue or the task again.
@@ -43,6 +54,7 @@ type Hub struct {
 	subs    map[chan PageEvent]struct{}
 	link    client.Link
 	tailnet *approve.TailnetView
+	update  *Update
 }
 
 func NewHub() *Hub {
@@ -60,6 +72,9 @@ func (h *Hub) Subscribe() (<-chan PageEvent, []PageEvent, func()) {
 	if h.tailnet != nil {
 		first = append(first, PageEvent{Type: PageTailnet, Data: *h.tailnet})
 	}
+	if h.update != nil {
+		first = append(first, PageEvent{Type: PageUpdate, Data: *h.update})
+	}
 	return ch, first, func() { h.drop(ch) }
 }
 
@@ -68,6 +83,23 @@ func (h *Hub) SetTailnet(v approve.TailnetView) {
 	h.tailnet = &v
 	h.mu.Unlock()
 	h.publish(PageEvent{Type: PageTailnet, Data: v})
+}
+
+// SetUpdate tells every page about a daemon build hopper up has not caught
+// up with, or with nil that it has.
+func (h *Hub) SetUpdate(u *Update) {
+	h.mu.Lock()
+	same := (h.update == nil && u == nil) || (h.update != nil && u != nil && *h.update == *u)
+	h.update = u
+	h.mu.Unlock()
+	if same {
+		return
+	}
+	var data any = struct{}{}
+	if u != nil {
+		data = *u
+	}
+	h.publish(PageEvent{Type: PageUpdate, Data: data})
 }
 
 func (h *Hub) SetLink(l client.Link) {

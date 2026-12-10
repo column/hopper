@@ -63,3 +63,18 @@ jobs:
       - name: Install zsh for the quoting test
         run: (sudo apt-get install -y --no-install-recommends zsh || (sudo apt-get update && sudo apt-get install -y --no-install-recommends zsh)) && zsh --version
       - run: make web
+      # main's laptop build, with the page, for hopper up to update itself
+      # when a box-side deploy moves the daemon on without the laptop.
+      - if: github.event_name == 'push'
+        uses: actions/setup-go@v5
+        with:
+          go-version: 1.26.x
+          cache: false
+      - if: github.event_name == 'push'
+        run: CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -ldflags "-X main.version=ci-${GITHUB_SHA::7} -X main.commit=$GITHUB_SHA" -o dist/hopper ./cmd/hopper
+      - if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: hopper-darwin-arm64
+          path: dist/hopper
+          retention-days: 30
