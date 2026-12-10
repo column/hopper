@@ -9,6 +9,7 @@
     "src/components/terminal/connection.ts",
     "src/lib/text.ts",
     "src/lib/worker.ts",
+    "src/components/terminal/tabs.ts",
     "src/components/requests/answering.ts",
     "src/components/requests/reviewing.ts",
     "src/components/requests/pulls.ts",

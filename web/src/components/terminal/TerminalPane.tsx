@@ -8,6 +8,7 @@ import type { OutputTarget } from "~/components/requests/Run";
 import { AskTab } from "~/components/terminal/AskTab";
 import { connectTerm, type TermStatus } from "~/components/terminal/connection";
 import { RunsTab } from "~/components/terminal/RunsTab";
+import { cycle } from "~/components/terminal/tabs";
 
 const STATUS = "truncate text-[12px] text-muted-foreground";
 const DOWN = "text-yellow-700 dark:text-yellow-500";
@@ -51,16 +52,25 @@ export function TerminalPane({ tabs, tab, taskId, output, onTab, onOutput, aside
     setOpened((o) => (o.has(current.id) ? o : new Set(o).add(current.id)));
   }, [current.id]);
 
-  // q opens the Ask tab with the cursor in its box, from anywhere on the page.
+  // q opens the Ask tab with the cursor in its box; [ and ] move to the tab
+  // before or after, leaving the cursor on the page so they can be pressed
+  // again. Keys typed in a terminal or a box stay there.
   useFallbackKeys((e) => {
     const ask = tabs.find((t) => t.kind === "ask");
-    if (e.key !== "q" || !ask) return false;
-    onTab(ask.id);
-    setFocusToken((n) => n + 1);
-    return true;
+    if (e.key === "q" && ask) {
+      onTab(ask.id);
+      setFocusToken((n) => n + 1);
+      return true;
+    }
+    if (e.key === "[" || e.key === "]") {
+      onTab(cycle(tabs, current.id, e.key === "]" ? 1 : -1));
+      return true;
+    }
+    return false;
   });
 
   const status = statuses[current.id];
+  const ask = tabs.some((t) => t.kind === "ask");
   const pane = useRef<HTMLElement>(null);
   const nav = useRef<HTMLElement>(null);
   const compact = (askHeight: number) => {
@@ -87,6 +97,7 @@ export function TerminalPane({ tabs, tab, taskId, output, onTab, onOutput, aside
             {t.label}
           </button>
         ))}
+        {tabs.length > 1 && <span className="ml-1 text-[11px] text-muted-foreground/70">[ ] switch tabs{ask ? " · q asks" : ""}</span>}
         <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-3">
           {current.kind === "xterm" && status && <TermStatusLine status={status} />}
           {aside?.(current)}
