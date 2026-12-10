@@ -196,6 +196,8 @@ func TestCallErrorsCarryACode(t *testing.T) {
 		{"event without name", "session.event", map[string]string{"session_id": "s-1"}, api.CodeInvalidParams},
 		{"send without text", "session.send", map[string]string{"session_id": "s-1"}, api.CodeInvalidParams},
 		{"event limit too big", "event.list", map[string]int{"limit": 5000}, api.CodeInvalidParams},
+		{"newest event limit too big", "event.list", map[string]any{"newest": true, "limit": 5000}, api.CodeInvalidParams},
+		{"newest events after a seq", "event.list", map[string]any{"newest": true, "after": 3}, api.CodeInvalidParams},
 		{"chat.new in a repo not configured", "chat.new", map[string]string{"repo": "nope"}, api.CodeInvalidParams},
 		{"chat.title without a session", "chat.title", map[string]string{"title": "x"}, api.CodeInvalidParams},
 		{"task.promote naming no chat", "task.promote", map[string]string{"title": "x", "parent": "ENG-1"}, api.CodeInvalidParams},
@@ -276,6 +278,18 @@ func TestEventListPagesTheLog(t *testing.T) {
 	}
 	if len(events) != 2 || events[0].Seq != 2 || events[0].Type != store.EventSessionCreated || events[1].Type != store.EventTaskCreated {
 		t.Errorf("events = %+v, want seq 2 session.created then task.created", events)
+	}
+
+	var all []store.Event
+	if err := c.Call(ctx, "event.list", map[string]int{"limit": 1000}, &all); err != nil {
+		t.Fatalf("event.list: %v", err)
+	}
+	var newest []store.Event
+	if err := c.Call(ctx, "event.list", map[string]any{"newest": true, "limit": 2}, &newest); err != nil {
+		t.Fatalf("event.list newest: %v", err)
+	}
+	if len(all) < 4 || len(newest) != 2 || newest[0].Seq != all[len(all)-2].Seq || newest[1].Seq != all[len(all)-1].Seq {
+		t.Errorf("newest = %+v, want the last two of %d, oldest first", newest, len(all))
 	}
 }
 

@@ -54,8 +54,49 @@ LIMIT ?`, seq, limit)
 	if err != nil {
 		return nil, fmt.Errorf("query events after %d: %w", seq, err)
 	}
-	defer rows.Close()
+	events, err := scanEvents(rows)
+	if err != nil {
+		return nil, fmt.Errorf("read events after %d: %w", seq, err)
+	}
+	return events, nil
+}
 
+// LatestEvents returns the newest limit events, oldest first.
+func (s *Store) LatestEvents(ctx context.Context, limit int) ([]Event, error) {
+	if limit <= 0 {
+		return nil, fmt.Errorf("latest events: limit must be positive, got %d", limit)
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT
+    seq,
+    task_id,
+    type,
+    payload,
+    at
+FROM (
+    SELECT
+        seq,
+        task_id,
+        type,
+        payload,
+        at
+    FROM event
+    ORDER BY seq DESC
+    LIMIT ?
+)
+ORDER BY seq`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("query latest events: %w", err)
+	}
+	events, err := scanEvents(rows)
+	if err != nil {
+		return nil, fmt.Errorf("read latest events: %w", err)
+	}
+	return events, nil
+}
+
+func scanEvents(rows *sql.Rows) ([]Event, error) {
+	defer rows.Close()
 	var events []Event
 	for rows.Next() {
 		var (
@@ -67,13 +108,14 @@ LIMIT ?`, seq, limit)
 			return nil, fmt.Errorf("scan event: %w", err)
 		}
 		e.Payload = json.RawMessage(payload)
+		var err error
 		if e.At, err = parseTime(at); err != nil {
 			return nil, fmt.Errorf("event %d: %w", e.Seq, err)
 		}
 		events = append(events, e)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read events after %d: %w", seq, err)
+		return nil, err
 	}
 	return events, nil
 }

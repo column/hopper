@@ -85,8 +85,9 @@ func (srv *Server) sessionList(ctx context.Context, params json.RawMessage) (any
 
 func (srv *Server) eventList(ctx context.Context, params json.RawMessage) (any, error) {
 	var p struct {
-		After int64 `json:"after"`
-		Limit int   `json:"limit"`
+		After  int64 `json:"after"`
+		Limit  int   `json:"limit"`
+		Newest bool  `json:"newest"`
 	}
 	if err := decode(params, &p); err != nil {
 		return nil, err
@@ -97,7 +98,18 @@ func (srv *Server) eventList(ctx context.Context, params json.RawMessage) (any, 
 	if p.Limit < 0 || p.Limit > maxEventLimit {
 		return nil, invalidf("limit must be between 1 and %d, got %d", maxEventLimit, p.Limit)
 	}
-	events, err := srv.store.EventsAfter(ctx, p.After, p.Limit)
+	if p.Newest && p.After != 0 {
+		return nil, invalidf("newest and after cannot be used together")
+	}
+	var (
+		events []store.Event
+		err    error
+	)
+	if p.Newest {
+		events, err = srv.store.LatestEvents(ctx, p.Limit)
+	} else {
+		events, err = srv.store.EventsAfter(ctx, p.After, p.Limit)
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"text/tabwriter"
@@ -18,7 +19,12 @@ import (
 var eventsCmd = &cobra.Command{
 	Use:   "events",
 	Short: "Print the daemon's event log",
-	Args:  cobra.NoArgs,
+	Long: `Print the daemon's event log, oldest first.
+
+With no --after, prints the newest --limit events. With --after N, prints the
+--limit events after sequence number N, so you can page forward from the start
+(--after 0) or from the last SEQ a previous page printed.`,
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		after, _ := cmd.Flags().GetInt64("after")
 		limit, _ := cmd.Flags().GetInt("limit")
@@ -26,17 +32,44 @@ var eventsCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		params := map[string]any{"limit": limit}
+		if cmd.Flags().Changed("after") {
+			params["after"] = after
+		} else {
+			params["newest"] = true
+		}
 		var events []store.Event
-		if err := c.Call(cmd.Context(), "event.list", map[string]any{"after": after, "limit": limit}, &events); err != nil {
+		if err := c.Call(cmd.Context(), "event.list", params, &events); err != nil {
 			return err
 		}
-		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(w, "SEQ\tAT\tTYPE\tTASK\tDETAIL")
-		for _, e := range events {
-			fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\n", e.Seq, e.At.Local().Format(time.TimeOnly), e.Type, e.TaskID, oneLine(eventDetail(e)))
-		}
-		return w.Flush()
+		return printEvents(os.Stdout, events)
 	},
+}
+
+func printEvents(out io.Writer, events []store.Event) error {
+	layout := time.TimeOnly
+	if spansDays(events) {
+		layout = time.DateTime
+	}
+	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "SEQ\tAT\tTYPE\tTASK\tDETAIL")
+	for _, e := range events {
+		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\n", e.Seq, e.At.Local().Format(layout), e.Type, e.TaskID, oneLine(eventDetail(e)))
+	}
+	return w.Flush()
+}
+
+func spansDays(events []store.Event) bool {
+	if len(events) == 0 {
+		return false
+	}
+	day := events[0].At.Local().Format(time.DateOnly)
+	for _, e := range events[1:] {
+		if e.At.Local().Format(time.DateOnly) != day {
+			return true
+		}
+	}
+	return false
 }
 
 func eventDetail(e store.Event) string {
@@ -227,7 +260,7 @@ func sessionDetail(payload json.RawMessage) string {
 }
 
 func init() {
-	eventsCmd.Flags().Int64("after", 0, "Only events after this sequence number")
-	eventsCmd.Flags().Int("limit", 200, "Most events to print")
+	eventsCmd.Flags().Int64("after", 0, "Print the events after this sequence number instead of the newest (--after 0 starts at the oldest)")
+	eventsCmd.Flags().Int("limit", 200, "Most events to print (at most 1000)")
 	rootCmd.AddCommand(eventsCmd)
 }

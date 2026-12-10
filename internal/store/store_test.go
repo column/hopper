@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -93,6 +94,49 @@ func TestEventsAfterIsOrderedWithNoGapsAcrossRestart(t *testing.T) {
 		if paged[i].Seq != all[i].Seq {
 			t.Errorf("page event %d has seq %d, want %d", i, paged[i].Seq, all[i].Seq)
 		}
+	}
+}
+
+func TestLatestEventsReturnsTheNewestOldestFirst(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t, filepath.Join(t.TempDir(), "hopper.db"))
+	t.Cleanup(func() { closeTestStore(t, s) })
+	for range 5 {
+		if _, err := s.AppendEvent(ctx, Event{Type: "test.event"}); err != nil {
+			t.Fatalf("append event: %v", err)
+		}
+	}
+	seqs := func(events []Event) []int64 {
+		var out []int64
+		for _, e := range events {
+			out = append(out, e.Seq)
+		}
+		return out
+	}
+
+	latest, err := s.LatestEvents(ctx, 3)
+	if err != nil {
+		t.Fatalf("latest events: %v", err)
+	}
+	if got := seqs(latest); !slices.Equal(got, []int64{3, 4, 5}) {
+		t.Errorf("latest 3 = %v, want [3 4 5]", got)
+	}
+	all, err := s.LatestEvents(ctx, 100)
+	if err != nil {
+		t.Fatalf("latest events: %v", err)
+	}
+	if got := seqs(all); !slices.Equal(got, []int64{1, 2, 3, 4, 5}) {
+		t.Errorf("latest 100 = %v, want all five", got)
+	}
+	after, err := s.EventsAfter(ctx, 0, 3)
+	if err != nil {
+		t.Fatalf("events after 0: %v", err)
+	}
+	if got := seqs(after); !slices.Equal(got, []int64{1, 2, 3}) {
+		t.Errorf("after 0 limit 3 = %v, want [1 2 3]", got)
+	}
+	if _, err := s.LatestEvents(ctx, 0); err == nil {
+		t.Error("latest 0: want an error")
 	}
 }
 
