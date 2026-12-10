@@ -16,6 +16,7 @@ Try a change on a scratch daemon, never on the live one. The `hopper` unit on `d
 ## Build and test
 
 - `make build` (or `make install` to put `hopper` on your PATH), `make test`, `make vet`, `make build-all` (linux/amd64 and darwin/arm64, no cgo)
+- On the laptop, run tests with `make test PKGS=./internal/workflow/` rather than bare `go test`: it puts Apple's `/usr/bin/git` first on PATH, which is about twice as fast as Homebrew's. If a run segfaults or hangs in `forkExec` (a `.test` process spinning in the race runtime), that is the race detector on macOS, not your change: rerun, or use `RACE=` for a quick pass; CI runs `-race` on Linux. Kill a spinning `.test` you started by its PID.
 - `make web` builds the page (`web/`, Vite + React + TypeScript) into `internal/web/dist/page`, which the binary embeds; `build`, `install` and `build-all` run it first, and skip it where npm is missing. `.npmrc` turns off install scripts. Every npm package, direct or transitive, gets the same age and advisory check as a Go module.
 - `HOPPER_HOME` points the daemon and the CLI at a different home (default `~/.hopper`). Use a scratch home for anything you try by hand.
 - Unix socket paths are capped at 104 bytes on macOS. Tests that open a socket use `os.MkdirTemp("", "hopper")`, not `t.TempDir()`.
