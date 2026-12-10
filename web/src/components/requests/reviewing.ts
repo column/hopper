@@ -74,9 +74,12 @@ function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
-export function redirect(r: ReviewLike): Choice {
+// redirect says what sending the work back does; with the task's agent review
+// off, the coder's changes come straight back to Ben.
+export function redirect(r: ReviewLike, agentReview = true): Choice {
   if (r.checkpoint === "before_pr") {
-    return { label: "Ask for changes", does: "Write what to change; the coder gets your note, then the agent review runs again" };
+    const then = agentReview ? "the agent review runs again" : "the card comes back to you";
+    return { label: "Ask for changes", does: `Write what to change; the coder makes the changes, then ${then}` };
   }
   return { label: "Redirect", does: "Write a note; the agent gets it instead of going ahead" };
 }

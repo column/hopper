@@ -32,7 +32,7 @@ export function Review({ request, active, submit }: Props) {
   const approve = () => void send({ option: 1 });
   const sendComments = () => void send({ option: 2 });
   const yes = approval(r, drafts);
-  const no = redirect(r);
+  const no = redirect(r, detail?.task.settings?.agent_review ?? true);
   const comments = commentsChoice(r, drafts);
 
   useKeys((e) => {

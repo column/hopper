@@ -21,6 +21,10 @@ test("approve says what happens", () => {
   assert.equal(forBen.does, "The agent carries on with its brief");
   assert.ok(!forBen.does.includes("Move ENG-1"));
   assert.equal(redirect({ checkpoint: "before_pr" }).label, "Ask for changes");
+  assert.match(redirect({ checkpoint: "before_pr" }).does, /then the agent review runs again$/);
+  const off = redirect({ checkpoint: "before_pr" }, false).does;
+  assert.match(off, /the coder makes the changes, then the card comes back to you$/);
+  assert.ok(!off.includes("agent review"));
 });
 
 test("drafts are counted, and the bar says where they go", () => {
