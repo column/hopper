@@ -54,7 +54,6 @@ func (srv *Server) registerMethods() map[string]Handler {
 		"image.attach":    srv.imageAttach,
 		"image.list":      srv.imageList,
 		"thread.reply":    srv.threadReply,
-		"answer.record":   srv.answerRecord,
 		"brief.set":       srv.briefSet,
 		"brief.get":       srv.briefGet,
 		"loop.feedback":   srv.loopFeedback,

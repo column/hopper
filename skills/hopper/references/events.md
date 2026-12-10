@@ -13,7 +13,6 @@ hopper tells you what happened. What to do next is your call; these are the usua
 | `Ben sent you … from Linear` · `There is a new comment on` | Read it (`hopper ticket`) and weigh it by who wrote it. |
 | `Ben reviewed your work` · `Ben commented on your review` | Make the changes he asks for and reply to each thread. |
 | `Ben reviewed the diff and sent comments` | Do what he asks. Usually that's changes, then end your turn and hopper reviews again. If he asks for something else, like a commit, push or merge, do that. |
-| `Ben asks (question` | `hopper answer`, then carry on. |
 | `Ben answered your question` | Do what the answer says. |
 | `Ben chose` | Act on the option and his words; usually `hopper ready` again once it's done. |
 | `Ben approved your review` · `Ben replied to your review` | Carry on from his reply. |
@@ -27,7 +26,6 @@ A turn that ends without rewriting the brief is held once with a reminder to rew
 
 ## A good end of turn
 
-1. `hopper answer` any question Ben asked you.
-2. `hopper brief set`.
-3. `hopper ask`, `hopper run -f`, `hopper ready`, or `hopper review` for a doc, if you need Ben.
-4. End your turn.
+1. `hopper brief set`.
+2. `hopper ask`, `hopper run -f`, `hopper ready`, or `hopper review` for a doc, if you need Ben.
+3. End your turn.

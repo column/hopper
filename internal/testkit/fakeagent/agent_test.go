@@ -415,19 +415,6 @@ func TestExpandFindsTheNthCommentID(t *testing.T) {
 	}
 }
 
-func TestExpandFindsTheNthQuestionID(t *testing.T) {
-	text := "Ben asks (question q-aaaa1111):\nanswer q-aaaa1111, then q-bbbb2222"
-	for arg, want := range map[string]string{
-		"{{question1}}":      "q-aaaa1111",
-		"{{question2}} done": "q-bbbb2222 done",
-		"{{question3}}":      "{{question3}}",
-	} {
-		if got := expand(arg, text, ""); got != want {
-			t.Errorf("expand(%q) = %q, want %q", arg, got, want)
-		}
-	}
-}
-
 func TestAReplyGoesToTheTranscriptOrTheStopPayload(t *testing.T) {
 	config := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", config)

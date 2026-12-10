@@ -6,7 +6,6 @@ import { cn } from "@/lib/utils";
 import { useFallbackKeys } from "~/lib/keys";
 import { modalOpen } from "~/lib/keytiers";
 import type { OutputTarget } from "~/components/requests/Run";
-import { AskTab } from "~/components/terminal/AskTab";
 import { uploadImage } from "~/api/client";
 import { connectTerm, type TermStatus } from "~/components/terminal/connection";
 import { imagesIn, typedPaths } from "~/components/terminal/images";
@@ -17,11 +16,9 @@ import { cycle } from "~/components/terminal/tabs";
 const STATUS = "truncate text-[12px] text-muted-foreground";
 const DOWN = "text-yellow-700 dark:text-yellow-500";
 
-// A tab is Ben's questions to the coder, a terminal on a session (its agent,
-// or a shell beside it), the task's approved commands, or a note that what it
-// would show is not running.
+// A tab is a terminal on a session (its agent, or a shell beside it), the
+// task's approved commands, or a note that what it would show is not running.
 export type TermTab = { id: string; label: string } & (
-  | { kind: "ask" }
   | { kind: "xterm"; sessionId: string; shell: boolean }
   | { kind: "runs" }
   | { kind: "none"; note: string }
@@ -37,14 +34,11 @@ interface PaneProps {
   onOutput: (target: OutputTarget) => void;
   // aside sits at the right of the tabs, for the tab shown.
   aside?: (tab: TermTab) => ReactNode;
-  // onCompactHeight is the pane's height when it shows only the tabs and an
-  // ask box with no questions yet.
-  onCompactHeight?: (px: number) => void;
 }
 
-// TerminalPane is the middle of the task: questions to its coder, its agents'
+// TerminalPane is the middle of the task: its agents'
 // terminals, a shell, and run output. A terminal stays connected once opened, until the task changes.
-export function TerminalPane({ tabs, tab, taskId, output, onTab, onOutput, aside, onCompactHeight }: PaneProps) {
+export function TerminalPane({ tabs, tab, taskId, output, onTab, onOutput, aside }: PaneProps) {
   const current = tabs.find((t) => t.id === tab) ?? tabs[0];
   const [opened, setOpened] = useState<Set<string>>(() => new Set([current.id]));
   const [focused, setFocused] = useState(false);
@@ -56,17 +50,10 @@ export function TerminalPane({ tabs, tab, taskId, output, onTab, onOutput, aside
     setOpened((o) => (o.has(current.id) ? o : new Set(o).add(current.id)));
   }, [current.id]);
 
-  // q opens the Ask tab with the cursor in its box; { and } move to the tab
-  // before or after, leaving the cursor on the page so they can be pressed
-  // again ([ and ] belong to the cards). Keys typed in a terminal or a box
-  // stay there.
+  // { and } move to the tab before or after, leaving the cursor on the page
+  // so they can be pressed again ([ and ] belong to the cards). Keys typed in
+  // a terminal or a box stay there.
   useFallbackKeys((e) => {
-    const ask = tabs.find((t) => t.kind === "ask");
-    if (e.key === "q" && ask) {
-      onTab(ask.id);
-      setFocusToken((n) => n + 1);
-      return true;
-    }
     if (e.key === "{" || e.key === "}") {
       setFocusToken(0);
       onTab(cycle(tabs, current.id, e.key === "}" ? 1 : -1));
@@ -89,17 +76,9 @@ export function TerminalPane({ tabs, tab, taskId, output, onTab, onOutput, aside
   }, [current.kind]);
 
   const status = statuses[current.id];
-  const ask = tabs.some((t) => t.kind === "ask");
-  const pane = useRef<HTMLElement>(null);
-  const nav = useRef<HTMLElement>(null);
-  const compact = (askHeight: number) => {
-    if (!pane.current || !nav.current) return;
-    const style = getComputedStyle(pane.current);
-    onCompactHeight?.(parseFloat(style.paddingTop) + nav.current.offsetHeight + askHeight + parseFloat(style.paddingBottom));
-  };
   return (
-    <section ref={pane} className={cn("flex h-full min-h-0 flex-col px-3 pt-2 pb-2", focused && "shadow-[inset_0_2px_0_var(--color-ring)]")}>
-      <nav ref={nav} className="flex flex-wrap items-center gap-1 pb-2">
+    <section className={cn("flex h-full min-h-0 flex-col px-3 pt-2 pb-2", focused && "shadow-[inset_0_2px_0_var(--color-ring)]")}>
+      <nav className="flex flex-wrap items-center gap-1 pb-2">
         {tabs.map((t) => (
           <button
             key={t.id}
@@ -116,7 +95,7 @@ export function TerminalPane({ tabs, tab, taskId, output, onTab, onOutput, aside
             {t.label}
           </button>
         ))}
-        {tabs.length > 1 && <span className="ml-1 text-[11px] text-muted-foreground/70">{"{ }"} switch tabs{ask ? " · q asks" : ""}</span>}
+        {tabs.length > 1 && <span className="ml-1 text-[11px] text-muted-foreground/70">{"{ }"} switch tabs</span>}
         <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-3">
           {current.kind === "xterm" && status && <TermStatusLine status={status} />}
           {aside?.(current)}
@@ -135,7 +114,6 @@ export function TerminalPane({ tabs, tab, taskId, output, onTab, onOutput, aside
             onStatus={(st) => setStatuses((all) => ({ ...all, [t.id]: st }))}
           />
         ))}
-      {tabs.some((t) => t.kind === "ask") && <AskTab taskId={taskId} active={current.kind === "ask"} focusToken={focusToken} onEmptyHeight={compact} />}
       {current.kind === "runs" && <RunsTab taskId={taskId} output={output} onOutput={onOutput} />}
       {current.kind === "none" && <p className="m-auto text-[13px] text-muted-foreground">{current.note}</p>}
       {status?.state === "closed" && <p className="mt-1.5 text-[12px] text-muted-foreground">enter reconnects</p>}

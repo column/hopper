@@ -64,8 +64,7 @@ type Rule struct {
 type Step struct {
 	// Hopper is the arguments to the hopper binary. In each, {{text}} is
 	// replaced with the text that arrived, {{rest}} with what follows When,
-	// {{commentN}} with the Nth comment ID in the text, and {{questionN}} with
-	// the Nth question ID.
+	// and {{commentN}} with the Nth comment ID in the text.
 	Hopper []string `json:"hopper,omitempty"`
 	// Run is a command and its arguments, run where the agent runs and
 	// expanded as Hopper's are, as an agent's shell tool would.
@@ -145,15 +144,13 @@ func (s Script) validate() error {
 }
 
 var (
-	commentID   = regexp.MustCompile(`\bc-[0-9a-z]{8}\b`)
-	commentRef  = regexp.MustCompile(`\{\{comment([1-9])\}\}`)
-	questionID  = regexp.MustCompile(`\bq-[0-9a-z]{8}\b`)
-	questionRef = regexp.MustCompile(`\{\{question([1-9])\}\}`)
+	commentID  = regexp.MustCompile(`\bc-[0-9a-z]{8}\b`)
+	commentRef = regexp.MustCompile(`\{\{comment([1-9])\}\}`)
 )
 
 func expand(arg, text, rest string) string {
 	arg = strings.NewReplacer("{{text}}", text, "{{rest}}", rest).Replace(arg)
-	return nthID(nthID(arg, text, commentRef, commentID), text, questionRef, questionID)
+	return nthID(arg, text, commentRef, commentID)
 }
 
 // nthID replaces each ref in arg, which names N in its first group, with the

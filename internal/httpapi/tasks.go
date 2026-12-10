@@ -52,7 +52,6 @@ func (srv *Server) createTask(ctx context.Context, r *http.Request) (any, error)
 const (
 	actionPromote = "promote"
 	actionSay     = "say"
-	actionAsk     = "ask"
 )
 
 func (srv *Server) taskAction(ctx context.Context, r *http.Request) (any, error) {
@@ -68,8 +67,6 @@ func (srv *Server) taskAction(ctx context.Context, r *http.Request) (any, error)
 		t, err = srv.promote(ctx, r)
 	case actionSay:
 		t, err = srv.say(ctx, r)
-	case actionAsk:
-		t, err = srv.ask(ctx, r)
 	default:
 		return nil, &api.Error{Code: api.CodeNotFound, Message: "no task action " + name}
 	}
@@ -102,14 +99,4 @@ func (srv *Server) say(ctx context.Context, r *http.Request) (*store.Task, error
 		return nil, err
 	}
 	return srv.flow.Say(ctx, r.PathValue("id"), body.Text)
-}
-
-func (srv *Server) ask(ctx context.Context, r *http.Request) (*store.Task, error) {
-	var body struct {
-		Text string `json:"text"`
-	}
-	if err := decodeBody(r, &body); err != nil {
-		return nil, err
-	}
-	return srv.flow.AskCoder(ctx, r.PathValue("id"), body.Text)
 }

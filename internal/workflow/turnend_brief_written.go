@@ -14,8 +14,6 @@ import (
 var briefChanges = []store.EventType{
 	store.EventRequestRaised,
 	store.EventRequestAnswered,
-	store.EventQuestionAsked,
-	store.EventQuestionAnswered,
 	store.EventRunCreated,
 	store.EventRunUpdated,
 	store.EventWaitCreated,

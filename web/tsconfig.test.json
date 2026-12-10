@@ -24,7 +24,6 @@
     "src/review/markdown.ts",
     "src/review/github.ts",
     "src/review/anchors.ts",
-    "src/components/terminal/asking.ts",
     "src/lib/keytiers.ts",
     "src/components/status/updating.ts",
     "src/components/requests/granting.ts",

@@ -9,7 +9,6 @@ import { TypeIcon } from "~/components/icons";
 import { RequestCard } from "~/components/requests/Card";
 import { ErrorText } from "~/components/requests/common";
 import { TaskBastion, useBastionNeed } from "~/components/status/Bastion";
-import { waitingCount } from "~/components/terminal/asking";
 import { AgentControls } from "~/components/terminal/AgentControls";
 import { type TermTab, TerminalPane } from "~/components/terminal/TerminalPane";
 import type { TerminalState } from "~/components/terminal/useTerminal";
@@ -82,14 +81,11 @@ function newest(sessions: Session[], role: Session["role"]): Session | undefined
   return sessions.filter((s) => s.role === role).sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
 }
 
-// termTabs are the middle of the task: Ben's questions to its coder, first and
-// shown by default, its agents, attached live, a shell in its worktree, and
-// the output of the commands Ben approved for it. A task that never had a
-// reviewer has no reviewer tab. A chat has one agent, and its message box is
-// where Ben asks.
+// termTabs are the middle of the task: its agents, attached live, a shell in
+// its worktree, and the output of the commands Ben approved for it. A task
+// that never had a reviewer has no reviewer tab.
 function termTabs(row: Row, detail: TaskDetail | null): TermTab[] {
   const sessions = detail?.sessions ?? [];
-  const questions = detail?.questions ?? [];
   const coder = newest(sessions, "main");
   const reviewer = newest(sessions, "review");
   const attach = (id: string, label: string, s: Session | undefined, shell: boolean): TermTab => {
@@ -104,7 +100,6 @@ function termTabs(row: Row, detail: TaskDetail | null): TermTab[] {
     ];
   }
   return [
-    { id: "ask", label: waitingCount(questions) > 0 ? `Ask · ${waitingCount(questions)} waiting` : "Ask", kind: "ask" },
     attach("coder", "Code agent", coder, false),
     ...(reviewer || detail?.had_reviewer ? [attach("reviewer", "Review agent", reviewer, false)] : []),
     coder ? attach("shell", "Shell", coder, true) : { id: "shell", label: "Shell", kind: "none", note: "The shell opens in the code agent's worktree, once it runs" },

@@ -16,11 +16,11 @@ function sameTarget(a: OutputTarget | null, b: OutputTarget) {
 // useTerminal is which bottom tab the selected task shows, and which run step
 // its runs tab follows. A step starting moves to its output, once.
 export function useTerminal(taskId: string | undefined): TerminalState {
-  const [tab, setTab] = useState("ask");
+  const [tab, setTab] = useState("coder");
   const [output, setOutput] = useState<OutputTarget | null>(null);
 
   useEffect(() => {
-    setTab("ask");
+    setTab("coder");
     setOutput(null);
   }, [taskId]);
 

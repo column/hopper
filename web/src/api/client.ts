@@ -152,7 +152,6 @@ export interface TaskDetail {
   // Why the task or chat cannot be closed by hand now; absent when it can.
   close_blocked?: string;
   threads?: Thread[];
-  questions?: TaskQuestion[];
   agents?: Agent[];
   harnesses?: string[];
   // had_reviewer says the task has had a reviewer session, live or ended.
@@ -171,21 +170,6 @@ export interface Said {
   body: string;
   at: string;
   queued?: boolean;
-}
-
-// TaskQuestion is one of Ben's questions to the task's coder, asked from the
-// Ask tab: queued until the coder's turn is free, asked once it reached the
-// coder, then answered in markdown.
-export interface TaskQuestion {
-  id: string;
-  text: string;
-  asked_at: string;
-  answer?: string;
-  answered_at?: string;
-  state: "queued" | "asked" | "answered";
-  // reminded is set once a coder turn ended with the question unanswered and
-  // hopper kept it going.
-  reminded: boolean;
 }
 
 // TaskLink is a link on a task: its PR, or one an agent added. text is the label,
@@ -590,10 +574,6 @@ export function say(taskId: string, text: string): Promise<Row> {
 
 // ask queues Ben's question for the task's coder, which answers it with
 // hopper answer.
-export function ask(taskId: string, text: string): Promise<Row> {
-  return call<Row>(`/api/tasks/${encodeURIComponent(taskId)}/actions/ask`, { method: "POST", body: JSON.stringify({ text }) });
-}
-
 export function promote(taskId: string, p: Promotion): Promise<Row> {
   return call<Row>(`/api/tasks/${encodeURIComponent(taskId)}/actions/promote`, { method: "POST", body: JSON.stringify(p) });
 }

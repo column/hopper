@@ -48,8 +48,6 @@ type TaskDetail struct {
 	Threads  []workflow.Thread `json:"threads"`
 	PR       *store.PR         `json:"pr"`
 	Waits    []store.Wait      `json:"waits"`
-	// Questions are Ben's questions to the coder, in the order he asked them.
-	Questions []workflow.QuestionView `json:"questions"`
 	// CloseState is where closing moves the ticket; empty when it moves
 	// nowhere. CloseRemoves says closing removes the worktree hopper made.
 	CloseState   string `json:"close_state,omitempty"`
@@ -171,10 +169,6 @@ func (srv *Server) taskDetail(ctx context.Context, r *http.Request) (any, error)
 	if err != nil {
 		return nil, err
 	}
-	questions, err := srv.flow.Questions(ctx, t.ID)
-	if err != nil {
-		return nil, err
-	}
 	var conversation []workflow.Said
 	if t.Kind == store.TaskKindChat {
 		if conversation, err = srv.flow.Conversation(ctx, t.ID); err != nil {
@@ -188,7 +182,6 @@ func (srv *Server) taskDetail(ctx context.Context, r *http.Request) (any, error)
 	}
 	return TaskDetail{
 		Seq: seq, Task: row, Brief: b, Sessions: sessions, Links: links, Notes: notes, Docs: docs, Threads: threads, PR: p, Waits: waits,
-		Questions:  questions,
 		CloseState: closeState, CloseRemoves: closeRemoves, CloseBlocked: closeBlocked, Agents: agents, Harnesses: srv.flow.Harnesses(),
 		CritPort: srv.flow.CritPort(t.ID), HadReviewer: hadReviewer, Conversation: conversation,
 	}, nil
