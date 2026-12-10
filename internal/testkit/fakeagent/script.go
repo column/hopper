@@ -51,6 +51,10 @@ type Rule struct {
 	Hang bool `json:"hang,omitempty"`
 	// Exit ends the agent after the steps, as when the harness quits.
 	Exit bool `json:"exit,omitempty"`
+	// Reply is the turn's last assistant message, expanded as Hopper's
+	// arguments are: Claude writes it to its transcript, Codex puts it in
+	// the Stop payload.
+	Reply string `json:"reply,omitempty"`
 }
 
 // Step is one thing the agent does during a turn: run hopper, run another

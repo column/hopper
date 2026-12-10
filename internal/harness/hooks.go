@@ -29,6 +29,11 @@ type Signal struct {
 	// Continuation marks a turn end in the turn a block already continued,
 	// which is never blocked again.
 	Continuation bool
+	// Reply is the turn's last assistant message, for a turn end that carries it.
+	Reply string
+	// Transcript is the conversation file a turn end names, where the
+	// harness does not carry the reply itself.
+	Transcript string
 }
 
 var ErrUnknownHook = errors.New("unknown hook event")
@@ -50,9 +55,10 @@ func ParseClaudeHook(event string, payload []byte) (Signal, error) {
 		return Signal{}, fmt.Errorf("%w: %q", ErrUnknownHook, event)
 	}
 	var p struct {
-		SessionID string `json:"session_id"`
-		Prompt    string `json:"prompt"`
-		Reason    string `json:"reason"`
+		SessionID      string `json:"session_id"`
+		Prompt         string `json:"prompt"`
+		Reason         string `json:"reason"`
+		TranscriptPath string `json:"transcript_path"`
 	}
 	if len(payload) > 0 {
 		if err := json.Unmarshal(payload, &p); err != nil {
@@ -64,13 +70,17 @@ func ParseClaudeHook(event string, payload []byte) (Signal, error) {
 	if kind == SignalSessionEnded && p.Reason == "clear" {
 		kind = SignalIgnored
 	}
-	return Signal{
+	sig := Signal{
 		Kind:     kind,
 		NativeID: p.SessionID,
 		Prompt:   p.Prompt,
 		Reason:   p.Reason,
 		CanBlock: event == "Stop",
-	}, nil
+	}
+	if kind == SignalTurnEnded {
+		sig.Transcript = p.TranscriptPath
+	}
+	return sig, nil
 }
 
 // ClaudeStopBlock is what a Stop hook prints to keep Claude Code's turn going,

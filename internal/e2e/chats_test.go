@@ -96,7 +96,7 @@ func TestChats(t *testing.T) {
 	fake := fakelinear.New(t)
 	fake.AddIssue(fakelinear.Issue{Identifier: "ENG-1", Title: "Phase 1", State: "In Progress"})
 	d, origin, worktrees := startLinearDaemon(t, fake, "spare: {repo: hopper}\n",
-		fakeagent.Rule{When: "name it ", Steps: []fakeagent.Step{{Hopper: []string{"chat", "title", "{{rest}}"}}}},
+		fakeagent.Rule{When: "name it ", Steps: []fakeagent.Step{{Hopper: []string{"chat", "title", "{{rest}}"}}}, Reply: "Named it {{rest}}."},
 		fakeagent.Rule{When: "promote it", Steps: []fakeagent.Step{{Hopper: []string{
 			"chat", "promote", "--title", "Speed up CI", "--parent", "ENG-1",
 		}}}},
@@ -143,6 +143,23 @@ func TestChats(t *testing.T) {
 	})
 	if !slices.Contains(d.allPrompts(), "name it Flaky CI") {
 		t.Errorf("the agent got %q", d.allPrompts())
+	}
+	type said struct {
+		By     string `json:"by"`
+		Body   string `json:"body"`
+		Queued bool   `json:"queued"`
+	}
+	var conversation []said
+	d.waitFor("the agent's reply joins the conversation", func() bool {
+		var detail struct {
+			Conversation []said `json:"conversation"`
+		}
+		d.http("GET", "/v1/tasks/"+chat, nil, &detail)
+		conversation = detail.Conversation
+		return len(conversation) == 2
+	})
+	if want := []said{{By: "ben", Body: "name it Flaky CI"}, {By: "agent", Body: "Named it Flaky CI."}}; !slices.Equal(conversation, want) {
+		t.Errorf("conversation = %+v, want %+v", conversation, want)
 	}
 
 	d.http("POST", "/v1/tasks/"+chat+"/actions/say", map[string]string{"text": "promote it"}, &row)

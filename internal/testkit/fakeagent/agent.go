@@ -93,6 +93,8 @@ type agent struct {
 	// source is the SessionStart source Codex has yet to report: Codex runs
 	// that hook with its first turn, not when it opens.
 	source string
+	// reply is what the running turn says last.
+	reply string
 }
 
 // Main runs the fake agent until its input ends or a rule exits it, and
@@ -215,6 +217,10 @@ func (a *agent) prompt(text string) bool {
 		return false
 	}
 	a.turn++
+	a.reply = ""
+	if rule != nil {
+		a.reply = expand(rule.Reply, text, rest)
+	}
 	a.record(Entry{Event: "prompt", Text: text})
 	if a.source != "" {
 		a.fire("SessionStart", map[string]any{"source": a.source})
@@ -242,8 +248,10 @@ func (a *agent) prompt(text string) bool {
 // that arrived, as the harness hands it to the model, then fires Stop again
 // marked as the continuation.
 func (a *agent) stop() {
+	extra := a.said()
 	for blocks := 0; ; blocks++ {
-		out := a.fire("Stop", map[string]any{"stop_hook_active": blocks > 0})
+		extra["stop_hook_active"] = blocks > 0
+		out := a.fire("Stop", extra)
 		reason := blockReason(out)
 		if reason == "" {
 			return
@@ -358,9 +366,6 @@ func (a *agent) payload(event string, extra map[string]any) map[string]any {
 		p["permission_mode"] = "bypassPermissions"
 		if event == "UserPromptSubmit" || event == "Stop" {
 			p["turn_id"] = fmt.Sprintf("turn-%d", a.turn)
-		}
-		if event == "Stop" {
-			p["last_assistant_message"] = ""
 		}
 	}
 	for k, v := range extra {

@@ -427,3 +427,35 @@ func TestExpandFindsTheNthQuestionID(t *testing.T) {
 		}
 	}
 }
+
+func TestAReplyGoesToTheTranscriptOrTheStopPayload(t *testing.T) {
+	config := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", config)
+	rules := []Rule{{When: "why ", Reply: "Because {{rest}}."}}
+
+	r := runAgent(t, Script{Rules: rules}, "why it rains\rhello\r")
+	var stops []map[string]any
+	for _, p := range r.hooks(t) {
+		if p["hook_event_name"] == "Stop" {
+			stops = append(stops, p)
+		}
+	}
+	path, _ := stops[0]["transcript_path"].(string)
+	if !strings.HasPrefix(path, filepath.Join(config, "projects")+string(filepath.Separator)) || !strings.HasSuffix(path, "/fake-s-1.jsonl") {
+		t.Fatalf("Claude Stop transcript_path = %q, want a .jsonl under $CLAUDE_CONFIG_DIR/projects", path)
+	}
+	if stops[1]["transcript_path"] != path || stops[2]["transcript_path"] != "" {
+		t.Errorf("Stop payloads = %v, want the continuation to keep the transcript and a turn without a reply to have none", stops)
+	}
+	reply, err := harness.ClaudeReply(filepath.Join(config, "projects"), path)
+	if err != nil || reply != "Because it rains." {
+		t.Errorf("transcript reply = %q, %v", reply, err)
+	}
+
+	r = runAgent(t, Script{Dialect: Codex, Rules: rules}, "why it snows\r")
+	for _, p := range r.hooks(t) {
+		if p["hook_event_name"] == "Stop" && p["last_assistant_message"] != "Because it snows." {
+			t.Errorf("Codex Stop payload = %v, want the reply in last_assistant_message", p)
+		}
+	}
+}

@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -678,5 +679,135 @@ func TestConcurrentPromotionsFileOneIssue(t *testing.T) {
 	}
 	if got := r.origin.Git(chat.Worktree, "rev-parse", "--abbrev-ref", "HEAD"); got != wins[0].Branch {
 		t.Errorf("the worktree is on %s, the task on %s", got, wins[0].Branch)
+	}
+}
+
+// TestAChatIsTitledFromBensFirstMessageUntilItsAgentNamesIt: "New chat"
+// takes the first line of Ben's first message; a later message leaves it,
+// and the agent's title replaces it.
+func TestAChatIsTitledFromBensFirstMessageUntilItsAgentNamesIt(t *testing.T) {
+	t.Parallel()
+	r := newChatRig(t, "default_repo: hopper\n")
+	chat, err := r.flow.NewChat(r.ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chat.Title != "New chat" {
+		t.Fatalf("a new chat is titled %q", chat.Title)
+	}
+	first := "  Why is   the e2e job slow?\nIt timed out twice today."
+	if _, err := r.flow.Say(r.ctx, chat.ID, first); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.task(chat.ID).Title; got != "Why is the e2e job slow?" {
+		t.Errorf("title after the first message = %q, want its first line", got)
+	}
+	if _, err := r.flow.Say(r.ctx, chat.ID, "and the unit job?"); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.task(chat.ID).Title; got != "Why is the e2e job slow?" {
+		t.Errorf("a second message retitled the chat %q", got)
+	}
+	if _, err := r.flow.TitleChat(r.ctx, r.liveSession(chat.ID).ID, "Speed up the e2e job"); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.task(chat.ID).Title; got != "Speed up the e2e job" {
+		t.Errorf("title after the agent named it = %q", got)
+	}
+
+	long := strings.Repeat("word ", 40)
+	if got := titleFrom(long); len([]rune(got)) != maxSaidTitle || !strings.HasSuffix(got, "…") {
+		t.Errorf("titleFrom(40 words) = %q, want %d characters ending in …", got, maxSaidTitle)
+	}
+}
+
+// TestAChatsConversationIsBensMessagesAndTheAgentsReplies: a chat agent's
+// turn end keeps its reply; Ben's messages are in the order the agent took
+// them, queued ones last; a task's turns and empty replies are not kept.
+func TestAChatsConversationIsBensMessagesAndTheAgentsReplies(t *testing.T) {
+	t.Parallel()
+	r := newChatRig(t, "default_repo: hopper\n")
+	chat, err := r.flow.NewChat(r.ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess := r.liveSession(chat.ID)
+	for _, text := range []string{"Why is the e2e job slow?", "and the unit job?"} {
+		if _, err := r.flow.Say(r.ctx, chat.ID, text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pending, err := r.store.ListMessages(r.ctx, store.MessageFilter{TaskID: chat.ID, State: store.MessagePending})
+	if err != nil || len(pending) != 2 {
+		t.Fatalf("pending = %+v, %v", pending, err)
+	}
+	deliver := func(id string) {
+		t.Helper()
+		if _, err := r.store.UpdateMessage(r.ctx, id, store.EventMessageDelivered, func(m *store.Message) error {
+			m.State, m.DeliveredAt = store.MessageDelivered, time.Now()
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shown := func() string {
+		t.Helper()
+		said, err := r.flow.Conversation(r.ctx, chat.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var lines []string
+		for _, s := range said {
+			lines = append(lines, fmt.Sprintf("%s:%s:%t", s.By, s.Body, s.Queued))
+		}
+		return strings.Join(lines, " | ")
+	}
+
+	deliver(pending[0].ID)
+	reply := func(text string) func() (string, error) { return func() (string, error) { return text, nil } }
+	if err := r.flow.KeepReply(r.ctx, sess.ID, reply("  Each test waits 10s for tmux.  ")); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.flow.KeepReply(r.ctx, sess.ID, reply("   ")); err != nil {
+		t.Fatal(err)
+	}
+	want := "ben:Why is the e2e job slow?:false | agent:Each test waits 10s for tmux.:false | ben:and the unit job?:true"
+	if got := shown(); got != want {
+		t.Errorf("mid-turn conversation =\n%s\nwant\n%s", got, want)
+	}
+	deliver(pending[1].ID)
+	for _, m := range []store.Message{
+		{TaskID: chat.ID, Role: store.SessionRoleMain, Kind: MessageSend, Body: "from the CLI", State: store.MessageDelivered},
+		{TaskID: chat.ID, Role: store.SessionRoleMain, Kind: MessageSend, Body: "withdrawn", State: store.MessageFailed},
+		{TaskID: chat.ID, Role: store.SessionRoleMain, Kind: "kickoff", Body: "hopper's own", State: store.MessageDelivered},
+	} {
+		var created *store.Message
+		if err := r.store.InTx(r.ctx, func(tx store.Tx) (err error) { created, err = tx.CreateMessage(r.ctx, m); return err }); err != nil {
+			t.Fatal(err)
+		}
+		if m.State == store.MessageDelivered {
+			deliver(created.ID)
+			continue
+		}
+		if _, err := r.store.UpdateMessage(r.ctx, created.ID, store.EventMessageSendFailed, func(f *store.Message) error {
+			f.State = store.MessageFailed
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want = "ben:Why is the e2e job slow?:false | agent:Each test waits 10s for tmux.:false | ben:and the unit job?:false | ben:from the CLI:false"
+	if got := shown(); got != want {
+		t.Errorf("conversation once the agent took the second message =\n%s\nwant\n%s", got, want)
+	}
+
+	task := r.queue("ENG-1", "x")
+	r.poll()
+	called := false
+	if err := r.flow.KeepReply(r.ctx, r.liveSession(task.ID).ID, func() (string, error) { called = true; return "done", nil }); err != nil {
+		t.Fatal(err)
+	}
+	if replies, err := r.store.ListReplies(r.ctx, task.ID); err != nil || len(replies) != 0 || called {
+		t.Errorf("a task's turn kept %+v (read=%v), %v; want nothing read or kept", replies, called, err)
 	}
 }

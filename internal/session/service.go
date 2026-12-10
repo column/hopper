@@ -22,11 +22,20 @@ type TurnGate interface {
 	AfterTurnEnd(ctx context.Context, sessionID string) error
 }
 
+// ReplyKeeper keeps what an agent said at the end of a turn. reply reads it,
+// from the harness's transcript when the hook did not carry it.
+type ReplyKeeper interface {
+	KeepReply(ctx context.Context, sessionID string, reply func() (string, error)) error
+}
+
 type Service struct {
-	store  *store.Store
-	runner Runner
-	gate   TurnGate
-	now    func() time.Time
+	store   *store.Store
+	runner  Runner
+	gate    TurnGate
+	replies ReplyKeeper
+	now     func() time.Time
+	// claudeProjects is where Claude Code's transcripts may be read from.
+	claudeProjects func() (string, error)
 	supervision
 }
 
@@ -36,8 +45,14 @@ func NewService(
 	runner Runner,
 	gate TurnGate,
 ) *Service {
-	s := &Service{store: st, runner: runner, gate: gate, now: time.Now}
+	s := &Service{store: st, runner: runner, gate: gate, now: time.Now, claudeProjects: harness.ClaudeProjectsDir}
 	s.sleep = sleepCtx
+	return s
+}
+
+// WithReplies hands the reply each turn ends with to k.
+func (s *Service) WithReplies(k ReplyKeeper) *Service {
+	s.replies = k
 	return s
 }
 
@@ -231,12 +246,30 @@ func (s *Service) Hook(
 		slog.Warn("permission request in a bypass-permissions session", "session", id)
 	}
 	s.runner.Observe(Event{SessionID: id, Signal: sig})
+	if sig.Kind == harness.SignalTurnEnded && s.replies != nil {
+		if err := s.replies.KeepReply(ctx, id, func() (string, error) { return s.reply(sig) }); err != nil {
+			slog.Warn("keep the reply a turn ended with", "session", id, "err", err)
+		}
+	}
 	if sig.Kind == harness.SignalTurnEnded && s.gate != nil {
 		if err := s.gate.AfterTurnEnd(ctx, id); err != nil {
 			return "", fmt.Errorf("after the turn of %s ended: %w", id, err)
 		}
 	}
 	return "", nil
+}
+
+// reply is what the turn said last: carried by the hook, or read from the
+// transcript it names.
+func (s *Service) reply(sig harness.Signal) (string, error) {
+	if sig.Reply != "" || sig.Transcript == "" {
+		return sig.Reply, nil
+	}
+	dir, err := s.claudeProjects()
+	if err != nil {
+		return "", err
+	}
+	return harness.ClaudeReply(dir, sig.Transcript)
 }
 
 // maybeBlockTurnEnd lets the turn end when the check fails: a turn the daemon

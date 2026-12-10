@@ -21,8 +21,10 @@ import (
 const (
 	chatTitle      = "New chat"
 	maxTitleLength = 200
-	maxSayLength   = 20000
-	sparePoll      = 30 * time.Second
+	// maxSaidTitle bounds the title a chat takes from Ben's first message.
+	maxSaidTitle = 80
+	maxSayLength = 20000
+	sparePoll    = 30 * time.Second
 	// chatCleanup bounds clearing a chat away, which goes on after the
 	// request that failed to start it has given up.
 	chatCleanup = 2 * time.Minute
@@ -442,7 +444,8 @@ func (s *Service) TitleChat(ctx context.Context, sessionID, title string) (*stor
 }
 
 // Say queues Ben's text for the task's main session, delivered once it is
-// idle.
+// idle. A chat still called "New chat" takes its title from the text, until
+// its agent names it.
 func (s *Service) Say(ctx context.Context, taskID, text string) (*store.Task, error) {
 	if err := validate.Text("text", text, maxSayLength); err != nil {
 		return nil, err
@@ -455,7 +458,20 @@ func (s *Service) Say(ctx context.Context, taskID, text string) (*store.Task, er
 		return nil, validate.Errorf("task %s is closed", t.ID)
 	}
 	err = s.store.InTx(ctx, func(tx store.Tx) error {
-		return s.Queue(ctx, tx, store.Message{TaskID: t.ID, Role: store.SessionRoleMain, Kind: MessageSay, Body: text})
+		if err := s.Queue(ctx, tx, store.Message{TaskID: t.ID, Role: store.SessionRoleMain, Kind: MessageSay, Body: text}); err != nil {
+			return err
+		}
+		title := titleFrom(text)
+		if t.Kind != store.TaskKindChat || t.Title != chatTitle || title == "" {
+			return nil
+		}
+		_, err := tx.UpdateTask(ctx, t.ID, func(t *store.Task) error {
+			if t.Title == chatTitle {
+				t.Title = title
+			}
+			return nil
+		})
+		return err
 	})
 	if err != nil {
 		return nil, err

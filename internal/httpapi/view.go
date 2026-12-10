@@ -66,6 +66,9 @@ type TaskDetail struct {
 	HadReviewer bool `json:"had_reviewer"`
 	// CritPort is the box port of the task's open Crit review, or 0.
 	CritPort int `json:"crit_port,omitempty"`
+	// Conversation is a chat's messages from Ben and its agent's replies,
+	// oldest first; empty for a task.
+	Conversation []workflow.Said `json:"conversation,omitempty"`
 }
 
 var stateOrder = map[task.State]int{task.NeedsYou: 0, task.Working: 1, task.Waiting: 2}
@@ -173,6 +176,12 @@ func (srv *Server) taskDetail(ctx context.Context, r *http.Request) (any, error)
 	if err != nil {
 		return nil, err
 	}
+	var conversation []workflow.Said
+	if t.Kind == store.TaskKindChat {
+		if conversation, err = srv.flow.Conversation(ctx, t.ID); err != nil {
+			return nil, err
+		}
+	}
 	closeState, closeRemoves := srv.flow.ClosePlan(*t)
 	closeBlocked, err := srv.flow.CloseBlocked(ctx, *t)
 	if err != nil {
@@ -182,7 +191,7 @@ func (srv *Server) taskDetail(ctx context.Context, r *http.Request) (any, error)
 		Seq: seq, Task: row, Brief: b, Sessions: sessions, Links: links, Notes: notes, Docs: docs, Threads: threads, PR: p, Waits: waits,
 		Questions:  questions,
 		CloseState: closeState, CloseRemoves: closeRemoves, CloseBlocked: closeBlocked, Agents: agents, Harnesses: srv.flow.Harnesses(),
-		CritPort: srv.flow.CritPort(t.ID), HadReviewer: hadReviewer,
+		CritPort: srv.flow.CritPort(t.ID), HadReviewer: hadReviewer, Conversation: conversation,
 	}, nil
 }
 

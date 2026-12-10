@@ -24,6 +24,7 @@
     "src/review/github.ts",
     "src/review/anchors.ts",
     "src/components/terminal/asking.ts",
-    "src/lib/keytiers.ts"
+    "src/lib/keytiers.ts",
+    "src/chat/thread.ts"
   ]
 }

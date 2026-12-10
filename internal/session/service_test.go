@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -374,5 +375,51 @@ func TestStopTaskStopsAndEndsItsLiveSessions(t *testing.T) {
 	}
 	if err := svc.StopTask(ctx, sess.TaskID); err != nil || len(runner.stopped) != 2 {
 		t.Errorf("a second stop = %v, stopped %d", err, len(runner.stopped))
+	}
+}
+
+type keptReplies []string
+
+func (k *keptReplies) KeepReply(_ context.Context, _ string, reply func() (string, error)) error {
+	text, err := reply()
+	if err != nil {
+		return err
+	}
+	*k = append(*k, text)
+	return nil
+}
+
+// TestATurnEndHandsOnItsReply: a Claude turn end's reply is read from its
+// transcript under the projects directory; a transcript elsewhere is not read.
+func TestATurnEndHandsOnItsReply(t *testing.T) {
+	ctx := context.Background()
+	svc, _, sess := newTestService(t)
+	kept := &keptReplies{}
+	svc.WithReplies(kept)
+	projects := t.TempDir()
+	svc.claudeProjects = func() (string, error) { return projects, nil }
+	transcript := filepath.Join(projects, "p", "n-1.jsonl")
+	if err := os.MkdirAll(filepath.Dir(transcript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lines := `{"type":"user","message":{"role":"user","content":"why?"}}` + "\n" +
+		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Because."}]}}` + "\n"
+	if err := os.WriteFile(transcript, []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, payload := range []string{
+		`{"session_id":"n-1","transcript_path":"` + transcript + `"}`,
+		`{"session_id":"n-1","transcript_path":"/etc/passwd"}`,
+	} {
+		if _, err := svc.Hook(ctx, sess.ID, "SessionStart", []byte(`{"session_id":"n-1"}`)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.Hook(ctx, sess.ID, "Stop", []byte(payload)); err != nil {
+			t.Fatalf("a turn end whose reply can't be read still ends: %v", err)
+		}
+	}
+	if !slices.Equal(*kept, []string{"Because."}) {
+		t.Errorf("kept %q, want only the transcript's reply", *kept)
 	}
 }

@@ -112,6 +112,8 @@ export interface Session {
   id: string;
   task_id: string;
   role: "main" | "review";
+  // tmux_name is set once the session's terminal is up.
+  tmux_name?: string;
   turn_state: "idle" | "running";
   created_at: string;
 }
@@ -138,6 +140,18 @@ export interface TaskDetail {
   had_reviewer?: boolean;
   // crit_port is the box port of the task's open Crit review.
   crit_port?: number;
+  // conversation is a chat's thread, oldest first.
+  conversation?: Said[];
+}
+
+// Said is one entry of a chat's thread: a message Ben sent, queued until the
+// agent's turn is free, or the last thing the agent said in a turn.
+export interface Said {
+  id: string;
+  by: "ben" | "agent";
+  body: string;
+  at: string;
+  queued?: boolean;
 }
 
 // TaskQuestion is one of Ben's questions to the task's coder, asked from the

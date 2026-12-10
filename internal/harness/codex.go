@@ -105,10 +105,11 @@ func ParseCodexHook(event string, payload []byte) (Signal, error) {
 		return Signal{}, fmt.Errorf("%w: %q", ErrUnknownHook, event)
 	}
 	var p struct {
-		SessionID      string `json:"session_id"`
-		Prompt         string `json:"prompt"`
-		StopHookActive bool   `json:"stop_hook_active"`
-		AgentID        string `json:"agent_id"`
+		SessionID      string  `json:"session_id"`
+		Prompt         string  `json:"prompt"`
+		StopHookActive bool    `json:"stop_hook_active"`
+		AgentID        string  `json:"agent_id"`
+		LastMessage    *string `json:"last_assistant_message"`
 	}
 	if len(payload) > 0 {
 		if err := json.Unmarshal(payload, &p); err != nil {
@@ -118,13 +119,17 @@ func ParseCodexHook(event string, payload []byte) (Signal, error) {
 	if kind == SignalTurnStarted && p.AgentID != "" {
 		kind = SignalIgnored
 	}
-	return Signal{
+	sig := Signal{
 		Kind:         kind,
 		NativeID:     p.SessionID,
 		Prompt:       p.Prompt,
 		CanBlock:     event == "Stop",
 		Continuation: event == "Stop" && p.StopHookActive,
-	}, nil
+	}
+	if kind == SignalTurnEnded && p.LastMessage != nil {
+		sig.Reply = *p.LastMessage
+	}
+	return sig, nil
 }
 
 // codexComposer is the placeholder in Codex's empty input box.

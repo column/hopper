@@ -6,14 +6,16 @@ import { Action, ErrorText } from "~/components/requests/common";
 import { useFallbackKeys } from "~/lib/keys";
 
 interface Props {
+  // chatOpen drops c from New chat: the open chat's message box takes it.
+  chatOpen: boolean;
   onChat: (row: Row) => void;
   onNewTask: () => void;
 }
 
 // QueueActions starts a chat, which takes the warm spare when one is ready,
 // or opens the quick-task form. Its c and n are fallbacks: a card or pane that
-// uses the same key keeps it.
-export function QueueActions({ onChat, onNewTask }: Props) {
+// uses the same key keeps it, as an open chat's message box keeps c.
+export function QueueActions({ chatOpen, onChat, onNewTask }: Props) {
   const client = useQueryClient();
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState("");
@@ -48,7 +50,7 @@ export function QueueActions({ onChat, onNewTask }: Props) {
   return (
     <div className="shrink-0 border-b px-4 py-2.5">
       <div className="flex gap-2">
-        <Action keyLabel="c" label={starting ? "Starting…" : "New chat"} disabled={starting} onClick={() => void chat()} />
+        <Action keyLabel={chatOpen ? undefined : "c"} label={starting ? "Starting…" : "New chat"} disabled={starting} onClick={() => void chat()} />
         <Action keyLabel="n" label="New task" onClick={onNewTask} />
       </div>
       {error && <ErrorText>{error}</ErrorText>}

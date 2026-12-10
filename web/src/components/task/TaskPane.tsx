@@ -4,6 +4,7 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/componen
 import { cn } from "@/lib/utils";
 import type { Answer, Request, Review, Role, Row, Session, TaskDetail } from "~/api/client";
 import { ChatActions } from "~/chat/ChatActions";
+import { Conversation } from "~/chat/Conversation";
 import { BarTarget } from "~/components/action/bar";
 import { TypeIcon } from "~/components/icons";
 import { RequestCard } from "~/components/requests/Card";
@@ -82,14 +83,24 @@ function newest(sessions: Session[], role: Session["role"]): Session | undefined
 // termTabs are the bottom of the task: Ben's questions to its coder, first and
 // shown by default, its agents, attached live, a shell in its worktree, and
 // the output of the commands Ben approved for it. A task that never had a
-// reviewer has no reviewer tab.
-function termTabs(detail: TaskDetail | null): TermTab[] {
+// reviewer has no reviewer tab. A chat has one agent, and its message box is
+// where Ben asks.
+function termTabs(row: Row, detail: TaskDetail | null): TermTab[] {
   const sessions = detail?.sessions ?? [];
   const questions = detail?.questions ?? [];
   const coder = newest(sessions, "main");
   const reviewer = newest(sessions, "review");
-  const attach = (id: string, label: string, s: Session | undefined, shell: boolean): TermTab =>
-    s ? { id, label, kind: "xterm", sessionId: s.id, shell } : { id, label, kind: "none", note: `No ${label.toLowerCase()} running` };
+  const attach = (id: string, label: string, s: Session | undefined, shell: boolean): TermTab => {
+    if (s && (shell || s.tmux_name)) return { id, label, kind: "xterm", sessionId: s.id, shell };
+    return { id, label, kind: "none", note: s ? `The ${label.toLowerCase()} is starting` : `No ${label.toLowerCase()} running` };
+  };
+  if (row.kind === "chat") {
+    return [
+      attach("coder", "Agent", coder, false),
+      coder ? attach("shell", "Shell", coder, true) : { id: "shell", label: "Shell", kind: "none", note: "The shell opens in the agent's worktree, once it runs" },
+      { id: "runs", label: "Approved commands", kind: "runs" },
+    ];
+  }
   return [
     { id: "ask", label: waitingCount(questions) > 0 ? `Ask · ${waitingCount(questions)} waiting` : "Ask", kind: "ask" },
     attach("coder", "Code agent", coder, false),
@@ -106,7 +117,7 @@ export function TaskPane(props: Props) {
   const loaded = detail?.task.id === row.id ? detail : null;
   const rows = useDefaultLayout({ id: "hopper-task-rows", storage: localStorage });
   const cols = useDefaultLayout({ id: "hopper-brief-split", storage: localStorage });
-  const tabs = termTabs(loaded);
+  const tabs = termTabs(row, loaded);
   // An Ask tab with no questions yet shrinks the bottom to the tabs and its
   // box, and gives the space back once there is one or another tab shows.
   const terminals = usePanelRef();
@@ -182,11 +193,13 @@ export function TaskPane(props: Props) {
 }
 
 // BriefColumn is the task's brief, or a doc of the task's when one is open.
+// A chat's is its conversation, with the brief beside it.
 function BriefColumn({ row, docId, error, now, cards, loaded }: Props & { loaded: TaskDetail | null }) {
   if (docId && loaded) {
     const doc = loaded.docs.find((d) => d.id === docId);
     if (doc) return <DocView key={doc.id} taskId={row.id} doc={doc} docs={loaded.docs} threads={loaded.threads ?? []} />;
   }
+  if (row.kind === "chat") return <Conversation row={row} said={loaded ? (loaded.conversation ?? []) : null} error={error} now={now} />;
   return (
     <div className="no-scrollbar h-full overflow-y-auto px-6 pt-5 pb-8">
       <h2 className="text-[20px] leading-[1.2] font-medium tracking-[-0.022em] text-blue-800 [overflow-wrap:anywhere] dark:text-white">{row.title}</h2>
@@ -195,16 +208,24 @@ function BriefColumn({ row, docId, error, now, cards, loaded }: Props & { loaded
         <StageChip row={row} now={now} className="min-w-0" />
       </div>
       {error && <ErrorText>{error}</ErrorText>}
-      {loaded && (
-        <div className="mt-4">
-          <Brief brief={loaded.brief && { ...loaded.brief, status: statusBesideChip(loaded.brief.status, row.pr) }} shown={shownInCards(row.requests)} />
-          <Notes notes={loaded.notes ?? []} now={now} ci={row.pr?.ci} />
-        </div>
-      )}
-      {loaded && <Links taskId={row.id} links={loaded.links ?? []} oKey={!cards.some((c) => c.type === "close")} />}
-      {loaded && <Gallery taskId={row.id} docs={loaded.docs ?? []} threads={loaded.threads ?? []} />}
-      {loaded && <DocList taskId={row.id} docs={loaded.docs ?? []} threads={loaded.threads ?? []} />}
+      {loaded && <BriefAndWork row={row} now={now} cards={cards} loaded={loaded} />}
     </div>
+  );
+}
+
+// BriefAndWork is what the agent keeps on the task: its brief, notes from
+// outside, links and docs.
+function BriefAndWork({ row, now, cards, loaded }: { row: Row; now: number; cards: Request[]; loaded: TaskDetail }) {
+  return (
+    <>
+      <div className="mt-4">
+        <Brief brief={loaded.brief && { ...loaded.brief, status: statusBesideChip(loaded.brief.status, row.pr) }} shown={shownInCards(row.requests)} />
+        <Notes notes={loaded.notes ?? []} now={now} ci={row.pr?.ci} />
+      </div>
+      <Links taskId={row.id} links={loaded.links ?? []} oKey={!cards.some((c) => c.type === "close")} />
+      <Gallery taskId={row.id} docs={loaded.docs ?? []} threads={loaded.threads ?? []} />
+      <DocList taskId={row.id} docs={loaded.docs ?? []} threads={loaded.threads ?? []} />
+    </>
   );
 }
 
@@ -243,6 +264,11 @@ function ActionColumn({ row, detail, now, cards, activeId, notice, term, onActiv
             />
           </section>
         ))}
+        {row.kind === "chat" && detail?.task.id === row.id && (
+          <div className="px-6 pt-1">
+            <BriefAndWork row={row} now={now} cards={cards} loaded={detail} />
+          </div>
+        )}
         {row.kind === "chat" && <ChatActions key={row.id} row={row} />}
         {acting && (
           <div className="sticky bottom-0 shrink-0 border-t bg-gray-25 px-6 py-3.5 dark:bg-white/[0.03]">

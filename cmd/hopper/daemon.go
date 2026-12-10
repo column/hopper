@@ -298,7 +298,7 @@ func runDaemon(
 		Config:   cfg,
 		CritPort: critics.Port,
 	})
-	sessions = session.NewService(st, runner, flow).WithSupervision(flow, cfg.Supervisor)
+	sessions = session.NewService(st, runner, flow).WithSupervision(flow, cfg.Supervisor).WithReplies(flow)
 
 	if err := flow.RecoverComments(ctx); err != nil {
 		slog.Warn("recover comments being sent", "err", err)
