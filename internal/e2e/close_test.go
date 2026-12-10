@@ -42,6 +42,12 @@ func TestCloseByHand(t *testing.T) {
 			_, err := os.Stat(filepath.Join(worktrees, "hopper", ticket))
 			return err == nil && linear.State(ticket) == "In Progress"
 		})
+		// Each coder finishes its first turn before the closes, so none ends a
+		// turn on the uncommitted work below, however slowly it runs.
+		task := tasks[ticket]
+		d.waitForEvent(ticket+"'s coder ends its first turn", func(e event) bool {
+			return e.Task == task && e.Type == "session.turn_ended"
+		})
 	}
 
 	out := d.hopper("task", "close", tasks["ENG-2"])
