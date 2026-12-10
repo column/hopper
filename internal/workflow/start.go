@@ -340,6 +340,9 @@ func (s *Service) start(ctx context.Context, t store.Task) error {
 		cur.Stage = store.StageCoding
 		return nil
 	})
+	if errors.Is(err, errNotQueued) {
+		s.dropClosedStartWorktree(ctx, t.ID, w)
+	}
 	if err != nil {
 		return err
 	}
@@ -371,6 +374,26 @@ func (s *Service) start(ctx context.Context, t store.Task) error {
 	}
 	s.ticketStarted(ctx, t)
 	return nil
+}
+
+// dropClosedStartWorktree removes the worktree a start made for a task that
+// was closed while it was being made: the close saw no worktree to remove.
+// One holding work is left, and logged.
+func (s *Service) dropClosedStartWorktree(ctx context.Context, taskID string, w worktree.Worktree) {
+	t, err := s.store.GetTask(ctx, taskID)
+	if err != nil || t.Stage != store.StageClosed {
+		return
+	}
+	u, err := worktree.FindUnpushed(ctx, w)
+	if err != nil || u.Any() {
+		slog.Warn("a task closed while it started leaves its worktree", "task", taskID, "dir", w.Dir, "unpushed", u.String(w.Branch), "err", err)
+		return
+	}
+	if err := worktree.Remove(ctx, w); err != nil {
+		slog.Warn("remove the worktree of a task closed while it started", "task", taskID, "dir", w.Dir, "err", err)
+		return
+	}
+	slog.Info("removed the worktree of a task closed while it started", "task", taskID, "dir", w.Dir)
 }
 
 // agentsFor is the task's coder and reviewer from the config. A reviewer

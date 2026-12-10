@@ -213,6 +213,31 @@ func TestAQueuedTaskGetsAWorktreeAndASession(t *testing.T) {
 	}
 }
 
+func TestATaskClosedWhileItStartsLeavesNoWorktree(t *testing.T) {
+	t.Parallel()
+	r := newStartRig(t, "")
+	q := r.queue("ENG-1", "Fix the thing")
+	if _, err := r.store.UpdateTask(r.ctx, q.ID, func(t *store.Task) error {
+		t.Stage = store.StageClosed
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.flow.start(r.ctx, *q); !errors.Is(err, errNotQueued) {
+		t.Fatalf("start of a closed task = %v", err)
+	}
+	dir := filepath.Join(r.worktrees, "hopper", "ENG-1")
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the worktree is left: %v", err)
+	}
+	if out := r.origin.Git(r.origin.Clone, "branch", "--list", "eng-1-fix-the-thing"); out != "" {
+		t.Errorf("the branch is left: %q", out)
+	}
+	if len(r.started) != 0 {
+		t.Errorf("sessions started for %v", r.started)
+	}
+}
+
 func TestAGivenBranchIsUsed(t *testing.T) {
 	t.Parallel()
 	r := newStartRig(t, "")
