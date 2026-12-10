@@ -68,7 +68,7 @@ func TestEverySkillUsesLinearThroughHopper(t *testing.T) {
 
 func TestThePRSkillListsTheTasksImagesWithoutPushingThem(t *testing.T) {
 	body := read(t, "pr")
-	for _, want := range []string{"hopper images", "### Screenshots", "Never commit, push or upload the images"} {
+	for _, want := range []string{"hopper images", "### Screenshots (in hopper)", "Never commit, push or upload the images"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("pr skill does not say %q", want)
 		}

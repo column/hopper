@@ -68,14 +68,14 @@ The Testing Guide is a `### Testing Guide` header and one code block with the fe
 
 #### Screenshots
 
-If `hopper images` lists any, end the body with a `### Screenshots` section: one bullet per image with its title, then the line `In hopper, on the task's page.` Ben adds any he wants to the PR himself. Never commit, push or upload the images anywhere: they can show live data.
+If `hopper images` lists any, end the body with a `### Screenshots (in hopper)` section: one bullet per image with its title. Ben attaches any he wants to the PR himself. Never commit, push or upload the images anywhere: they can show live data.
 
 #### Before you publish
 
 Count the sentences in the body above the Screenshots section and state the number:
 
 ```
-sed '/^### Screenshots/,$d' <body-file> | grep -v '^```' | grep -o '[.!?]\( \|$\)' | wc -l
+sed '/^### Screenshots (in hopper)/,$d' <body-file> | grep -v '^```' | grep -o '[.!?]\( \|$\)' | wc -l
 ```
 
 Over five, cut and count again. Do the same on every later `gh pr edit`.
