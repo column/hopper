@@ -45,6 +45,11 @@ func (h *harness) termTask(t *testing.T) (*store.Task, *store.Session) {
 	if err := h.tmux.NewSession(ctx, tmux.Session{Name: sess.TmuxName, Dir: task.Worktree, Command: []string{"sh"}}); err != nil {
 		t.Fatalf("start tmux session: %v", err)
 	}
+	// A task's shell is tmux's default-shell, $SHELL unless set: a user's zsh
+	// and its rc files can take longer than termWait to start on a busy machine.
+	if _, err := h.tmux.Run(ctx, nil, "set-option", "-g", "default-shell", "/bin/sh"); err != nil {
+		t.Fatalf("set the default shell: %v", err)
+	}
 	return task, sess
 }
 
