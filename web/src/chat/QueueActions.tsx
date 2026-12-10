@@ -4,6 +4,7 @@ import { createChat, type Row } from "~/api/client";
 import { keys } from "~/api/queries";
 import { Action, ErrorText } from "~/components/requests/common";
 import { useClaimed, useFallbackKeys } from "~/lib/keys";
+import { focusWhenShown } from "./Conversation";
 
 interface Props {
   // chatOpen drops c from New chat: the open chat's message box takes it.
@@ -29,6 +30,7 @@ export function QueueActions({ chatOpen, onChat, onNewTask }: Props) {
     setError("");
     try {
       const row = await createChat();
+      focusWhenShown(row.id);
       await client.invalidateQueries({ queryKey: keys.view });
       onChat(row);
     } catch (e) {

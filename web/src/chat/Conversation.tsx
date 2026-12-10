@@ -82,6 +82,15 @@ function AgentSaid({ said, now }: { said: Said; now: number }) {
 // chat takes the box's place.
 const drafts = new Map<string, string>();
 
+// fresh holds the chats Ben just started, whose box takes the keyboard once
+// it shows.
+const fresh = new Set<string>();
+
+// focusWhenShown puts Ben in a new chat's message box as soon as it shows.
+export function focusWhenShown(id: string) {
+  fresh.add(id);
+}
+
 // MessageBox is where Ben writes to the chat's agent; c or m puts him there.
 function MessageBox({ row, waiting, onSending }: { row: Row; waiting: boolean; onSending: (text: string | null) => void }) {
   const client = useQueryClient();
@@ -94,6 +103,10 @@ function MessageBox({ row, waiting, onSending }: { row: Row; waiting: boolean; o
   };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (fresh.delete(row.id)) box.current?.focus();
+  }, [row.id]);
 
   useKeys((e) => {
     if (e.key !== "c" && e.key !== "m") return false;
