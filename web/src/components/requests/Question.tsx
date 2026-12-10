@@ -1,11 +1,14 @@
 import { useState } from "react";
 import type { Question as QuestionShape, Request } from "~/api/client";
-import { BarRow, InBar } from "~/components/action/bar";
+import { InBar } from "~/components/action/bar";
 import { useKeys } from "~/lib/keys";
 import { Text } from "~/review/Blocks";
 import { githubMarkdown } from "~/review/github";
 import { takesText } from "./answering";
 import { Action, BarActions, CardText, Status, type Submit, TextBox, useSend } from "./common";
+
+// A long option wraps inside its button rather than running off the bar.
+const optionClass = "h-auto min-h-8 max-w-full py-1.5 text-left whitespace-normal [overflow-wrap:anywhere]";
 
 interface Props {
   request: Request;
@@ -54,16 +57,21 @@ export function Question({ request, active, submit }: Props) {
             />
           ) : (
             <BarActions>
-              {q.options.map((o, i) => (
-                <BarRow key={i} button={<Action keyLabel={String(i + 1)} label={`Answer ${i + 1}`} primary={i === 0} disabled={sending} onClick={() => choose(i + 1)} />}>
-                  <span className="text-foreground">{o}</span>, sent to the agent as your answer
-                </BarRow>
-              ))}
-              {takesText(q) && (
-                <BarRow button={<Action keyLabel="t" label="Write an answer" disabled={sending} onClick={() => setWriting(true)} />}>
-                  Answer in your own words instead
-                </BarRow>
-              )}
+              <div className="flex flex-wrap gap-2">
+                {q.options.map((o, i) => (
+                  <Action
+                    key={i}
+                    keyLabel={String(i + 1)}
+                    label={o}
+                    primary={i === 0}
+                    disabled={sending}
+                    className={optionClass}
+                    onClick={() => choose(i + 1)}
+                  />
+                ))}
+                {takesText(q) && <Action keyLabel="t" label="Write an answer" disabled={sending} onClick={() => setWriting(true)} />}
+              </div>
+              {request.raised_by === "agent" && <p className="text-[12px] text-muted-foreground">The agent gets the option you pick as your answer.</p>}
             </BarActions>
           )}
           <Status sending={sending} error={error} />

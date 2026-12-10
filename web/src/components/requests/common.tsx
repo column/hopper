@@ -78,13 +78,14 @@ interface ActionProps {
   label: string;
   primary?: boolean;
   disabled?: boolean;
+  className?: string;
   onClick: () => void;
 }
 
 // Action is a button that shows the key that does the same.
-export function Action({ keyLabel, label, primary, disabled, onClick }: ActionProps) {
+export function Action({ keyLabel, label, primary, disabled, className, onClick }: ActionProps) {
   return (
-    <Button type="button" size="sm" variant={primary ? "primary" : "secondary"} disabled={disabled} onClick={onClick}>
+    <Button type="button" size="sm" variant={primary ? "primary" : "secondary"} disabled={disabled} className={className} onClick={onClick}>
       {label}
       {keyLabel && <Kbd className={cn(primary && "bg-white/20 text-white")}>{keyLabel}</Kbd>}
     </Button>
