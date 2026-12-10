@@ -43,7 +43,7 @@ func (s *Service) loopNext(ctx context.Context, sess *store.Session) (bool, erro
 		if l.Phase != store.LoopPhaseAgent || l.WaitingOn != store.WaitingOnCoder {
 			return nil
 		}
-		if busy, err = coderBusy(ctx, tx, sess.TaskID); err != nil || busy != "" {
+		if busy, err = s.coderBusy(ctx, tx, sess); err != nil || busy != "" {
 			return err
 		}
 		if rounds := l.Round - 1; rounds >= s.cfg.Review.MaxRounds+l.Extended {

@@ -860,3 +860,53 @@ func TestTheReReviewWaitsForTheCoderToBeIdle(t *testing.T) {
 		t.Errorf("loop %+v, want it back with the reviewer", l)
 	}
 }
+
+// A coder turn can end before the send that started it returns. The message
+// that started it does not hold the hand-off: nothing else would revisit it.
+func TestAShortTurnHandsOffBeforeItsSendIsRecorded(t *testing.T) {
+	t.Parallel()
+	t.Run("review", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		h.change(h.inWorktree())
+		h.ready(h.sess.ID)
+		h.queue(store.SessionRoleMain, "finish up")
+		h.duringSend = func() {
+			h.duringSend = nil
+			h.startTurn(h.sess.ID)
+			h.setTurn(h.sess.ID, store.TurnIdle)
+			if err := h.flow.AfterTurnEnd(h.ctx, h.sess.ID); err != nil {
+				t.Errorf("after the turn: %v", err)
+			}
+		}
+		if err := h.deliver(); err != nil {
+			t.Fatal(err)
+		}
+		if stage := h.stage(); stage != store.StageReview {
+			t.Errorf("stage %s, want review", stage)
+		}
+	})
+	t.Run("re-review", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		rev := h.inAgentReview()
+		h.feedback(rev, "Rename x to y.")
+		h.duringSend = func() {
+			h.duringSend = nil
+			h.startTurn(h.sess.ID)
+			if _, err := h.flow.Ready(h.ctx, h.sess.ID, "Renamed it."); err != nil {
+				t.Errorf("ready: %v", err)
+			}
+			h.setTurn(h.sess.ID, store.TurnIdle)
+			if err := h.flow.AfterTurnEnd(h.ctx, h.sess.ID); err != nil {
+				t.Errorf("after the turn: %v", err)
+			}
+		}
+		if err := h.deliver(); err != nil {
+			t.Fatal(err)
+		}
+		if l := h.loop(); l.WaitingOn != store.WaitingOnReviewer {
+			t.Errorf("loop %+v, want it back with the reviewer", l)
+		}
+	})
+}
