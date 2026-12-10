@@ -90,12 +90,13 @@ func TestASecondUpOpensAWindowOnlyWithoutNoWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	var opened []string
-	old := openAppWindow
+	old, oldApp := openAppWindow, installedApp
 	openAppWindow = func(_ context.Context, u string) error {
 		opened = append(opened, u)
 		return nil
 	}
-	t.Cleanup(func() { openAppWindow = old })
+	installedApp = func(context.Context, string) string { return "" }
+	t.Cleanup(func() { openAppWindow, installedApp = old, oldApp })
 
 	out := captureStdout(t, func() {
 		if err := runUp(ctx, home, "", false); err != nil {
@@ -116,6 +117,24 @@ func TestASecondUpOpensAWindowOnlyWithoutNoWindow(t *testing.T) {
 	})
 	if len(opened) != 1 || opened[0] != page {
 		t.Errorf("without --no-window opened %q; want %q", opened, page)
+	}
+}
+
+func TestUpSaysWhetherTheHopperAppIsInstalled(t *testing.T) {
+	const page = "http://127.0.0.1:58771/?key=secret"
+	const shim = "/Users/b/Applications/Chrome Apps.localized/hopper.app"
+	if got := appNote("darwin", shim, page); got != "The hopper app is installed: "+shim {
+		t.Errorf("installed: %q", got)
+	}
+	got := appNote("darwin", "", page)
+	if !strings.Contains(got, "open http://127.0.0.1:58771/ in a Chrome tab") || !strings.Contains(got, "Install hopper") {
+		t.Errorf("not installed: %q; want how to install it from the page's origin", got)
+	}
+	if strings.Contains(got, "secret") {
+		t.Errorf("not installed: %q prints the launch key", got)
+	}
+	if got := appNote("linux", "", page); got != "" {
+		t.Errorf("off macOS: %q, want nothing", got)
 	}
 }
 

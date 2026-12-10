@@ -58,6 +58,9 @@ func newHarness(t *testing.T) *harness {
 		"index.html":    {Data: []byte("<!doctype html><title>hopper</title>")},
 		"assets/app.js": {Data: []byte("console.log('hopper')")},
 	}
+	for name := range appFiles {
+		assets[name] = &fstest.MapFile{Data: []byte("app file " + name)}
+	}
 	key, err := NewKey()
 	if err != nil {
 		t.Fatalf("new key: %v", err)
@@ -217,6 +220,9 @@ func TestLaunchTradesTheKeyForAStrictHttpOnlyCookie(t *testing.T) {
 	if c.Name != cookieName || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || c.Path != "/" {
 		t.Errorf("cookie = %+v, want HttpOnly, SameSite=Strict, Path=/", c)
 	}
+	if c.MaxAge != int(cookieMaxAge.Seconds()) {
+		t.Errorf("cookie Max-Age = %d, want %v so the installed app outlives a Chrome restart", c.MaxAge, cookieMaxAge)
+	}
 
 	resp, body := h.do(call{method: "GET", path: "/api/view", cookie: c})
 	if resp.StatusCode != http.StatusOK || body != `{"seq":3,"rows":[]}` {
@@ -238,6 +244,69 @@ func TestPageAndAssetsAreServedWithoutTheCookie(t *testing.T) {
 		}
 		if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self'") {
 			t.Errorf("GET %s: Content-Security-Policy %q", path, csp)
+		}
+	}
+}
+
+// Chrome fetches the manifest and its icons without the page's cookie, so
+// what installs the hopper app is public; the API behind it is not.
+func TestAppFilesAreServedWithoutTheCookieAndTheAPIIsNot(t *testing.T) {
+	h := newHarness(t)
+	for path, want := range map[string]string{
+		"/manifest.webmanifest":  "application/manifest+json",
+		"/sw.js":                 "text/javascript; charset=utf-8",
+		"/icon-192.png":          "image/png",
+		"/icon-512.png":          "image/png",
+		"/icon-maskable-512.png": "image/png",
+		"/favicon-32.png":        "image/png",
+	} {
+		resp, body := h.do(call{method: "GET", path: path})
+		if resp.StatusCode != http.StatusOK || body != "app file "+strings.TrimPrefix(path, "/") {
+			t.Errorf("GET %s without the cookie: %d %q", path, resp.StatusCode, body)
+		}
+		if got := resp.Header.Get("Content-Type"); got != want {
+			t.Errorf("GET %s: Content-Type %q, want %q", path, got, want)
+		}
+		if got := resp.Header.Get("Cache-Control"); got != "no-cache" {
+			t.Errorf("GET %s: Cache-Control %q, want no-cache", path, got)
+		}
+		if len(resp.Cookies()) != 0 {
+			t.Errorf("GET %s set a cookie", path)
+		}
+	}
+	resp, _ := h.do(call{method: "GET", path: "/"})
+	for _, want := range []string{"manifest-src 'self'", "worker-src 'self'"} {
+		if !strings.Contains(resp.Header.Get("Content-Security-Policy"), want) {
+			t.Errorf("Content-Security-Policy %q lacks %q", resp.Header.Get("Content-Security-Policy"), want)
+		}
+	}
+	for _, path := range []string{"/api/view", "/api/events", "/api/runs", "/icon-1024.png", "/index.html.bak"} {
+		resp, body := h.do(call{method: "GET", path: path})
+		if resp.StatusCode == http.StatusOK {
+			t.Errorf("GET %s without the cookie: %d %q", path, resp.StatusCode, body)
+		}
+	}
+	if calls := h.relayed(); len(calls) != 0 {
+		t.Errorf("calls without the cookie reached the daemon: %+v", calls)
+	}
+}
+
+// The installed app opens "/" without the launch key, so each load with the
+// cookie renews it, and a load without it gets none.
+func TestThePageRenewsTheCookieItWasOpenedWith(t *testing.T) {
+	h := newHarness(t)
+	resp, _ := h.do(call{method: "GET", path: "/", cookie: h.cookie})
+	cookies := resp.Cookies()
+	if len(cookies) != 1 || cookies[0].Value != h.cookie.Value || cookies[0].MaxAge != int(cookieMaxAge.Seconds()) || !cookies[0].HttpOnly {
+		t.Errorf("page with the cookie set %+v; want the same cookie renewed", cookies)
+	}
+	for _, c := range []*http.Cookie{nil, {Name: cookieName, Value: "not-the-secret"}} {
+		resp, body := h.do(call{method: "GET", path: "/", cookie: c})
+		if resp.StatusCode != http.StatusOK || !strings.Contains(body, "<title>hopper</title>") {
+			t.Errorf("page with cookie %v: %d %q", c, resp.StatusCode, body)
+		}
+		if len(resp.Cookies()) != 0 {
+			t.Errorf("page with cookie %v set %+v", c, resp.Cookies())
 		}
 	}
 }

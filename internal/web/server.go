@@ -41,7 +41,19 @@ const (
 // xterm.js sets its colors and cell sizes with <style> elements and style
 // attributes, so styles may be inline; scripts may not.
 const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; " +
-	"font-src 'self'; frame-src http://localhost:*; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+	"font-src 'self'; frame-src http://localhost:*; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+
+// appFiles are what Chrome fetches to install the page as the hopper app,
+// with their types. Chrome fetches the manifest and its icons without the
+// page's cookie, so like the page itself they need none.
+var appFiles = map[string]string{
+	"manifest.webmanifest":  "application/manifest+json",
+	"sw.js":                 "text/javascript; charset=utf-8",
+	"icon-192.png":          "image/png",
+	"icon-512.png":          "image/png",
+	"icon-maskable-512.png": "image/png",
+	"favicon-32.png":        "image/png",
+}
 
 type RelayFunc func(ctx context.Context, method, path string, body []byte) (client.Reply, error)
 
@@ -166,6 +178,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /tasks/{id}/docs/{doc}", s.index)
 	mux.HandleFunc("GET /tasks/{id}/review", s.index)
 	mux.Handle("GET /assets/", http.FileServerFS(s.assets))
+	for name, contentType := range appFiles {
+		mux.HandleFunc("GET /"+name, s.appFile(name, contentType))
+	}
 	return securityHeaders(s.guard.wrap(mux))
 }
 
@@ -197,6 +212,9 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 	if s.guard.launch(w, r) {
 		return
 	}
+	if s.guard.hasSession(r) {
+		s.guard.setCookie(w)
+	}
 	page, err := fs.ReadFile(s.assets, "index.html")
 	if err != nil {
 		http.Error(w, "The page is not in this build of hopper. Run `make install` in the hopper repo, which builds it first.", http.StatusNotFound)
@@ -206,6 +224,23 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if _, err := w.Write(page); err != nil {
 		slog.Debug("write page", "err", err)
+	}
+}
+
+// appFile serves one of appFiles. It is never cached, so the worker and the
+// manifest change with the binary.
+func (s *Server) appFile(name, contentType string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		data, err := fs.ReadFile(s.assets, name)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", contentType)
+		w.Header().Set("Cache-Control", "no-cache")
+		if _, err := w.Write(data); err != nil {
+			slog.Debug("write app file", "file", name, "err", err)
+		}
 	}
 }
 

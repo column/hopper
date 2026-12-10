@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "react-router";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { LiveProvider } from "~/api/live";
+import { LiveProvider, useLive } from "~/api/live";
+import { SignedOut } from "~/components/status/SignedOut";
 import { router } from "./router";
 import { useSystemTheme } from "./theme";
 
@@ -19,9 +20,15 @@ export function App() {
     <QueryClientProvider client={queryClient}>
       <LiveProvider>
         <TooltipProvider>
-          <RouterProvider router={router} />
+          <Page />
         </TooltipProvider>
       </LiveProvider>
     </QueryClientProvider>
   );
+}
+
+// Page is the queue, or why hopper up refuses this window.
+function Page() {
+  const { page } = useLive();
+  return page === "refused" ? <SignedOut /> : <RouterProvider router={router} />;
 }

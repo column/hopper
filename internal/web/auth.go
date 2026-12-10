@@ -8,11 +8,16 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"time"
 )
 
 const (
 	cookieName = "hopper_up"
 	launchKey  = "key"
+	// The cookie outlives a restart of Chrome, so the installed hopper app,
+	// which opens "/" without the launch key, stays signed in. Every load of
+	// the page renews it.
+	cookieMaxAge = 30 * 24 * time.Hour
 )
 
 // guard keeps the page's server to the page hopper up opened. The launch URL
@@ -93,16 +98,21 @@ func (g *guard) launch(w http.ResponseWriter, r *http.Request) bool {
 		g.refuse(w, r, http.StatusForbidden, "this launch link is from another run of hopper up")
 		return true
 	}
+	g.setCookie(w)
+	slog.Info("page opened with the launch link", "user_agent", r.UserAgent())
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+	return true
+}
+
+func (g *guard) setCookie(w http.ResponseWriter) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     cookieName,
 		Value:    g.secret,
 		Path:     "/",
+		MaxAge:   int(cookieMaxAge.Seconds()),
 		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
 	})
-	slog.Info("page opened with the launch link", "user_agent", r.UserAgent())
-	http.Redirect(w, r, "/", http.StatusSeeOther)
-	return true
 }
 
 func (g *guard) refuse(

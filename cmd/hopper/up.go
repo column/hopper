@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -219,6 +221,7 @@ func runUp(
 
 	slog.Info("hopper up started", "version", version, "pid", os.Getpid(), "page", "http://"+ln.Addr().String(), "daemon", cfg.URL)
 	fmt.Printf("The page: %s\n", srv.LaunchURL())
+	printAppNote(ctx, srv.LaunchURL())
 	if openWindow {
 		if err := openAppWindow(ctx, srv.LaunchURL()); err != nil {
 			slog.Warn("could not open the app window; open the page link instead", "err", err)
@@ -286,8 +289,33 @@ func affectsLinks(t store.EventType) bool {
 	return t == store.EventLinkRemoved || strings.HasPrefix(string(t), "task.")
 }
 
-// openAppWindow is web.OpenWindow, swapped in tests.
-var openAppWindow = web.OpenWindow
+// openAppWindow and installedApp are web's, swapped in tests.
+var (
+	openAppWindow = web.OpenWindow
+	installedApp  = web.InstalledApp
+)
+
+func printAppNote(ctx context.Context, pageURL string) {
+	if note := appNote(runtime.GOOS, installedApp(ctx, pageURL), pageURL); note != "" {
+		fmt.Println(note)
+	}
+}
+
+// appNote says whether Chrome has installed the page as the hopper app, which
+// hopper up opens in place of a plain window, and how to install it.
+func appNote(goos, app, pageURL string) string {
+	if app != "" {
+		return "The hopper app is installed: " + app
+	}
+	if goos != "darwin" {
+		return ""
+	}
+	page := pageURL
+	if u, err := url.Parse(pageURL); err == nil {
+		page = u.Scheme + "://" + u.Host + "/"
+	}
+	return "To make hopper its own app, open " + page + " in a Chrome tab and click Install hopper in the address bar. The next hopper up opens it."
+}
 
 // reopenWindow points at the running hopper up's page: it opens its window,
 // or with openWindow false only prints the link.
@@ -306,6 +334,7 @@ func reopenWindow(ctx context.Context, home string, openWindow bool) error {
 		return nil
 	}
 	fmt.Printf("hopper up is already running (pid %d); opening its window.\n", state.PID)
+	printAppNote(ctx, state.URL)
 	return openAppWindow(ctx, state.URL)
 }
 
