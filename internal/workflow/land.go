@@ -101,7 +101,7 @@ func (s *Service) Landed(ctx context.Context, sessionID, rev string) (*store.Tas
 		return nil, fmt.Errorf("check %s is on origin: %w", rev, err)
 	}
 	if !relandable(*t, repo) {
-		if err := s.checkGrant(ctx, *t, request.DoLand, sha); err != nil {
+		if err := s.checkApproval(ctx, *t, request.DoLand, sha); err != nil {
 			return nil, err
 		}
 	}
@@ -115,7 +115,7 @@ func (s *Service) Landed(ctx context.Context, sessionID, rev string) (*store.Tas
 		if err != nil {
 			return err
 		}
-		if cur.Stage != t.Stage || cur.GrantPatch != t.GrantPatch {
+		if cur.Stage != t.Stage || cur.ApprovalPatch != t.ApprovalPatch {
 			return validate.Errorf("%s moved on meanwhile", t.ID)
 		}
 		if landed, err = tx.UpdateTask(ctx, t.ID, func(t *store.Task) error {
@@ -139,26 +139,26 @@ func (s *Service) Landed(ctx context.Context, sessionID, rev string) (*store.Tas
 
 // relandable is a task that landed and is to be deployed but is not yet,
 // whose coder landed a fix: its work is on main already, so the fix needs
-// no grant of its own.
+// no approval of its own.
 func relandable(t store.Task, repo config.Repo) bool {
 	return t.Stage == store.StageLanded && repo.DeployCommand != "" && t.DeployedAt.IsZero()
 }
 
-// checkGrant refuses commit unless Ben's answer on the diff granted want, by
+// checkApproval refuses commit unless Ben's answer on the diff approved want, by
 // option or in his own words, for the change commit carries. A task sent to
-// land before grants were recorded has none, and its stage says Ben chose.
-func (s *Service) checkGrant(ctx context.Context, t store.Task, want request.OptionAction, commit string) error {
-	if t.GrantAction == "" && t.Stage == store.StageLanding {
+// land before approvals were recorded has none, and its stage says Ben chose.
+func (s *Service) checkApproval(ctx context.Context, t store.Task, want request.OptionAction, commit string) error {
+	if t.ApprovalAction == "" && t.Stage == store.StageLanding {
 		return nil
 	}
-	if t.GrantAction != string(want) && t.GrantAction != string(request.DoAny) {
+	if t.ApprovalAction != string(want) && t.ApprovalAction != string(request.DoAny) {
 		return validate.Errorf("Ben has not approved %s for %s; put it in front of him with `hopper ready ben`", want, t.ID)
 	}
 	id, err := git.CommitPatchID(ctx, t.Worktree, commit)
 	if err != nil {
 		return fmt.Errorf("read the change %s carries: %w", commit, err)
 	}
-	if id != t.GrantPatch {
+	if id != t.ApprovalPatch {
 		return validate.Errorf("%s is not the change Ben approved: the diff changed after he saw it. "+
 			"Put it in front of him again with `hopper ready ben`", commit)
 	}

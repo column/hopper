@@ -11,6 +11,7 @@ import (
 	"github.com/column/hopper/internal/git"
 	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/task"
 	"github.com/column/hopper/internal/testkit/gitorigin"
 )
 
@@ -229,9 +230,9 @@ func TestOnlyTheCoderLands(t *testing.T) {
 	wantInvalid(t, err, "only the coder runs hopper landed")
 }
 
-// grant records Ben's answer on the task's current diff, as answering his
+// approveDiff records Ben's answer on the task's current diff, as answering his
 // card does.
-func (h *harness) grant(action request.OptionAction) {
+func (h *harness) approveDiff(action request.OptionAction) {
 	h.t.Helper()
 	task, err := h.store.GetTask(h.ctx, h.task.ID)
 	if err != nil {
@@ -242,7 +243,7 @@ func (h *harness) grant(action request.OptionAction) {
 		h.t.Fatalf("patch ID = %q, %v", patch, err)
 	}
 	if _, err := h.store.UpdateTask(h.ctx, h.task.ID, func(t *store.Task) error {
-		t.GrantAction, t.GrantPatch = string(action), patch
+		t.ApprovalAction, t.ApprovalPatch = string(action), patch
 		return nil
 	}); err != nil {
 		h.t.Fatal(err)
@@ -254,12 +255,12 @@ func TestBensWordsLetTheCoderOfAPRRepoLandTheDiffHeSaw(t *testing.T) {
 	h := newHarness(t)
 	o := h.landsOnMain(", land_command: make land")
 
-	h.grant(request.DoPR)
+	h.approveDiff(request.DoPR)
 	other := o.Commit("main", "ENG-1: something else", map[string]string{"other.txt": "o\n"})
 	_, err := h.flow.Landed(h.ctx, h.sess.ID, other)
 	wantInvalid(t, err, "Ben has not approved land")
 
-	h.grant(request.DoAny)
+	h.approveDiff(request.DoAny)
 	_, err = h.flow.Landed(h.ctx, h.sess.ID, other)
 	wantInvalid(t, err, "is not the change Ben approved")
 	if got := h.stage(); got != store.StageCoding {
@@ -279,12 +280,44 @@ func TestBensWordsLetTheCoderOfAPRRepoLandTheDiffHeSaw(t *testing.T) {
 	}
 }
 
-func TestALandGrantLapsesWhenTheDiffChanges(t *testing.T) {
+func TestALandApprovalLapsesWhenTheDiffChanges(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	o := h.landsOnMain(landsOnly)
-	h.grant(request.DoLand)
+	h.approveDiff(request.DoLand)
 	sha := o.Commit("main", "ENG-1: t", map[string]string{"feature.txt": "x\nand more\n"})
 	_, err := h.flow.Landed(h.ctx, h.sess.ID, sha)
 	wantInvalid(t, err, "hopper ready ben")
+}
+
+// A land: main task whose coder answers Ben's comments with before_pr off
+// lands, as approving his card would, rather than being sent to open a PR.
+func TestALandOnMainTaskAnsweringBensCommentsWithBeforePROffLands(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.landsOnMain(landsOnly)
+	card, _ := h.toBensCard()
+	r := payloadOf[request.Review](t, card)
+	c := h.draft(Draft{DocID: r.Items[0].DocID, Anchor: store.Anchor{File: "feature.txt", Side: "new", From: 1, To: 1}, Quote: "x", Body: "Why x?"})
+	h.answer(card.ID, 2)
+	h.set(task.SettingBeforePR, false)
+	if err := h.deliver(); err != nil {
+		t.Fatal(err)
+	}
+	h.startTurn(h.sess.ID)
+	h.setBrief(briefFields("Answered Ben."))
+	h.reply(c.ID, "x is the flag.")
+	if block := h.beforeTurnEnd(); block != "" {
+		t.Fatalf("block = %q", block)
+	}
+	h.setTurn(h.sess.ID, store.TurnIdle)
+	if err := h.flow.AfterTurnEnd(h.ctx, h.sess.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.stage(); got != store.StageLanding {
+		t.Errorf("stage = %s, want landing", got)
+	}
+	if pending := h.pending(store.SessionRoleMain); len(pending) != 1 || pending[0].Kind != MessageLand {
+		t.Errorf("pending = %+v, want the land message", pending)
+	}
 }

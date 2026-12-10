@@ -53,11 +53,11 @@ type Task struct {
 	// DeployedAt when the coder deployed it.
 	LandedSHA  string    `json:"landed_sha,omitempty"`
 	DeployedAt time.Time `json:"deployed_at,omitzero"`
-	// GrantAction is the step Ben's answer on the diff granted: land, pr, or
-	// any when he answered in words. GrantPatch is the stable patch ID of the
-	// diff he saw, so the grant lapses when the diff changes.
-	GrantAction string `json:"grant_action,omitempty"`
-	GrantPatch  string `json:"grant_patch,omitempty"`
+	// ApprovalAction is the step Ben's answer on the diff approved: land, pr,
+	// or any when he answered in words. ApprovalPatch is the stable patch ID
+	// of the diff he saw, so the approval lapses when the diff changes.
+	ApprovalAction string `json:"approval_action,omitempty"`
+	ApprovalPatch  string `json:"approval_patch,omitempty"`
 }
 
 type TaskFilter struct {
@@ -65,7 +65,7 @@ type TaskFilter struct {
 }
 
 const taskColumns = `id, kind, ticket, title, repo, parent_id, branch, worktree, stage, autonomy,
-pr_url, snooze_until, snooze_reason, created_at, closed_at, start_error, start_attempts, landed_sha, deployed_at, grant_action, grant_patch`
+pr_url, snooze_until, snooze_reason, created_at, closed_at, start_error, start_attempts, landed_sha, deployed_at, approval_action, approval_patch`
 
 var idEncoding = base32.NewEncoding("0123456789abcdefghjkmnpqrstvwxyz").WithPadding(base32.NoPadding)
 
@@ -296,8 +296,8 @@ SET
     start_attempts = ?,
     landed_sha = ?,
     deployed_at = ?,
-    grant_action = ?,
-    grant_patch = ?
+    approval_action = ?,
+    approval_patch = ?
 WHERE id = ?`, append(values[1:], id)...)
 	if err != nil {
 		return nil, fmt.Errorf("update task %s: %w", id, err)
@@ -340,7 +340,7 @@ func scanTask(row rowScanner) (*Task, error) {
 	err := row.Scan(
 		&t.ID, &t.Kind, &t.Ticket, &t.Title, &t.Repo, &t.ParentID, &t.Branch, &t.Worktree, &t.Stage, &t.Autonomy,
 		&t.PRURL, &snoozeUntil, &t.SnoozeReason, &createdAt, &closedAt, &t.StartError, &t.StartAttempts,
-		&t.LandedSHA, &deployedAt, &t.GrantAction, &t.GrantPatch,
+		&t.LandedSHA, &deployedAt, &t.ApprovalAction, &t.ApprovalPatch,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, err
@@ -375,7 +375,7 @@ func taskValues(t *Task) []any {
 		t.ID, t.Kind, t.Ticket, t.Title, t.Repo, t.ParentID, t.Branch, t.Worktree, t.Stage, t.Autonomy,
 		t.PRURL, formatTime(t.SnoozeUntil), t.SnoozeReason, formatTime(t.CreatedAt), formatTime(t.ClosedAt),
 		t.StartError, t.StartAttempts, t.LandedSHA, formatTime(t.DeployedAt),
-		t.GrantAction, t.GrantPatch,
+		t.ApprovalAction, t.ApprovalPatch,
 	}
 }
 

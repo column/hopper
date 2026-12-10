@@ -230,6 +230,9 @@ func TestAReviewsOptionsSayWhatAnAnswerDoes(t *testing.T) {
 	if !plain.Approved(Answer{Option: 1}) || !plain.SendsComments(Answer{Option: 2}) || plain.Approved(Answer{Text: "no"}) {
 		t.Error("a card with no options approves with 1 and sends comments with 2")
 	}
+	if o, _ := (&Review{Summary: "s", Lands: true}).Chosen(Answer{Option: 1}); o.Action != DoLand {
+		t.Errorf("Approve on a card from before options that lands = %q, want land", o.Action)
+	}
 	if a, ok := plain.CommentsAnswer(); !ok || a.Option != 2 {
 		t.Errorf("comments answer = %+v, %v; want option 2", a, ok)
 	}

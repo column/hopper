@@ -84,7 +84,7 @@ func (st ReadyStage) validate() error {
 	return validate.Errorf("unknown stage %q; use coding, review, ben, merge or close", st)
 }
 
-// OptionAction is what choosing an option does. land and pr grant that step
+// OptionAction is what choosing an option does. land and pr approve that step
 // on the diff Ben saw, comments sends his draft comments, merge and close are
 // the daemon's; any other action only goes back to the agent with his choice.
 type OptionAction string
@@ -95,7 +95,7 @@ const (
 	DoComments OptionAction = "comments"
 	DoMerge    OptionAction = "merge"
 	DoClose    OptionAction = "close"
-	// DoAny is the grant a free-text answer gives: Ben's words say which step.
+	// DoAny is the approval a free-text answer gives: Ben's words say which step.
 	DoAny OptionAction = "any"
 )
 
@@ -223,7 +223,11 @@ func (r *Review) Chosen(a Answer) (Option, bool) {
 		return Option{}, false
 	}
 	if len(r.Options) == 0 {
-		return Option{Label: reviewChoices[a.Option-1], Action: [...]OptionAction{DoPR, DoComments}[a.Option-1]}, true
+		approve := DoPR
+		if r.Lands {
+			approve = DoLand
+		}
+		return Option{Label: reviewChoices[a.Option-1], Action: [...]OptionAction{approve, DoComments}[a.Option-1]}, true
 	}
 	return r.Options[a.Option-1], true
 }

@@ -173,7 +173,7 @@ func (s *Service) answerCheckpoint(
 		return nil, fmt.Errorf("encode answer: %w", err)
 	}
 	approved := rv.Approved(a)
-	grant, err := s.grantOf(ctx, id, rv, a)
+	approval, err := s.approvalOf(ctx, id, rv, a)
 	if err != nil {
 		return nil, err
 	}
@@ -198,9 +198,9 @@ func (s *Service) answerCheckpoint(
 		if err := step(ctx, tx); err != nil {
 			return err
 		}
-		if grant.action != "" {
+		if approval.action != "" {
 			if _, err := tx.UpdateTask(ctx, req.TaskID, func(t *store.Task) error {
-				t.GrantAction, t.GrantPatch = string(grant.action), grant.patch
+				t.ApprovalAction, t.ApprovalPatch = string(approval.action), approval.patch
 				return nil
 			}); err != nil {
 				return err
@@ -222,17 +222,17 @@ func (s *Service) answerCheckpoint(
 	return answered, nil
 }
 
-type grant struct {
+type approval struct {
 	action request.OptionAction
 	patch  string
 }
 
-// grantOf is what Ben's answer on a card about the diff lets the coder do
+// approvalOf is what Ben's answer on a card about the diff lets the coder do
 // with that diff: the land or the PR he chose, or, when he answered in his
 // own words, whichever of them they ask for. The patch ID pins it to the diff
 // as it is now, which is the diff he saw unless the coder has changed it.
-func (s *Service) grantOf(ctx context.Context, id string, rv request.Review, a request.Answer) (grant, error) {
-	var g grant
+func (s *Service) approvalOf(ctx context.Context, id string, rv request.Review, a request.Answer) (approval, error) {
+	var g approval
 	switch o, picked := rv.Chosen(a); {
 	case picked && (o.Action == request.DoLand || o.Action == request.DoPR):
 		g.action = o.Action
@@ -250,10 +250,10 @@ func (s *Service) grantOf(ctx context.Context, id string, rv request.Review, a r
 		return g, err
 	}
 	if t.Worktree == "" {
-		return grant{}, nil
+		return approval{}, nil
 	}
 	if g.patch, err = git.PatchID(ctx, t.Worktree); err != nil {
-		return grant{}, fmt.Errorf("read the diff Ben answered: %w", err)
+		return approval{}, fmt.Errorf("read the diff Ben answered: %w", err)
 	}
 	return g, nil
 }
