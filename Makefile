@@ -26,18 +26,13 @@ build-all: web
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o bin/hopper-linux-amd64 ./cmd/hopper
 	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -ldflags "$(LDFLAGS)" -o bin/hopper-darwin-arm64 ./cmd/hopper
 
-# On macOS the tests run Apple's /usr/bin/git, which runs the git-heavy
-# packages about twice as fast as Homebrew's. PKGS narrows the run; RACE=
-# drops -race, whose runtime now and then crashes or spins in a forked child
-# on macOS before it execs. CI runs everything with -race on Linux.
-RACE ?= 1
+# Tests the packages this branch changes; scripts/test.sh has the rules.
+# ALL=1 runs everything, PKGS names packages, RACE=1 adds -race on macOS.
+test: export PKGS := $(PKGS)
+test: export ALL := $(ALL)
+test: export RACE := $(RACE)
 test:
-	@if [ "$$(uname -s)" = Darwin ] && [ -x /usr/bin/git ]; then \
-		d="$${TMPDIR:-/tmp}/hopper-test-git"; mkdir -p "$$d" && ln -sf /usr/bin/git "$$d/git"; \
-		PATH="$$d:$$PATH"; export PATH; \
-	fi; \
-	echo "go test $(if $(RACE),-race )$(or $(PKGS),./...) with $$(git --version)"; \
-	go test $(if $(RACE),-race )$(or $(PKGS),./...)
+	@scripts/test.sh
 
 vet:
 	go vet ./...

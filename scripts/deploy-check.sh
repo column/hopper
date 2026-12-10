@@ -1,7 +1,7 @@
 #!/bin/sh
-# Runs before `make deploy` builds anything. It refuses unless this checkout is
-# exactly a commit whose CI run on main passed, so a red commit never reaches
-# the box. FORCE=1 skips it, for an emergency rollback only.
+# Runs before `make deploy` builds anything. It waits for CI on this commit,
+# then refuses unless the checkout is exactly a commit whose CI run on main
+# passed, so a red commit never reaches the box. FORCE=1 skips it, for an emergency rollback only.
 set -eu
 
 refuse() {
@@ -20,6 +20,16 @@ run=$(gh run list -R column/hopper --commit "$sha" --workflow CI --event push --
 [ -n "$run" ] || refuse "no CI run on main for $sha; land it with make land first"
 # shellcheck disable=SC2086 # split into status, conclusion and url
 set -- $run
-[ "$1" = completed ] || refuse "CI on $sha is still running; deploy when it passes: $3"
+tries=0
+while [ "$1" != completed ]; do
+	[ "$tries" -lt 60 ] || refuse "CI on $sha is still running after 15 minutes: $3"
+	[ "$tries" -gt 0 ] || echo "deploy: waiting for CI on $sha: $3" >&2
+	tries=$((tries + 1))
+	sleep 15
+	run=$(gh run list -R column/hopper --commit "$sha" --workflow CI --event push --json status,conclusion,url \
+		--jq '.[0] // empty | "\(.status) \(if (.conclusion // "") == "" then "none" else .conclusion end) \(.url)"')
+	# shellcheck disable=SC2086
+	set -- $run
+done
 [ "$2" = success ] || refuse "CI on $sha concluded $2: $3"
 echo "deploy: CI passed on $sha"
