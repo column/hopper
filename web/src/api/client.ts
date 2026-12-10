@@ -42,6 +42,7 @@ export interface Row {
   // was deployed.
   landed_sha?: string;
   deployed_at?: string;
+  settings?: TaskSettings;
 }
 
 // PRView is the task's PR as the GitHub watcher last read it, and what the
@@ -63,6 +64,17 @@ export interface PRView {
   // several polls.
   stale_after: string;
 }
+
+// TaskSettings say whether the agent review runs and whether Ben is asked at
+// each checkpoint; each starts from the daemon's config.
+export interface TaskSettings {
+  agent_review: boolean;
+  before_pr: boolean;
+  before_reviewers: boolean;
+  before_merge: boolean;
+}
+
+export type SettingName = keyof TaskSettings;
 
 // Loop is a task's agent review: the round in progress, whose move it is, and
 // the rounds Ben allowed past the cap.
@@ -566,8 +578,8 @@ export function listParents(signal?: AbortSignal): Promise<Parent[]> {
   return call<Parent[]>("/api/parents", { signal });
 }
 
-export function skipReview(taskId: string): Promise<Loop> {
-  return call<Loop>(`/api/tasks/${encodeURIComponent(taskId)}/actions/skip-review`, { method: "POST" });
+export function setSetting(taskId: string, setting: SettingName, on: boolean): Promise<TaskSettings> {
+  return call<TaskSettings>(`/api/tasks/${encodeURIComponent(taskId)}/settings`, { method: "POST", body: JSON.stringify({ setting, on }) });
 }
 
 export function draftComment(d: { doc_id?: string; thread_id?: string; anchor?: Anchor; quote?: string; body: string }): Promise<Comment> {

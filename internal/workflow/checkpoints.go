@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/column/hopper/internal/config"
 	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/validate"
@@ -26,10 +25,10 @@ const (
 // transaction.
 type checkpointStep func(context.Context, store.Tx) error
 
-// checkpoint is the only place that decides whether Ben is asked. ask raises
-// his card; act is what approving it does. Only the ask policy exists, so
-// ask is always called, and the card's approval calls act through
-// checkpointAct, in the transaction that records the answer.
+// checkpoint decides, in the caller's transaction, whether Ben is asked at
+// cp: with the task's setting on, ask raises his card and approving it runs
+// act; off, act runs now and is recorded on the task. The reviewers and
+// merge checkpoints decide in prCards, since their acts call GitHub.
 func (s *Service) checkpoint(
 	ctx context.Context,
 	tx store.Tx,
@@ -37,26 +36,26 @@ func (s *Service) checkpoint(
 	cp Checkpoint,
 	ask, act checkpointStep,
 ) error {
-	policy, err := s.policy(cp)
+	settings, err := s.settingsIn(ctx, tx, taskID)
 	if err != nil {
 		return err
 	}
-	if policy != config.CheckpointAsk {
-		return fmt.Errorf("checkpoint %s on %s: policy %q is not supported", cp, taskID, policy)
+	if settings.On(checkpointSetting(cp)) {
+		return ask(ctx, tx)
 	}
-	return ask(ctx, tx)
+	if err := act(ctx, tx); err != nil {
+		return err
+	}
+	slog.Info("a checkpoint is off; did its step without asking", "task", taskID, "checkpoint", cp)
+	return recordAuto(ctx, tx, taskID, cp, autoDid(cp), "")
 }
 
-func (s *Service) policy(cp Checkpoint) (config.Checkpoint, error) {
-	switch cp {
-	case request.CheckpointBeforePR:
-		return s.cfg.Checkpoints.BeforePR, nil
-	case request.CheckpointBeforeReviewers:
-		return s.cfg.Checkpoints.BeforeReviewers, nil
-	case request.CheckpointBeforeMerge:
-		return s.cfg.Checkpoints.BeforeMerge, nil
+// autoDid says what a checkpoint's act does, for the task's record.
+func autoDid(cp Checkpoint) string {
+	if cp == request.CheckpointBeforePR {
+		return "sent the coder to open the PR"
 	}
-	return "", fmt.Errorf("unknown checkpoint %q", cp)
+	return string(cp)
 }
 
 // checkpointAct is the act a checkpoint's card was raised with.

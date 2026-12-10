@@ -12,8 +12,8 @@ import (
 )
 
 // startReview starts the agent review when the coder's turn ends in coding
-// with nothing open and work in the worktree. With review.auto off, or the
-// task's review skipped, the work goes straight to Ben.
+// with nothing open and work in the worktree. With the task's agent review
+// setting off (review.auto is its default), the work goes straight to Ben.
 func (s *Service) startReview(ctx context.Context, sess *store.Session) (bool, error) {
 	if sess.Role != store.SessionRoleMain {
 		return false, nil
@@ -45,7 +45,11 @@ func (s *Service) startReview(ctx context.Context, sess *store.Session) (bool, e
 	// The diff snapshot runs git, so it is taken before the write whenever the
 	// work may go to Ben; the write decides, and settle drops an unused one.
 	var diff *diffSnapshot
-	if l, err := s.store.GetLoop(ctx, t.ID); !s.cfg.Review.Auto || (err == nil && l.Phase == store.LoopPhaseBen) {
+	settings, err := s.Settings(ctx, t.ID)
+	if err != nil {
+		return false, err
+	}
+	if l, err := s.store.GetLoop(ctx, t.ID); !settings.AgentReview || (err == nil && l.Phase == store.LoopPhaseBen) {
 		diff = s.takeDiff(ctx, t.ID)
 	}
 	err = s.store.InTx(ctx, func(tx store.Tx) error {
@@ -56,12 +60,17 @@ func (s *Service) startReview(ctx context.Context, sess *store.Session) (bool, e
 		if busy, err = s.coderBusy(ctx, tx, sess); err != nil || busy != "" {
 			return err
 		}
-		// Read with the write, so a skip saved a moment ago is not lost.
+		// Read with the write, so a setting changed a moment ago is not lost. A
+		// loop already Ben's is a skip marked before the setting existed.
+		settings, err := s.settingsIn(ctx, tx, t.ID)
+		if err != nil {
+			return err
+		}
 		marker, err := tx.GetLoop(ctx, t.ID)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
-		skip = !s.cfg.Review.Auto || (marker != nil && marker.Phase == store.LoopPhaseBen)
+		skip = !settings.AgentReview || (marker != nil && marker.Phase == store.LoopPhaseBen)
 		started = true
 		l := &store.Loop{TaskID: t.ID, Round: 1, Phase: store.LoopPhaseAgent, WaitingOn: store.WaitingOnReviewer}
 		if skip {

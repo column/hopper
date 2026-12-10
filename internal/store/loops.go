@@ -138,6 +138,21 @@ VALUES (?, ?, ?, ?, '', '', ?)`, newID("le-"), taskID, l.Round, LoopReset, forma
 	return appendJSONEvent(ctx, tx.tx, tx.now, taskID, EventLoopReset, l)
 }
 
+// LastLoopReset is when the task's loop was last reset, or zero if never.
+func (s *Store) LastLoopReset(ctx context.Context, taskID string) (time.Time, error) {
+	var at sql.NullString
+	err := s.db.QueryRowContext(ctx, `
+SELECT MAX(created_at)
+FROM loop_event
+WHERE
+    task_id = ?
+    AND type = ?`, taskID, LoopReset).Scan(&at)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("last loop reset of %s: %w", taskID, err)
+	}
+	return parseTime(at.String)
+}
+
 // AddLoopEvent records what happened in the loop, with an event of type
 // loop.<type>.
 func (tx Tx) AddLoopEvent(ctx context.Context, e LoopEvent) (*LoopEvent, error) {

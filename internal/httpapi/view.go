@@ -17,9 +17,8 @@ import (
 type Action string
 
 const (
-	ActionAnswer     Action = "answer"
-	ActionSkipReview Action = "skip-review"
-	ActionClose      Action = "close"
+	ActionAnswer Action = "answer"
+	ActionClose  Action = "close"
 )
 
 type Row struct {
@@ -208,22 +207,10 @@ func rowOf(v workflow.TaskView) Row {
 	if slices.ContainsFunc(v.Requests, answerable) {
 		actions = append(actions, ActionAnswer)
 	}
-	if reviewSkippable(v) {
-		actions = append(actions, ActionSkipReview)
-	}
 	if v.Kind == store.TaskKindTask && v.Stage != store.StageClosed && !v.PROpen {
 		actions = append(actions, ActionClose)
 	}
 	return Row{TaskView: v, Actions: actions}
-}
-
-// reviewSkippable is when workflow.SkipReview takes the task: before the
-// coder finishes, or during an agent review.
-func reviewSkippable(v workflow.TaskView) bool {
-	if v.Kind != store.TaskKindTask || (v.Loop != nil && v.Loop.Phase == store.LoopPhaseBen) {
-		return false
-	}
-	return v.Stage == store.StageQueued || v.Stage == store.StageCoding || (v.Stage == store.StageReview && v.Loop != nil)
 }
 
 // A run is approved on the laptop, which composes its commands; the daemon
@@ -248,10 +235,24 @@ func (srv *Server) answer(ctx context.Context, r *http.Request) (any, error) {
 	return api.AnswerResult{Request: answered, Attempts: attempts}, nil
 }
 
-// skipReview sends the task's work to Ben without the agent review, or ends
-// one in progress.
-func (srv *Server) skipReview(ctx context.Context, r *http.Request) (any, error) {
-	return srv.flow.SkipReview(ctx, r.PathValue("id"))
+// setSetting changes one of the task's settings; the body is
+// {"setting": "...", "on": true}.
+func (srv *Server) setSetting(ctx context.Context, r *http.Request) (any, error) {
+	var body struct {
+		Setting string `json:"setting"`
+		On      *bool  `json:"on"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		return nil, err
+	}
+	if body.On == nil {
+		return nil, &api.Error{Code: api.CodeInvalidParams, Message: "invalid request body: missing on"}
+	}
+	setting, err := task.ParseSetting(body.Setting)
+	if err != nil {
+		return nil, &api.Error{Code: api.CodeInvalidParams, Message: err.Error()}
+	}
+	return srv.flow.SetSetting(ctx, workflow.SettingChange{TaskID: r.PathValue("id"), Setting: setting, On: *body.On})
 }
 
 // Unpushed is the work closing the task by hand would delete with its

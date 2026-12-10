@@ -22,9 +22,9 @@ import { Brief } from "./Brief";
 import { Links } from "./Links";
 import { Notes } from "./Notes";
 import { Close } from "./Close";
-import { SkipReview } from "./SkipReview";
 import { StageChip } from "./StageChip";
 import { statusBesideChip } from "./stage";
+import { TaskSettings } from "./TaskSettings";
 
 interface Props {
   row: Row;
@@ -211,6 +211,7 @@ function BriefColumn({ row, docId, error, now, cards, loaded }: Props & { loaded
         {row.ticket && <span className="shrink-0 text-[13px] text-muted-foreground tabular-nums">{row.ticket}</span>}
         <StageChip row={row} now={now} className="min-w-0" />
       </div>
+      <TaskSettings key={row.id} row={row} />
       {error && <ErrorText>{error}</ErrorText>}
       {loaded && <BriefAndWork row={row} now={now} cards={cards} loaded={loaded} />}
     </div>
@@ -238,12 +239,11 @@ function BriefAndWork({ row, now, cards, loaded }: { row: Row; now: number; card
 function ActionColumn({ row, detail, now, cards, activeId, notice, term, onActivate, onAnswer, onDecided, watched, onApproved, onClosing }: Props) {
   const [bar, setBar] = useState<HTMLElement | null>(null);
   const active = cards.find((r) => r.id === activeId) ?? cards[0];
-  const skippable = cards.length === 0 && row.actions.includes("skip-review");
   const need = useBastionNeed(row.id);
   const closes = row.kind === "chat" || (row.kind === "task" && row.stage !== "closed");
   const closeShown = closes && cards.length === 0 && !need;
   const watching = watched?.task_id === row.id && !cards.some((c) => c.id === watched.id) ? watched : null;
-  const acting = cards.length > 0 || row.state === "needs you" || skippable || closeShown || need !== null || notice !== null;
+  const acting = cards.length > 0 || row.state === "needs you" || closeShown || need !== null || notice !== null;
   return (
     <BarTarget.Provider value={bar}>
       <div className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto">
@@ -290,10 +290,9 @@ function ActionColumn({ row, detail, now, cards, activeId, notice, term, onActiv
             {notice && <ErrorText className="mt-0 mb-2">Not sent: {notice}</ErrorText>}
             {cards.length > 1 && <p className="mb-2 text-[12px] text-muted-foreground">Answering {cards.indexOf(active) + 1} of {cards.length}; click a card to switch</p>}
             {need && <TaskBastion need={need} />}
-            {cards.length === 0 && !need && row.state === "needs you" && <p className={cn("text-[13px]", (skippable || closeShown) && "mb-2.5")}>Needs you: {row.reason}</p>}
-            {skippable && <SkipReview key={row.id} row={row} />}
+            {cards.length === 0 && !need && row.state === "needs you" && <p className={cn("text-[13px]", closeShown && "mb-2.5")}>Needs you: {row.reason}</p>}
             {closes && (
-              <div className={cn(skippable && "mt-2", cards.length > 0 && "empty:hidden mb-2.5")}>
+              <div className={cn(cards.length > 0 && "empty:hidden mb-2.5")}>
                 <Close
                   key={row.id}
                   row={row}

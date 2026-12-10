@@ -24,8 +24,13 @@ const DefaultPath = "~/.config/hopper/config.yaml"
 
 type Checkpoint string
 
-// CheckpointAsk is the only policy accepted until an auto mode exists.
-const CheckpointAsk Checkpoint = "ask"
+// A checkpoint's policy is the default of its per-task setting: ask raises
+// Ben's card; auto does the step without one. Auto never bypasses GitHub's
+// approvals or checks.
+const (
+	CheckpointAsk  Checkpoint = "ask"
+	CheckpointAuto Checkpoint = "auto"
+)
 
 type Reviewers string
 
@@ -403,7 +408,7 @@ func fromFile(f file, home string) (Config, error) {
 		"checkpoints.before_reviewers": cfg.Checkpoints.BeforeReviewers,
 		"checkpoints.before_merge":     cfg.Checkpoints.BeforeMerge,
 	} {
-		check(c == CheckpointAsk, key, "only %q is accepted, got %q", CheckpointAsk, c)
+		check(c == CheckpointAsk || c == CheckpointAuto, key, "must be %q or %q, got %q", CheckpointAsk, CheckpointAuto, c)
 	}
 	check(cfg.Linear.Poll > 0, "linear.poll", "must be positive")
 	check(cfg.Linear.CloseState != "", "linear.close_state", "must be set")

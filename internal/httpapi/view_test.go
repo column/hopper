@@ -17,7 +17,6 @@ import (
 	"github.com/column/hopper/internal/run"
 	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/task"
-	"github.com/column/hopper/internal/workflow"
 )
 
 func TestViewPutsNeedsYouFirstWithRequestsAndActions(t *testing.T) {
@@ -55,11 +54,14 @@ func TestViewPutsNeedsYouFirstWithRequestsAndActions(t *testing.T) {
 	if len(first.Requests) != 1 || first.Requests[0].ID != question.ID || !slices.Equal(first.Requests[0].Choices, []string{"tabs", "spaces"}) {
 		t.Errorf("first row requests = %+v, want the question with its choices", first.Requests)
 	}
-	if !slices.Equal(first.Actions, []Action{ActionAnswer, ActionSkipReview, ActionClose}) {
-		t.Errorf("first row actions = %v, want answer, skip-review and close", first.Actions)
+	if !slices.Equal(first.Actions, []Action{ActionAnswer, ActionClose}) {
+		t.Errorf("first row actions = %v, want answer and close", first.Actions)
 	}
-	if second.ID != working.ID || second.State != task.Working || !slices.Equal(second.Actions, []Action{ActionSkipReview, ActionClose}) || second.Requests == nil {
-		t.Errorf("second row = %+v, want %s working with no requests, skip-review and close", second, working.ID)
+	if second.ID != working.ID || second.State != task.Working || !slices.Equal(second.Actions, []Action{ActionClose}) || second.Requests == nil {
+		t.Errorf("second row = %+v, want %s working with no requests and close", second, working.ID)
+	}
+	if first.Settings == nil || !first.Settings.AgentReview || !first.Settings.BeforeMerge {
+		t.Errorf("first row settings = %+v, want the defaults", first.Settings)
 	}
 }
 
@@ -246,24 +248,25 @@ func (h *harness) serveSocket(t *testing.T) string {
 	return ""
 }
 
-func TestSkipReview(t *testing.T) {
+func TestSetSetting(t *testing.T) {
 	h := newHarness(t, Config{Dev: true})
-	task, _ := h.task("skipping")
-	path := "/v1/tasks/" + task.ID + "/actions/skip-review"
+	tk, _ := h.task("setting")
+	path := "/v1/tasks/" + tk.ID + "/settings"
 
-	var l store.Loop
-	decodeResponse(t, h.do(http.MethodPost, path, h.token, ""), http.StatusOK, &l)
-	if l.Phase != store.LoopPhaseBen || l.WaitingOn != store.WaitingOnCoder {
-		t.Errorf("loop = %+v, want Ben's review marked for when the coder finishes", l)
+	var got task.Settings
+	decodeResponse(t, h.do(http.MethodPost, path, h.token, `{"setting":"before-merge","on":false}`), http.StatusOK, &got)
+	if got.BeforeMerge || !got.BeforePR || !got.AgentReview {
+		t.Errorf("settings = %+v, want before_merge off", got)
 	}
 	var detail TaskDetail
-	h.getJSON("/v1/tasks/"+task.ID, &detail)
-	if slices.Contains(detail.Task.Actions, ActionSkipReview) || detail.Task.Loop == nil || detail.Task.Loop.Phase != store.LoopPhaseBen {
-		t.Errorf("after skipping, actions = %v and loop = %+v, want no skip-review and Ben's phase", detail.Task.Actions, detail.Task.Loop)
+	h.getJSON("/v1/tasks/"+tk.ID, &detail)
+	if detail.Task.Settings == nil || detail.Task.Settings.BeforeMerge {
+		t.Errorf("detail settings = %+v, want before_merge off", detail.Task.Settings)
 	}
-	decodeResponse(t, h.do(http.MethodPost, path, h.token, ""), http.StatusBadRequest, nil)
-	decodeResponse(t, h.do(http.MethodPost, "/v1/tasks/t-missing/actions/skip-review", h.token, ""), http.StatusNotFound, nil)
-	decodeResponse(t, h.do(http.MethodPost, path, "", ""), http.StatusUnauthorized, nil)
+	decodeResponse(t, h.do(http.MethodPost, path, h.token, `{"setting":"before_merge"}`), http.StatusBadRequest, nil)
+	decodeResponse(t, h.do(http.MethodPost, path, h.token, `{"setting":"yolo","on":true}`), http.StatusBadRequest, nil)
+	decodeResponse(t, h.do(http.MethodPost, "/v1/tasks/t-missing/settings", h.token, `{"setting":"before_pr","on":true}`), http.StatusNotFound, nil)
+	decodeResponse(t, h.do(http.MethodPost, path, "", `{"setting":"before_pr","on":true}`), http.StatusUnauthorized, nil)
 }
 
 func TestCloseTask(t *testing.T) {
@@ -339,35 +342,6 @@ func TestTaskDetailListsLinks(t *testing.T) {
 	h.getJSON("/v1/tasks/"+task.ID, &d)
 	if len(d.Links) != 1 || d.Links[0].Text != "Page" || d.Links[0].URL != "http://localhost:5173/" {
 		t.Errorf("links = %+v", d.Links)
-	}
-}
-
-func TestReviewSkippableMatchesSkipReview(t *testing.T) {
-	agent := &store.Loop{Phase: store.LoopPhaseAgent, WaitingOn: store.WaitingOnReviewer}
-	ben := &store.Loop{Phase: store.LoopPhaseBen, WaitingOn: store.WaitingOnBen}
-	tests := []struct {
-		name  string
-		kind  store.TaskKind
-		stage store.Stage
-		loop  *store.Loop
-		want  bool
-	}{
-		{"queued", store.TaskKindTask, store.StageQueued, nil, true},
-		{"coding", store.TaskKindTask, store.StageCoding, nil, true},
-		{"agent review", store.TaskKindTask, store.StageReview, agent, true},
-		{"review without a loop", store.TaskKindTask, store.StageReview, nil, false},
-		{"already Ben's", store.TaskKindTask, store.StageReview, ben, false},
-		{"skipped while coding", store.TaskKindTask, store.StageCoding, &store.Loop{Phase: store.LoopPhaseBen, WaitingOn: store.WaitingOnCoder}, false},
-		{"landing", store.TaskKindTask, store.StageLanding, ben, false},
-		{"chat", store.TaskKindChat, store.StageCoding, nil, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			v := workflow.TaskView{Task: store.Task{Kind: tt.kind, Stage: tt.stage}, Loop: tt.loop}
-			if got := reviewSkippable(v); got != tt.want {
-				t.Errorf("reviewSkippable = %v, want %v", got, tt.want)
-			}
-		})
 	}
 }
 

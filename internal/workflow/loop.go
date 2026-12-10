@@ -208,56 +208,6 @@ func (s *Service) Ready(ctx context.Context, sessionID, note string) (*store.Loo
 	return current, nil
 }
 
-// SkipReview sends a task's work straight to Ben. Before the agent review
-// starts it marks the loop so the coder's finished turn goes to Ben; during
-// it, Ben gets the work now.
-func (s *Service) SkipReview(ctx context.Context, taskID string) (*store.Loop, error) {
-	t, err := s.store.GetTask(ctx, taskID)
-	if err != nil {
-		return nil, err
-	}
-	if t.Kind != store.TaskKindTask {
-		return nil, validate.Errorf("%s is a %s; only tasks are reviewed", taskID, t.Kind)
-	}
-	coder, err := s.coderSession(ctx, taskID)
-	if err != nil {
-		return nil, err
-	}
-	var diff *diffSnapshot
-	if t.Stage == store.StageReview {
-		diff = s.takeDiff(ctx, taskID)
-	}
-	var saved *store.Loop
-	err = s.store.InTx(ctx, func(tx store.Tx) error {
-		t, err := tx.GetTask(ctx, taskID)
-		if err != nil {
-			return err
-		}
-		l, err := tx.GetLoop(ctx, taskID)
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			return err
-		}
-		switch {
-		case l != nil && l.Phase == store.LoopPhaseBen:
-			return validate.Errorf("%s is already Ben's to review", taskID)
-		case l != nil && t.Stage == store.StageReview:
-			saved = l
-			return s.toBen(ctx, tx, taskID, l, coder, request.Review{Summary: skippedSummary(l.Round)}, diff)
-		case t.Stage == store.StageQueued || t.Stage == store.StageCoding:
-			saved = &store.Loop{TaskID: taskID, Round: 1, Phase: store.LoopPhaseBen, WaitingOn: store.WaitingOnCoder}
-			return tx.SaveLoop(ctx, saved)
-		default:
-			return validate.Errorf("%s is in %s; there is no agent review to skip", taskID, t.Stage)
-		}
-	})
-	diff.settle(err)
-	if err != nil {
-		return nil, err
-	}
-	slog.Info("skip the agent review", "task", taskID, "stage", t.Stage)
-	return saved, nil
-}
-
 // loopSession is the live session sessionID, which must hold role.
 func (s *Service) loopSession(
 	ctx context.Context,
@@ -463,7 +413,15 @@ func (s *Service) maybeStartReviewer(ctx context.Context, taskID string) error {
 	if err != nil {
 		return err
 	}
-	launched := slices.DeleteFunc(slices.Clone(reviewers), func(sess store.Session) bool { return sess.TmuxName == "" })
+	// A reviewer that ended before the loop was last reset belonged to an
+	// earlier agent review, such as one Ben turned off.
+	reset, err := s.store.LastLoopReset(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	launched := slices.DeleteFunc(slices.Clone(reviewers), func(sess store.Session) bool {
+		return sess.TmuxName == "" || sess.Ended() && !sess.EndedAt.After(reset)
+	})
 	if slices.ContainsFunc(launched, func(sess store.Session) bool { return !sess.Ended() }) {
 		return nil
 	}

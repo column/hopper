@@ -74,7 +74,7 @@ func (s *Service) ApplyPR(ctx context.Context, taskID string, now pr.Status) err
 		return err
 	}
 	steps := pr.Next(prev, now, policy)
-	cards, err := s.prCards(ctx, *t, now, repo, steps)
+	cards, err := s.prCards(ctx, *t, prev, now, repo, steps)
 	if err != nil {
 		return err
 	}
@@ -352,18 +352,27 @@ func hasPR(now pr.Status) bool {
 
 // prCards builds the cards the steps ask for, reading what they show (the
 // brief, CODEOWNERS) before the transaction that raises them.
-func (s *Service) prCards(ctx context.Context, t store.Task, now pr.Status, repo config.Repo, steps []pr.Step) ([]checkpointStep, error) {
+func (s *Service) prCards(
+	ctx context.Context, t store.Task, prev pr.Stored, now pr.Status, repo config.Repo, steps []pr.Step,
+) ([]checkpointStep, error) {
 	var cards []checkpointStep
 	link := request.PR{Number: now.Number, URL: now.URL, Title: request.PRTitleWithin(now.Title)}
+	settings, err := s.Settings(ctx, t.ID)
+	if err != nil {
+		return nil, err
+	}
 	for _, st := range steps {
 		switch st.Kind {
 		case pr.AskReviewers:
 			card := request.Reviewers{PR: link, CI: string(now.CI), Reviewbot: repo.Reviewbot, Why: request.Why(st.Why), Key: st.Key,
 				Suggested: s.suggestReviewers(ctx, t, now, repo)}
-			cards = append(cards, func(ctx context.Context, tx store.Tx) error {
-				return s.checkpoint(ctx, tx, t.ID, request.CheckpointBeforeReviewers,
-					raiseCard(t.ID, store.RequestReviewers, &card), s.awaitReviewers(t.ID, now.Number, nil))
-			})
+			if !settings.BeforeReviewers {
+				if step := s.autoReviewers(ctx, t.ID, now, card); step != nil {
+					cards = append(cards, step)
+					continue
+				}
+			}
+			cards = append(cards, raiseCard(t.ID, store.RequestReviewers, &card))
 		case pr.AskMerge:
 			b, err := s.briefOrEmpty(ctx, t.ID)
 			if err != nil {
@@ -371,10 +380,17 @@ func (s *Service) prCards(ctx context.Context, t store.Task, now pr.Status, repo
 			}
 			card := request.Merge{PR: link, CI: string(now.CI), Approvals: now.Approvals(), Head: now.HeadSHA, Key: st.Key,
 				Summary: request.MergeSummaryWithin(cmp.Or(strings.TrimSpace(b.Status), now.Title))}
-			cards = append(cards, func(ctx context.Context, tx store.Tx) error {
-				return s.checkpoint(ctx, tx, t.ID, request.CheckpointBeforeMerge,
-					raiseCard(t.ID, store.RequestMerge, &card), s.awaitMerge(t.ID, now.Number))
-			})
+			if !settings.BeforeMerge {
+				if reviewersOutstanding(prev, now, steps) {
+					slog.Info("ask before merging is off; waiting on reviewers before merging", "task", t.ID, "pr", now.Number)
+					continue
+				}
+				if step := s.autoMerge(ctx, t.ID, now, card); step != nil {
+					cards = append(cards, step)
+					continue
+				}
+			}
+			cards = append(cards, raiseCard(t.ID, store.RequestMerge, &card))
 		case pr.AskClose:
 			b, err := s.briefOrEmpty(ctx, t.ID)
 			if err != nil {
@@ -414,6 +430,88 @@ func (s *Service) prCards(ctx context.Context, t store.Task, now pr.Status, repo
 		}
 	}
 	return cards, nil
+}
+
+// autoReviewers asks GitHub for reviewers without Ben, because the task's
+// before_reviewers setting is off: reviewbot first when the repo has it,
+// otherwise the code owners it suggests. It returns the step that records
+// it, or nil when there is nobody to ask or GitHub refused, and Ben gets the
+// card instead.
+func (s *Service) autoReviewers(ctx context.Context, taskID string, now pr.Status, card request.Reviewers) checkpointStep {
+	picks := autoPicks(card)
+	if len(picks) == 0 {
+		slog.Info("ask for reviewers is off, but there is nobody to ask; asking Ben", "task", taskID, "pr", now.Number)
+		return nil
+	}
+	if err := s.callGH(ctx, func(ctx context.Context) error { return pr.RequestReviewers(ctx, s.gh, now.URL, picks) }); err != nil {
+		slog.Warn("ask for reviewers is off, but requesting them failed; asking Ben", "task", taskID, "pr", now.Number, "err", err)
+		return nil
+	}
+	a := request.Answer{Option: request.OptionRequestReviewers, Picks: picks}
+	did := fmt.Sprintf("asked %s to review PR #%d", strings.Join(picks, ", "), now.Number)
+	return s.autoAnswered(taskID, store.RequestReviewers, &card, a, request.CheckpointBeforeReviewers, did,
+		s.awaitReviewers(taskID, now.Number, picks))
+}
+
+// autoPicks is who hopper asks on its own: reviewbot for the first review
+// when the repo has it; after that, or without it, the suggested code owners.
+func autoPicks(card request.Reviewers) []string {
+	if card.Reviewbot && card.Why == request.Why(pr.WhyFirst) {
+		return []string{pr.ReviewbotLogin}
+	}
+	var picks []string
+	for _, login := range card.Suggested {
+		if !strings.EqualFold(login, pr.ReviewbotLogin) {
+			picks = append(picks, login)
+		}
+	}
+	return picks
+}
+
+// autoMerge merges without Ben, because the task's before_merge setting is
+// off, only when GitHub says every rule is met: the merge state is CLEAN (or
+// only hooks are pending), checks pass and the review decision is approved
+// or not required. The merge names the head, so a new commit stops it, and
+// never uses admin rights. It returns the step that records it, or nil, and
+// Ben gets the card instead.
+func (s *Service) autoMerge(ctx context.Context, taskID string, now pr.Status, card request.Merge) checkpointStep {
+	if !autoMergeable(now) {
+		slog.Info("ask before merging is off, but GitHub does not show the PR clean, passing and approved; asking Ben",
+			"task", taskID, "pr", now.Number, "merge_state", now.MergeState, "ci", now.CI, "review", now.ReviewDecision)
+		return nil
+	}
+	if err := s.callGH(ctx, func(ctx context.Context) error { return pr.Merge(ctx, s.gh, now.URL, now.HeadSHA) }); err != nil {
+		slog.Warn("ask before merging is off, but the merge failed; asking Ben", "task", taskID, "pr", now.Number, "err", err)
+		return nil
+	}
+	did := fmt.Sprintf("merged PR #%d at %.7s", now.Number, now.HeadSHA)
+	return s.autoAnswered(taskID, store.RequestMerge, &card, request.Answer{Option: request.OptionMerge}, request.CheckpointBeforeMerge, did,
+		s.awaitMerge(taskID, now.Number))
+}
+
+// reviewersOutstanding is a review still to come: reviewers being picked
+// now or on Ben's open card, or asked and not yet answered. An automatic
+// merge waits for them, even when GitHub's rules would let it through; the
+// merge is asked again at the next poll.
+func reviewersOutstanding(prev pr.Stored, now pr.Status, steps []pr.Step) bool {
+	return prev.Open[pr.AskReviewers] || len(now.Requested) > 0 ||
+		slices.ContainsFunc(steps, func(st pr.Step) bool { return st.Kind == pr.AskReviewers })
+}
+
+// autoMergeable is GitHub saying the PR may merge with nothing outstanding:
+// stricter than CanMerge, which lets Ben choose to merge an UNSTABLE PR.
+func autoMergeable(now pr.Status) bool {
+	switch strings.ToUpper(now.MergeState) {
+	case "CLEAN", "HAS_HOOKS":
+	default:
+		return false
+	}
+	switch now.ReviewDecision {
+	case "APPROVED", "":
+	default:
+		return false
+	}
+	return now.State == pr.Open && now.CI == pr.CIPassing && now.HeadSHA != ""
 }
 
 // raiseCard raises a daemon card for the task in the caller's transaction.

@@ -8,6 +8,7 @@ import (
 
 	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/task"
 )
 
 // answeringBen reports whether sess is a coder whose turn is answering Ben's
@@ -28,6 +29,30 @@ func (s *Service) answeringBen(ctx context.Context, sess *store.Session) (bool, 
 		return false, err
 	}
 	return l.Phase == store.LoopPhaseBen && l.WaitingOn == store.WaitingOnCoder, nil
+}
+
+// agentReviewTurnedOnSinceBen is agent review turned on, and left on, since
+// Ben last answered a review card: he wants the agent review that the
+// coder's next finished turn starts, not another round of his own.
+func agentReviewTurnedOnSinceBen(ctx context.Context, tx store.Tx, taskID string) (bool, error) {
+	changes, err := tx.SettingChanges(ctx, taskID)
+	if err != nil {
+		return false, err
+	}
+	var last *store.SettingChange
+	for i := range changes {
+		if changes[i].Setting == string(task.SettingAgentReview) {
+			last = &changes[i]
+		}
+	}
+	if last == nil || !last.On {
+		return false, nil
+	}
+	answered, err := tx.LastAnswerSeq(ctx, taskID, store.RequestReview)
+	if err != nil {
+		return false, err
+	}
+	return last.Seq > answered, nil
 }
 
 // threadsReplied keeps the coder's turn going when a sent comment of Ben's
@@ -74,7 +99,7 @@ func (s *Service) nextRound(ctx context.Context, sess *store.Session) (bool, err
 	}
 	diff := s.takeDiff(ctx, sess.TaskID)
 	var open []string
-	raised := false
+	raised, reviewStarts := false, false
 	err = s.store.InTx(ctx, func(tx store.Tx) error {
 		t, err := tx.GetTask(ctx, sess.TaskID)
 		if err != nil || t.Stage != store.StageReview {
@@ -86,6 +111,14 @@ func (s *Service) nextRound(ctx context.Context, sess *store.Session) (bool, err
 		}
 		if l.Phase != store.LoopPhaseBen || l.WaitingOn != store.WaitingOnCoder {
 			return nil
+		}
+		on, err := agentReviewTurnedOnSinceBen(ctx, tx, sess.TaskID)
+		if err != nil {
+			return err
+		}
+		if on {
+			reviewStarts = true
+			return s.startAgentReview(ctx, tx, sess.TaskID, s.ticketFor(ctx, *t))
 		}
 		if open, _, err = unanswered(ctx, tx, sess.TaskID); err != nil {
 			return err
@@ -100,6 +133,11 @@ func (s *Service) nextRound(ctx context.Context, sess *store.Session) (bool, err
 		}, s.openPR(sess.TaskID))
 	})
 	diff.settle(err)
+	if err == nil && reviewStarts {
+		slog.Info("the coder answered Ben's comments, and agent review is on; started it", "task", sess.TaskID)
+		s.WakeStarts()
+		return true, nil
+	}
 	if err != nil || !raised {
 		return true, err
 	}

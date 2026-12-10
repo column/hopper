@@ -27,6 +27,7 @@ const (
 	EventMessageQueued     EventType = "message.queued"
 	EventMessageDelivered  EventType = "message.delivered"
 	EventMessageSendFailed EventType = "message.send_failed"
+	EventMessageDropped    EventType = "message.dropped"
 )
 
 // Message is one entry in the outbox: text for whichever session holds a
@@ -103,6 +104,49 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, messageValues(&m)...)
 		return nil, err
 	}
 	return &m, nil
+}
+
+// DropPending marks the task's pending messages for role failed with why,
+// so nothing delivers them, and returns how many it dropped.
+func (tx Tx) DropPending(ctx context.Context, taskID string, role SessionRole, why string) (int, error) {
+	rows, err := tx.tx.QueryContext(ctx, `
+SELECT `+messageColumns+`
+FROM message
+WHERE
+    task_id = ?
+    AND role = ?
+    AND state = ?
+ORDER BY created_at, rowid`, taskID, role, MessagePending)
+	if err != nil {
+		return 0, fmt.Errorf("query pending messages for %s: %w", taskID, err)
+	}
+	var pending []*Message
+	for rows.Next() {
+		m, err := scanMessage(rows)
+		if err != nil {
+			rows.Close()
+			return 0, err
+		}
+		pending = append(pending, m)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return 0, fmt.Errorf("read pending messages for %s: %w", taskID, err)
+	}
+	for _, m := range pending {
+		m.State, m.LastError = MessageFailed, why
+		if _, err := tx.tx.ExecContext(ctx, `
+UPDATE message
+SET
+    state = ?,
+    last_error = ?
+WHERE id = ?`, m.State, m.LastError, m.ID); err != nil {
+			return 0, fmt.Errorf("drop message %s: %w", m.ID, err)
+		}
+		if err := appendMessageEvent(ctx, tx.tx, tx.now, EventMessageDropped, m); err != nil {
+			return 0, err
+		}
+	}
+	return len(pending), nil
 }
 
 func (s *Store) GetMessage(ctx context.Context, id string) (*Message, error) {

@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/task"
 	"github.com/column/hopper/internal/workflow"
 )
 
@@ -115,4 +116,29 @@ func (srv *Server) taskClose(ctx context.Context, params json.RawMessage) (any, 
 		return nil, err
 	}
 	return srv.flow.CloseTask(ctx, p.ID, p.CloseOptions)
+}
+
+// taskSet changes one of a task's settings: the task named by id, or else
+// the session's.
+func (srv *Server) taskSet(ctx context.Context, params json.RawMessage) (any, error) {
+	var p struct {
+		ID        string `json:"id"`
+		SessionID string `json:"session_id"`
+		Setting   string `json:"setting"`
+		On        *bool  `json:"on"`
+	}
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	if p.ID == "" && p.SessionID == "" {
+		return nil, invalidf("name the task, or run this in a hopper session")
+	}
+	if p.On == nil {
+		return nil, invalidf("missing on")
+	}
+	setting, err := task.ParseSetting(p.Setting)
+	if err != nil {
+		return nil, invalidf("%v", err)
+	}
+	return srv.flow.SetSetting(ctx, workflow.SettingChange{TaskID: p.ID, SessionID: p.SessionID, Setting: setting, On: *p.On})
 }

@@ -26,7 +26,7 @@ agents:
   coder:    {harness: claude, model: opus}
   reviewer: {harness: codex}                 # unset = the harness the coder is not using
 review:      {auto: true, max_rounds: 5}
-checkpoints: {before_pr: ask, before_reviewers: ask, before_merge: ask}   # only ask is accepted
+checkpoints: {before_pr: ask, before_reviewers: ask, before_merge: ask}   # ask or auto: each is the default of a per-task setting
 linear:      {poll: 60s, close_state: Validation, agent_states: [In Progress, Validation]}   # what hopper ticket state accepts
 github:      {poll: 30s}
 spare:       {repo: column, harness: claude, max_age: 30m}
@@ -152,8 +152,8 @@ func TestErrorsNameTheKey(t *testing.T) {
 		{"an unknown top-level key", "concurency: 3\n", "line 1: unknown key concurency"},
 		{"an unknown nested key", "review: {auto: true, rounds: 2}\n", "unknown key rounds"},
 		{"an unknown repo key", "repos:\n  x: {path: /x, vendored: true}\n", "line 2: unknown key vendored"},
-		{"a checkpoint other than ask", "checkpoints: {before_merge: auto}\n", `checkpoints.before_merge: only "ask" is accepted, got "auto"`},
-		{"an empty checkpoint", "checkpoints: {before_pr: ''}\n", `checkpoints.before_pr: only "ask" is accepted, got ""`},
+		{"a checkpoint other than ask or auto", "checkpoints: {before_merge: yolo}\n", `checkpoints.before_merge: must be "ask" or "auto", got "yolo"`},
+		{"an empty checkpoint", "checkpoints: {before_pr: ''}\n", `checkpoints.before_pr: must be "ask" or "auto", got ""`},
 		{"a zero cap", "concurrency: 0\n", "concurrency: must be at least 1"},
 		{"a repo without a path", "repos:\n  x: {github: a/x}\n", "repos.x.path: must be an absolute path"},
 		{"a relative repo path", "repos:\n  x: {path: src/x}\n", "repos.x.path: must be an absolute path"},

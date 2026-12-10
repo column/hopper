@@ -12,6 +12,7 @@ import (
 	"github.com/column/hopper/internal/config"
 	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/task"
 )
 
 // toBensCard runs the harness's task through an agent review that approves,
@@ -190,9 +191,11 @@ func TestAnUnusedDiffSnapshotIsRemoved(t *testing.T) {
 	h.change(h.inWorktree())
 	h.toBensCard()
 
-	// Ben already has it, so skipping takes a snapshot and then uses none.
-	_, err := h.flow.SkipReview(h.ctx, h.task.ID)
-	wantInvalid(t, err, "already Ben's to review")
+	// Ben already has it, so turning agent review off takes a snapshot and
+	// then uses none.
+	if _, err := h.flow.SetSetting(h.ctx, SettingChange{TaskID: h.task.ID, Setting: task.SettingAgentReview}); err != nil {
+		t.Fatal(err)
+	}
 	entries, err := os.ReadDir(filepath.Join(docs, h.task.ID))
 	if err != nil {
 		t.Fatal(err)
@@ -217,7 +220,7 @@ func TestAnAgentReviewCannotSetTheDaemonsFields(t *testing.T) {
 	}
 }
 
-func TestCheckpointAsksOnlyUnderTheAskPolicy(t *testing.T) {
+func TestCheckpointAsksOnlyWithItsSettingOn(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	var asked, acted int
@@ -228,7 +231,8 @@ func TestCheckpointAsksOnlyUnderTheAskPolicy(t *testing.T) {
 			return h.flow.checkpoint(h.ctx, tx, h.task.ID, cp, ask, act)
 		})
 	}
-	for _, cp := range []Checkpoint{request.CheckpointBeforePR, request.CheckpointBeforeReviewers, request.CheckpointBeforeMerge} {
+	all := []Checkpoint{request.CheckpointBeforePR, request.CheckpointBeforeReviewers, request.CheckpointBeforeMerge}
+	for _, cp := range all {
 		if err := check(cp); err != nil {
 			t.Errorf("%s: %v", cp, err)
 		}
@@ -237,12 +241,22 @@ func TestCheckpointAsksOnlyUnderTheAskPolicy(t *testing.T) {
 		t.Errorf("asked %d, acted %d; want 3 and 0", asked, acted)
 	}
 
-	h.flow.cfg.Checkpoints.BeforePR = config.Checkpoint("auto")
-	if err := check(request.CheckpointBeforePR); err == nil || asked != 3 || acted != 0 {
-		t.Errorf("an unknown policy: err %v, asked %d, acted %d", err, asked, acted)
+	h.flow.cfg.Checkpoints.BeforePR = config.CheckpointAuto
+	if err := check(request.CheckpointBeforePR); err != nil || asked != 3 || acted != 1 {
+		t.Errorf("auto by config: err %v, asked %d, acted %d", err, asked, acted)
 	}
-	if err := check("before_lunch"); err == nil {
-		t.Error("an unknown checkpoint is not an error")
+	h.set(task.SettingBeforePR, true)
+	h.set(task.SettingBeforeMerge, false)
+	for _, cp := range all {
+		if err := check(cp); err != nil {
+			t.Errorf("%s: %v", cp, err)
+		}
+	}
+	if asked != 5 || acted != 2 {
+		t.Errorf("asked %d, acted %d; want 5 and 2", asked, acted)
+	}
+	if auto := autoEvents(t, h.store, h.task.ID); len(auto) != 2 {
+		t.Errorf("recorded %+v, want both acts", auto)
 	}
 }
 

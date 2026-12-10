@@ -13,6 +13,7 @@ import (
 	"github.com/column/hopper/internal/brief"
 	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/task"
 	"github.com/column/hopper/internal/testkit/gitorigin"
 	"github.com/column/hopper/internal/validate"
 )
@@ -444,12 +445,8 @@ func TestAFinishedCoderTurnStartsTheAgentReview(t *testing.T) {
 func TestAFinishedCoderTurnGoesToBenWithoutAReview(t *testing.T) {
 	t.Parallel()
 	for name, skip := range map[string]func(h *harness){
-		"review.auto off": func(h *harness) { h.flow.cfg.Review.Auto = false },
-		"skip-review": func(h *harness) {
-			if _, err := h.flow.SkipReview(h.ctx, h.task.ID); err != nil {
-				h.t.Fatalf("skip review: %v", err)
-			}
-		},
+		"review.auto off":  func(h *harness) { h.flow.cfg.Review.Auto = false },
+		"agent review off": func(h *harness) { h.set(task.SettingAgentReview, false) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
@@ -494,21 +491,6 @@ func TestACoderTurnWithNoChangesOrSomethingOpenStartsNoReview(t *testing.T) {
 	if stage := h.stage(); stage != store.StageCoding {
 		t.Errorf("stage = %s; Ben's open review holds the task", stage)
 	}
-}
-
-func TestSkipReviewDuringTheAgentReviewSendsItToBenNow(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t)
-	h.inAgentReview()
-	if _, err := h.flow.SkipReview(h.ctx, h.task.ID); err != nil {
-		t.Fatalf("skip review: %v", err)
-	}
-	open := h.open()
-	if len(open) != 1 || payloadOf[request.Review](t, open[0]).Summary != "Sent to you before the agent review finished, at round 1." {
-		t.Fatalf("open = %+v", open)
-	}
-	_, err := h.flow.SkipReview(h.ctx, h.task.ID)
-	wantInvalid(t, err, "is already Ben's to review")
 }
 
 func TestTheReviewerIsStartedOnce(t *testing.T) {

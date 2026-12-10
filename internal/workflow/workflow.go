@@ -462,6 +462,8 @@ type TaskView struct {
 	// OpeningSince is when the task moved to the pr stage, while its PR is
 	// not open yet: the page warns once opening it takes a while.
 	OpeningSince time.Time `json:"opening_since,omitzero"`
+	// Settings are a task's toggles; a chat has none.
+	Settings *task.Settings `json:"settings,omitempty"`
 }
 
 // PRView is the task's PR as the watcher last read it, the PR waits the task
@@ -592,9 +594,18 @@ func (s *Service) taskView(ctx context.Context, t store.Task, q *startQueue) (Ta
 			return TaskView{}, err
 		}
 	}
+	var settings *task.Settings
+	if t.Kind == store.TaskKindTask {
+		folded, err := s.Settings(ctx, t.ID)
+		if err != nil {
+			return TaskView{}, err
+		}
+		settings = &folded
+	}
 	verdict := task.Reduce(in)
 	return TaskView{
 		OpeningSince: opening,
+		Settings:     settings,
 		PROpen:       t.PRURL != "" && p != nil && p.State == store.PROpen,
 		PR:           p,
 		Task:         t,

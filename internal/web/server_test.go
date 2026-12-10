@@ -367,6 +367,7 @@ func TestTaskWritesAreRelayed(t *testing.T) {
 	h.do(call{method: "POST", path: "/api/tasks", body: `{"kind":"chat"}`, cookie: h.cookie, header: write})
 	h.do(call{method: "POST", path: "/api/tasks/t%2F1/actions/say", body: `{"text":"hi"}`, cookie: h.cookie, header: write})
 	h.do(call{method: "POST", path: "/api/tasks/t-1/actions/promote", body: `{"title":"x","parent":"ENG-1"}`, cookie: h.cookie, header: write})
+	h.do(call{method: "POST", path: "/api/tasks/t-1/settings", body: `{"setting":"before_pr","on":false}`, cookie: h.cookie, header: write})
 	resp, _ := h.do(call{method: "POST", path: "/api/tasks", body: `{"kind":"chat"}`, cookie: h.cookie})
 	if resp.StatusCode != http.StatusForbidden {
 		t.Errorf("a new chat without the page's Origin: %d", resp.StatusCode)
@@ -375,6 +376,7 @@ func TestTaskWritesAreRelayed(t *testing.T) {
 		{"POST", "/v1/tasks", `{"kind":"chat"}`},
 		{"POST", "/v1/tasks/t%2F1/actions/say", `{"text":"hi"}`},
 		{"POST", "/v1/tasks/t-1/actions/promote", `{"title":"x","parent":"ENG-1"}`},
+		{"POST", "/v1/tasks/t-1/settings", `{"setting":"before_pr","on":false}`},
 	}
 	if got := h.relayed(); !slices.Equal(got, want) {
 		t.Errorf("relayed %+v, want %+v", got, want)

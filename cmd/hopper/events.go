@@ -192,6 +192,18 @@ func eventDetail(e store.Event) string {
 			return fmt.Sprintf("url=%s session=%s", c.URL, c.SessionID)
 		}
 		return fmt.Sprintf("url=%s label=%q session=%s", c.URL, c.Label, c.SessionID)
+	case e.Type == store.EventSettingChanged:
+		var c store.SettingChange
+		if err := json.Unmarshal(e.Payload, &c); err != nil {
+			return ""
+		}
+		return fmt.Sprintf("setting=%s on=%t by=%s", c.Setting, c.On, c.By)
+	case e.Type == store.EventCheckpointAuto:
+		var c store.CheckpointAuto
+		if err := json.Unmarshal(e.Payload, &c); err != nil {
+			return ""
+		}
+		return fmt.Sprintf("checkpoint=%s request=%s %s", c.Checkpoint, c.RequestID, c.Did)
 	case strings.HasPrefix(string(e.Type), "loop."):
 		var le store.LoopEvent
 		if err := json.Unmarshal(e.Payload, &le); err != nil {

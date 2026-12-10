@@ -12,6 +12,7 @@ import (
 
 	"github.com/column/hopper/internal/api"
 	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/task"
 	"github.com/column/hopper/internal/workflow"
 )
 
@@ -137,6 +138,63 @@ you pass --discard, which deletes that work with the worktree, or
 	},
 }
 
+var taskSetCmd = &cobra.Command{
+	Use:   "set <setting> on|off [<task-id>]",
+	Short: "Turn one of a task's settings on or off",
+	Long: `Turn one of a task's settings on or off. It stays that way until changed.
+
+Settings:
+  agent_review       the agent review runs before the work comes to Ben.
+                     Off during the agent review stops the reviewer and sends
+                     the work to Ben; on while Ben's review card is open closes
+                     the card and starts the agent review.
+  before_pr          Ben reviews the diff before the coder opens the PR.
+  before_reviewers   Ben picks the PR's reviewers.
+  before_merge       Ben merges the PR. Off, hopper merges only when GitHub
+                     shows it clean, passing and approved.
+
+A checkpoint that is off does its step at the point its card would have been
+raised, and records it on the task. Without <task-id>, the task of the hopper
+session it runs in.`,
+	Args: cobra.RangeArgs(2, 3),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		var on bool
+		switch args[1] {
+		case "on":
+			on = true
+		case "off":
+		default:
+			return fmt.Errorf("say on or off, not %q", args[1])
+		}
+		params := map[string]any{"setting": args[0], "on": on}
+		if len(args) == 3 {
+			params["id"] = args[2]
+		} else {
+			id, err := agentSession("task set")
+			if err != nil {
+				return fmt.Errorf("%w; name the task: hopper task set %s %s <task-id>", err, args[0], args[1])
+			}
+			params["session_id"] = id
+		}
+		c, err := daemonClient()
+		if err != nil {
+			return err
+		}
+		var s task.Settings
+		if err := c.Call(cmd.Context(), "task.set", params, &s); err != nil {
+			return err
+		}
+		for _, setting := range task.AllSettings {
+			state := "off"
+			if s.On(setting) {
+				state = "on"
+			}
+			fmt.Printf("%-17s %s\n", setting, state)
+		}
+		return nil
+	},
+}
+
 func briefMark(t workflow.TaskView) string {
 	if t.BriefStale {
 		return "stale"
@@ -170,6 +228,6 @@ func init() {
 	taskCloseCmd.Flags().Bool("discard", false, "Remove the worktree and local branch even with unpushed work in them")
 	taskCloseCmd.MarkFlagsMutuallyExclusive("keep-worktree", "discard")
 	taskCloseCmd.Flags().Bool("no-linear", false, "Leave the ticket where it is in Linear")
-	taskCmd.AddCommand(taskNewCmd, taskLsCmd, taskCloseCmd)
+	taskCmd.AddCommand(taskNewCmd, taskLsCmd, taskCloseCmd, taskSetCmd)
 	rootCmd.AddCommand(taskCmd)
 }
