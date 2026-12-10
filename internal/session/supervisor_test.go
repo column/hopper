@@ -628,3 +628,122 @@ func TestAReplacementIsDroppedWhenTheTaskMovesOnDuringTheStagger(t *testing.T) {
 		t.Errorf("%d replacements, want only the one before the wait", len(r.runner.started)-2)
 	}
 }
+
+func TestACoderThatNeverStartsRaisesAnErrorAndIsStopped(t *testing.T) {
+	r := newSuperviseRig(t)
+	task := r.task(store.StageCoding)
+	sess := r.session(task.ID, "")
+
+	r.clock = r.clock.Add(noStartTimeout - time.Second)
+	r.supervise()
+	if got := r.newest(task.ID); got.Ended() || len(r.sup.blocked) != 0 {
+		t.Fatalf("session %+v, blocked %q; want it left to start for 90s", got, r.sup.blocked)
+	}
+
+	r.clock = r.clock.Add(2 * time.Second)
+	r.supervise()
+	if len(r.sup.blocked) != 1 || !strings.Contains(r.sup.blocked[0], "did not start within 1m30s") || !strings.Contains(r.sup.blocked[0], sess.ID) {
+		t.Fatalf("blocked = %q, want one error saying %s did not start", r.sup.blocked, sess.ID)
+	}
+	if got := r.newest(task.ID); got.ID != sess.ID || !got.Ended() {
+		t.Errorf("session = %+v, want %s stopped", got, sess.ID)
+	}
+	r.supervise()
+	if len(r.runner.started) != 1 || len(r.sup.failures) != 0 {
+		t.Errorf("after the error: starts %d, failures %q; want the coder left for Ben", len(r.runner.started), r.sup.failures)
+	}
+}
+
+func TestACodexSessionWaitingForInputHasStarted(t *testing.T) {
+	r := newSuperviseRig(t)
+	ready, blank := r.task(store.StageCoding), r.task(store.StageCoding)
+	waiting, err := r.svc.Start(r.ctx, Start{TaskID: ready.ID, Harness: "codex"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loading, err := r.svc.Start(r.ctx, Start{TaskID: blank.ID, Harness: "codex"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.runner.screens = map[string]string{
+		waiting.TmuxName: ">_ OpenAI Codex (v0.172.0)\n\n› Ask Codex to do anything\n",
+		loading.TmuxName: ">_ OpenAI Codex (v0.172.0)\n",
+	}
+	r.clock = r.clock.Add(10 * time.Minute)
+
+	r.supervise()
+
+	if got, _ := r.st.GetSession(r.ctx, waiting.ID); got.Ended() {
+		t.Errorf("the Codex session waiting for input was stopped: %+v", got)
+	}
+	if got, _ := r.st.GetSession(r.ctx, loading.ID); !got.Ended() {
+		t.Errorf("the Codex session with no input box is still live: %+v", got)
+	}
+	if len(r.sup.blocked) != 1 || !strings.Contains(r.sup.blocked[0], loading.ID) {
+		t.Errorf("blocked = %q, want one error for %s", r.sup.blocked, loading.ID)
+	}
+}
+
+func TestASessionAdoptedByANewDaemonHasNinetySecondsFromItsStart(t *testing.T) {
+	r := newSuperviseRig(t)
+	task := r.task(store.StageCoding)
+	sess := r.session(task.ID, "")
+	r.clock = r.clock.Add(time.Hour)
+	r.svc.since = r.clock
+
+	r.supervise()
+	if got := r.newest(task.ID); got.Ended() {
+		t.Fatalf("an adopted session was stopped as the daemon started: %+v", got)
+	}
+	r.clock = r.clock.Add(noStartTimeout + time.Second)
+	r.supervise()
+	if got := r.newest(task.ID); got.ID != sess.ID || !got.Ended() {
+		t.Errorf("session = %+v, want %s stopped 90s after the daemon started", got, sess.ID)
+	}
+}
+
+func TestAReviewerThatNeverStartsIsStoppedWithNoError(t *testing.T) {
+	r := newSuperviseRig(t)
+	task := r.task(store.StageReview)
+	err := r.st.InTx(r.ctx, func(tx store.Tx) error {
+		return tx.SaveLoop(r.ctx, &store.Loop{TaskID: task.ID, Round: 1, Phase: store.LoopPhaseAgent, WaitingOn: store.WaitingOnReviewer})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	coder := r.session(task.ID, "n-coder")
+	r.turn(coder.ID)
+	reviewer, err := r.svc.Start(r.ctx, Start{TaskID: task.ID, Role: store.SessionRoleReview, Harness: "codex"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.clock = r.clock.Add(noStartTimeout + time.Second)
+
+	r.supervise()
+
+	if got, _ := r.st.GetSession(r.ctx, reviewer.ID); !got.Ended() {
+		t.Errorf("the reviewer that never started %+v is still live", got)
+	}
+	if len(r.sup.blocked) != 0 {
+		t.Errorf("blocked = %q; the workflow sends the work to Ben when the reviewer ends", r.sup.blocked)
+	}
+}
+
+func TestACodexSessionThatShowedItsInputBoxStaysStartedWhileADraftHidesIt(t *testing.T) {
+	r := newSuperviseRig(t)
+	chat := r.task(store.StageCoding)
+	sess, err := r.svc.Start(r.ctx, Start{TaskID: chat.ID, Harness: "codex"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.runner.screens = map[string]string{sess.TmuxName: "› Ask Codex to do anything\n"}
+	r.supervise()
+
+	r.runner.screens[sess.TmuxName] = "› fix the flaky te\n"
+	r.clock = r.clock.Add(10 * time.Minute)
+	r.supervise()
+
+	if got, _ := r.st.GetSession(r.ctx, sess.ID); got.Ended() || len(r.sup.blocked) != 0 {
+		t.Errorf("session %+v, blocked %q; a draft in the input box stopped a session that had started", got, r.sup.blocked)
+	}
+}

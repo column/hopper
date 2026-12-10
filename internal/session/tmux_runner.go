@@ -20,6 +20,7 @@ const (
 	defaultConfirmTimeout = 5 * time.Second
 	defaultPasteSettle    = 200 * time.Millisecond
 	defaultPollInterval   = 2 * time.Second
+	defaultReadyPoll      = 500 * time.Millisecond
 	maxSendAttempts       = 4
 	maxRememberedPrompts  = 16
 )
@@ -38,6 +39,7 @@ type TmuxRunner struct {
 	confirmTimeout time.Duration
 	pasteSettle    time.Duration
 	pollInterval   time.Duration
+	readyPoll      time.Duration
 
 	prepareMu sync.Mutex
 	events    chan Event
@@ -53,9 +55,12 @@ type liveSession struct {
 	started  bool
 	running  bool
 	ended    bool
-	prompts  []string
-	changed  chan struct{}
-	sending  chan struct{}
+	// ready is the harness's ReadyOnScreen, for a harness that reports its
+	// start only with its first turn.
+	ready   func(screen string) bool
+	prompts []string
+	changed chan struct{}
+	sending chan struct{}
 }
 
 func NewTmuxRunner(
@@ -72,6 +77,7 @@ func NewTmuxRunner(
 		confirmTimeout: defaultConfirmTimeout,
 		pasteSettle:    defaultPasteSettle,
 		pollInterval:   defaultPollInterval,
+		readyPoll:      defaultReadyPoll,
 		events:         make(chan Event, 64),
 		live:           map[string]*liveSession{},
 	}
@@ -182,7 +188,7 @@ func (r *TmuxRunner) StartSession(ctx context.Context, spec Spec) (Ref, error) {
 
 	// Track before launching: the harness can report SessionStart before
 	// new-session returns.
-	r.track(ref, false, false, false)
+	r.track(ref, false, false, false).ready = kind.ReadyOnScreen
 	err = r.tmux.NewSession(ctx, tmux.Session{
 		Name:    ref.TmuxName,
 		Dir:     spec.Dir,
@@ -237,8 +243,15 @@ func (r *TmuxRunner) configure(ctx context.Context, name string) {
 	}
 }
 
-func (r *TmuxRunner) Watch(ref Ref, running bool) {
-	r.track(ref, true, true, running)
+// Watch adopts a session. One whose harness reports its start only with the
+// first turn, and has not taken one, is started once its screen is ready.
+func (r *TmuxRunner) Watch(ref Ref, a Adopted) {
+	var ready func(string) bool
+	if kind, err := r.lookup(a.Harness); err == nil {
+		ready = kind.ReadyOnScreen
+	}
+	started := a.Started || a.Running || ready == nil
+	r.track(ref, true, started, a.Running).ready = ready
 }
 
 func (r *TmuxRunner) Observe(ev Event) {
@@ -285,7 +298,7 @@ func (r *TmuxRunner) Send(
 	}
 	defer func() { <-l.sending }()
 
-	if _, err := r.waitFor(ctx, l, 0, func(l *liveSession) bool { return l.started && !l.running }); err != nil {
+	if err := r.waitIdle(ctx, ref, l); err != nil {
 		return 0, fmt.Errorf("wait for %s to be idle: %w", ref.ID, err)
 	}
 	r.mu.Lock()
@@ -322,6 +335,46 @@ func (r *TmuxRunner) Send(
 		slog.Warn("message not confirmed", "session", ref.ID, "attempt", attempt, "timeout", r.confirmTimeout)
 	}
 	return maxSendAttempts, fmt.Errorf("send to %s: %w after %d attempts", ref.ID, ErrNotConfirmed, maxSendAttempts)
+}
+
+// waitIdle waits until the session has started and runs no turn. A session
+// whose harness reports its start only with the first turn has started once
+// its screen shows it waiting for input; its screen is read every readyPoll.
+func (r *TmuxRunner) waitIdle(ctx context.Context, ref Ref, l *liveSession) error {
+	idle := func(l *liveSession) bool { return l.started && !l.running }
+	for {
+		r.mu.Lock()
+		ready, started := l.ready, l.started
+		r.mu.Unlock()
+		var poll time.Duration
+		if ready != nil && !started {
+			poll = r.readyPoll
+		}
+		ok, err := r.waitFor(ctx, l, poll, idle)
+		if err != nil || ok {
+			return err
+		}
+		screen, err := r.Screen(ctx, ref)
+		if err != nil {
+			return fmt.Errorf("read the screen of %s: %w", ref.ID, err)
+		}
+		if ready(screen) {
+			r.markStarted(ref.ID)
+			slog.Info("session is waiting for input; counted as started", "session", ref.ID)
+		}
+	}
+}
+
+func (r *TmuxRunner) markStarted(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	l, ok := r.live[id]
+	if !ok || l.started {
+		return
+	}
+	l.started = true
+	close(l.changed)
+	l.changed = make(chan struct{})
 }
 
 func (r *TmuxRunner) paste(

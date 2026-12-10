@@ -90,6 +90,9 @@ type agent struct {
 	matched   []int
 	log       *os.File
 	turn      int
+	// source is the SessionStart source Codex has yet to report: Codex runs
+	// that hook with its first turn, not when it opens.
+	source string
 }
 
 // Main runs the fake agent until its input ends or a rule exits it, and
@@ -179,7 +182,12 @@ func (a *agent) loop(in *input) error {
 	if a.args.Resume != "" {
 		source = "resume"
 	}
-	a.fire("SessionStart", map[string]any{"source": source})
+	if a.script.Dialect == Codex {
+		a.source = source
+		fmt.Fprintln(a.out, "› Ask Codex to do anything")
+	} else {
+		a.fire("SessionStart", map[string]any{"source": source})
+	}
 	for {
 		text, err := in.next()
 		if errors.Is(err, io.EOF) {
@@ -208,6 +216,10 @@ func (a *agent) prompt(text string) bool {
 	}
 	a.turn++
 	a.record(Entry{Event: "prompt", Text: text})
+	if a.source != "" {
+		a.fire("SessionStart", map[string]any{"source": a.source})
+		a.source = ""
+	}
 	a.fire("UserPromptSubmit", map[string]any{"prompt": text})
 	if rule == nil {
 		a.stop()

@@ -19,6 +19,9 @@ const (
 	// death counts as a failure.
 	quickDeath    = time.Minute
 	supervisePoll = 10 * time.Second
+	// noStartTimeout is how long a launched session has to start before the
+	// supervisor stops it.
+	noStartTimeout = 90 * time.Second
 )
 
 // Supervision is the workflow's side of the supervisor: the messages a
@@ -56,20 +59,30 @@ type supervision struct {
 	roles map[roleKey]chan struct{}
 	// counted holds the dead sessions whose death has been counted.
 	counted map[string]bool
+	// ready holds the sessions whose screen showed them waiting for input
+	// before their first turn; typing a draft hides that.
+	ready map[string]bool
 	// closing holds the tasks whose sessions StopTask stopped; a restart
 	// takes a task off it.
 	closing         map[string]bool
 	lastReplacement time.Time
+	// since is when this daemon began supervising; a session it adopted has
+	// had noStartTimeout to start from then.
+	since time.Time
 }
 
 // WithSupervision turns on the supervisor, which Run then calls.
 func (s *Service) WithSupervision(sup Supervision, cfg config.Supervisor) *Service {
 	s.sup, s.supCfg = sup, cfg
 	s.counted = map[string]bool{}
+	s.ready = map[string]bool{}
 	return s
 }
 
 func (s *Service) runSupervisor(ctx context.Context) {
+	s.supMu.Lock()
+	s.since = s.now()
+	s.supMu.Unlock()
 	if err := s.adoptOrphans(ctx, s.now()); err != nil && ctx.Err() == nil {
 		slog.Warn("settle replacements a stopped daemon left unlaunched", "err", err)
 	}
@@ -167,7 +180,7 @@ func (s *Service) superviseRole(ctx context.Context, t store.Task, role store.Se
 			return err
 		}
 		if !stuck {
-			return s.checkDialogs(ctx, t, role, live)
+			return s.checkStarting(ctx, t, role, live)
 		}
 		for _, sess := range live {
 			if err := s.Stop(ctx, sess.ID, "its messages went unconfirmed"); err != nil {
@@ -220,11 +233,12 @@ func (s *Service) superviseRole(ctx context.Context, t store.Task, role store.Se
 	return nil
 }
 
-// checkDialogs looks at the screen of each live session that has not yet
+// checkStarting looks at the screen of each live session that has not yet
 // taken a turn. One waiting at a dialog, such as Claude Code's folder trust
-// dialog, cannot go on by itself, so it is stopped. For the coder, Ben first
-// gets an error request that says so, and Retry starts it again.
-func (s *Service) checkDialogs(ctx context.Context, t store.Task, role store.SessionRole, live []store.Session) error {
+// dialog, cannot go on by itself, so it is stopped; so is one that has not
+// started noStartTimeout after its launch. For the coder, Ben first gets an
+// error request that says so, and Retry starts it again.
+func (s *Service) checkStarting(ctx context.Context, t store.Task, role store.SessionRole, live []store.Session) error {
 	for _, sess := range live {
 		if sess.Turn > 0 || sess.TurnState != store.TurnIdle || sess.TmuxName == "" {
 			continue
@@ -234,30 +248,74 @@ func (s *Service) checkDialogs(ctx context.Context, t store.Task, role store.Ses
 			slog.Warn("read a session's screen", "session", sess.ID, "err", err)
 			continue
 		}
-		dialog := harness.DialogOnScreen(screen)
-		if dialog == "" {
-			continue
-		}
-		// A reviewer is never replaced; once it stops, the workflow sends the
-		// work to Ben.
-		if role == store.SessionRoleMain {
-			if _, err := s.roleAgent(ctx, t.ID, role, sess); err != nil {
-				return err
-			}
+		if dialog := harness.DialogOnScreen(screen); dialog != "" {
 			what := fmt.Sprintf("The %s's session %s (%s) opened on %s for %s and is waiting there.", roleName(role), sess.ID, sess.Harness, dialog, t.Worktree)
 			tried := "Before each launch hopper marks a worktree of a repo in its config, and that repo's main checkout, trusted; other folders it leaves for Claude Code to ask about. hopper stopped the session; Retry starts it again."
-			if _, err := s.sup.SessionBlocked(ctx, t.ID, role, what, tried); err != nil {
+			if err := s.stopBlocked(ctx, t, role, sess, what, tried, "it was waiting at "+dialog); err != nil {
 				return err
 			}
+			continue
 		}
-		s.supMu.Lock()
-		s.counted[sess.ID] = true
-		s.supMu.Unlock()
-		if err := s.Stop(ctx, sess.ID, "it was waiting at "+dialog); err != nil {
+		if s.started(sess, screen) || s.now().Sub(s.startWindowFrom(sess)) < noStartTimeout {
+			continue
+		}
+		what := fmt.Sprintf("The %s's session %s (%s) did not start within %s of its launch in %s.", roleName(role), sess.ID, sess.Harness, noStartTimeout, t.Worktree)
+		tried := "hopper waited for the session's SessionStart hook, or for Codex, which runs that hook only with its first turn, for its input box on screen. hopper stopped the session; Retry starts it again."
+		if err := s.stopBlocked(ctx, t, role, sess, what, tried, "it did not start within "+noStartTimeout.String()); err != nil {
 			return err
 		}
-		slog.Warn("stopped a session waiting at a dialog", "task", t.ID, "role", role, "session", sess.ID, "dialog", dialog)
 	}
+	return nil
+}
+
+// started reports whether the session's harness reported its start, or, for
+// a harness that reports it only with the first turn, whether its screen has
+// shown it waiting for input.
+func (s *Service) started(sess store.Session, screen string) bool {
+	if sess.NativeID != "" {
+		return true
+	}
+	s.supMu.Lock()
+	defer s.supMu.Unlock()
+	if s.ready[sess.ID] {
+		return true
+	}
+	kind, err := harness.Lookup(sess.Harness)
+	if err != nil || !kind.StartsOnFirstTurn() || !kind.ReadyOnScreen(screen) {
+		return false
+	}
+	s.ready[sess.ID] = true
+	return true
+}
+
+func (s *Service) startWindowFrom(sess store.Session) time.Time {
+	s.supMu.Lock()
+	defer s.supMu.Unlock()
+	if sess.CreatedAt.Before(s.since) {
+		return s.since
+	}
+	return sess.CreatedAt
+}
+
+// stopBlocked stops a session that cannot go on by itself. A reviewer is
+// never replaced; once it stops, the workflow sends the work to Ben. The
+// coder raises Ben's error request first.
+func (s *Service) stopBlocked(ctx context.Context, t store.Task, role store.SessionRole, sess store.Session, what, tried, reason string) error {
+	if role == store.SessionRoleMain {
+		if _, err := s.roleAgent(ctx, t.ID, role, sess); err != nil {
+			return err
+		}
+		if _, err := s.sup.SessionBlocked(ctx, t.ID, role, what, tried); err != nil {
+			return err
+		}
+	}
+	s.supMu.Lock()
+	s.counted[sess.ID] = true
+	s.supMu.Unlock()
+	if err := s.Stop(ctx, sess.ID, reason); err != nil {
+		return err
+	}
+	slog.Warn("stopped a session that could not go on", "task", t.ID, "role", role, "session", sess.ID, "reason", reason)
 	return nil
 }
 

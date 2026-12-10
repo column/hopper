@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	agentharness "github.com/column/hopper/internal/harness"
 	"github.com/column/hopper/internal/store"
 )
 
@@ -234,7 +235,8 @@ func (s *Service) startedTurn(id string, sess *store.Session) bool {
 
 // idleSession is the newest live session holding role on the task, once it
 // has a tmux session and its harness has reported that it started, and while
-// no turn runs; otherwise nil.
+// no turn runs; otherwise nil. A harness that reports its start only with the
+// first turn is not waited for: the send waits until its screen is ready.
 func (s *Service) idleSession(
 	ctx context.Context,
 	taskID string,
@@ -250,10 +252,18 @@ func (s *Service) idleSession(
 			continue
 		}
 		// SessionStart can arrive before Start records the tmux session.
-		if sess.TmuxName == "" || sess.NativeID == "" || sess.TurnState != store.TurnIdle {
+		if sess.TmuxName == "" || sess.TurnState != store.TurnIdle {
+			return nil, nil
+		}
+		if sess.NativeID == "" && !startsOnFirstTurn(sess.Harness) {
 			return nil, nil
 		}
 		return &sess, nil
 	}
 	return nil, nil
+}
+
+func startsOnFirstTurn(harnessName string) bool {
+	kind, err := agentharness.Lookup(harnessName)
+	return err == nil && kind.StartsOnFirstTurn()
 }

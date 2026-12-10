@@ -35,7 +35,7 @@ func (f *recordingRunner) StartSession(_ context.Context, spec Spec) (Ref, error
 	return Ref{ID: spec.ID, TmuxName: "tmux-" + spec.ID}, nil
 }
 
-func (f *recordingRunner) Watch(ref Ref, _ bool) { f.watched = append(f.watched, ref) }
+func (f *recordingRunner) Watch(ref Ref, _ Adopted) { f.watched = append(f.watched, ref) }
 
 func (f *recordingRunner) Observe(ev Event) { f.observed = append(f.observed, ev.Signal.Kind) }
 

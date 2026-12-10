@@ -346,3 +346,28 @@ func TestIsHopperHook(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexReadyFindsTheEmptyInputBox(t *testing.T) {
+	ready := `  >_ OpenAI Codex (v0.172.0)
+     ~/worktrees/column/ENG-39285
+  permissions: YOLO mode
+
+› Ask Codex to do anything
+
+  GPT-6.2-Sol high · ~/worktrees/column/ENG-39285
+  ← for agents · ? for shortcuts                       ⚠ 2 warnings · f2 to view
+`
+	if !CodexReady(ready) {
+		t.Errorf("CodexReady missed the input box in:\n%s", ready)
+	}
+	for _, screen := range []string{
+		"",
+		"  >_ OpenAI Codex (v0.172.0)\n  Loading...\n",
+		"Do you trust the contents of this directory?\n› 1. Yes, continue\n  2. No, quit\n",
+		"› review the diff\n\n• Working (3s • esc to interrupt)\n",
+	} {
+		if CodexReady(screen) {
+			t.Errorf("CodexReady took this screen for an empty input box:\n%s", screen)
+		}
+	}
+}

@@ -502,14 +502,18 @@ func TestStartLaunchesTheHarnessWithItsModelAndResumePoint(t *testing.T) {
 }
 
 // TestACodexSessionResumesItsRecordedThread: the thread ID Codex reports on
-// SessionStart is the session's native ID, and a start that resumes it
-// launches `codex resume <id>` with hopper's hooks from $CODEX_HOME.
+// SessionStart, which it runs with the first turn, is the session's native
+// ID, and a start that resumes it launches `codex resume <id>` with hopper's
+// hooks from $CODEX_HOME.
 func TestACodexSessionResumesItsRecordedThread(t *testing.T) {
 	ctx := context.Background()
 	r := newRig(t)
 	first, err := r.svc.Start(ctx, Start{TaskID: r.task.ID, Harness: harness.Codex, Model: "gpt-5", Dir: r.task.Worktree})
 	if err != nil {
 		t.Fatalf("start: %v", err)
+	}
+	if _, err := r.svc.Send(ctx, first.ID, "hello"); err != nil {
+		t.Fatalf("send: %v", err)
 	}
 	waitUntil(t, "the first session starts", func() bool { return r.session(t, first.ID).NativeID != "" })
 	native := r.session(t, first.ID).NativeID
@@ -520,6 +524,9 @@ func TestACodexSessionResumesItsRecordedThread(t *testing.T) {
 	second, err := r.svc.Start(ctx, Start{TaskID: r.task.ID, Harness: harness.Codex, Dir: r.task.Worktree, ResumeID: native})
 	if err != nil {
 		t.Fatalf("start resumed: %v", err)
+	}
+	if _, err := r.svc.Send(ctx, second.ID, "hello again"); err != nil {
+		t.Fatalf("send to the resumed session: %v", err)
 	}
 	waitUntil(t, "the resumed session starts", func() bool { return r.session(t, second.ID).NativeID != "" })
 	if got := r.session(t, second.ID); got.NativeID != native || got.ResumedFrom != first.ID || got.Harness != harness.Codex {
@@ -581,6 +588,78 @@ func TestAQueuedMessageReachesTheIdleSession(t *testing.T) {
 	types := r.eventTypes(t)
 	if countOf(types, store.EventMessageQueued) != 2 || countOf(types, store.EventMessageDelivered) != 1 {
 		t.Errorf("event log %v, want two queued and one delivered", types)
+	}
+}
+
+// TestACodexReviewerGetsItsKickoffWithoutSessionStart: Codex runs its
+// SessionStart hook only with the first turn, so a reviewer on Codex reports
+// nothing until it is sent something. Its kickoff is delivered once its input
+// box is on screen, and confirmed by the turn it starts.
+func TestACodexReviewerGetsItsKickoffWithoutSessionStart(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, askRule)
+	if _, err := r.store.SetAgentsIfAbsent(ctx, []store.Agent{{TaskID: r.task.ID, Role: store.SessionRoleReview, Harness: harness.Codex}}); err != nil {
+		t.Fatal(err)
+	}
+	sess, err := r.svc.StartReviewer(ctx, r.task.ID)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	waitUntil(t, "Codex shows its input box", func() bool {
+		screen, err := r.runner.Screen(ctx, Ref{ID: sess.ID, TmuxName: sess.TmuxName})
+		return err == nil && harness.CodexReady(screen)
+	})
+	if got := r.session(t, sess.ID); got.NativeID != "" || slices.Contains(r.eventTypes(t), store.EventSessionStarted) {
+		t.Fatalf("session = %+v; Codex reported its start before any turn", got)
+	}
+
+	r.queue(t, store.SessionRoleReview, "ask Approve round 1?")
+	waitUntil(t, "the kickoff is delivered", func() bool { return r.messages(t)[0].State == store.MessageDelivered })
+	if m := r.messages(t)[0]; m.Attempts != 1 {
+		t.Errorf("kickoff = %+v, want delivered on the first attempt", m)
+	}
+	got := r.session(t, sess.ID)
+	if got.Turn != 1 || got.NativeID != "fake-"+sess.ID {
+		t.Errorf("session = %+v, want turn 1 and the thread ID SessionStart reported with it", got)
+	}
+	types := r.eventTypes(t)
+	started, turn := slices.Index(types, store.EventSessionStarted), slices.Index(types, store.EventSessionTurnStarted)
+	if started < 0 || turn < started {
+		t.Errorf("event log %v, want session.started then the kickoff's turn", types)
+	}
+}
+
+// TestAnAdoptedCodexSessionWaitsForItsInputBox: a new daemon adopting a
+// Codex session that has taken no turn does not take it for started; the
+// kickoff waits for the input box on its screen.
+func TestAnAdoptedCodexSessionWaitsForItsInputBox(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, askRule)
+	if _, err := r.store.SetAgentsIfAbsent(ctx, []store.Agent{{TaskID: r.task.ID, Role: store.SessionRoleReview, Harness: harness.Codex}}); err != nil {
+		t.Fatal(err)
+	}
+	sess, err := r.svc.StartReviewer(ctx, r.task.ID)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	ref := Ref{ID: sess.ID, TmuxName: sess.TmuxName}
+	r.runner.mu.Lock()
+	delete(r.runner.live, sess.ID)
+	r.runner.mu.Unlock()
+	r.runner.Watch(ref, adopted(*r.session(t, sess.ID)))
+	r.runner.Watch(Ref{ID: "s-claude", TmuxName: "s-claude"}, Adopted{Harness: harness.Claude})
+	r.runner.mu.Lock()
+	codexStarted, claudeStarted := r.runner.live[sess.ID].started, r.runner.live["s-claude"].started
+	delete(r.runner.live, "s-claude")
+	r.runner.mu.Unlock()
+	if codexStarted || !claudeStarted {
+		t.Fatalf("adopted Codex started=%v, Claude started=%v; want only Claude taken for started", codexStarted, claudeStarted)
+	}
+
+	r.queue(t, store.SessionRoleReview, "ask Approve round 1?")
+	waitUntil(t, "the kickoff is delivered", func() bool { return r.messages(t)[0].State == store.MessageDelivered })
+	if got := r.session(t, sess.ID); got.Turn != 1 || got.NativeID == "" {
+		t.Errorf("session = %+v, want the kickoff's turn and the thread ID", got)
 	}
 }
 

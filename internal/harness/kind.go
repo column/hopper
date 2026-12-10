@@ -35,6 +35,16 @@ type Kind struct {
 	ParseHook func(event string, payload []byte) (Signal, error)
 	// StopBlock is what the hook prints to keep a turn going, with reason as what to do next.
 	StopBlock func(reason string) ([]byte, error)
+	// ReadyOnScreen is set for a harness that runs its SessionStart hook only
+	// when its first turn starts. Its session counts as started once its
+	// screen shows it waiting for input.
+	ReadyOnScreen func(screen string) bool
+}
+
+// StartsOnFirstTurn reports whether the harness reports its start only with
+// its first turn, so a session waits for its first message without it.
+func (k Kind) StartsOnFirstTurn() bool {
+	return k.ReadyOnScreen != nil
 }
 
 var kinds = map[string]Kind{
@@ -47,12 +57,13 @@ var kinds = map[string]Kind{
 		StopBlock: ClaudeStopBlock,
 	},
 	Codex: {
-		Name:      Codex,
-		Prepare:   PrepareCodex,
-		Trust:     TrustCodex,
-		Command:   CodexCommand,
-		ParseHook: ParseCodexHook,
-		StopBlock: CodexStopBlock,
+		Name:          Codex,
+		Prepare:       PrepareCodex,
+		Trust:         TrustCodex,
+		Command:       CodexCommand,
+		ParseHook:     ParseCodexHook,
+		StopBlock:     CodexStopBlock,
+		ReadyOnScreen: CodexReady,
 	},
 }
 

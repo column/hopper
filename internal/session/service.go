@@ -359,7 +359,7 @@ func (s *Service) Run(ctx context.Context) error {
 		if sess.TmuxName == "" {
 			continue
 		}
-		s.runner.Watch(Ref{ID: sess.ID, TmuxName: sess.TmuxName}, sess.TurnState == store.TurnRunning)
+		s.runner.Watch(Ref{ID: sess.ID, TmuxName: sess.TmuxName}, adopted(sess))
 	}
 	if s.sup != nil {
 		var supervising sync.WaitGroup
@@ -401,4 +401,8 @@ func (s *Service) end(
 	}
 	slog.Info("session ended", "session", id, "reason", reason)
 	return nil
+}
+
+func adopted(sess store.Session) Adopted {
+	return Adopted{Harness: sess.Harness, Started: sess.NativeID != "", Running: sess.TurnState == store.TurnRunning}
 }

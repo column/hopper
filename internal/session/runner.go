@@ -33,6 +33,14 @@ type Ref struct {
 	TmuxName string
 }
 
+// Adopted is what the store knows of a session an earlier daemon started.
+type Adopted struct {
+	Harness string
+	// Started is whether the harness reported its start.
+	Started bool
+	Running bool
+}
+
 type Event struct {
 	SessionID string
 	Signal    harness.Signal
@@ -43,7 +51,7 @@ type Runner interface {
 	CreateWorkspace(ctx context.Context, spec WorkspaceSpec) (Workspace, error)
 	StartSession(ctx context.Context, spec Spec) (Ref, error)
 	// Watch adopts a session started by an earlier daemon.
-	Watch(ref Ref, running bool)
+	Watch(ref Ref, a Adopted)
 	// Observe takes a harness signal the daemon received for one of the runner's sessions.
 	Observe(ev Event)
 	// Send returns once the session confirms the message arrived, with the

@@ -127,6 +127,22 @@ func ParseCodexHook(event string, payload []byte) (Signal, error) {
 	}, nil
 }
 
+// codexComposer is the placeholder in Codex's empty input box.
+const codexComposer = "› Ask Codex to do anything"
+
+// CodexReady reports whether Codex's screen shows its empty input box. Codex
+// 0.172 runs SessionStart hooks inside the first turn, not when the TUI
+// opens, so this is the only sign a new session is waiting for input. Text
+// submitted while Codex is still starting is held until the session is ready.
+func CodexReady(screen string) bool {
+	for line := range strings.Lines(screen) {
+		if strings.HasPrefix(strings.TrimSpace(line), codexComposer) {
+			return true
+		}
+	}
+	return false
+}
+
 // CodexStopBlock is what a Stop hook prints to keep Codex's turn going; Codex
 // continues with reason as the next prompt.
 func CodexStopBlock(reason string) ([]byte, error) {

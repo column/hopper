@@ -180,8 +180,8 @@ func TestCodexDialectResumesAndSendsItsPayload(t *testing.T) {
 	r := runAgent(t, s, "hello\rbye\r", "resume", "thread-9", "--enable", "hooks", "--model", "gpt-5")
 
 	want := []string{
-		"start", "hook SessionStart",
-		"prompt", "hook UserPromptSubmit", "hook Stop", "blocked", "hook Stop",
+		"start",
+		"prompt", "hook SessionStart", "hook UserPromptSubmit", "hook Stop", "blocked", "hook Stop",
 		"prompt", "hook UserPromptSubmit", "exit",
 	}
 	if got := r.events(); !slices.Equal(got, want) {
@@ -208,9 +208,12 @@ func TestCodexRunsTheHooksInCodexHome(t *testing.T) {
 	s := Script{Dialect: Codex, Hopper: hopper}
 	r := runAgentIn(t, dir, true, s, "hello\r", "--enable", "hooks")
 
-	want := []string{"start", "hook SessionStart", "prompt", "hook UserPromptSubmit", "hook Stop", "blocked", "hook Stop"}
+	want := []string{"start", "prompt", "hook SessionStart", "hook UserPromptSubmit", "hook Stop", "blocked", "hook Stop"}
 	if got := r.events(); !slices.Equal(got, want) {
 		t.Errorf("events = %q\nwant %q", got, want)
+	}
+	if !strings.Contains(r.out, "› Ask Codex to do anything") {
+		t.Errorf("output:\n%s\nwant Codex's empty input box", r.out)
 	}
 	if from := r.entries[0].HooksFrom; from != filepath.Join(dir, "hooks.json") {
 		t.Errorf("hooks read from %q", from)
@@ -248,11 +251,11 @@ func TestCodexWithoutAHooksFileRunsHopperHook(t *testing.T) {
 // fake Codex asks before SessionStart, and the first text typed answers it.
 func TestCodexStopsAtTheTrustPrompt(t *testing.T) {
 	r := runAgentIn(t, t.TempDir(), false, Script{Dialect: Codex}, "first message\rsecond\r")
-	want := []string{"start", "trust_prompt", "trust_answered", "hook SessionStart", "prompt", "hook UserPromptSubmit", "hook Stop", "blocked", "hook Stop"}
+	want := []string{"start", "trust_prompt", "trust_answered", "prompt", "hook SessionStart", "hook UserPromptSubmit", "hook Stop", "blocked", "hook Stop"}
 	if got := r.events(); !slices.Equal(got, want) {
 		t.Errorf("events = %q\nwant %q", got, want)
 	}
-	if r.entries[2].Text != "first message" || r.entries[4].Text != "second" {
+	if r.entries[2].Text != "first message" || r.entries[3].Text != "second" {
 		t.Errorf("entries = %+v", r.entries)
 	}
 	if !strings.Contains(r.out, "Do you trust the contents of this directory?") {

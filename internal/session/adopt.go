@@ -50,7 +50,7 @@ func (s *Service) Adopt(ctx context.Context, id string) (bool, error) {
 	}); err != nil {
 		return false, err
 	}
-	s.runner.Watch(ref, sess.TurnState == store.TurnRunning)
+	s.runner.Watch(ref, adopted(*sess))
 	slog.Info("adopted a session launched before a restart", "session", sess.ID, "tmux", ref.TmuxName)
 	return true, nil
 }
