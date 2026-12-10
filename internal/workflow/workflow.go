@@ -122,10 +122,7 @@ type Service struct {
 	lastStart map[string]time.Time
 	// reviewerStarts counts each task's failed reviewer starts in a row.
 	reviewerStarts map[string]int
-	// spareFailures counts the spares in a row that did not start, and
-	// spareRetryAt is when the next may be tried.
-	spareFailures int
-	spareRetryAt  time.Time
+	spareRetry     map[string]spareRetry
 	// started is when this daemon started; RecoverChats looks only at chats
 	// made before it.
 	started time.Time
@@ -178,6 +175,7 @@ func New(d Deps) *Service {
 		handed:         map[string]time.Time{},
 		lastStart:      map[string]time.Time{},
 		spareWake:      make(chan struct{}, 1),
+		spareRetry:     map[string]spareRetry{},
 	}
 	if s.cfg.Concurrency == 0 {
 		s.cfg = config.Default()

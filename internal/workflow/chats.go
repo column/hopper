@@ -47,7 +47,7 @@ func (s *Service) NewChat(ctx context.Context, repoName string) (*store.Task, er
 	if err != nil {
 		return nil, err
 	}
-	if repo.Name == s.cfg.Spare.Repo {
+	if slices.Contains(s.cfg.Spare.Repos, repo.Name) {
 		claimed, err := s.store.ClaimSpare(ctx, repo.Name)
 		if err == nil {
 			s.WakeSpare()
@@ -73,9 +73,9 @@ func (s *Service) NewChat(ctx context.Context, repoName string) (*store.Task, er
 	return s.store.GetTask(ctx, t.ID)
 }
 
-// chatRepo is the named repo, or the default repo, or the spare's.
+// chatRepo is the named repo, or the default repo, or the first spare's.
 func (s *Service) chatRepo(name string) (config.Repo, error) {
-	name = cmp.Or(strings.TrimSpace(name), s.cfg.DefaultRepo, s.cfg.Spare.Repo)
+	name = cmp.Or(strings.TrimSpace(name), s.cfg.DefaultRepo, firstOr(s.cfg.Spare.Repos))
 	if name == "" {
 		return config.Repo{}, validate.Errorf("repo is required: the daemon's config has no default_repo (repos: %v)", s.cfg.RepoNames())
 	}
@@ -288,8 +288,8 @@ func (s *Service) chatStarted(ctx context.Context, t store.Task) (bool, error) {
 }
 
 // RunSpare first drops the chats a stopped daemon was starting, then keeps
-// one spare chat ready for the config's spare repo, when woken and on a
-// timer. Its first pass cleans up the spares a stopped daemon left.
+// one spare chat ready for each of the config's spare repos, when woken and
+// on a timer. Its first pass cleans up the spares a stopped daemon left.
 func (s *Service) RunSpare(ctx context.Context) error {
 	if err := s.RecoverChats(ctx); err != nil && ctx.Err() == nil {
 		slog.Warn("drop chats a stopped daemon was starting", "err", err)
@@ -298,7 +298,7 @@ func (s *Service) RunSpare(ctx context.Context) error {
 	defer ticker.Stop()
 	for {
 		if err := s.PollSpare(ctx); err != nil && ctx.Err() == nil {
-			slog.Warn("keep a spare chat", "err", err)
+			slog.Warn("keep the spare chats", "err", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -309,7 +309,7 @@ func (s *Service) RunSpare(ctx context.Context) error {
 	}
 }
 
-// WakeSpare makes RunSpare look at the spare now.
+// WakeSpare makes RunSpare look at the spares now.
 func (s *Service) WakeSpare() {
 	select {
 	case s.spareWake <- struct{}{}:
@@ -317,9 +317,10 @@ func (s *Service) WakeSpare() {
 	}
 }
 
-// PollSpare finishes clearing away closed chats, makes a spare when there is
-// no ready one younger than max_age, then drops every other spare: one too old, of a repo the config no longer
-// names, or whose worktree or session a stopped daemon never finished.
+// PollSpare finishes clearing away closed chats, makes a spare for each spare
+// repo with no ready one younger than max_age, then drops every other spare:
+// one too old, a second of its repo, of a repo the config no longer names, or
+// whose worktree or session a stopped daemon never finished.
 func (s *Service) PollSpare(ctx context.Context) error {
 	var errs []error
 	if err := s.clearClosedChats(ctx); err != nil {
@@ -329,26 +330,29 @@ func (s *Service) PollSpare(ctx context.Context) error {
 	if err != nil {
 		return errors.Join(append(errs, err)...)
 	}
-	var keep string
+	keep := map[string]string{}
 	for _, c := range spares {
 		ready, err := s.spareReady(ctx, c)
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		if ready && keep == "" {
-			keep = c.TaskID
+		if ready && keep[c.Repo] == "" {
+			keep[c.Repo] = c.TaskID
 		}
 	}
-	if keep == "" && s.cfg.Spare.Repo != "" && s.spareDue() {
-		made, err := s.makeSpare(ctx)
+	for _, repo := range s.cfg.Spare.Repos {
+		if keep[repo] != "" || !s.spareDue(repo) {
+			continue
+		}
+		made, err := s.makeSpare(ctx, repo)
 		if err != nil {
 			errs = append(errs, err)
 		}
-		keep = made
+		keep[repo] = made
 	}
 	for _, c := range spares {
-		if c.TaskID == keep {
+		if keep[c.Repo] == c.TaskID {
 			continue
 		}
 		err := s.dropChat(ctx, c.TaskID, true, "spare replaced")
@@ -359,14 +363,14 @@ func (s *Service) PollSpare(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// spareReady reports whether a spare is of the spare repo, younger than
+// spareReady reports whether a spare is of a spare repo, younger than
 // max_age, with its worktree made and a live session.
 func (s *Service) spareReady(ctx context.Context, c store.Chat) (bool, error) {
 	t, err := s.store.GetTask(ctx, c.TaskID)
 	if err != nil {
 		return false, err
 	}
-	if c.Repo != s.cfg.Spare.Repo || t.Worktree == "" || !s.now().Before(t.CreatedAt.Add(s.cfg.Spare.MaxAge)) {
+	if !slices.Contains(s.cfg.Spare.Repos, c.Repo) || t.Worktree == "" || !s.now().Before(t.CreatedAt.Add(s.cfg.Spare.MaxAge)) {
 		return false, nil
 	}
 	sessions, err := s.store.ListSessions(ctx, store.SessionFilter{TaskID: c.TaskID})
@@ -381,16 +385,17 @@ func (s *Service) spareReady(ctx context.Context, c store.Chat) (bool, error) {
 	return false, nil
 }
 
-// makeSpare writes the spare's chat row, then makes its worktree and starts
-// its session. It returns the spare's task ID, or "" when it did not start.
-func (s *Service) makeSpare(ctx context.Context) (string, error) {
-	t, _, err := s.store.CreateChat(ctx, store.Task{Title: chatTitle, Repo: s.cfg.Spare.Repo}, true)
+// makeSpare writes a spare's chat row for repo, then makes its worktree and
+// starts its session. It returns the spare's task ID, or "" when it did not
+// start.
+func (s *Service) makeSpare(ctx context.Context, repo string) (string, error) {
+	t, _, err := s.store.CreateChat(ctx, store.Task{Title: chatTitle, Repo: repo}, true)
 	if err != nil {
 		return "", err
 	}
 	if err := s.prepareChat(ctx, t); err != nil {
-		s.spareFailed()
-		startErr := fmt.Errorf("start a spare chat: %w", err)
+		s.spareFailed(repo)
+		startErr := fmt.Errorf("start a spare chat of %s: %w", repo, err)
 		cleanCtx, cancel := cleanupContext(ctx)
 		defer cancel()
 		dropErr := s.dropChat(cleanCtx, t.ID, true, "the spare did not start")
@@ -400,23 +405,39 @@ func (s *Service) makeSpare(ctx context.Context) (string, error) {
 		return "", errors.Join(startErr, dropErr)
 	}
 	s.mu.Lock()
-	s.spareFailures = 0
+	delete(s.spareRetry, repo)
 	s.mu.Unlock()
 	slog.Info("spare chat ready", "task", t.ID, "repo", t.Repo)
 	return t.ID, nil
 }
 
-func (s *Service) spareDue() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return !s.now().Before(s.spareRetryAt)
+// spareRetry is when a repo's next spare may be tried, after failures spares
+// in a row did not start.
+type spareRetry struct {
+	failures int
+	at       time.Time
 }
 
-func (s *Service) spareFailed() {
+func (s *Service) spareDue(repo string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.spareFailures++
-	s.spareRetryAt = s.now().Add(min(time.Duration(s.spareFailures)*spareBackoff, maxSpareBackoff))
+	return !s.now().Before(s.spareRetry[repo].at)
+}
+
+func (s *Service) spareFailed(repo string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := s.spareRetry[repo]
+	r.failures++
+	r.at = s.now().Add(min(time.Duration(r.failures)*spareBackoff, maxSpareBackoff))
+	s.spareRetry[repo] = r
+}
+
+func firstOr(names []string) string {
+	if len(names) == 0 {
+		return ""
+	}
+	return names[0]
 }
 
 // TitleChat names the chat of the session's task, as its agent does once it
@@ -747,4 +768,33 @@ func (s *Service) makeTask(ctx context.Context, id, ticket, title, branch, paren
 		return s.Queue(ctx, tx, store.Message{TaskID: id, Role: store.SessionRoleMain, Kind: MessagePromoted, Body: chatPromoted(ticket)})
 	})
 	return promoted, err
+}
+
+// ChatRepo is a repo Ben can start a chat in. Default is the repo a chat
+// with none named starts in; Spare says one is kept warm for it.
+type ChatRepo struct {
+	Name    string `json:"name"`
+	Default bool   `json:"default"`
+	Spare   bool   `json:"spare"`
+}
+
+// ChatRepos lists the configured repos: the default first, then the spare
+// repos, then the rest by name.
+func (s *Service) ChatRepos() []ChatRepo {
+	def, _ := s.chatRepo("")
+	repos := []ChatRepo{}
+	for _, name := range s.cfg.RepoNames() {
+		repos = append(repos, ChatRepo{Name: name, Default: name == def.Name, Spare: slices.Contains(s.cfg.Spare.Repos, name)})
+	}
+	rank := func(r ChatRepo) int {
+		switch {
+		case r.Default:
+			return 0
+		case r.Spare:
+			return 1
+		}
+		return 2
+	}
+	slices.SortStableFunc(repos, func(a, b ChatRepo) int { return cmp.Compare(rank(a), rank(b)) })
+	return repos
 }

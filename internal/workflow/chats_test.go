@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/column/hopper/internal/brief"
+	"github.com/column/hopper/internal/config"
 	"github.com/column/hopper/internal/linear"
 	"github.com/column/hopper/internal/run"
 	"github.com/column/hopper/internal/store"
@@ -809,5 +810,51 @@ func TestAChatsConversationIsBensMessagesAndTheAgentsReplies(t *testing.T) {
 	}
 	if replies, err := r.store.ListReplies(r.ctx, task.ID); err != nil || len(replies) != 0 || called {
 		t.Errorf("a task's turn kept %+v (read=%v), %v; want nothing read or kept", replies, called, err)
+	}
+}
+
+func TestEachSpareRepoKeepsOneSpareAndNewChatClaimsItsRepos(t *testing.T) {
+	t.Parallel()
+	r := newChatRig(t, "")
+	cfg, err := config.Parse([]byte(fmt.Sprintf("worktrees_dir: %s\ndefault_repo: hopper\nrepos:\n  hopper: {path: %[2]s}\n  other: {path: %[2]s}\n"+
+		"spare: {repo: hopper, repos: [other, hopper]}\n", r.worktrees, r.origin.Clone)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"hopper", "other"}; !slices.Equal(cfg.Spare.Repos, want) {
+		t.Fatalf("spare repos = %v, want %v", cfg.Spare.Repos, want)
+	}
+	r.flow = New(r.deps(cfg))
+	if got, want := r.flow.ChatRepos(), []ChatRepo{{"hopper", true, true}, {"other", false, true}}; !slices.Equal(got, want) {
+		t.Errorf("chat repos = %+v, want %+v", got, want)
+	}
+
+	r.pollSpare()
+	r.pollSpare()
+	byRepo := map[string]string{}
+	for _, c := range r.spares() {
+		if byRepo[c.Repo] != "" {
+			t.Fatalf("two spares of %s: %+v", c.Repo, r.spares())
+		}
+		byRepo[c.Repo] = c.TaskID
+	}
+	if len(byRepo) != 2 || len(r.started) != 2 {
+		t.Fatalf("spares = %v, started %v; want one of hopper and one of other", byRepo, r.started)
+	}
+
+	claimed, err := r.flow.NewChat(r.ctx, "other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claimed.ID != byRepo["other"] || claimed.Repo != "other" {
+		t.Errorf("new chat of other = %s (%s), want the spare %s", claimed.ID, claimed.Repo, byRepo["other"])
+	}
+	r.pollSpare()
+	after := map[string]string{}
+	for _, c := range r.spares() {
+		after[c.Repo] = c.TaskID
+	}
+	if after["hopper"] != byRepo["hopper"] || after["other"] == "" || after["other"] == byRepo["other"] {
+		t.Errorf("spares after the claim = %v; want hopper's kept and a new one of other", after)
 	}
 }

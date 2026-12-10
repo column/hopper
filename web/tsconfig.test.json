@@ -26,7 +26,6 @@
     "src/review/anchors.ts",
     "src/components/terminal/asking.ts",
     "src/lib/keytiers.ts",
-    "src/chat/thread.ts",
     "src/components/status/updating.ts"
   ]
 }

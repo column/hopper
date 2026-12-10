@@ -74,8 +74,8 @@ installation token from the key and keeps it in this process, out of every
 session's environment and every log. Writes, and every gh an agent runs, use
 the gh login. Without them, reads use the gh login too.
 
-With spare.repo set in the config, one chat in that repo is kept started and
-idle, so 'hopper chat new' (or the page) opens it at once.`,
+With spare.repos set in the config, one chat in each of those repos is kept
+started and idle, so 'hopper chat new' (or the page) opens it at once.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		listen, _ := cmd.Flags().GetString("listen")
