@@ -65,7 +65,7 @@ func Decode(typ store.RequestType, payload json.RawMessage) (Shape, error) {
 		shape = &Error{}
 	case store.RequestProblem:
 		shape = &Problem{}
-	case store.RequestGrant:
+	case store.RequestRunGrant:
 		shape = &Grant{}
 	default:
 		return nil, fmt.Errorf("unknown request type %q", typ)

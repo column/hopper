@@ -64,10 +64,10 @@ shorten it or lower its cap. His decision arrives as your next message.`,
 			*run.Grant
 		}{sessionID, g}
 		var req store.Request
-		if err := c.Call(cmd.Context(), "grant.raise", params, &req); err != nil {
+		if err := c.Call(cmd.Context(), "run_grant.raise", params, &req); err != nil {
 			return err
 		}
-		fmt.Printf("Raised grant request %s: %s, for %s, up to %d runs. End your turn now; Ben decides grants on his laptop, and his decision arrives as your next message.\n",
+		fmt.Printf("Raised run grant request %s: %s, for %s, up to %d runs. End your turn now; Ben decides grants on his laptop, and his decision arrives as your next message.\n",
 			req.ID, g.Scope.Words(), length, g.Runs())
 		return nil
 	},

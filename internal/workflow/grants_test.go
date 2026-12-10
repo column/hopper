@@ -59,7 +59,7 @@ func TestAnApprovedGrantTellsTheAgentHowToUseIt(t *testing.T) {
 	h := newHarness(t)
 	req := h.raiseGrant(stagingGrant())
 	expires := h.flow.now().Add(10 * time.Minute)
-	d := GrantDecision{Decision: GrantApproved, GrantID: "grant-abc", ExpiresAt: expires, MaxRuns: 5}
+	d := GrantDecision{Decision: GrantApproved, RunGrantID: "grant-abc", ExpiresAt: expires, MaxRuns: 5}
 	answered, err := h.flow.DecideGrant(h.ctx, req.ID, d)
 	if err != nil {
 		t.Fatal(err)
@@ -68,7 +68,7 @@ func TestAnApprovedGrantTellsTheAgentHowToUseIt(t *testing.T) {
 		t.Errorf("state = %s", answered.State)
 	}
 	var got GrantDecision
-	if err := json.Unmarshal(answered.Answer, &got); err != nil || got.GrantID != "grant-abc" || got.MaxRuns != 5 {
+	if err := json.Unmarshal(answered.Answer, &got); err != nil || got.RunGrantID != "grant-abc" || got.MaxRuns != 5 {
 		t.Errorf("answer %s: %v", answered.Answer, err)
 	}
 	if len(h.sent) != 1 {
@@ -103,7 +103,7 @@ func TestADeniedGrantGivesBensReason(t *testing.T) {
 	if _, err := h.flow.DecideGrant(h.ctx, req.ID, GrantDecision{Decision: GrantDenied, Reason: "do it one run at a time"}); err != nil {
 		t.Fatal(err)
 	}
-	if len(h.sent) != 1 || !strings.Contains(h.sent[0], "denied your grant request "+req.ID+". His reason: do it one run at a time") {
+	if len(h.sent) != 1 || !strings.Contains(h.sent[0], "denied your run grant request "+req.ID+". His reason: do it one run at a time") {
 		t.Errorf("sent %q", h.sent)
 	}
 }
@@ -112,7 +112,7 @@ func TestAFailedDeliveryLeavesTheGrantRequestOpen(t *testing.T) {
 	h := newHarness(t)
 	req := h.raiseGrant(stagingGrant())
 	h.sendErr = errors.New("session is gone")
-	d := GrantDecision{Decision: GrantApproved, GrantID: "grant-abc", ExpiresAt: h.flow.now().Add(time.Hour), MaxRuns: 5}
+	d := GrantDecision{Decision: GrantApproved, RunGrantID: "grant-abc", ExpiresAt: h.flow.now().Add(time.Hour), MaxRuns: 5}
 	if _, err := h.flow.DecideGrant(h.ctx, req.ID, d); err == nil {
 		t.Fatal("decided with a failed delivery")
 	}
@@ -124,12 +124,12 @@ func TestAFailedDeliveryLeavesTheGrantRequestOpen(t *testing.T) {
 func TestAGrantedStepKeepsItsGrant(t *testing.T) {
 	h := newHarness(t)
 	_, steps := h.raiseTwoStepRun()
-	h.report(steps[0].ID, StepReport{State: store.RunApproved, GrantID: "grant-abc"})
+	h.report(steps[0].ID, StepReport{State: store.RunApproved, RunGrantID: "grant-abc"})
 	st := h.report(steps[0].ID, StepReport{State: store.RunSucceeded, ExitCode: exit(0), StartedAt: h.flow.now(), EndedAt: h.flow.now()})
-	if st.GrantID != "grant-abc" {
-		t.Errorf("grant = %q", st.GrantID)
+	if st.RunGrantID != "grant-abc" {
+		t.Errorf("grant = %q", st.RunGrantID)
 	}
-	if line := stepLine(*st); !strings.HasSuffix(line, "Approved by grant grant-abc.") {
+	if line := stepLine(*st); !strings.HasSuffix(line, "Approved by run grant grant-abc.") {
 		t.Errorf("step line %q", line)
 	}
 }

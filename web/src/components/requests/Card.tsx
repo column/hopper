@@ -42,7 +42,7 @@ export function RequestCard({ request, active, onAnswer, onExecuting, onOpen, on
       return <ProblemNotice request={request} active={active} submit={submit} />;
     case "run":
       return <Run request={request} active={active} onExecuting={onExecuting} onOpen={onOpen} onDecided={onDecided} onApproved={onApproved} />;
-    case "grant":
+    case "run_grant":
       return <Grant request={request} active={active} onDecided={onDecided} />;
     default:
       return <CardText>{request.title}</CardText>;

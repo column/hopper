@@ -2,7 +2,7 @@ import type { Anchor } from "~/review/anchors";
 
 export type State = "needs you" | "working" | "waiting";
 
-export type RequestType = "question" | "review" | "run" | "grant" | "reviewers" | "merge" | "close" | "error" | "problem";
+export type RequestType = "question" | "review" | "run" | "run_grant" | "reviewers" | "merge" | "close" | "error" | "problem";
 
 export interface Request {
   id: string;
@@ -346,7 +346,7 @@ export interface StepStatus {
   // told only that it was withheld.
   withheld?: boolean;
   // The grant that approved the step, if one did.
-  grant_id?: string;
+  run_grant_id?: string;
 }
 
 // RunStatus is a run as this laptop composed and resolved it.
@@ -801,7 +801,7 @@ export interface StreamHandlers {
   bastion: (b: BastionStatus) => void;
   runs: () => void;
   tailnet: (t: TailnetView) => void;
-  grants: () => void;
+  runGrants: () => void;
 }
 
 const firstRetry = 1000;
@@ -846,7 +846,7 @@ export function subscribe(h: StreamHandlers): () => void {
     s.addEventListener("change", (e) => h.change(JSON.parse((e as MessageEvent).data)));
     s.addEventListener("bastion", (e) => h.bastion(JSON.parse((e as MessageEvent).data)));
     s.addEventListener("runs", h.runs);
-    s.addEventListener("grants", h.grants);
+    s.addEventListener("run_grants", h.runGrants);
     s.addEventListener("tailnet", (e) => h.tailnet(JSON.parse((e as MessageEvent).data)));
   };
   connect();

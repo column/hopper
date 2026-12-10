@@ -82,7 +82,7 @@ func TestGrantEndToEnd(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		id := regexp.MustCompile(`Raised grant request (\S+):`).FindStringSubmatch(out)
+		id := regexp.MustCompile(`Raised run grant request (\S+):`).FindStringSubmatch(out)
 		if id == nil {
 			t.Fatalf("hopper grant printed:\n%s", out)
 		}

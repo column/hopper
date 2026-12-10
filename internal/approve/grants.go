@@ -51,7 +51,7 @@ type GrantsView struct {
 // Grants returns the grant requests awaiting Ben and the grants in force.
 func (s *Service) Grants(ctx context.Context) (GrantsView, error) {
 	if err := s.refreshGrantRequests(ctx); err != nil {
-		slog.Warn("read grant requests from the daemon", "err", err)
+		slog.Warn("read run grant requests from the daemon", "err", err)
 	}
 	v := GrantsView{Requests: []GrantRequestStatus{}, Live: []GrantStatus{}}
 	for _, g := range s.heldGrantRequests() {
@@ -75,7 +75,7 @@ func (s *Service) Grants(ctx context.Context) (GrantsView, error) {
 func (s *Service) LiveGrant(on run.Site) bool {
 	approved, err := s.approvedGrants(context.Background())
 	if err != nil {
-		slog.Warn("read grants", "err", err)
+		slog.Warn("read run grants", "err", err)
 		return false
 	}
 	now := s.now()
@@ -119,7 +119,7 @@ func (s *Service) ApproveGrant(
 	if err := s.decideGrant(ctx, g); err != nil {
 		return GrantStatus{}, err
 	}
-	slog.Info("grant approved", "request", req.ID, "grant", g.ID, "scope", g.Asked.Scope.Words(), "expires_at", g.ExpiresAt, "max_runs", runs)
+	slog.Info("run grant approved", "request", req.ID, "run_grant", g.ID, "scope", g.Asked.Scope.Words(), "expires_at", g.ExpiresAt, "max_runs", runs)
 	s.Wake()
 	return GrantStatus{Grant: g, Words: g.Asked.Scope.Words()}, nil
 }
@@ -181,7 +181,7 @@ func (s *Service) DenyGrant(
 	if err := s.decideGrant(ctx, g); err != nil {
 		return err
 	}
-	slog.Info("grant denied", "request", req.ID)
+	slog.Info("run grant denied", "request", req.ID)
 	return nil
 }
 
@@ -198,7 +198,7 @@ func (s *Service) RevokeGrant(ctx context.Context, id string) (GrantStatus, erro
 	if err != nil {
 		return GrantStatus{}, err
 	}
-	slog.Info("grant revoked", "grant", id, "used", g.Used, "max_runs", g.MaxRuns)
+	slog.Info("run grant revoked", "run_grant", id, "used", g.Used, "max_runs", g.MaxRuns)
 	s.grantsChanged()
 	return GrantStatus{Grant: *g, Words: g.Asked.Scope.Words()}, nil
 }
@@ -230,7 +230,7 @@ func (s *Service) grantRequest(ctx context.Context, id string) (workflow.GrantVi
 	if g, ok := s.heldGrantRequest(id); ok {
 		return g, nil
 	}
-	return workflow.GrantView{}, fmt.Errorf("grant request %s: %w", id, ErrNotFound)
+	return workflow.GrantView{}, fmt.Errorf("run grant request %s: %w", id, ErrNotFound)
 }
 
 func grantRequestStatus(g workflow.GrantView) GrantRequestStatus {
@@ -319,7 +319,7 @@ func (s *Service) reportGrants(ctx context.Context) {
 	for {
 		passes.Go(func() {
 			if err := s.reportDecisions(ctx, false); err != nil && ctx.Err() == nil {
-				slog.Warn("report grant decisions to the daemon; will retry", "err", err)
+				slog.Warn("report run grant decisions to the daemon; will retry", "err", err)
 			}
 		})
 		select {
@@ -396,9 +396,9 @@ func (s *Service) reportGrant(ctx context.Context, g Grant) error {
 	var apiErr *api.Error
 	switch {
 	case err == nil:
-		slog.Info("reported grant decision", "request", g.RequestID, "decision", g.Decision)
+		slog.Info("reported run grant decision", "request", g.RequestID, "decision", g.Decision)
 	case errors.As(err, &apiErr) && (apiErr.Code == api.CodeInvalidParams || apiErr.Code == api.CodeNotFound):
-		slog.Error("the daemon refused a grant decision; dropping it", "request", g.RequestID, "err", err)
+		slog.Error("the daemon refused a run grant decision; dropping it", "request", g.RequestID, "err", err)
 	default:
 		return fmt.Errorf("report the decision on %s: %w", g.RequestID, err)
 	}
@@ -429,7 +429,7 @@ func (g Grant) decision() workflow.GrantDecision {
 	if g.Decision == Denied {
 		return workflow.GrantDecision{Decision: workflow.GrantDenied, Reason: g.Note}
 	}
-	return workflow.GrantDecision{Decision: workflow.GrantApproved, GrantID: g.ID, ExpiresAt: g.ExpiresAt, MaxRuns: g.MaxRuns}
+	return workflow.GrantDecision{Decision: workflow.GrantApproved, RunGrantID: g.ID, ExpiresAt: g.ExpiresAt, MaxRuns: g.MaxRuns}
 }
 
 // grantRuns approves, under a live grant, each held run Ben has not decided
@@ -483,7 +483,7 @@ func (s *Service) grantRun(
 	}
 	grantIDs, why := cover(grantsFor(approved, v.TaskID, seen), s.now(), steps)
 	if grantIDs == nil {
-		slog.Debug("run not covered by a grant", "request", id, "why", why)
+		slog.Debug("run not covered by a run grant", "request", id, "why", why)
 		return nil
 	}
 	st, err := s.status(ctx, v)
@@ -494,7 +494,7 @@ func (s *Service) grantRun(
 		return nil
 	}
 	if matched := Digest(v.Run, commands, resolved); st.Digest != matched {
-		slog.Info("the run resolved differently as the grant was checked; it waits for Ben", "request", id,
+		slog.Info("the run resolved differently as the run grant was checked; it waits for Ben", "request", id,
 			"matched", matched, "now", st.Digest)
 		return nil
 	}
@@ -503,7 +503,7 @@ func (s *Service) grantRun(
 		every[step] = true
 	}
 	if err := s.checkReady(ctx, v, st, every); err != nil {
-		slog.Info("a grant covers the run, but its site cannot take it; it waits for Ben", "request", id, "err", err)
+		slog.Info("a run grant covers the run, but its site cannot take it; it waits for Ben", "request", id, "err", err)
 		return nil
 	}
 	var (
@@ -512,21 +512,21 @@ func (s *Service) grantRun(
 	)
 	for step := 1; step <= len(st.Steps); step++ {
 		d := s.decision(v, st, step, Approved, "")
-		d.GrantID = grantIDs[step-1]
+		d.RunGrantID = grantIDs[step-1]
 		e := decisionEntry(v, st, d)
-		e.GrantID = d.GrantID
+		e.RunGrantID = d.RunGrantID
 		decisions, entries = append(decisions, d), append(entries, e)
 	}
 	uses := slices.Compact(slices.Sorted(slices.Values(grantIDs)))
 	err = s.record(ctx, decisions, entries, uses)
 	if errors.Is(err, errGrantSpent) {
-		slog.Info("a grant ran out as the run was approved; it waits for Ben", "request", id, "err", err)
+		slog.Info("a run grant ran out as the run was approved; it waits for Ben", "request", id, "err", err)
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	slog.Info("run approved by grant", "request", id, "grants", uses, "digest", st.Digest)
+	slog.Info("run approved by run grant", "request", id, "run_grants", uses, "digest", st.Digest)
 	s.changed()
 	s.grantsChanged()
 	if err := s.refreshPinned(ctx, id); err != nil {

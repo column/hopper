@@ -62,7 +62,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
           () => update({ bastion: null }),
         );
         refreshRuns();
-        refetch(client, keys.grants);
+        refetch(client, keys.runGrants);
         refreshSoon();
       },
       closed: (page) => update({ page }),
@@ -84,8 +84,8 @@ export function LiveProvider({ children }: { children: ReactNode }) {
         update({ tailnet });
         refreshRuns();
       },
-      grants: () => {
-        refetch(client, keys.grants);
+      runGrants: () => {
+        refetch(client, keys.runGrants);
         refreshRuns();
         refreshSoon();
       },

@@ -216,7 +216,7 @@ func rowOf(v workflow.TaskView) Row {
 // A run is approved on the laptop, which composes its commands, and a grant
 // on the laptop, which keeps it; the daemon refuses to answer either.
 func answerable(r workflow.RequestView) bool {
-	return r.Type != store.RequestRun && r.Type != store.RequestGrant
+	return r.Type != store.RequestRun && r.Type != store.RequestRunGrant
 }
 
 func (srv *Server) answer(ctx context.Context, r *http.Request) (any, error) {

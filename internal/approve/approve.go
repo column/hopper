@@ -147,8 +147,8 @@ type StepStatus struct {
 	// Withheld is a pci step whose summary looked like it held a card
 	// number or a credential, so the daemon was not sent it.
 	Withheld bool `json:"withheld,omitempty"`
-	// GrantID is the grant that approved the step, if one did.
-	GrantID string `json:"grant_id,omitempty"`
+	// RunGrantID is the grant that approved the step, if one did.
+	RunGrantID string `json:"run_grant_id,omitempty"`
 }
 
 type Service struct {
@@ -260,7 +260,7 @@ func (s *Service) Run(ctx context.Context) error {
 	defer ticker.Stop()
 	for {
 		if err := s.refreshGrantRequests(ctx); err != nil && ctx.Err() == nil {
-			slog.Warn("read grant requests from the daemon", "err", err)
+			slog.Warn("read run grant requests from the daemon", "err", err)
 		}
 		if err := s.Refresh(ctx); err != nil && ctx.Err() == nil {
 			slog.Warn("read runs from the daemon", "err", err)
@@ -715,7 +715,7 @@ func (s *Service) status(ctx context.Context, v workflow.RunView) (RunStatus, er
 		case ran:
 			ss.State, ss.Argv, ss.ExitCode, ss.Summary = StepState(e.State), e.Argv, e.ExitCode, e.Summary
 			ss.StartedAt, ss.EndedAt, ss.Reported = e.StartedAt, e.EndedAt, e.ReportedVersion == e.Version
-			ss.Decision, ss.Withheld, ss.GrantID = e.Decision, e.Withheld(), e.GrantID
+			ss.Decision, ss.Withheld, ss.RunGrantID = e.Decision, e.Withheld(), e.RunGrantID
 			if e.StdoutPath != "" {
 				ss.OutputDir = s.runDir(v.ID)
 			}

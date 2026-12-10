@@ -17,7 +17,7 @@ const TYPE: Record<RequestType, { icon: LucideIcon; tone: string }> = {
   close: { icon: CircleCheck, tone: "text-seafoam-700 dark:text-seafoam-500" },
   error: { icon: TriangleAlert, tone: "text-red-500 dark:text-red-400" },
   problem: { icon: CircleX, tone: "text-red-600 dark:text-red-400" },
-  grant: { icon: KeyRound, tone: "text-orange-500 dark:text-orange-400" },
+  run_grant: { icon: KeyRound, tone: "text-orange-500 dark:text-orange-400" },
 };
 
 export function StateIcon({ state, className }: { state: State; className?: string }) {

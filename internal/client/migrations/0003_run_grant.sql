@@ -1,4 +1,4 @@
-CREATE TABLE "grant" (
+CREATE TABLE run_grant (
     id         TEXT PRIMARY KEY,
     request_id TEXT NOT NULL UNIQUE,
     task_id    TEXT NOT NULL,
@@ -20,5 +20,5 @@ CREATE TABLE run_seen (
     seen_at    TEXT NOT NULL
 );
 
-ALTER TABLE approval ADD COLUMN grant_id TEXT NOT NULL DEFAULT '';
-ALTER TABLE runlog ADD COLUMN grant_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE approval ADD COLUMN run_grant_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE runlog ADD COLUMN run_grant_id TEXT NOT NULL DEFAULT '';

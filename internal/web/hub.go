@@ -24,9 +24,9 @@ const (
 	// PageUpdate tells the page the daemon runs a build this hopper up is not,
 	// and whether hopper up could update itself to it.
 	PageUpdate PageEventType = "update"
-	// PageGrants tells the page that a grant or grant request changed: a
+	// PageRunGrants tells the page that a grant or grant request changed: a
 	// decision, a run counted against a grant, or a revoke.
-	PageGrants PageEventType = "grants"
+	PageRunGrants PageEventType = "run_grants"
 )
 
 // Update is a daemon build this hopper up has not caught up with. Error says
@@ -127,7 +127,7 @@ func (h *Hub) RunsChanged() {
 }
 
 func (h *Hub) GrantsChanged() {
-	h.publish(PageEvent{Type: PageGrants, Data: struct{}{}})
+	h.publish(PageEvent{Type: PageRunGrants, Data: struct{}{}})
 }
 
 func (h *Hub) publish(e PageEvent) {

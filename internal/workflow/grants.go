@@ -19,7 +19,7 @@ type GrantView struct {
 	SessionID string             `json:"session_id,omitempty"`
 	State     store.RequestState `json:"state"`
 	CreatedAt time.Time          `json:"created_at"`
-	Grant     run.Grant          `json:"grant"`
+	Grant     run.Grant          `json:"run_grant"`
 }
 
 type GrantDecisionKind string
@@ -33,7 +33,7 @@ const (
 // it: the grant it keeps, or why he denied it. It is the request's answer.
 type GrantDecision struct {
 	Decision  GrantDecisionKind `json:"decision"`
-	GrantID   string            `json:"grant_id,omitempty"`
+	RunGrantID   string            `json:"run_grant_id,omitempty"`
 	ExpiresAt time.Time         `json:"expires_at,omitzero"`
 	MaxRuns   int               `json:"max_runs,omitempty"`
 	Reason    string            `json:"reason,omitempty"`
@@ -42,7 +42,7 @@ type GrantDecision struct {
 func (d GrantDecision) validate() error {
 	switch d.Decision {
 	case GrantApproved:
-		if d.GrantID == "" || d.ExpiresAt.IsZero() || d.MaxRuns < 1 {
+		if d.RunGrantID == "" || d.ExpiresAt.IsZero() || d.MaxRuns < 1 {
 			return validate.Errorf("an approved grant needs its ID, when it expires and its run cap")
 		}
 		return nil
@@ -60,12 +60,12 @@ func (s *Service) RaiseGrant(
 	g run.Grant,
 ) (*store.Request, error) {
 	g.MaxRuns = g.Runs()
-	return s.raise(ctx, sessionID, store.RequestGrant, &request.Grant{Grant: g})
+	return s.raise(ctx, sessionID, store.RequestRunGrant, &request.Grant{Grant: g})
 }
 
 // OpenGrants are the grant requests awaiting Ben's decision on the laptop.
 func (s *Service) OpenGrants(ctx context.Context) ([]GrantView, error) {
-	requests, err := s.store.ListRequests(ctx, store.RequestFilter{Type: store.RequestGrant})
+	requests, err := s.store.ListRequests(ctx, store.RequestFilter{Type: store.RequestRunGrant})
 	if err != nil {
 		return nil, err
 	}
@@ -106,7 +106,7 @@ func (s *Service) DecideGrant(
 	if err != nil {
 		return nil, err
 	}
-	if req.Type != store.RequestGrant {
+	if req.Type != store.RequestRunGrant {
 		return nil, validate.Errorf("%s is a %s, not a grant", id, req.Type)
 	}
 	if req.State != store.RequestOpen {
@@ -122,7 +122,7 @@ func (s *Service) DecideGrant(
 	}
 	answer, err := json.Marshal(d)
 	if err != nil {
-		return nil, fmt.Errorf("encode grant decision: %w", err)
+		return nil, fmt.Errorf("encode run grant decision: %w", err)
 	}
 	now := s.now()
 	return s.store.UpdateRequest(ctx, id, store.EventRequestAnswered, func(r *store.Request) error {

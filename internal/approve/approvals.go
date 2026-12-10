@@ -36,11 +36,11 @@ type approval struct {
 	Reason    string
 	Run       run.Request
 	At        time.Time
-	// GrantID is the grant that approved the step in Ben's place, if one did.
-	GrantID string
+	// RunGrantID is the grant that approved the step in Ben's place, if one did.
+	RunGrantID string
 }
 
-const approvalColumns = `request_id, task_id, site, step, run_id, digest, decision, reason, run, at, grant_id`
+const approvalColumns = `request_id, task_id, site, step, run_id, digest, decision, reason, run, at, run_grant_id`
 
 // record saves decisions and their run log entries in one transaction, so a
 // decision is never kept without the entry that reports it. A run approved
@@ -68,7 +68,7 @@ func (s *Service) record(
 INSERT INTO approval (`+approvalColumns+`)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			a.RequestID, a.TaskID, a.Site, a.Step, a.RunID, a.Digest, a.Decision, a.Reason, string(r),
-			a.At.UTC().Format(time.RFC3339Nano), a.GrantID)
+			a.At.UTC().Format(time.RFC3339Nano), a.RunGrantID)
 		if err != nil {
 			return fmt.Errorf("record the decision on %s step %d: %w", a.RequestID, a.Step, err)
 		}
@@ -115,7 +115,7 @@ func (s *Service) queryApprovals(
 			a     approval
 			r, at string
 		)
-		err := rows.Scan(&a.RequestID, &a.TaskID, &a.Site, &a.Step, &a.RunID, &a.Digest, &a.Decision, &a.Reason, &r, &at, &a.GrantID)
+		err := rows.Scan(&a.RequestID, &a.TaskID, &a.Site, &a.Step, &a.RunID, &a.Digest, &a.Decision, &a.Reason, &r, &at, &a.RunGrantID)
 		if err != nil {
 			return nil, fmt.Errorf("scan approval: %w", err)
 		}

@@ -43,11 +43,11 @@ export function Grant({ request, active, onDecided }: Props) {
     setError("");
     try {
       await call();
-      void client.invalidateQueries({ queryKey: keys.grants });
+      void client.invalidateQueries({ queryKey: keys.runGrants });
       onDecided?.();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
-      void client.invalidateQueries({ queryKey: keys.grants });
+      void client.invalidateQueries({ queryKey: keys.runGrants });
     } finally {
       setSending(false);
     }

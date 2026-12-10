@@ -34,7 +34,7 @@ type Grant struct {
 	Reported bool `json:"reported"`
 }
 
-var errGrantSpent = &refusal{"the grant expired, reached its run cap or was revoked before the run was approved"}
+var errGrantSpent = &refusal{"the run grant expired, reached its run cap or was revoked before the run was approved"}
 
 const grantColumns = `id, request_id, task_id, asked, decision, note, decided_at, expires_at, max_runs, used, revoked_at, reported`
 
@@ -49,10 +49,10 @@ func newGrantID() string {
 func (s *Service) createGrant(ctx context.Context, g Grant) error {
 	asked, err := json.Marshal(g.Asked)
 	if err != nil {
-		return fmt.Errorf("encode grant %s: %w", g.ID, err)
+		return fmt.Errorf("encode run grant %s: %w", g.ID, err)
 	}
 	_, err = s.db.ExecContext(ctx, `
-INSERT INTO "grant" (`+grantColumns+`)
+INSERT INTO run_grant (`+grantColumns+`)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '', 0)`,
 		g.ID, g.RequestID, g.TaskID, string(asked), g.Decision, g.Note,
 		formatTime(g.DecidedAt), formatTime(g.ExpiresAt), g.MaxRuns)
@@ -68,7 +68,7 @@ func (s *Service) getGrant(ctx context.Context, id string) (*Grant, error) {
 		return nil, err
 	}
 	if len(list) == 0 {
-		return nil, fmt.Errorf("grant %s: %w", id, ErrNotFound)
+		return nil, fmt.Errorf("run grant %s: %w", id, ErrNotFound)
 	}
 	return &list[0], nil
 }
@@ -92,8 +92,8 @@ func (s *Service) unreportedGrants(ctx context.Context) ([]Grant, error) {
 }
 
 func (s *Service) markGrantReported(ctx context.Context, id string) error {
-	if _, err := s.db.ExecContext(ctx, `UPDATE "grant" SET reported = 1 WHERE id = ?`, id); err != nil {
-		return fmt.Errorf("mark grant %s reported: %w", id, err)
+	if _, err := s.db.ExecContext(ctx, `UPDATE run_grant SET reported = 1 WHERE id = ?`, id); err != nil {
+		return fmt.Errorf("mark run grant %s reported: %w", id, err)
 	}
 	return nil
 }
@@ -101,14 +101,14 @@ func (s *Service) markGrantReported(ctx context.Context, id string) error {
 // revokeGrant ends a grant now; the runs it already approved carry on.
 func (s *Service) revokeGrant(ctx context.Context, id string) error {
 	res, err := s.db.ExecContext(ctx, `
-UPDATE "grant"
+UPDATE run_grant
 SET revoked_at = ?
 WHERE
     id = ?
     AND decision = ?
     AND revoked_at = ''`, formatTime(s.now()), id, Approved)
 	if err != nil {
-		return fmt.Errorf("revoke grant %s: %w", id, err)
+		return fmt.Errorf("revoke run grant %s: %w", id, err)
 	}
 	if n, err := res.RowsAffected(); err == nil && n == 0 {
 		return refused("%s is not an approved grant that is still in force", id)
@@ -133,7 +133,7 @@ func useGrants(
 		if len(list) == 0 || !list[0].Live(now) {
 			return fmt.Errorf("%s: %w", id, errGrantSpent)
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE "grant" SET used = used + 1 WHERE id = ?`, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE run_grant SET used = used + 1 WHERE id = ?`, id); err != nil {
 			return fmt.Errorf("count a run against %s: %w", id, err)
 		}
 	}
@@ -150,9 +150,9 @@ func queryGrants(
 	where string,
 	args ...any,
 ) ([]Grant, error) {
-	rows, err := q.QueryContext(ctx, `SELECT `+grantColumns+` FROM "grant" `+where, args...)
+	rows, err := q.QueryContext(ctx, `SELECT `+grantColumns+` FROM run_grant `+where, args...)
 	if err != nil {
-		return nil, fmt.Errorf("query grants: %w", err)
+		return nil, fmt.Errorf("query run grants: %w", err)
 	}
 	defer rows.Close()
 	var list []Grant
@@ -164,7 +164,7 @@ func queryGrants(
 		list = append(list, g)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read grants: %w", err)
+		return nil, fmt.Errorf("read run grants: %w", err)
 	}
 	return list, nil
 }
@@ -177,17 +177,17 @@ func scanGrant(rows *sql.Rows) (Grant, error) {
 	err := rows.Scan(&g.ID, &g.RequestID, &g.TaskID, &asked, &g.Decision, &g.Note, &decided, &expires,
 		&g.MaxRuns, &g.Used, &revoke, &g.Reported)
 	if err != nil {
-		return Grant{}, fmt.Errorf("scan grant: %w", err)
+		return Grant{}, fmt.Errorf("scan run grant: %w", err)
 	}
 	if err := json.Unmarshal([]byte(asked), &g.Asked); err != nil {
-		return Grant{}, fmt.Errorf("grant %s: decode: %w", g.ID, err)
+		return Grant{}, fmt.Errorf("run grant %s: decode: %w", g.ID, err)
 	}
 	for _, t := range []struct {
 		raw string
 		to  *time.Time
 	}{{decided, &g.DecidedAt}, {expires, &g.ExpiresAt}, {revoke, &g.RevokedAt}} {
 		if *t.to, err = parseTime(t.raw); err != nil {
-			return Grant{}, fmt.Errorf("grant %s: %w", g.ID, err)
+			return Grant{}, fmt.Errorf("run grant %s: %w", g.ID, err)
 		}
 	}
 	return g, nil

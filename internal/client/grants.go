@@ -23,11 +23,11 @@ func (d *Daemon) OpenGrants(ctx context.Context) ([]workflow.GrantView, error) {
 		return nil, err
 	}
 	if err := reply.err(); err != nil {
-		return nil, fmt.Errorf("get open grants: %w", err)
+		return nil, fmt.Errorf("get open run grants: %w", err)
 	}
 	var grants []workflow.GrantView
 	if err := json.Unmarshal(reply.Body, &grants); err != nil {
-		return nil, fmt.Errorf("decode open grants: %w", err)
+		return nil, fmt.Errorf("decode open run grants: %w", err)
 	}
 	return grants, nil
 }

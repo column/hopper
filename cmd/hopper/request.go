@@ -53,7 +53,7 @@ func printRequest(r workflow.RequestView) {
 	case store.RequestRun:
 		fmt.Println("  a run is approved or denied on the laptop")
 		return
-	case store.RequestGrant:
+	case store.RequestRunGrant:
 		fmt.Println("  a grant is approved or denied on the laptop")
 		return
 	}

@@ -21,7 +21,7 @@ export function GrantsStrip({ now }: { now: number }) {
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
-      void client.invalidateQueries({ queryKey: keys.grants });
+      void client.invalidateQueries({ queryKey: keys.runGrants });
     }
   };
 

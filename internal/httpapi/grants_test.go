@@ -39,7 +39,7 @@ func TestTheLaptopDecidesAGrantOverHTTP(t *testing.T) {
 	decodeResponse(t, resp, http.StatusBadRequest, nil)
 	var answered store.Request
 	resp = h.do(http.MethodPost, "/v1/grants/"+raised.ID+"/decision", h.token,
-		`{"decision":"approved","grant_id":"grant-abc","expires_at":"2099-01-01T00:00:00Z","max_runs":5}`)
+		`{"decision":"approved","run_grant_id":"grant-abc","expires_at":"2099-01-01T00:00:00Z","max_runs":5}`)
 	decodeResponse(t, resp, http.StatusOK, &answered)
 	if answered.State != store.RequestAnswered {
 		t.Errorf("state = %s", answered.State)

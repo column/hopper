@@ -109,7 +109,7 @@ func (h *harness) grantFor(id string) Grant {
 func (h *harness) asks(id string) {
 	h.t.Helper()
 	st := h.status(id)
-	if st.Next != 1 || slices.ContainsFunc(st.Steps, func(ss StepStatus) bool { return ss.State != StepAwaiting || ss.GrantID != "" }) {
+	if st.Next != 1 || slices.ContainsFunc(st.Steps, func(ss StepStatus) bool { return ss.State != StepAwaiting || ss.RunGrantID != "" }) {
 		h.t.Errorf("%s: next %d, steps %+v; want it awaiting Ben", id, st.Next, st.Steps)
 	}
 }
@@ -130,11 +130,11 @@ func TestThreeRunsInsideAGrantRunWithoutAskingAndCarryItsID(t *testing.T) {
 	for i, r := range runs {
 		v := h.offer(r)
 		st := h.settle(v.ID)
-		if st.Steps[0].State != StepSucceeded || st.Steps[0].GrantID != g.ID {
+		if st.Steps[0].State != StepSucceeded || st.Steps[0].RunGrantID != g.ID {
 			t.Fatalf("run %d: %+v; want it run under %s with no approval", i+1, st.Steps[0], g.ID)
 		}
 		e, err := h.log.Get(h.ctx, st.Steps[0].RunID)
-		if err != nil || e.GrantID != g.ID || e.Report().GrantID != g.ID {
+		if err != nil || e.RunGrantID != g.ID || e.Report().RunGrantID != g.ID {
 			t.Errorf("run %d log entry: %+v, %v; want grant %s", i+1, e, err, g.ID)
 		}
 	}
@@ -146,7 +146,7 @@ func TestThreeRunsInsideAGrantRunWithoutAskingAndCarryItsID(t *testing.T) {
 		t.Fatalf("History = %d runs, %v; want 3", len(past), err)
 	}
 	for _, st := range past {
-		if st.Steps[0].GrantID != g.ID {
+		if st.Steps[0].RunGrantID != g.ID {
 			t.Errorf("history of %s: step %+v; want grant %s", st.ID, st.Steps[0], g.ID)
 		}
 	}
@@ -189,7 +189,7 @@ func TestAGrantCoversOnlyItsOwnTask(t *testing.T) {
 	h.daemon.runs[len(h.daemon.runs)-1].TaskID = "t-2"
 	h.daemon.mu.Unlock()
 	mine := h.offer(kubeRun("api", "eks-staging", "rollout", "restart", "deploy/api"))
-	if st := h.settle(mine.ID); st.Steps[0].GrantID != g.ID {
+	if st := h.settle(mine.ID); st.Steps[0].RunGrantID != g.ID {
 		t.Fatalf("the grant's own task: %+v; want it run under %s", st.Steps[0], g.ID)
 	}
 	h.asks(other.ID)
@@ -206,7 +206,7 @@ func TestAGrantDoesNotTakeARunAlreadyWaitingForBen(t *testing.T) {
 	clock.advance(time.Second)
 	g := h.approveGrant(req, "", 0)
 	later := h.offer(kubeRun("api", "eks-staging", "rollout", "restart", "deploy/api"))
-	if st := h.settle(later.ID); st.Steps[0].GrantID != g.ID {
+	if st := h.settle(later.ID); st.Steps[0].RunGrantID != g.ID {
 		t.Fatalf("a run raised after the grant: %+v; want it run under %s", st.Steps[0], g.ID)
 	}
 	h.asks(waiting.ID)
@@ -252,7 +252,7 @@ func TestExpiryStopsFurtherRuns(t *testing.T) {
 func TestARevokeTakesEffectOnTheNextRun(t *testing.T) {
 	h, _ := newGrantHarness(t)
 	g := h.approveGrant(h.raiseGrant(laptopGrant("30m", 0)), "", 0)
-	if st := h.settle(h.offer(kubeRun("api", "eks-staging", "scale", "deploy/api", "--replicas", "2")).ID); st.Steps[0].GrantID != g.ID {
+	if st := h.settle(h.offer(kubeRun("api", "eks-staging", "scale", "deploy/api", "--replicas", "2")).ID); st.Steps[0].RunGrantID != g.ID {
 		t.Fatalf("before the revoke: %+v", st.Steps[0])
 	}
 	revoked, err := h.svc.RevokeGrant(h.ctx, g.ID)
@@ -360,8 +360,8 @@ func TestDecisionsReachTheDaemonOnceItAnswers(t *testing.T) {
 	d := h.daemon.decisions[req]
 	h.daemon.decideErr = &api.Error{Code: api.CodeInvalidParams, Message: "g-1 is already answered"}
 	h.daemon.mu.Unlock()
-	want := workflow.GrantDecision{Decision: workflow.GrantApproved, GrantID: g.ID, ExpiresAt: clock.now().Add(20*time.Minute - time.Second), MaxRuns: 7}
-	if d.Decision != want.Decision || d.GrantID != want.GrantID || !d.ExpiresAt.Equal(want.ExpiresAt) || d.MaxRuns != want.MaxRuns {
+	want := workflow.GrantDecision{Decision: workflow.GrantApproved, RunGrantID: g.ID, ExpiresAt: clock.now().Add(20*time.Minute - time.Second), MaxRuns: 7}
+	if d.Decision != want.Decision || d.RunGrantID != want.RunGrantID || !d.ExpiresAt.Equal(want.ExpiresAt) || d.MaxRuns != want.MaxRuns {
 		t.Errorf("reported %+v, want %+v", d, want)
 	}
 	if !h.grantFor(g.ID).Reported {
@@ -465,7 +465,7 @@ func TestAGrantSurvivesARestart(t *testing.T) {
 	h.svc.now = clock.now
 	h.start()
 	st := h.settle(h.offer(kubeRun("api", "eks-staging", "rollout", "restart", "deploy/api")).ID)
-	if st.Steps[0].State != StepSucceeded || st.Steps[0].GrantID != g.ID {
+	if st.Steps[0].State != StepSucceeded || st.Steps[0].RunGrantID != g.ID {
 		t.Errorf("after a restart: %+v", st.Steps[0])
 	}
 	if !h.svc.LiveGrant(run.SiteLaptop) || h.svc.LiveGrant(run.SiteBastion) {
@@ -488,7 +488,7 @@ func TestAStepBenLeftOutIsNotTakenOverByAGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	st = h.status(v.ID)
-	if st.Steps[1].State != StepState(store.RunOmitted) || st.Steps[1].GrantID != "" {
+	if st.Steps[1].State != StepState(store.RunOmitted) || st.Steps[1].RunGrantID != "" {
 		t.Errorf("steps %+v; want step 2 left out, as Ben chose", st.Steps)
 	}
 }

@@ -127,8 +127,8 @@ func runHeadline(v RunView) string {
 
 func stepLine(st store.Run) string {
 	line := stepOutcomeLine(st)
-	if st.GrantID != "" {
-		line += fmt.Sprintf(" Approved by grant %s.", st.GrantID)
+	if st.RunGrantID != "" {
+		line += fmt.Sprintf(" Approved by run grant %s.", st.RunGrantID)
 	}
 	return line
 }
@@ -219,13 +219,13 @@ func grantDecided(
 	now time.Time,
 ) string {
 	if d.Decision == GrantDenied {
-		return fmt.Sprintf("Ben denied your grant request %s. His reason: %s\n\nEach run still needs his approval. "+
+		return fmt.Sprintf("Ben denied your run grant request %s. His reason: %s\n\nEach run still needs his approval. "+
 			"Do not ask for the same grant again without changing what he objected to.", id, d.Reason)
 	}
 	left := d.ExpiresAt.Sub(now).Round(time.Minute)
 	var b strings.Builder
 	fmt.Fprintf(&b, "Ben approved your grant request %s as grant %s: %s. It lasts until %s (%s from now) and covers up to %d runs.",
-		id, d.GrantID, asked.Scope.Words(), d.ExpiresAt.UTC().Format(time.RFC3339), left, d.MaxRuns)
+		id, d.RunGrantID, asked.Scope.Words(), d.ExpiresAt.UTC().Format(time.RFC3339), left, d.MaxRuns)
 	if asked.MaxRuns > d.MaxRuns || shorter(asked, left) {
 		b.WriteString(" That is less than you asked for.")
 	}

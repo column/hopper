@@ -10,7 +10,7 @@ export const keys = {
   taskRuns: (taskId: string) => ["runs", "task", taskId] as const,
   doc: (id: string) => ["doc", id] as const,
   parents: ["parents"] as const,
-  grants: ["grants"] as const,
+  runGrants: ["run_grants"] as const,
 };
 
 // prReread is how often the view is read again while a PR is open: the
@@ -53,7 +53,7 @@ export function useTaskRuns(taskId: string) {
 
 // useGrants is the grant requests waiting on Ben and the grants in force.
 export function useGrants() {
-  return useQuery({ queryKey: keys.grants, queryFn: ({ signal }) => getGrants(signal) });
+  return useQuery({ queryKey: keys.runGrants, queryFn: ({ signal }) => getGrants(signal) });
 }
 
 // useAnswer sends an answer; the view and the task refresh once it lands.

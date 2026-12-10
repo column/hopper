@@ -93,8 +93,8 @@ func runStepLine(st store.Run) string {
 		line += "  " + st.EndedAt.Sub(st.StartedAt).Round(time.Millisecond).String()
 	}
 	line += "  " + strings.Join(st.Argv, " ")
-	if st.GrantID != "" {
-		line += "  (under " + st.GrantID + ")"
+	if st.RunGrantID != "" {
+		line += "  (under " + st.RunGrantID + ")"
 	}
 	return line
 }

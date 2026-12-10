@@ -37,7 +37,7 @@ type Entry struct {
 	Summary         string          `json:"summary,omitempty"`
 	Decision        string          `json:"decision,omitempty"`
 	Bytes           int64           `json:"bytes,omitempty"`
-	GrantID         string          `json:"grant_id,omitempty"`
+	RunGrantID         string          `json:"run_grant_id,omitempty"`
 	Version         int             `json:"version"`
 	ReportedVersion int             `json:"reported_version"`
 }
@@ -52,7 +52,7 @@ func New(db *sql.DB) *Log {
 }
 
 const columns = `run_id, request_id, task_id, step, site, argv, target, digest, state, started_at, ended_at,
-exit_code, stdout_path, stderr_path, summary, decision, bytes, grant_id, version, reported_version`
+exit_code, stdout_path, stderr_path, summary, decision, bytes, run_grant_id, version, reported_version`
 
 func (l *Log) Create(ctx context.Context, e Entry) error {
 	return create(ctx, l.db, e)
@@ -88,7 +88,7 @@ INSERT INTO runlog (`+columns+`)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0)`,
 		e.RunID, e.RequestID, e.TaskID, e.Step, e.Site, string(argv), string(e.Target), e.Digest, e.State,
 		formatTime(e.StartedAt), formatTime(e.EndedAt), exitCode(e.ExitCode), e.StdoutPath, e.StderrPath, e.Summary,
-		e.Decision, e.Bytes, e.GrantID,
+		e.Decision, e.Bytes, e.RunGrantID,
 	)
 	if err != nil {
 		return fmt.Errorf("record %s step %d: %w", e.RequestID, e.Step, err)
@@ -234,7 +234,7 @@ func scan(row rowScanner) (*Entry, error) {
 		code               sql.NullInt64
 	)
 	err := row.Scan(&e.RunID, &e.RequestID, &e.TaskID, &e.Step, &e.Site, &argv, &target, &e.Digest, &e.State,
-		&startedAt, &endedAt, &code, &e.StdoutPath, &e.StderrPath, &e.Summary, &e.Decision, &e.Bytes, &e.GrantID, &e.Version,
+		&startedAt, &endedAt, &code, &e.StdoutPath, &e.StderrPath, &e.Summary, &e.Decision, &e.Bytes, &e.RunGrantID, &e.Version,
 		&e.ReportedVersion)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, err
