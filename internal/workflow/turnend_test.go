@@ -116,10 +116,10 @@ func TestTurnEndStepsAreInTheDesignedOrder(t *testing.T) {
 	for _, step := range h.flow.afterTurnEndSteps() {
 		after = append(after, stepName(step))
 	}
-	if want := []string{"briefWritten", "verdictGiven"}; !slices.Equal(before, want) {
+	if want := []string{"briefWritten", "verdictGiven", "threadsReplied"}; !slices.Equal(before, want) {
 		t.Errorf("before a turn ends: %q, want %q", before, want)
 	}
-	if want := []string{"deliverNext", "loopNext", "startReview", "raiseReview"}; !slices.Equal(after, want) {
+	if want := []string{"deliverNext", "loopNext", "nextRound", "startReview", "raiseReview"}; !slices.Equal(after, want) {
 		t.Errorf("after a turn ends: %q, want %q", after, want)
 	}
 }

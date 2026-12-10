@@ -159,6 +159,14 @@ hopper link http://localhost:5173/ --label "Dev server"
 
 Add one when you start a dev server, publish an artifact or a doc, open a PR, or find the dashboard or log search that shows what you are working on. The URL is http or https, and the label is at most 60 characters; without one the page shows the host and path. Run it again with the same URL to change the label, and remove a link that no longer works with `hopper link rm <url>`. A localhost URL is the box you run on, and the page shows it as `box:<port>`. hopper's own port cannot be linked. The task's PR shows by itself once hopper knows it.
 
+## Show Ben a document
+
+`hopper show <file> [--title "<title>"]` puts a markdown file (`.md`) or a PNG, JPEG, GIF or WebP image on the task page, where Ben can read it and comment on its lines. Write the file outside the worktree (`../plan.md`) so it stays out of the diff. It prints the doc's ID; `hopper review "<summary>" --doc <id>` asks Ben to review it. At most 10 MB a file and 50 docs a task.
+
+## Answer Ben's comments
+
+Ben's comments arrive as a message starting "Ben reviewed your work" or "Ben commented on your review", one thread per comment, each with its ID and where it is. Reply to every thread with `hopper thread reply <id> "<text>"` (at most 2000 characters): what you changed, or why you did not. A turn that ends with a thread unanswered is sent back once to finish.
+
 ## Rewrite the brief every turn
 
 The brief is what Ben reads in the queue, and all a fresh session gets if this one dies. Rewrite all of it before every turn ends:

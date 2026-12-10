@@ -30,7 +30,7 @@ function useNow(): number {
 
 // QueuePage is the whole page: the queue, and the selected task beside it.
 export function QueuePage() {
-  const { taskId } = useParams();
+  const { taskId, docId } = useParams();
   const navigate = useNavigate();
   const now = useNow();
   const { tailnet } = useLive();
@@ -120,6 +120,7 @@ export function QueuePage() {
             <TaskPane
               key={row.id}
               row={row}
+              docId={docId ?? null}
               detail={detail.data ?? null}
               error={detail.error && !view.error ? describe(detail.error, tailnet) : null}
               now={now}

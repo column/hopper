@@ -258,6 +258,9 @@ func runDaemon(
 	})
 	sessions = session.NewService(st, runner, flow)
 
+	if err := flow.RecoverComments(ctx); err != nil {
+		slog.Warn("recover comments being sent", "err", err)
+	}
 	loops := map[string]func(context.Context) error{
 		"tmux runner":      runner.Run,
 		"session recorder": sessions.Run,

@@ -1,7 +1,7 @@
 // Run with `npm test`, which compiles reviewing.ts first.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { approval, diffLineKind, forBenText, nextIsForBen, redirect } from "../../../.test-out/components/requests/reviewing.js";
+import { approval, commentsChoice, diffDoc, draftCount, forBenText, nextIsForBen, redirect } from "../../../.test-out/components/requests/reviewing.js";
 
 test("a next step addressed to Ben is his", () => {
   for (const next of ["Ben: Move ENG-39152 to Done in Linear with the summary given", "ben, merge it", "For Ben: run it", "Ben — check"]) {
@@ -22,13 +22,29 @@ test("approve says what happens", () => {
   assert.equal(redirect({ checkpoint: "before_pr" }).label, "Ask for changes");
 });
 
-test("diff lines are classed", () => {
-  assert.equal(diffLineKind("diff --git a/x b/x"), "file");
-  assert.equal(diffLineKind("--- a/x"), "meta");
-  assert.equal(diffLineKind("+++ b/x"), "meta");
-  assert.equal(diffLineKind("@@ -1 +1 @@"), "hunk");
-  assert.equal(diffLineKind("+y"), "add");
-  assert.equal(diffLineKind("-x"), "del");
-  assert.equal(diffLineKind("--x"), "del");
-  assert.equal(diffLineKind(" same"), "context");
+test("drafts are counted, and the bar says where they go", () => {
+  const threads = [
+    { comments: [{ state: "draft" }] },
+    { comments: [{ state: "answered" }, { state: "sent" }, { state: "draft" }] },
+    { comments: [{ state: "resolved" }] },
+  ];
+  assert.equal(draftCount(threads), 2);
+  assert.equal(draftCount([]), 0);
+  assert.equal(commentsChoice({}, 2).label, "Send comments");
+  assert.equal(commentsChoice({}, 1).does, "The agent gets your 1 comment as your answer");
+  assert.match(commentsChoice({ checkpoint: "before_pr" }, 3).does, /^The coder gets your 3 comments and replies in each thread/);
+  assert.equal(approval({}, 2).does, "The agent carries on with its brief. Your 2 drafts stay unsent");
+  assert.equal(approval({}, 1).does, "The agent carries on with its brief. Your 1 draft stays unsent");
+  assert.equal(approval({}, 0).does, "The agent carries on with its brief");
+});
+
+test("d opens the card's diff, else the task's newest", () => {
+  const docs = [
+    { id: "d-1", kind: "diff", created_at: "2026-12-09T10:00:00Z" },
+    { id: "d-2", kind: "diff", created_at: "2026-12-09T11:00:00Z" },
+    { id: "m-1", kind: "markdown", created_at: "2026-12-09T12:00:00Z" },
+  ];
+  assert.equal(diffDoc([{ kind: "diff", doc_id: "d-1" }], docs), "d-1");
+  assert.equal(diffDoc([{ kind: "doc", doc_id: "m-1" }], docs), "d-2");
+  assert.equal(diffDoc([], [docs[2]]), null);
 });

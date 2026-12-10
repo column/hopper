@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type Answer, answer, getDocRaw, getRun, getTask, getTaskRuns, getView, listParents, listRuns, type Request } from "./client";
+import { type Answer, answer, deleteComment, draftComment, editComment, getDocRaw, getRun, getTask, getTaskRuns, getView, listParents, listRuns, type Request, resolveThread } from "./client";
 
 export const keys = {
   view: ["view"] as const,
@@ -50,5 +50,32 @@ export function useAnswer() {
       void client.invalidateQueries({ queryKey: keys.view });
       void client.invalidateQueries({ queryKey: keys.tasks });
     },
+  });
+}
+
+export type CommentChange =
+  | { op: "draft"; d: Parameters<typeof draftComment>[0] }
+  | { op: "edit"; id: string; body: string }
+  | { op: "delete"; id: string }
+  | { op: "resolve"; id: string };
+
+// useCommentChange drafts, edits, deletes or resolves a comment; the task, and
+// with it its threads, refreshes once it lands.
+export function useCommentChange(taskId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (c: CommentChange): Promise<unknown> => {
+      switch (c.op) {
+        case "draft":
+          return draftComment(c.d);
+        case "edit":
+          return editComment(c.id, c.body);
+        case "delete":
+          return deleteComment(c.id);
+        case "resolve":
+          return resolveThread(c.id);
+      }
+    },
+    onSettled: () => client.invalidateQueries({ queryKey: keys.task(taskId) }),
   });
 }

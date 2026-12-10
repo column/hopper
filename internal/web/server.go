@@ -15,6 +15,7 @@ import (
 
 	"github.com/column/hopper/internal/api"
 	"github.com/column/hopper/internal/client"
+	"github.com/column/hopper/internal/store"
 )
 
 const (
@@ -121,6 +122,14 @@ func (s *Server) Handler() http.Handler {
 		return "/v1/tasks/" + url.PathEscape(r.PathValue("id")) + "/actions/diff"
 	}))
 	apiMux.HandleFunc("GET /api/docs/{id}/raw", s.docRaw)
+	apiMux.HandleFunc("POST /api/comments", s.relayWrite(writeTimeout, func(*http.Request) string { return "/v1/comments" }))
+	apiMux.HandleFunc("PATCH /api/comments/{id}", s.relayWrite(writeTimeout, func(r *http.Request) string {
+		return "/v1/comments/" + url.PathEscape(r.PathValue("id"))
+	}))
+	apiMux.HandleFunc("DELETE /api/comments/{id}", s.relayWrite(writeTimeout, func(r *http.Request) string {
+		return "/v1/comments/" + url.PathEscape(r.PathValue("id"))
+	}))
+	apiMux.HandleFunc("POST /api/tasks/{id}/comments/send", s.sendComments)
 	apiMux.HandleFunc("GET /api/events", s.events)
 	apiMux.HandleFunc("GET /api/runs", s.listRuns)
 	apiMux.HandleFunc("GET /api/runs/{id}", s.getRun)
@@ -142,6 +151,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/api/", s.guard.requireSession(apiMux))
 	mux.HandleFunc("GET /{$}", s.index)
 	mux.HandleFunc("GET /tasks/{id}", s.index)
+	mux.HandleFunc("GET /tasks/{id}/docs/{doc}", s.index)
 	mux.Handle("GET /assets/", http.FileServerFS(s.assets))
 	return securityHeaders(s.guard.wrap(mux))
 }
@@ -213,7 +223,8 @@ func (s *Server) relayWrite(timeout time.Duration, path func(*http.Request) stri
 	}
 }
 
-// docRaw relays a doc's file as text. A daemon error stays JSON.
+// docRaw relays a doc's file: an image as itself, anything else as text. A
+// daemon error stays JSON.
 func (s *Server) docRaw(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), readTimeout)
 	defer cancel()
@@ -225,7 +236,8 @@ func (s *Server) docRaw(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if reply.Status == http.StatusOK {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Content-Type", store.ServedType(store.DocImage, reply.Body))
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 	} else {
 		w.Header().Set("Content-Type", "application/json")
 	}
@@ -233,6 +245,14 @@ func (s *Server) docRaw(w http.ResponseWriter, r *http.Request) {
 	if _, err := w.Write(reply.Body); err != nil {
 		slog.Debug("write relayed doc", "err", err)
 	}
+}
+
+// sendComments waits as long as answering does: comments on a review an
+// agent raised wait for its session's turn to end.
+func (s *Server) sendComments(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), answerTimeout)
+	defer cancel()
+	s.forward(ctx, w, http.MethodPost, "/v1/tasks/"+url.PathEscape(r.PathValue("id"))+"/comments/send", nil, 0)
 }
 
 // answer waits as long as the daemon does: delivery waits for the session's

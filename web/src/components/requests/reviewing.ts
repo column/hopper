@@ -23,7 +23,13 @@ export interface Choice {
   does: string;
 }
 
-export function approval(r: ReviewLike): Choice {
+export function approval(r: ReviewLike, drafts = 0): Choice {
+  const c = approvalOnly(r);
+  if (drafts > 0) c.does += `. Your ${plural(drafts, "draft")} stay${drafts === 1 ? "s" : ""} unsent`;
+  return c;
+}
+
+function approvalOnly(r: ReviewLike): Choice {
   if (r.checkpoint === "before_pr") {
     return { label: "Open the PR", does: "Approve the diff: the coder commits, pushes and opens the pull request" };
   }
@@ -33,24 +39,40 @@ export function approval(r: ReviewLike): Choice {
   return { label: "Approve", does: "The agent carries on with its brief" };
 }
 
+// commentsChoice is the card's "Send comments": Ben's drafts go to the agent
+// as his answer.
+export function commentsChoice(r: ReviewLike, drafts: number): Choice {
+  const label = "Send comments";
+  if (r.checkpoint === "before_pr") {
+    return { label, does: `The coder gets your ${plural(drafts, "comment")} and replies in each thread, then you review the next round` };
+  }
+  return { label, does: `The agent gets your ${plural(drafts, "comment")} as your answer` };
+}
+
+// diffDoc is the diff `d` opens from a review card: the card's own diff
+// item, else the task's newest diff snapshot.
+export function diffDoc(
+  items: { kind: string; doc_id?: string }[],
+  docs: { id: string; kind: string; created_at: string }[],
+): string | null {
+  const item = items.find((it) => it.kind === "diff" && it.doc_id);
+  if (item?.doc_id) return item.doc_id;
+  const diffs = docs.filter((d) => d.kind === "diff").sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+  return diffs[0]?.id ?? null;
+}
+
+// draftCount is how many of Ben's comments in threads are drafts.
+export function draftCount(threads: { comments: { state: string }[] }[]): number {
+  return threads.reduce((n, t) => n + t.comments.filter((c) => c.state === "draft").length, 0);
+}
+
+function plural(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+
 export function redirect(r: ReviewLike): Choice {
   if (r.checkpoint === "before_pr") {
     return { label: "Ask for changes", does: "Write what to change; the coder gets your note, then the agent review runs again" };
   }
   return { label: "Redirect", does: "Write a note; the agent gets it instead of going ahead" };
-}
-
-export type DiffLineKind = "file" | "hunk" | "add" | "del" | "meta" | "context";
-
-// diffLineKind classes one line of `git diff` output for colouring.
-export function diffLineKind(line: string): DiffLineKind {
-  if (line.startsWith("diff --git ")) return "file";
-  if (line.startsWith("@@")) return "hunk";
-  if (line.startsWith("+++ ") || line.startsWith("--- ") || line.startsWith("index ") || line.startsWith("new file") ||
-    line.startsWith("deleted file") || line.startsWith("similarity ") || line.startsWith("rename ") || line.startsWith("Binary files")) {
-    return "meta";
-  }
-  if (line.startsWith("+")) return "add";
-  if (line.startsWith("-")) return "del";
-  return "context";
 }

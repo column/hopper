@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	maxReplyBytes   = 8 << 20
+	maxReplyBytes   = 12 << 20
 	snapshotTimeout = 15 * time.Second
 	// A healthy stream lives as long as the client; only reaching the daemon
 	// and getting its headers is bounded.

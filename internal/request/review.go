@@ -15,7 +15,10 @@ const (
 	itemURLLimit       = 2000
 )
 
-var reviewChoices = []string{"Approve"}
+// Option 2 sends Ben's draft comments to the agent as one batch.
+var reviewChoices = []string{"Approve", "Send comments"}
+
+const commentsOption = 2
 
 // ItemKind is what a review item points at.
 type ItemKind string
@@ -106,11 +109,15 @@ func (it Item) validate() error {
 	return nil
 }
 
-// FromDaemonOnly reports a field only daemon-raised reviews carry.
+// FromDaemonOnly reports a field only daemon-raised reviews carry. An agent
+// may list docs it showed.
 func (r *Review) FromDaemonOnly() string {
+	for _, it := range r.Items {
+		if it.Kind != ItemDoc {
+			return "an item of kind " + string(it.Kind)
+		}
+	}
 	switch {
-	case len(r.Items) > 0:
-		return "items"
 	case r.Round != 0:
 		return "round"
 	case r.Checkpoint != "":
@@ -125,6 +132,12 @@ func (r *Review) Choices() []string { return reviewChoices }
 
 // Approved reports whether the answer approves rather than redirects.
 func (r *Review) Approved(a Answer) bool { return a.Text == "" && a.Option == 1 }
+
+// SendsComments reports whether the answer sends Ben's draft comments.
+func (r *Review) SendsComments(a Answer) bool { return a.Text == "" && a.Option == commentsOption }
+
+// CommentsAnswer is the answer that sends Ben's draft comments.
+func CommentsAnswer() Answer { return Answer{Option: commentsOption} }
 
 // SummaryWithin shortens a summary written elsewhere, such as a brief's status,
 // to fit a review.
@@ -143,4 +156,10 @@ var forBen = regexp.MustCompile(`(?i)^\s*(for\s+)?ben\s*[:,\-\x{2013}\x{2014}]`)
 // ("Ben: move ENG-1 to Done"), and so is not the agent's to go ahead with.
 func NextIsForBen(next string) bool {
 	return forBen.MatchString(next)
+}
+
+// ItemTitleWithin shortens a title written elsewhere, such as a file name, to
+// fit an item.
+func ItemTitleWithin(s string) string {
+	return within(s, itemTitleLimit)
 }

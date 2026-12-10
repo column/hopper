@@ -34,6 +34,7 @@ Complete each step in order.
 - Avoid extensive refactors. If the change needs one, ask Ben before you start it: he will probably want it in a separate ticket.
 - The plan names the files you will change, the tests you will add or update, and the edge cases.
 - Where it matters, compare the options and say why you chose one.
+- If Ben should see the plan before you build, write it to `../plan.md`, `hopper show` it and raise `hopper review "<summary>" --doc <id>`; the `hopper` skill says how.
 
 ### 3. Tests
 
@@ -95,6 +96,10 @@ Write the brief (`hopper brief set`), then end your turn. Do not run `hopper rev
 ## The review loop
 
 The reviewer's feedback arrives as a message starting "The reviewer's feedback on round". Follow the `review-loop` skill for it.
+
+## Ben's comments
+
+Ben's line comments arrive as a message starting "Ben reviewed your work". Make the changes, reply to every thread with `hopper thread reply <id> "<text>"` (at most 2000 characters), write the brief and end your turn: hopper takes the work back to Ben with a new snapshot of the diff. Do not commit or push.
 
 ## Response style
 

@@ -1,0 +1,42 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+)
+
+func (srv *Server) docShow(ctx context.Context, params json.RawMessage) (any, error) {
+	var p struct {
+		SessionID string `json:"session_id"`
+		Path      string `json:"path"`
+		Title     string `json:"title"`
+	}
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	if err := required("session_id", p.SessionID); err != nil {
+		return nil, err
+	}
+	if err := required("path", p.Path); err != nil {
+		return nil, err
+	}
+	return srv.flow.Show(ctx, p.SessionID, p.Path, p.Title)
+}
+
+func (srv *Server) threadReply(ctx context.Context, params json.RawMessage) (any, error) {
+	var p struct {
+		SessionID string `json:"session_id"`
+		ThreadID  string `json:"thread_id"`
+		Body      string `json:"body"`
+	}
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	if err := required("session_id", p.SessionID); err != nil {
+		return nil, err
+	}
+	if err := required("thread_id", p.ThreadID); err != nil {
+		return nil, err
+	}
+	return srv.flow.ReplyThread(ctx, p.SessionID, p.ThreadID, p.Body)
+}

@@ -76,7 +76,8 @@ func TestAnswers(t *testing.T) {
 		{"an option to a daemon action", action, Answer{Option: 1}, ""},
 		{"text to a daemon action", action, Answer{Text: "try harder"}, "answer with an option number"},
 		{"approve a review", review, Answer{Option: 1}, ""},
-		{"no option 2 on a review", review, Answer{Option: 2}, "choose 1 to 1"},
+		{"send comments on a review", review, Answer{Option: 2}, ""},
+		{"no option 3 on a review", review, Answer{Option: 3}, "choose 1 to 2"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

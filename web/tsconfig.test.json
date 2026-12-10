@@ -16,6 +16,8 @@
     "src/components/task/loop.ts",
     "src/components/task/closing.ts",
     "src/components/requests/selection.ts",
-    "src/chat/parents.ts"
+    "src/chat/parents.ts",
+    "src/review/markdown.ts",
+    "src/review/anchors.ts"
   ]
 }

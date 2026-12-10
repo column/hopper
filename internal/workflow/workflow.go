@@ -177,6 +177,24 @@ func (s *Service) Review(
 	if field := r.FromDaemonOnly(); field != "" {
 		return nil, validate.Errorf("%s is set only on reviews the daemon raises", field)
 	}
+	if len(r.Items) > 0 {
+		sess, err := s.liveSession(ctx, sessionID)
+		if err != nil {
+			return nil, err
+		}
+		for i, it := range r.Items {
+			doc, err := s.store.GetDoc(ctx, it.DocID)
+			if errors.Is(err, store.ErrNotFound) || (err == nil && (doc.TaskID != sess.TaskID || doc.Kind == store.DocDiff)) {
+				return nil, validate.Errorf("%s is not a doc you showed with hopper show", it.DocID)
+			}
+			if err != nil {
+				return nil, err
+			}
+			if it.Title == "" {
+				r.Items[i].Title = doc.Title
+			}
+		}
+	}
 	return s.raise(ctx, sessionID, store.RequestReview, &r)
 }
 
@@ -280,6 +298,9 @@ func (s *Service) Answer(
 		}
 		s.WakeStarts()
 		return answered, 0, nil
+	}
+	if rv, ok := shape.(*request.Review); ok && rv.SendsComments(a) {
+		return s.answerWithComments(ctx, req, a)
 	}
 	var attempts int
 	q, ok := shape.(*request.Question)

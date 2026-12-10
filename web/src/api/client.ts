@@ -1,3 +1,5 @@
+import type { Anchor } from "~/review/anchors";
+
 export type State = "needs you" | "working" | "waiting";
 
 export type RequestType = "question" | "review" | "run" | "reviewers" | "merge" | "close";
@@ -101,6 +103,7 @@ export interface TaskDetail {
   // worktree hopper made.
   close_state?: string;
   close_removes?: boolean;
+  threads?: Thread[];
 }
 
 // TaskLink is a link on a task: its PR, or one an agent added. text is the label,
@@ -124,14 +127,41 @@ export interface Note {
   created_at: string;
 }
 
-// Doc is a file the daemon keeps for a task, such as a diff snapshot.
+// Doc is a file the daemon keeps for a task: a diff snapshot, or a markdown
+// file or image an agent showed.
 export interface Doc {
   id: string;
   task_id: string;
-  kind: "diff" | "doc";
+  kind: "diff" | "markdown" | "image";
   title: string;
   round: number;
   created_at: string;
+}
+
+export type { Anchor };
+
+export type CommentState = "draft" | "sending" | "sent" | "answered" | "resolved";
+
+export interface Comment {
+  id: string;
+  thread_id: string;
+  body: string;
+  author: "ben" | "coder";
+  state: CommentState;
+  round: number;
+  created_at: string;
+}
+
+// Thread is Ben's comment on a doc and the replies to it. Its state is its
+// first comment's, except that a reply from Ben not yet answered reopens it.
+export interface Thread {
+  id: string;
+  doc_id: string;
+  anchor: Anchor;
+  quote: string;
+  round: number;
+  state: CommentState;
+  comments: Comment[];
 }
 
 export interface Question {
@@ -397,6 +427,22 @@ export function listParents(signal?: AbortSignal): Promise<Parent[]> {
 
 export function skipReview(taskId: string): Promise<Loop> {
   return call<Loop>(`/api/tasks/${encodeURIComponent(taskId)}/actions/skip-review`, { method: "POST" });
+}
+
+export function draftComment(d: { doc_id?: string; thread_id?: string; anchor?: Anchor; quote?: string; body: string }): Promise<Comment> {
+  return call<Comment>("/api/comments", { method: "POST", body: JSON.stringify(d) });
+}
+
+export function editComment(id: string, body: string): Promise<Comment> {
+  return call<Comment>(`/api/comments/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ body }) });
+}
+
+export function resolveThread(id: string): Promise<Comment> {
+  return call<Comment>(`/api/comments/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ state: "resolved" }) });
+}
+
+export function deleteComment(id: string): Promise<unknown> {
+  return call(`/api/comments/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
 // getDocRaw reads a doc's file as text.

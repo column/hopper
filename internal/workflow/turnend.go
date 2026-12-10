@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"strings"
 
 	"github.com/column/hopper/internal/store"
 )
@@ -12,12 +13,15 @@ type beforeStep func(ctx context.Context, sess *store.Session) (string, error)
 // An afterStep returns true when it handled the end of the session's turn.
 type afterStep func(ctx context.Context, sess *store.Session) (bool, error)
 
-// The order of the steps is behaviour: the first that blocks or handles the
-// turn ends the pass. Each step is a function in its own turnend_*.go file.
+// The order of the steps is behaviour: every before step runs and their
+// reasons go back together, since a continued turn is not blocked again; the
+// first after step that handles the turn ends the pass. Each step is a
+// function in its own turnend_*.go file.
 func (s *Service) beforeTurnEndSteps() []beforeStep {
 	return []beforeStep{
 		s.briefWritten,
 		s.verdictGiven,
+		s.threadsReplied,
 	}
 }
 
@@ -25,6 +29,7 @@ func (s *Service) afterTurnEndSteps() []afterStep {
 	return []afterStep{
 		s.deliverNext,
 		s.loopNext,
+		s.nextRound,
 		s.startReview,
 		s.raiseReview,
 	}
@@ -40,13 +45,17 @@ func (s *Service) BeforeTurnEnd(ctx context.Context, sessionID string) (string, 
 	if sess.Ended() {
 		return "", nil
 	}
+	var blocks []string
 	for _, step := range s.beforeTurnEndSteps() {
 		block, err := step(ctx, sess)
-		if err != nil || block != "" {
-			return block, err
+		if err != nil {
+			return "", err
+		}
+		if block != "" {
+			blocks = append(blocks, block)
 		}
 	}
-	return "", nil
+	return strings.Join(blocks, "\n\n"), nil
 }
 
 // AfterTurnEnd decides what follows a turn that ended.

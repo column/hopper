@@ -6,11 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/column/hopper/internal/git"
+	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/validate"
 )
@@ -65,13 +68,8 @@ func (s *Service) snapshotDiff(ctx context.Context, taskID string) (*diffSnapsho
 	}
 	id := store.NewDocID()
 	path := filepath.Join(dir, id+".diff")
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, diff, 0o600); err != nil {
-		return nil, fmt.Errorf("write the diff: %w", err)
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return nil, fmt.Errorf("write the diff: %w", err)
+	if err := writeFileAtomic(path, diff); err != nil {
+		return nil, err
 	}
 	return &diffSnapshot{id: id, path: path, title: title}, nil
 }
@@ -189,4 +187,124 @@ func (s *Service) DocRaw(ctx context.Context, id string) (*store.Doc, []byte, er
 		return nil, nil, fmt.Errorf("read doc %s: %w", id, err)
 	}
 	return doc, data, nil
+}
+
+const (
+	// MaxShowBytes and MaxShownDocs bound what an agent shows Ben.
+	MaxShowBytes = 10 << 20
+	MaxShownDocs = 50
+)
+
+// imageTypes are the image formats a doc may be, by sniffed content type.
+var imageTypes = map[string]string{
+	"image/png":  ".png",
+	"image/jpeg": ".jpg",
+	"image/gif":  ".gif",
+	"image/webp": ".webp",
+}
+
+// Show copies a markdown file or an image into the task's docs directory and
+// records it as a doc, so Ben can read and comment on it.
+func (s *Service) Show(ctx context.Context, sessionID, path, title string) (*store.Doc, error) {
+	if err := validate.OptionalText("title", title, docTitleLimit); err != nil {
+		return nil, err
+	}
+	sess, err := s.liveSession(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if s.docsDir == "" {
+		return nil, errors.New("this daemon keeps no docs")
+	}
+	data, kind, ext, err := readShown(path)
+	if err != nil {
+		return nil, err
+	}
+	if title == "" {
+		title = request.ItemTitleWithin(filepath.Base(path))
+	}
+	dir := filepath.Join(s.docsDir, sess.TaskID)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("make %s: %w", dir, err)
+	}
+	id := store.NewDocID()
+	dest := filepath.Join(dir, id+ext)
+	if err := writeFileAtomic(dest, data); err != nil {
+		return nil, err
+	}
+	var doc *store.Doc
+	err = s.store.InTx(ctx, func(tx store.Tx) error {
+		docs, err := tx.ListDocs(ctx, sess.TaskID)
+		if err != nil {
+			return err
+		}
+		shown := 0
+		for _, d := range docs {
+			if d.Kind != store.DocDiff {
+				shown++
+			}
+		}
+		if shown >= MaxShownDocs {
+			return validate.Errorf("%s already shows %d documents, the most a task may", sess.TaskID, MaxShownDocs)
+		}
+		doc, err = tx.CreateDoc(ctx, store.Doc{ID: id, TaskID: sess.TaskID, Kind: kind, Title: title, Path: dest})
+		return err
+	})
+	if err != nil {
+		if rmErr := os.Remove(dest); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			slog.Warn("remove a doc that was not recorded", "path", dest, "err", rmErr)
+		}
+		return nil, err
+	}
+	slog.Info("doc shown", "task", doc.TaskID, "doc", doc.ID, "kind", doc.Kind)
+	return doc, nil
+}
+
+const docTitleLimit = 120
+
+// readShown reads a file an agent shows, and says what kind of doc it is.
+func readShown(path string) ([]byte, store.DocKind, string, error) {
+	if !filepath.IsAbs(path) {
+		return nil, "", "", validate.Errorf("%s is not an absolute path", path)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, "", "", validate.Errorf("cannot read %s: %v", path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, "", "", validate.Errorf("%s is not a file", path)
+	}
+	if info.Size() > MaxShowBytes {
+		return nil, "", "", validate.Errorf("%s is %d bytes; a doc is at most 10 MB", path, info.Size())
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, "", "", validate.Errorf("cannot read %s: %v", path, err)
+	}
+	if len(data) > MaxShowBytes {
+		return nil, "", "", validate.Errorf("%s is over 10 MB; a doc is at most 10 MB", path)
+	}
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".md", ".markdown":
+		if !utf8.Valid(data) {
+			return nil, "", "", validate.Errorf("%s is not UTF-8 text", path)
+		}
+		return data, store.DocMarkdown, ".md", nil
+	}
+	if ext, ok := imageTypes[http.DetectContentType(data)]; ok {
+		return data, store.DocImage, ext, nil
+	}
+	return nil, "", "", validate.Errorf("%s is neither markdown (.md) nor a PNG, JPEG, GIF or WebP image; only those can be shown", path)
+}
+
+func writeFileAtomic(path string, data []byte) error {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	return nil
 }

@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -54,7 +56,8 @@ type Rule struct {
 // command, fire a hook, or write a file.
 type Step struct {
 	// Hopper is the arguments to the hopper binary. In each, {{text}} is
-	// replaced with the text that arrived and {{rest}} with what follows When.
+	// replaced with the text that arrived, {{rest}} with what follows When,
+	// and {{commentN}} with the Nth comment ID in the text.
 	Hopper []string `json:"hopper,omitempty"`
 	// Run is a command and its arguments, run where the agent runs and
 	// expanded as Hopper's are, as an agent's shell tool would.
@@ -133,8 +136,25 @@ func (s Script) validate() error {
 	return nil
 }
 
+var commentID = regexp.MustCompile(`\bc-[0-9a-z]{8}\b`)
+
+var commentRef = regexp.MustCompile(`\{\{comment([1-9])\}\}`)
+
 func expand(arg, text, rest string) string {
-	return strings.NewReplacer("{{text}}", text, "{{rest}}", rest).Replace(arg)
+	arg = strings.NewReplacer("{{text}}", text, "{{rest}}", rest).Replace(arg)
+	return commentRef.ReplaceAllStringFunc(arg, func(ref string) string {
+		n := int(ref[len("{{comment")] - '0')
+		var ids []string
+		for _, id := range commentID.FindAllString(text, -1) {
+			if !slices.Contains(ids, id) {
+				ids = append(ids, id)
+			}
+		}
+		if n > len(ids) {
+			return ref
+		}
+		return ids[n-1]
+	})
 }
 
 func expandAll(args []string, text, rest string) []string {

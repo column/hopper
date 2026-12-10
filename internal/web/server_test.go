@@ -226,9 +226,10 @@ func TestLaunchTradesTheKeyForAStrictHttpOnlyCookie(t *testing.T) {
 func TestPageAndAssetsAreServedWithoutTheCookie(t *testing.T) {
 	h := newHarness(t)
 	for path, want := range map[string]string{
-		"/":              "<title>hopper</title>",
-		"/tasks/t-1":     "<title>hopper</title>",
-		"/assets/app.js": "console.log",
+		"/":                   "<title>hopper</title>",
+		"/tasks/t-1":          "<title>hopper</title>",
+		"/tasks/t-1/docs/d-1": "<title>hopper</title>",
+		"/assets/app.js":      "console.log",
 	} {
 		resp, body := h.do(call{method: "GET", path: path})
 		if resp.StatusCode != http.StatusOK || !strings.Contains(body, want) {

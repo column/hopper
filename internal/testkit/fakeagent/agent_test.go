@@ -398,3 +398,16 @@ func TestRunStepRunsACommandWhereTheAgentRuns(t *testing.T) {
 		t.Errorf("pane = %q, want the command's output", r.out)
 	}
 }
+
+func TestExpandFindsTheNthCommentID(t *testing.T) {
+	text := "Thread c-aaaa1111 on x\nThread c-bbbb2222 on y\nThread c-aaaa1111, Ben replied:"
+	for arg, want := range map[string]string{
+		"{{comment1}}":      "c-aaaa1111",
+		"{{comment2}} done": "c-bbbb2222 done",
+		"{{comment3}}":      "{{comment3}}",
+	} {
+		if got := expand(arg, text, ""); got != want {
+			t.Errorf("expand(%q) = %q, want %q", arg, got, want)
+		}
+	}
+}

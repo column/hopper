@@ -200,9 +200,10 @@ func TestAnAgentReviewCannotSetTheDaemonsFields(t *testing.T) {
 	h := newHarness(t)
 	h.started(h.sess.ID)
 	for name, r := range map[string]request.Review{
-		"items":      {Summary: "s", Items: []request.Item{{Kind: request.ItemURL, URL: "https://example.com"}}},
-		"round":      {Summary: "s", Round: 2},
-		"checkpoint": {Summary: "s", Checkpoint: request.CheckpointBeforePR},
+		"an item of kind url":  {Summary: "s", Items: []request.Item{{Kind: request.ItemURL, URL: "https://example.com"}}},
+		"an item of kind diff": {Summary: "s", Items: []request.Item{{Kind: request.ItemDiff, DocID: "d-x"}}},
+		"round":                {Summary: "s", Round: 2},
+		"checkpoint":           {Summary: "s", Checkpoint: request.CheckpointBeforePR},
 	} {
 		_, err := h.flow.Review(h.ctx, h.sess.ID, r)
 		wantInvalid(t, err, name+" is set only on reviews the daemon raises")

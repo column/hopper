@@ -39,15 +39,16 @@ type View struct {
 }
 
 type TaskDetail struct {
-	Seq      int64           `json:"seq"`
-	Task     Row             `json:"task"`
-	Brief    *store.Brief    `json:"brief"`
-	Sessions []store.Session `json:"sessions"`
-	Links    []task.Link     `json:"links"`
-	Notes    []store.Note    `json:"notes"`
-	Docs     []store.Doc     `json:"docs"`
-	PR       *store.PR       `json:"pr"`
-	Waits    []store.Wait    `json:"waits"`
+	Seq      int64             `json:"seq"`
+	Task     Row               `json:"task"`
+	Brief    *store.Brief      `json:"brief"`
+	Sessions []store.Session   `json:"sessions"`
+	Links    []task.Link       `json:"links"`
+	Notes    []store.Note      `json:"notes"`
+	Docs     []store.Doc       `json:"docs"`
+	Threads  []workflow.Thread `json:"threads"`
+	PR       *store.PR         `json:"pr"`
+	Waits    []store.Wait      `json:"waits"`
 	// CloseState is where closing moves the ticket; empty when it moves
 	// nowhere. CloseRemoves says closing removes the worktree hopper made.
 	CloseState   string `json:"close_state,omitempty"`
@@ -142,9 +143,13 @@ func (srv *Server) taskDetail(ctx context.Context, r *http.Request) (any, error)
 	if waits == nil {
 		waits = []store.Wait{}
 	}
+	threads, err := srv.flow.Threads(ctx, t.ID)
+	if err != nil {
+		return nil, err
+	}
 	closeState, closeRemoves := srv.flow.ClosePlan(*t)
 	return TaskDetail{
-		Seq: seq, Task: row, Brief: b, Sessions: sessions, Links: links, Notes: notes, Docs: docs, PR: p, Waits: waits,
+		Seq: seq, Task: row, Brief: b, Sessions: sessions, Links: links, Notes: notes, Docs: docs, Threads: threads, PR: p, Waits: waits,
 		CloseState: closeState, CloseRemoves: closeRemoves,
 	}, nil
 }

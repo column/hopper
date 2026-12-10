@@ -175,10 +175,13 @@ func (s *Service) answerCheckpoint(
 			return validate.Errorf("%s is already %s", id, req.State)
 		}
 		step := s.redirect(req.TaskID, a.Text)
-		if approved {
+		switch {
+		case approved:
 			if step, err = s.checkpointAct(rv.Checkpoint, req.TaskID); err != nil {
 				return err
 			}
+		case rv.SendsComments(a):
+			step = s.sendComments(req.TaskID, rv.Round)
 		}
 		if err := step(ctx, tx); err != nil {
 			return err

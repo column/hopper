@@ -29,8 +29,8 @@ func TestEverySkillIsEmbeddedUnderItsName(t *testing.T) {
 
 func TestTheSkillsStateTheLimitsTheDaemonEnforces(t *testing.T) {
 	limits := map[string][]int{
-		"hopper":      {workflow.CommentLimit},
-		"code":        {workflow.CommentLimit},
+		"code":        {workflow.CommentLimit, workflow.ThreadLimit},
+		"hopper":      {workflow.CommentLimit, workflow.ThreadLimit, workflow.MaxShownDocs},
 		"review":      {workflow.FeedbackLimit, workflow.ApprovalLimit},
 		"review-loop": {workflow.FeedbackLimit, workflow.ApprovalLimit, workflow.ReadyNoteLimit},
 	}

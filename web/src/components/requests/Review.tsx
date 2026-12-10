@@ -1,11 +1,13 @@
 import { useState } from "react";
+import { Link, useNavigate, useParams } from "react-router";
+import { Kbd } from "@/components/ui/kbd";
 import { cn } from "@/lib/utils";
-import type { Request, ReviewItem, Review as ReviewShape } from "~/api/client";
-import { useDocRaw } from "~/api/queries";
+import type { Request, ReviewItem, Review as ReviewShape, Thread } from "~/api/client";
+import { useTask } from "~/api/queries";
 import { BarRow, InBar } from "~/components/action/bar";
 import { useKeys } from "~/lib/keys";
-import { Action, BarActions, CardText, ErrorText, Status, type Submit, TextBox, useSend } from "./common";
-import { approval, type DiffLineKind, diffLineKind, forBenText, nextIsForBen, redirect } from "./reviewing";
+import { Action, BarActions, CardText, Status, type Submit, TextBox, useSend } from "./common";
+import { approval, commentsChoice, diffDoc, draftCount, forBenText, nextIsForBen, redirect } from "./reviewing";
 
 interface Props {
   request: Request;
@@ -13,15 +15,23 @@ interface Props {
   submit: Submit;
 }
 
-// Review is a card for Ben to approve or send back: an overview, the agent's
-// summary, then what to look at, each item as its raw content.
+// Review is a card for Ben to approve, comment on or send back: an overview,
+// the agent's summary, then what to look at. A doc opens in the middle pane,
+// where Ben drafts comments on its lines; the card sends them.
 export function Review({ request, active, submit }: Props) {
   const r = request.payload as ReviewShape;
   const [redirecting, setRedirecting] = useState(false);
   const { sending, error, send } = useSend(submit);
+  const navigate = useNavigate();
+  const detail = useTask(request.task_id).data;
+  const threads = detail?.threads ?? [];
+  const diff = diffDoc(r.items ?? [], detail?.docs ?? []);
+  const drafts = draftCount(threads);
   const approve = () => void send({ option: 1 });
-  const yes = approval(r);
+  const sendComments = () => void send({ option: 2 });
+  const yes = approval(r, drafts);
   const no = redirect(r);
+  const comments = commentsChoice(r, drafts);
 
   useKeys((e) => {
     if (!active || sending || redirecting) return false;
@@ -31,6 +41,14 @@ export function Review({ request, active, submit }: Props) {
     }
     if (e.key === "r") {
       setRedirecting(true);
+      return true;
+    }
+    if (e.key === "d" && diff) {
+      navigate(`/tasks/${encodeURIComponent(request.task_id)}/docs/${encodeURIComponent(diff)}`);
+      return true;
+    }
+    if (e.key === "s" && drafts > 0) {
+      sendComments();
       return true;
     }
     return false;
@@ -48,9 +66,14 @@ export function Review({ request, active, submit }: Props) {
       {r.items && r.items.length > 0 && (
         <ol className="mt-3 grid grid-cols-[minmax(0,1fr)] gap-2">
           {r.items.map((it, i) => (
-            <Item key={i} item={it} />
+            <Item key={i} item={it} taskId={request.task_id} threads={threads} diffKey={it.doc_id === diff} />
           ))}
         </ol>
+      )}
+      {diff && !r.items?.some((it) => it.doc_id === diff) && (
+        <p className="mt-2 text-[12px] text-muted-foreground">
+          <Kbd>d</Kbd> opens the diff
+        </p>
       )}
       {active && (
         <InBar>
@@ -65,7 +88,10 @@ export function Review({ request, active, submit }: Props) {
             />
           ) : (
             <BarActions>
-              <BarRow button={<Action keyLabel="a" label={yes.label} primary disabled={sending} onClick={approve} />}>{yes.does}</BarRow>
+              {drafts > 0 && (
+                <BarRow button={<Action keyLabel="s" label={comments.label} primary disabled={sending} onClick={sendComments} />}>{comments.does}</BarRow>
+              )}
+              <BarRow button={<Action keyLabel="a" label={yes.label} primary={drafts === 0} disabled={sending} onClick={approve} />}>{yes.does}</BarRow>
               <BarRow button={<Action keyLabel="r" label={no.label} disabled={sending} onClick={() => setRedirecting(true)} />}>{no.does}</BarRow>
             </BarActions>
           )}
@@ -89,70 +115,45 @@ function overview(r: ReviewShape, raisedBy: Request["raised_by"]): string {
   return parts.join(" · ");
 }
 
-function Item({ item }: { item: ReviewItem }) {
+// Item is one thing to look at. A doc opens in the middle pane; the card says
+// how many threads it has.
+function Item({ item, taskId, threads, diffKey }: { item: ReviewItem; taskId: string; threads: Thread[]; diffKey: boolean }) {
+  const { docId } = useParams();
   const title = item.title || item.url || item.kind;
+  const on = item.doc_id ? threads.filter((t) => t.doc_id === item.doc_id) : [];
+  const drafts = draftCount(on);
+  const open = item.doc_id !== undefined && item.doc_id === docId;
   return (
-    <li className="min-w-0 rounded-md border bg-gray-25 px-2.5 py-2 text-[13px] dark:bg-white/[0.02]">
+    <li className={cn("min-w-0 rounded-md border bg-gray-25 px-2.5 py-2 text-[13px] dark:bg-white/[0.02]", open && "border-blue-500")}>
       <div className="flex items-baseline gap-2">
         <span className="font-mono text-[12px] text-muted-foreground">{item.kind}</span>
-        <strong className="min-w-0 font-medium [overflow-wrap:anywhere]">{title}</strong>
-        {item.doc_id && (
-          <a
-            className="ml-auto text-[12px] whitespace-nowrap text-blue-600 hover:underline dark:text-blue-300"
-            href={`/api/docs/${encodeURIComponent(item.doc_id)}/raw`}
-            target="_blank"
-            rel="noreferrer"
+        {item.doc_id ? (
+          <Link
+            to={`/tasks/${encodeURIComponent(taskId)}/docs/${encodeURIComponent(item.doc_id)}`}
+            className="min-w-0 font-medium text-blue-600 hover:underline [overflow-wrap:anywhere] dark:text-blue-300"
           >
-            Raw
+            {title}
+          </Link>
+        ) : item.url ? (
+          <a className="min-w-0 font-medium text-blue-600 hover:underline [overflow-wrap:anywhere] dark:text-blue-300" href={item.url} target="_blank" rel="noreferrer noopener">
+            {title}
           </a>
+        ) : (
+          <strong className="min-w-0 font-medium [overflow-wrap:anywhere]">{title}</strong>
+        )}
+        {diffKey && <Kbd className="shrink-0">d</Kbd>}
+        {on.length > 0 && (
+          <span className="ml-auto text-[12px] whitespace-nowrap text-muted-foreground">
+            {on.length === 1 ? "1 thread" : `${on.length} threads`}
+            {drafts > 0 && `, ${drafts} draft${drafts === 1 ? "" : "s"}`}
+          </span>
         )}
       </div>
-      {item.doc_id ? (
-        <DocBody id={item.doc_id} diff={item.kind === "diff"} />
-      ) : (
-        item.url && (
-          <a className="mt-1 block text-[12px] text-blue-600 hover:underline [overflow-wrap:anywhere] dark:text-blue-300" href={item.url} target="_blank" rel="noreferrer">
-            {item.url}
-          </a>
-        )
+      {item.url && item.url !== title && (
+        <a className="mt-1 block text-[12px] text-blue-600 hover:underline [overflow-wrap:anywhere] dark:text-blue-300" href={item.url} target="_blank" rel="noreferrer noopener">
+          {item.url}
+        </a>
       )}
     </li>
   );
 }
-
-// Past this many lines the card shows the start and points at the raw file.
-const shownLines = 2000;
-
-function DocBody({ id, diff }: { id: string; diff: boolean }) {
-  const doc = useDocRaw(id);
-  if (doc.error) return <ErrorText className="mt-1">{doc.error.message}</ErrorText>;
-  if (doc.data === undefined) return <p className="mt-1 text-[12px] text-muted-foreground">Loading…</p>;
-  if (doc.data === "") return <p className="mt-1 text-[12px] text-muted-foreground">Empty</p>;
-  const lines = doc.data.replace(/\n$/, "").split("\n");
-  const shown = lines.slice(0, shownLines);
-  return (
-    <>
-      <pre className="mt-1.5 max-h-[28rem] overflow-auto rounded border bg-background px-2 py-1.5 font-mono text-[12px] leading-snug select-text">
-        {shown.map((line, i) => (
-          <div key={i} className={cn("min-h-[1lh] whitespace-pre", diff && LINE_TONE[diffLineKind(line)])}>
-            {line}
-          </div>
-        ))}
-      </pre>
-      {lines.length > shown.length && (
-        <p className="mt-1 text-[12px] text-muted-foreground">
-          {lines.length - shown.length} more lines; open Raw for the rest
-        </p>
-      )}
-    </>
-  );
-}
-
-const LINE_TONE: Record<DiffLineKind, string> = {
-  file: "mt-2 font-semibold first:mt-0",
-  hunk: "text-blue-600 dark:text-blue-300",
-  add: "bg-seafoam-50 text-seafoam-800 dark:bg-seafoam-500/10 dark:text-seafoam-300",
-  del: "bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-300",
-  meta: "text-muted-foreground",
-  context: "",
-};

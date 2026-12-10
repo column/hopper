@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 )
 
@@ -17,6 +18,19 @@ const (
 )
 
 const EventDocAdded EventType = "doc.added"
+
+// ServedType is what a doc's file is served as. Only the image types hopper
+// show accepts are served as images; anything else is plain text, which the
+// page renders without markup.
+func ServedType(kind DocKind, data []byte) string {
+	if kind == DocImage {
+		switch ct := http.DetectContentType(data); ct {
+		case "image/png", "image/jpeg", "image/gif", "image/webp":
+			return ct
+		}
+	}
+	return "text/plain; charset=utf-8"
+}
 
 // Doc is a file the daemon keeps for a task under <home>/docs/<task>/. A diff
 // is a snapshot, so what Ben comments on does not move. Round is the review
@@ -63,7 +77,11 @@ VALUES (?, ?, ?, ?, ?, ?, ?)`, d.ID, d.TaskID, d.Kind, d.Title, d.Path, d.Round,
 }
 
 func (s *Store) GetDoc(ctx context.Context, id string) (*Doc, error) {
-	row := s.db.QueryRowContext(ctx, `
+	return getDoc(ctx, s.db, id)
+}
+
+func getDoc(ctx context.Context, q querier, id string) (*Doc, error) {
+	row := q.QueryRowContext(ctx, `
 SELECT `+docColumns+`
 FROM doc
 WHERE id = ?`, id)
@@ -79,7 +97,19 @@ WHERE id = ?`, id)
 
 // ListDocs returns the task's docs, oldest first.
 func (s *Store) ListDocs(ctx context.Context, taskID string) ([]Doc, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	return listDocs(ctx, s.db, taskID)
+}
+
+func (tx Tx) ListDocs(ctx context.Context, taskID string) ([]Doc, error) {
+	return listDocs(ctx, tx.tx, taskID)
+}
+
+func (tx Tx) GetDoc(ctx context.Context, id string) (*Doc, error) {
+	return getDoc(ctx, tx.tx, id)
+}
+
+func listDocs(ctx context.Context, q querier, taskID string) ([]Doc, error) {
+	rows, err := q.QueryContext(ctx, `
 SELECT `+docColumns+`
 FROM doc
 WHERE task_id = ?

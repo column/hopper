@@ -12,6 +12,8 @@ import { TaskBastion, useBastionNeed } from "~/components/status/Bastion";
 import { type TermTab, TerminalPane } from "~/components/terminal/TerminalPane";
 import type { TerminalState } from "~/components/terminal/useTerminal";
 import { age } from "~/lib/time";
+import { DocList } from "~/review/DocList";
+import { DocView } from "~/review/DocView";
 import { Brief } from "./Brief";
 import { Links } from "./Links";
 import { loopLine } from "./loop";
@@ -21,6 +23,7 @@ import { SkipReview } from "./SkipReview";
 
 interface Props {
   row: Row;
+  docId: string | null;
   detail: TaskDetail | null;
   error: string | null;
   now: number;
@@ -112,7 +115,12 @@ export function TaskPane(props: Props) {
   );
 }
 
-function BriefColumn({ row, error, now, loaded }: Props & { loaded: TaskDetail | null }) {
+// BriefColumn is the task's brief, or a doc of the task's when one is open.
+function BriefColumn({ row, docId, error, now, loaded }: Props & { loaded: TaskDetail | null }) {
+  if (docId && loaded) {
+    const doc = loaded.docs.find((d) => d.id === docId);
+    if (doc) return <DocView key={doc.id} taskId={row.id} doc={doc} docs={loaded.docs} threads={loaded.threads ?? []} />;
+  }
   return (
     <div className="no-scrollbar h-full overflow-y-auto px-6 pt-5 pb-8">
       <h2 className="text-[20px] leading-[1.2] font-medium tracking-[-0.022em] text-blue-800 [overflow-wrap:anywhere] dark:text-white">{row.title}</h2>
@@ -125,6 +133,7 @@ function BriefColumn({ row, error, now, loaded }: Props & { loaded: TaskDetail |
         </div>
       )}
       {loaded && <Links links={loaded.links ?? []} />}
+      {loaded && <DocList taskId={row.id} docs={loaded.docs ?? []} threads={loaded.threads ?? []} />}
     </div>
   );
 }
