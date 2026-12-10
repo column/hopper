@@ -40,24 +40,50 @@ func (s *Service) defaultOptions(t store.Task, stage request.ReadyStage) []reque
 	return []request.Option{approve, {Label: "Send comments", Action: request.DoComments}}
 }
 
-// approveWork is before_pr's act: the coder is sent to open the PR, or for a
-// repo that lands on main, to land the work.
-func (s *Service) approveWork(taskID string) checkpointStep {
+// autoApprove is before_pr's act with the checkpoint off: it grants the
+// repo's step on the diff and sends the coder to open the PR, or for a repo
+// that lands on main, to land the work.
+func (s *Service) autoApprove(taskID string, diff *diffSnapshot) checkpointStep {
 	return func(ctx context.Context, tx store.Tx) error {
 		t, err := tx.GetTask(ctx, taskID)
 		if err != nil {
 			return err
 		}
-		if repo, ok := s.landRepo(*t); ok {
-			return s.land(taskID, repo)(ctx, tx)
+		action := request.DoPR
+		if _, ok := s.landRepo(*t); ok {
+			action = request.DoLand
 		}
-		return s.openPR(taskID)(ctx, tx)
+		var patch string
+		if diff != nil {
+			patch = diff.patch
+		}
+		return then(grant(taskID, action, patch), s.approveAs(taskID, action, ""))(ctx, tx)
+	}
+}
+
+// approveAs sends the coder to land the work or open the PR, as action says,
+// with Ben's choice after the message. land on a repo that opens PRs only goes
+// back to the coder.
+func (s *Service) approveAs(taskID string, action request.OptionAction, chose string) checkpointStep {
+	return func(ctx context.Context, tx store.Tx) error {
+		t, err := tx.GetTask(ctx, taskID)
+		if err != nil {
+			return err
+		}
+		repo, lands := s.landRepo(*t)
+		switch {
+		case action == request.DoLand && lands:
+			return s.land(taskID, repo, chose)(ctx, tx)
+		case action == request.DoPR:
+			return s.openPR(taskID, chose)(ctx, tx)
+		}
+		return s.backToCoder(taskID, MessageBenChose, chose)(ctx, tx)
 	}
 }
 
 // land moves the task to stage landing and sends the coder to the land skill
 // with the repo's commands.
-func (s *Service) land(taskID string, repo config.Repo) checkpointStep {
+func (s *Service) land(taskID string, repo config.Repo, chose string) checkpointStep {
 	return func(ctx context.Context, tx store.Tx) error {
 		return leaveBenReview(ctx, tx, taskID, store.StageLanding, func() error {
 			t, err := tx.GetTask(ctx, taskID)
@@ -65,7 +91,7 @@ func (s *Service) land(taskID string, repo config.Repo) checkpointStep {
 				return err
 			}
 			return s.Queue(ctx, tx, store.Message{
-				TaskID: taskID, Role: store.SessionRoleMain, Kind: MessageLand, Body: landMessage(s.ticketFor(ctx, *t), repo),
+				TaskID: taskID, Role: store.SessionRoleMain, Kind: MessageLand, Body: withChoice(landMessage(s.ticketFor(ctx, *t), repo), chose),
 			})
 		})
 	}

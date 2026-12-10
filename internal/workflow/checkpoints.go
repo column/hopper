@@ -19,6 +19,7 @@ type Checkpoint = request.Checkpoint
 const (
 	MessageOpenPR      store.MessageKind = "open_pr"
 	MessageBenRedirect store.MessageKind = "ben_redirect"
+	MessageBenChose    store.MessageKind = "ben_chose"
 )
 
 // checkpointStep is a checkpoint's ask or act, run in the caller's
@@ -58,15 +59,6 @@ func autoDid(cp Checkpoint) string {
 	return string(cp)
 }
 
-// checkpointAct is the act a checkpoint's card was raised with.
-func (s *Service) checkpointAct(cp Checkpoint, taskID string) (checkpointStep, error) {
-	switch cp {
-	case request.CheckpointBeforePR:
-		return s.approveWork(taskID), nil
-	}
-	return nil, fmt.Errorf("no act for checkpoint %q", cp)
-}
-
 // toBen ends the agent phase at checkpoint before_pr: the task is in review,
 // Ben has it, and his review card lists the diff snapshot, if there is one.
 func (s *Service) toBen(
@@ -99,7 +91,7 @@ func (s *Service) toBen(
 	review.Options = s.defaultOptions(*t, request.StageBen)
 	return s.checkpoint(ctx, tx, taskID, request.CheckpointBeforePR, func(ctx context.Context, tx store.Tx) error {
 		return raiseBeforePR(ctx, tx, taskID, coder, review, diff)
-	}, s.approveWork(taskID))
+	}, s.autoApprove(taskID, diff))
 }
 
 // raiseBeforePR raises Ben's review card for round n of his review, where n
@@ -112,34 +104,53 @@ func raiseBeforePR(
 	review request.Review,
 	diff *diffSnapshot,
 ) error {
+	_, err := raiseBenCard(ctx, tx, taskID, coder, review, diff)
+	return err
+}
+
+// raiseBenCard raises Ben's review card and returns its ID.
+func raiseBenCard(
+	ctx context.Context,
+	tx store.Tx,
+	taskID string,
+	coder string,
+	review request.Review,
+	diff *diffSnapshot,
+) (string, error) {
 	round, err := nextBenRound(ctx, tx, taskID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	review.Round = round
 	review.Checkpoint = request.CheckpointBeforePR
 	if diff != nil {
+		review.Patch = diff.patch
+	}
+	if diff != nil && diff.path != "" {
 		doc, err := diff.add(ctx, tx, taskID, round)
 		if err != nil {
-			return err
+			return "", err
 		}
 		review.Items = append([]request.Item{{Kind: request.ItemDiff, Title: doc.Title, DocID: doc.ID}}, review.Items...)
 	}
 	if err := review.Validate(); err != nil {
-		return err
+		return "", err
 	}
 	payload, err := json.Marshal(review)
 	if err != nil {
-		return fmt.Errorf("encode review: %w", err)
+		return "", fmt.Errorf("encode review: %w", err)
 	}
-	_, err = tx.CreateRequest(ctx, store.Request{
+	r, err := tx.CreateRequest(ctx, store.Request{
 		TaskID:    taskID,
 		SessionID: coder,
 		Type:      store.RequestReview,
 		Payload:   payload,
 		RaisedBy:  store.RaisedByDaemon,
 	})
-	return err
+	if err != nil {
+		return "", err
+	}
+	return r.ID, nil
 }
 
 func nextBenRound(ctx context.Context, tx store.Tx, taskID string) (int, error) {
@@ -158,8 +169,11 @@ func nextBenRound(ctx context.Context, tx store.Tx, taskID string) (int, error) 
 }
 
 // answerCheckpoint takes Ben's answer to a checkpoint's card and records it
-// in one transaction: approving it does the checkpoint's act; text sends the
-// work back to the coder. A card answered meanwhile is refused.
+// in one transaction. An option that lands or opens the PR grants that step on
+// the card's diff and sends the coder to it; Send comments sends his drafts;
+// any other option goes back to the coder as his choice. Text grants any step
+// on the diff and goes back to the coder, whose call it is what he asked for.
+// A card answered meanwhile is refused.
 func (s *Service) answerCheckpoint(
 	ctx context.Context,
 	id string,
@@ -170,7 +184,23 @@ func (s *Service) answerCheckpoint(
 	if err != nil {
 		return nil, fmt.Errorf("encode answer: %w", err)
 	}
-	approved := rv.Approved(a)
+	req, err := s.store.GetRequest(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	chosen, picked := rv.Chosen(a)
+	if picked && len(rv.Options) == 0 && chosen.Action == request.DoPR {
+		if chosen.Action, err = s.approveAction(ctx, req.TaskID); err != nil {
+			return nil, err
+		}
+	}
+	grants := !picked || chosen.Action == request.DoLand || chosen.Action == request.DoPR
+	var patch string
+	if grants {
+		if patch, err = s.cardPatch(ctx, req.TaskID, rv); err != nil {
+			return nil, err
+		}
+	}
 	var answered *store.Request
 	err = s.store.InTx(ctx, func(tx store.Tx) error {
 		req, err := tx.GetRequest(ctx, id)
@@ -180,14 +210,16 @@ func (s *Service) answerCheckpoint(
 		if req.State != store.RequestOpen {
 			return validate.Errorf("%s is already %s", id, req.State)
 		}
-		step := s.redirect(req.TaskID, a.Text)
+		var step checkpointStep
 		switch {
-		case approved:
-			if step, err = s.checkpointAct(rv.Checkpoint, req.TaskID); err != nil {
-				return err
-			}
-		case rv.SendsComments(a):
+		case !picked:
+			step = then(grant(req.TaskID, request.DoAny, patch), s.redirect(req.TaskID, a.Text))
+		case chosen.Action == request.DoComments:
 			step = s.sendComments(req.TaskID, rv.Round)
+		case grants:
+			step = then(grant(req.TaskID, chosen.Action, patch), s.approveAs(req.TaskID, chosen.Action, benChose(chosen, rv.Stage)))
+		default:
+			step = s.backToCoder(req.TaskID, MessageBenChose, benChose(chosen, rv.Stage))
 		}
 		if err := step(ctx, tx); err != nil {
 			return err
@@ -204,13 +236,36 @@ func (s *Service) answerCheckpoint(
 	if err != nil {
 		return nil, err
 	}
-	slog.Info("Ben answered a checkpoint", "task", answered.TaskID, "checkpoint", rv.Checkpoint, "approved", approved)
+	slog.Info("Ben answered a checkpoint", "task", answered.TaskID, "checkpoint", rv.Checkpoint, "action", chosen.Action, "grant", grants)
 	return answered, nil
 }
 
+// approveAction is what Approve does on a card raised with no options: it
+// lands the work or opens the PR, as the task's repo is configured.
+func (s *Service) approveAction(ctx context.Context, taskID string) (request.OptionAction, error) {
+	t, err := s.store.GetTask(ctx, taskID)
+	if err != nil {
+		return "", err
+	}
+	if _, ok := s.landRepo(*t); ok {
+		return request.DoLand, nil
+	}
+	return request.DoPR, nil
+}
+
+// then runs a and then b.
+func then(a, b checkpointStep) checkpointStep {
+	return func(ctx context.Context, tx store.Tx) error {
+		if err := a(ctx, tx); err != nil {
+			return err
+		}
+		return b(ctx, tx)
+	}
+}
+
 // openPR is before_pr's act: the coder is sent to open the PR and the task
-// moves to stage pr.
-func (s *Service) openPR(taskID string) checkpointStep {
+// moves to stage pr. chose, if any, says what Ben chose, after the message.
+func (s *Service) openPR(taskID, chose string) checkpointStep {
 	return func(ctx context.Context, tx store.Tx) error {
 		return leaveBenReview(ctx, tx, taskID, store.StagePR, func() error {
 			t, err := tx.GetTask(ctx, taskID)
@@ -218,7 +273,7 @@ func (s *Service) openPR(taskID string) checkpointStep {
 				return err
 			}
 			return s.Queue(ctx, tx, store.Message{
-				TaskID: taskID, Role: store.SessionRoleMain, Kind: MessageOpenPR, Body: openPRMessage(s.ticketFor(ctx, *t)),
+				TaskID: taskID, Role: store.SessionRoleMain, Kind: MessageOpenPR, Body: withChoice(openPRMessage(s.ticketFor(ctx, *t)), chose),
 			})
 		})
 	}
@@ -228,14 +283,18 @@ func (s *Service) openPR(taskID string) checkpointStep {
 // with no loop, so the coder's next finished turn starts the agent review
 // again.
 func (s *Service) redirect(taskID, text string) checkpointStep {
+	return s.backToCoder(taskID, MessageBenRedirect, benRedirect(text))
+}
+
+// backToCoder puts a task Ben is reviewing back in coding with no loop and
+// sends the coder body.
+func (s *Service) backToCoder(taskID string, kind store.MessageKind, body string) checkpointStep {
 	return func(ctx context.Context, tx store.Tx) error {
 		return leaveBenReview(ctx, tx, taskID, store.StageCoding, func() error {
 			if err := tx.ResetLoop(ctx, taskID); err != nil {
 				return err
 			}
-			return s.Queue(ctx, tx, store.Message{
-				TaskID: taskID, Role: store.SessionRoleMain, Kind: MessageBenRedirect, Body: benRedirect(text),
-			})
+			return s.Queue(ctx, tx, store.Message{TaskID: taskID, Role: store.SessionRoleMain, Kind: kind, Body: body})
 		})
 	}
 }

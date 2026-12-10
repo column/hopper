@@ -13,7 +13,21 @@ import (
 const (
 	EventSettingChanged EventType = "setting.changed"
 	EventCheckpointAuto EventType = "checkpoint.auto"
+	EventTaskReady      EventType = "task.ready"
 )
+
+// Ready is the payload of a task.ready event: the coder said the task is
+// ready for Stage, and RequestID is the card that raised, if any.
+type Ready struct {
+	Stage     string `json:"stage"`
+	Summary   string `json:"summary,omitempty"`
+	RequestID string `json:"request_id,omitempty"`
+}
+
+// RecordReady records the coder saying its task is ready for a stage.
+func (tx Tx) RecordReady(ctx context.Context, taskID string, r Ready) error {
+	return appendJSONEvent(ctx, tx.tx, tx.now, taskID, EventTaskReady, r)
+}
 
 // SettingChange is the payload of a setting.changed event. By is who changed
 // it: "ben", or the session that ran the command.

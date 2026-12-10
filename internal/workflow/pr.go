@@ -517,16 +517,25 @@ func autoMergeable(now pr.Status) bool {
 // raiseCard raises a daemon card for the task in the caller's transaction.
 func raiseCard(taskID string, typ store.RequestType, shape request.Shape) checkpointStep {
 	return func(ctx context.Context, tx store.Tx) error {
-		if err := shape.Validate(); err != nil {
-			return fmt.Errorf("raise %s on %s: %w", typ, taskID, err)
-		}
-		payload, err := json.Marshal(shape)
-		if err != nil {
-			return fmt.Errorf("encode %s: %w", typ, err)
-		}
-		_, err = tx.CreateRequest(ctx, store.Request{TaskID: taskID, Type: typ, Payload: payload, RaisedBy: store.RaisedByDaemon})
+		_, err := createCard(ctx, tx, taskID, typ, shape)
 		return err
 	}
+}
+
+// createCard raises a daemon card and returns its ID.
+func createCard(ctx context.Context, tx store.Tx, taskID string, typ store.RequestType, shape request.Shape) (string, error) {
+	if err := shape.Validate(); err != nil {
+		return "", fmt.Errorf("raise %s on %s: %w", typ, taskID, err)
+	}
+	payload, err := json.Marshal(shape)
+	if err != nil {
+		return "", fmt.Errorf("encode %s: %w", typ, err)
+	}
+	r, err := tx.CreateRequest(ctx, store.Request{TaskID: taskID, Type: typ, Payload: payload, RaisedBy: store.RaisedByDaemon})
+	if err != nil {
+		return "", err
+	}
+	return r.ID, nil
 }
 
 // suggestReviewers is reviewbot, when the repo has it, then the code owners

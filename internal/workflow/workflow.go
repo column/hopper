@@ -400,6 +400,9 @@ func answerMessage(
 		if shape.Approved(a) {
 			return reviewApproved(id, shape.Next)
 		}
+		if o, ok := shape.Chosen(a); ok && len(shape.Options) > 0 {
+			return benChose(o, shape.Stage)
+		}
 		return reviewRedirected(id, a.Text)
 	default:
 		return questionAnswered(id, shape.Title(), a.Choice(shape.Choices()))
