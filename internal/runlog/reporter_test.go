@@ -9,6 +9,7 @@ import (
 
 	"github.com/column/hopper/internal/api"
 	"github.com/column/hopper/internal/client"
+	"github.com/column/hopper/internal/pci"
 	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/workflow"
 )
@@ -125,5 +126,22 @@ func TestReporterSendsLeftOutStepsBeforeAnEarlierFailure(t *testing.T) {
 	want := []post{{omitted, store.RunOmitted}, {failed, store.RunFailed}, {skipped, store.RunSkipped}}
 	if !slices.Equal(d.posts, want) {
 		t.Errorf("posts = %v, want %v: the daemon must hear step 2 was left out before step 1 fails the rest", d.posts, want)
+	}
+}
+
+func TestAPCISummaryThatTripsTheScanIsWithheld(t *testing.T) {
+	card := "row 1: 4111111111111111\n"
+	for _, c := range []struct {
+		site, summary, want string
+	}{
+		{"pci", card, pci.Withheld},
+		{"pci", "-----BEGIN PRIVATE KEY-----", pci.Withheld},
+		{"pci", "NAME READY\napi-1 1/1\n", "NAME READY\napi-1 1/1\n"},
+		{"laptop", card, card},
+	} {
+		e := Entry{Site: c.site, State: store.RunSucceeded, Summary: c.summary}
+		if got := e.Report().Summary; got != c.want {
+			t.Errorf("%s %q reported %q, want %q", c.site, c.summary, got, c.want)
+		}
 	}
 }

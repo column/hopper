@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"os"
@@ -73,7 +74,8 @@ func (s *Service) execute(ctx context.Context, id string) {
 			held = ""
 		}
 		if need != "" && held != need {
-			if err := s.switcher.acquire(ctx, id, need, hosts, len(job.approved), job.allowlisted); err != nil {
+			onHeld := func() { s.markHeld(ctx, *job) }
+			if err := s.switcher.acquire(ctx, id, need, hosts, len(job.approved), job.allowlisted, onHeld); err != nil {
 				s.mu.Lock()
 				s.endLocked(id, false)
 				s.mu.Unlock()
@@ -84,6 +86,54 @@ func (s *Service) execute(ctx context.Context, id string) {
 		}
 		s.runStep(ctx, *job, held == "")
 	}
+}
+
+// markHeld tells the daemon an allowlisted step waits on the laptop for
+// the PCI tailnet, so `hopper run --wait` returns at once.
+func (s *Service) markHeld(ctx context.Context, job stepJob) {
+	s.update(context.WithoutCancel(ctx), job.runID, func(e *runlog.Entry) {
+		if e.State == store.RunApproved {
+			e.Summary = workflow.HeldSummary
+		}
+	})
+}
+
+// tripwire scans a pci step's stdout and stderr, each as its own stream, so
+// one never splits a secret in the other.
+type tripwire struct {
+	stdout, stderr pci.Scanner
+}
+
+// watch runs exec with each output stream also written to its scanner.
+func (t *tripwire) watch(exec run.ExecFunc) run.ExecFunc {
+	return func(ctx context.Context, cmd run.Command, out run.Output) (run.ExecResult, error) {
+		out.Stdout, out.Stderr = io.MultiWriter(out.Stdout, &t.stdout), io.MultiWriter(out.Stderr, &t.stderr)
+		return exec(ctx, cmd, out)
+	}
+}
+
+func (t *tripwire) close() {
+	_ = t.stdout.Close()
+	_ = t.stderr.Close()
+}
+
+func (t *tripwire) Found() (string, bool) {
+	if what, hit := t.stdout.Found(); hit {
+		return what, true
+	}
+	return t.stderr.Found()
+}
+
+// screened is a step's summary, or the withheld note once the tripwire has
+// caught anything in its output, even what has scrolled out of the summary.
+func screened(summary string, scan *tripwire) string {
+	if scan == nil {
+		return summary
+	}
+	if _, hit := scan.Found(); hit {
+		return pci.Withheld
+	}
+	return summary
 }
 
 // endLocked marks the run's execution over, letting go of its tailnet
@@ -241,7 +291,7 @@ func (s *Service) runStep(
 		return
 	}
 	started := s.update(record, job.runID, func(e *runlog.Entry) {
-		e.State, e.StartedAt = store.RunRunning, s.now()
+		e.State, e.StartedAt, e.Summary = store.RunRunning, s.now(), ""
 		e.Argv, e.Target, e.StdoutPath, e.StderrPath = cmd.Argv, target, files.Stdout, files.Stderr
 	})
 	if !started {
@@ -249,12 +299,23 @@ func (s *Service) runStep(
 	}
 	slog.Info("step started", "request", v.ID, "step", i+1, "argv", run.FormatArgv(cmd.Argv))
 
-	exe := run.Execute(ctx, site.Exec, cmd, files, s.progress, func(tail string) {
-		s.update(record, job.runID, func(e *runlog.Entry) { e.Summary = tail })
+	exec, scan := site.Exec, (*tripwire)(nil)
+	if v.Run.Site == run.SitePCI {
+		scan = &tripwire{}
+		exec = scan.watch(site.Exec)
+	}
+	exe := run.Execute(ctx, exec, cmd, files, s.progress, func(tail string) {
+		s.update(record, job.runID, func(e *runlog.Entry) { e.Summary = screened(tail, scan) })
 	})
+	if scan != nil {
+		scan.close()
+	}
 	state, code, summary := stepOutcome(ctx, exe, step, files)
 	s.update(record, job.runID, func(e *runlog.Entry) {
-		e.State, e.ExitCode, e.Summary = state, code, summary
+		e.State, e.ExitCode, e.Summary = state, code, screened(summary, scan)
+		if info, err := os.Stat(files.Output); err == nil {
+			e.Bytes = info.Size()
+		}
 		if !exe.Result.StartedAt.IsZero() {
 			e.StartedAt = exe.Result.StartedAt
 		}
@@ -263,6 +324,11 @@ func (s *Service) runStep(
 			e.EndedAt = s.now()
 		}
 	})
+	if scan != nil {
+		if what, hit := scan.Found(); hit {
+			slog.Warn("pci output tripwire: the summary stays on the laptop", "request", v.ID, "step", i+1, "looks_like", what)
+		}
+	}
 	if code != nil {
 		slog.Info("step ended", "request", v.ID, "step", i+1, "state", state, "exit_code", *code)
 	} else {

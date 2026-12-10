@@ -513,7 +513,7 @@ func TestASwitchThatFailsAfterTakingEffectIsStillOwned(t *testing.T) {
 	h.approve(v.ID)
 
 	st := h.settle(v.ID)
-	h.waitFor("the switch back", func() bool { return h.ts.on() == tailnet.Main })
+	h.switchedBack()
 	if want := []StepState{StepSucceeded, StepSucceeded}; !slices.Equal(h.states(st), want) {
 		t.Errorf("states = %v, want %v", h.states(st), want)
 	}

@@ -39,6 +39,11 @@ func TestTheLaptopReportsARunOverHTTP(t *testing.T) {
 	if st.State != store.RunApproved {
 		t.Errorf("after approval = %+v; want approved", st)
 	}
+	resp = h.do(http.MethodPost, "/v1/runs/"+stepID+"/approval", h.token, `{"state":"approved","summary":"held for the tailnet"}`)
+	decodeResponse(t, resp, http.StatusOK, &st)
+	if st.State != store.RunApproved || st.Summary != "held for the tailnet" {
+		t.Errorf("after a held approval = %+v; want approved with why it waits", st)
+	}
 	resp = h.do(http.MethodPost, "/v1/runs/"+stepID+"/output", h.token, `{"started_at":"2026-12-09T10:00:00Z","summary":"so far"}`)
 	decodeResponse(t, resp, http.StatusOK, &st)
 	if st.State != store.RunRunning || st.Summary != "so far" {

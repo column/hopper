@@ -109,6 +109,10 @@ func raiseRun(
 	if err := c.Call(ctx, "run.wait", map[string]any{"request_id": req.ID, "timeout": wait}, &result); err != nil {
 		return err
 	}
+	if !result.Done && result.Message != "" {
+		fmt.Printf("%s: %s\n", req.ID, result.Message)
+		return nil
+	}
 	if !result.Done {
 		fmt.Printf("Run %s is still pending after %s. End your turn now; the result arrives as your next message.\n", req.ID, wait)
 		return nil

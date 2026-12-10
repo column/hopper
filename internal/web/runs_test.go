@@ -81,6 +81,31 @@ func (f *fakeRuns) SetSwitchMode(mode tailnet.Mode) (approve.TailnetView, error)
 	return approve.TailnetView{Mode: mode}, f.err
 }
 
+func (f *fakeRuns) ReleaseHeld() (approve.TailnetView, error) {
+	f.calls = append(f.calls, "release held")
+	return approve.TailnetView{}, f.err
+}
+
+func TestTheKeyReleasesHeldReadsOnlyFromThePage(t *testing.T) {
+	h := newHarness(t)
+	write := map[string]string{"Origin": h.origin()}
+	if resp, _ := h.do(call{method: "POST", path: "/api/tailnet/release-held", cookie: h.cookie}); resp.StatusCode == http.StatusOK {
+		t.Error("held reads were released without the page's origin")
+	}
+	if resp, _ := h.do(call{method: "POST", path: "/api/tailnet/release-held", header: write}); resp.StatusCode == http.StatusOK {
+		t.Error("held reads were released without the page's cookie")
+	}
+	if len(h.runs.calls) != 0 {
+		t.Fatalf("calls = %q before a page request", h.runs.calls)
+	}
+	if resp, body := h.do(call{method: "POST", path: "/api/tailnet/release-held", cookie: h.cookie, header: write}); resp.StatusCode != http.StatusOK {
+		t.Fatalf("release: %d %s", resp.StatusCode, body)
+	}
+	if want := []string{"release held"}; !slices.Equal(h.runs.calls, want) {
+		t.Errorf("calls = %q, want %q", h.runs.calls, want)
+	}
+}
+
 func TestTailnetCallsReachTheRuns(t *testing.T) {
 	h := newHarness(t)
 	write := map[string]string{"Origin": h.origin()}

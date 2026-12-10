@@ -13,7 +13,8 @@ func (srv *Server) unfinishedRuns(ctx context.Context, _ *http.Request) (any, er
 	return srv.flow.UnfinishedRuns(ctx)
 }
 
-// runApproval is the laptop saying Ben approved a step that has not started.
+// runApproval is the laptop saying Ben approved a step that has not started,
+// with why it waits, if it does.
 func (srv *Server) runApproval(ctx context.Context, r *http.Request) (any, error) {
 	var rep workflow.StepReport
 	if err := decodeBody(r, &rep); err != nil {
@@ -22,7 +23,7 @@ func (srv *Server) runApproval(ctx context.Context, r *http.Request) (any, error
 	if rep.State != "" && rep.State != store.RunApproved {
 		return nil, validate.Errorf("an approval is for a step that has not started; report it as output or a result")
 	}
-	return srv.flow.ReportRunStep(ctx, r.PathValue("id"), workflow.StepReport{State: store.RunApproved})
+	return srv.flow.ReportRunStep(ctx, r.PathValue("id"), workflow.StepReport{State: store.RunApproved, Summary: rep.Summary})
 }
 
 // runOutput is the laptop saying a step is running, with its output so far.

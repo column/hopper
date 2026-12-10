@@ -24,6 +24,10 @@ const (
 	// ackGrace is how long a result handed to `hopper run --wait` waits for
 	// its acknowledgement before it is pasted into the session instead.
 	ackGrace = 30 * time.Second
+	// HeldSummary is the summary of an approved pci step that waits on the
+	// laptop for the PCI tailnet, which it never switches to by itself.
+	HeldSummary = "held on Ben's laptop: this read has no card, so it waits for the PCI tailnet and never switches to it. " +
+		"It runs when Ben releases it, when a switch he approved happens, or once he is on PCI."
 )
 
 // RunView is a run request with its steps, as `hopper runs` and the laptop
@@ -98,6 +102,9 @@ func (s *Service) ReportRunStep(
 	if rec.Wait != nil && finished(rec.Steps) {
 		s.wakeDeliveries()
 	}
+	if held(rec.Steps) {
+		s.tellWaiterHeld(step.RequestID)
+	}
 	for _, st := range rec.Steps {
 		if st.ID == runID {
 			return &st, nil
@@ -122,6 +129,10 @@ func applyReport(
 			return nil
 		}
 		return validate.Errorf("step %d of %s is already %s", step.Step, rec.Request.ID, step.State)
+	}
+	if rep.State == store.RunApproved && step.State == store.RunApproved {
+		step.Summary = run.Tail(rep.Summary, SummaryLimit)
+		return nil
 	}
 	if rep.State == store.RunApproved && step.State != store.RunPending {
 		return nil
@@ -388,12 +399,15 @@ func (s *Service) WaitRun(
 	s.waiters[requestID] = ch
 	s.mu.Unlock()
 	s.wakeDeliveries()
+	if v, _, err := s.runView(ctx, requestID); err == nil && held(v.Steps) {
+		s.tellWaiterHeld(requestID)
+	}
 
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	select {
 	case msg := <-ch:
-		return msg, true, nil
+		return msg, msg != heldNote, nil
 	case <-timer.C:
 	case <-ctx.Done():
 	}
@@ -405,7 +419,35 @@ func (s *Service) WaitRun(
 	}
 	s.mu.Unlock()
 	// A delivery took the waiter just now and always answers on ch.
-	return <-ch, true, nil
+	msg = <-ch
+	return msg, msg != heldNote, nil
+}
+
+// heldNote is what `hopper run --wait` returns at once for a run held on
+// the laptop for the PCI tailnet.
+const heldNote = "Run is held on Ben's laptop, waiting for the PCI tailnet: a read with no card never switches it. " +
+	"End your turn now; the result arrives as your next message."
+
+// held reports whether an approved step waits on the laptop for the PCI
+// tailnet.
+func held(steps []store.Run) bool {
+	for _, st := range steps {
+		if st.State == store.RunApproved && st.Summary == HeldSummary {
+			return true
+		}
+	}
+	return false
+}
+
+// tellWaiterHeld answers a `hopper run --wait` on the run at once: it is
+// held, and its result is pasted into the session when it arrives.
+func (s *Service) tellWaiterHeld(requestID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ch := s.waiters[requestID]; ch != nil {
+		delete(s.waiters, requestID)
+		ch <- heldNote
+	}
 }
 
 // takeWaiter returns the waiter for the run, if any, and records that it is

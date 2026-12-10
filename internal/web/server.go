@@ -146,6 +146,7 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("GET /api/tailnet", s.getTailnet)
 	apiMux.HandleFunc("POST /api/tailnet/switch", s.confirmSwitch)
 	apiMux.HandleFunc("POST /api/tailnet/mode", s.setSwitchMode)
+	apiMux.HandleFunc("POST /api/tailnet/release-held", s.releaseHeld)
 
 	mux := http.NewServeMux()
 	mux.Handle("/api/", s.guard.requireSession(apiMux))

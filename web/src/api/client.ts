@@ -240,6 +240,9 @@ export interface StepStatus {
   http?: HTTPView;
   // No grant can cover this step, so Ben approves it every time.
   never_grantable?: boolean;
+  // The summary looked like a card number or a credential, so the agent was
+  // told only that it was withheld.
+  withheld?: boolean;
 }
 
 // RunStatus is a run as this laptop composed and resolved it.
@@ -334,6 +337,10 @@ export interface TailnetView {
   batch?: string[];
   pending?: PendingSwitch;
   waiting?: WaitingRun[];
+  // Steps of reads with no card waiting for the PCI tailnet, which only Ben's
+  // key switches to.
+  held?: number;
+  held_runs?: string[];
   error?: string;
 }
 
@@ -536,6 +543,10 @@ export function confirmSwitch(tailnet: string): Promise<TailnetView> {
 
 export function setSwitchMode(mode: SwitchMode): Promise<TailnetView> {
   return call<TailnetView>("/api/tailnet/mode", { method: "POST", body: JSON.stringify({ mode }) });
+}
+
+export function releaseHeld(): Promise<TailnetView> {
+  return call<TailnetView>("/api/tailnet/release-held", { method: "POST" });
 }
 
 // PageLink is whether the page reaches hopper up: down while it restarts,

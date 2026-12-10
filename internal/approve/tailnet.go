@@ -48,7 +48,11 @@ type TailnetView struct {
 	Batch   []string       `json:"batch,omitempty"`
 	Pending *PendingSwitch `json:"pending,omitempty"`
 	Waiting []WaitingRun   `json:"waiting,omitempty"`
-	Error   string         `json:"error,omitempty"`
+	// Held is how many steps of reads with no card wait for the PCI
+	// tailnet, which Ben's key releases; HeldRuns are their runs.
+	Held     int      `json:"held,omitempty"`
+	HeldRuns []string `json:"held_runs,omitempty"`
+	Error    string   `json:"error,omitempty"`
 }
 
 // PendingSwitch is a switch away from the main tailnet that runs are
@@ -82,6 +86,12 @@ type waiter struct {
 	// when the laptop is on its tailnet but never causes a switch or keeps
 	// the laptop there.
 	passive bool
+	// released is a passive run Ben's key let go: it counts as his click
+	// for the next switch to its tailnet.
+	released bool
+	// held closes once a passive run waits with the laptop off its tailnet.
+	held      chan struct{}
+	heldNoted bool
 }
 
 // switcher is the only code that switches the laptop's tailnet. A run holds
@@ -224,24 +234,34 @@ func (w *switcher) acquire(
 	hosts []string,
 	steps int,
 	passive bool,
+	onHeld func(),
 ) error {
-	wt := &waiter{need: need, hosts: hosts, steps: steps, since: w.now(), granted: make(chan struct{}), passive: passive}
+	wt := &waiter{
+		need: need, hosts: hosts, steps: steps, since: w.now(),
+		granted: make(chan struct{}), held: make(chan struct{}), passive: passive,
+	}
 	w.mu.Lock()
 	w.dropHolderLocked(id)
 	w.waiters[id] = wt
 	w.mu.Unlock()
 	w.poke()
 	w.publish()
-	select {
-	case <-wt.granted:
-		return nil
-	case <-ctx.Done():
-		w.mu.Lock()
-		delete(w.waiters, id)
-		w.dropHolderLocked(id)
-		w.mu.Unlock()
-		w.poke()
-		return ctx.Err()
+	held := wt.held
+	for {
+		select {
+		case <-wt.granted:
+			return nil
+		case <-held:
+			held = nil
+			onHeld()
+		case <-ctx.Done():
+			w.mu.Lock()
+			delete(w.waiters, id)
+			w.dropHolderLocked(id)
+			w.mu.Unlock()
+			w.poke()
+			return ctx.Err()
+		}
 	}
 }
 
@@ -308,6 +328,7 @@ func (w *switcher) step(ctx context.Context) bool {
 	resolved := w.resolve(ctx, candidates)
 	w.mu.Lock()
 	w.grant(resolved)
+	w.noteHeld()
 	action, ok := w.plan()
 	if ok {
 		w.switched = make(chan struct{})
@@ -409,6 +430,17 @@ func (w *switcher) grant(resolved map[*waiter]error) {
 	}
 }
 
+// noteHeld tells each passive run the laptop is off its tailnet that it is
+// held. w.mu is held.
+func (w *switcher) noteHeld() {
+	for _, wt := range w.waiters {
+		if wt.passive && !wt.heldNoted && wt.need != w.current.Tailnet {
+			wt.heldNoted = true
+			close(wt.held)
+		}
+	}
+}
+
 // hostsPending is whether a run still waits for its hosts to resolve on a
 // tailnet hopper switched to, within hostWait. w.mu is held.
 func (w *switcher) hostsPending(name tailnet.Name) (bool, string) {
@@ -453,7 +485,7 @@ func (w *switcher) plan() (switchAction, bool) {
 		return switchAction{}, false
 	}
 	to := w.nextAway()
-	if to == "" || (w.needsClick() && w.confirmed != to) {
+	if to == "" || (w.needsClick() && !w.clicked(to)) {
 		return switchAction{}, false
 	}
 	return switchAction{to: to, hosts: w.hostsFor(to)}, true
@@ -463,6 +495,9 @@ func (w *switcher) switchAway(ctx context.Context, action switchAction) bool {
 	record := tailnet.Record{From: tailnet.Main, To: action.to, At: w.now()}
 	w.mu.Lock()
 	w.switching, w.confirmed = action.to, ""
+	for _, wt := range w.waiters {
+		wt.released = false
+	}
 	w.mu.Unlock()
 	w.publish()
 	defer func() {
@@ -537,12 +572,12 @@ func (w *switcher) switchBack(ctx context.Context, action switchAction) bool {
 		}
 		slog.Warn("tailscale switch failed, but the laptop is back on the tailnet", "to", to, "err", err)
 	}
-	w.mu.Lock()
-	w.record, w.current.Tailnet, w.switchErr = nil, to, ""
-	w.mu.Unlock()
 	if err := tailnet.ClearRecord(w.recordPath); err != nil {
 		slog.Error("clear the tailnet switch record", "err", err)
 	}
+	w.mu.Lock()
+	w.record, w.current.Tailnet, w.switchErr = nil, to, ""
+	w.mu.Unlock()
 	w.switchedBack()
 	if action.gaveUp != "" {
 		w.failed(fmt.Errorf("hopper switched back: %s", action.gaveUp))
@@ -557,6 +592,28 @@ func (w *switcher) failed(err error) {
 	w.switchErr, w.askAgain = err.Error(), true
 	w.mu.Unlock()
 	w.publish()
+}
+
+// releaseHeld is Ben's key: every read with no card held for the PCI
+// tailnet becomes a run he approved, joins the next PCI batch, and the
+// switch to it is confirmed, whatever the mode. It reports how many runs it
+// released.
+func (w *switcher) releaseHeld() (int, error) {
+	w.mu.Lock()
+	n := 0
+	for _, wt := range w.waiters {
+		if wt.passive && wt.need == tailnet.PCI {
+			wt.passive, wt.released = false, true
+			n++
+		}
+	}
+	w.mu.Unlock()
+	if n == 0 {
+		return 0, refused("no read is held for %s", tailnet.PCI)
+	}
+	w.poke()
+	w.publish()
+	return n, nil
 }
 
 // confirm is Ben's click to switch to a tailnet runs are waiting for.
@@ -638,6 +695,20 @@ func (w *switcher) activeWaiters() int {
 	return n
 }
 
+// clicked is whether Ben clicked for the next switch to the tailnet: he
+// confirmed it, or his key released a run waiting for it. w.mu is held.
+func (w *switcher) clicked(to tailnet.Name) bool {
+	if w.confirmed == to {
+		return true
+	}
+	for _, wt := range w.waiters {
+		if wt.released && wt.need == to {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *switcher) needsClick() bool {
 	return w.mode != tailnet.ModeAuto || w.askAgain
 }
@@ -697,7 +768,7 @@ func (w *switcher) pendingLocked() *PendingSwitch {
 		To:          to,
 		Runs:        runs,
 		DropSeconds: int(drop.Round(5*time.Second) / time.Second),
-		NeedsClick:  w.switching == "" && w.needsClick() && w.confirmed != to,
+		NeedsClick:  w.switching == "" && w.needsClick() && !w.clicked(to),
 		Switching:   w.switching == to,
 	}
 }
@@ -725,7 +796,7 @@ func (w *switcher) reasonLocked(wt *waiter) string {
 			"it runs once the laptop is on %s", wt.need, wt.need)
 	case w.holdersOn(current)+len(w.steady) > 0:
 		return fmt.Sprintf("waiting for %s: hopper switches once the runs on %s finish", wt.need, current)
-	case w.needsClick() && w.confirmed != wt.need:
+	case w.needsClick() && !w.clicked(wt.need):
 		return fmt.Sprintf("waiting for %s: confirm the switch in the page", wt.need)
 	default:
 		return fmt.Sprintf("waiting for %s", wt.need)
@@ -778,8 +849,13 @@ func (w *switcher) viewLocked() TailnetView {
 	}
 	for id, wt := range w.waiters {
 		v.Waiting = append(v.Waiting, WaitingRun{RunID: id, Tailnet: wt.need, Reason: w.reasonLocked(wt)})
+		if wt.passive && wt.need == tailnet.PCI {
+			v.Held += wt.steps
+			v.HeldRuns = append(v.HeldRuns, id)
+		}
 	}
 	slices.SortFunc(v.Waiting, func(a, b WaitingRun) int { return cmp.Compare(a.RunID, b.RunID) })
+	slices.Sort(v.HeldRuns)
 	return v
 }
 

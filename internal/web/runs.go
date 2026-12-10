@@ -30,6 +30,7 @@ type Runs interface {
 	Tailnet() approve.TailnetView
 	ConfirmSwitch(to tailnet.Name) (approve.TailnetView, error)
 	SetSwitchMode(mode tailnet.Mode) (approve.TailnetView, error)
+	ReleaseHeld() (approve.TailnetView, error)
 }
 
 func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
@@ -85,6 +86,13 @@ func (s *Server) confirmSwitch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.serveRun(w, r, func(context.Context) (any, error) { return s.runs.ConfirmSwitch(body.Tailnet) })
+}
+
+// releaseHeld is Ben's key for the reads with no card held for the PCI
+// tailnet. It is a page route only: no socket method or daemon route
+// reaches it.
+func (s *Server) releaseHeld(w http.ResponseWriter, r *http.Request) {
+	s.serveRun(w, r, func(context.Context) (any, error) { return s.runs.ReleaseHeld() })
 }
 
 func (s *Server) setSwitchMode(w http.ResponseWriter, r *http.Request) {

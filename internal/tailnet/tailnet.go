@@ -78,7 +78,7 @@ type Client struct {
 func New() *Client {
 	return &Client{
 		run:     tailscale.NewWithTimeout(commandTimeout).Run,
-		lookup:  lookupHost,
+		lookup:  hostLookup,
 		sleep:   sleepCtx,
 		poll:    readyPoll,
 		timeout: readyTimeout,
@@ -202,6 +202,8 @@ func (t *Client) Resolve(ctx context.Context, hosts []string) error {
 	}
 	return nil
 }
+
+var hostLookup = lookupHost
 
 func lookupHost(ctx context.Context, host string) error {
 	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)

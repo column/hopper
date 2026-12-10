@@ -115,7 +115,7 @@ func (s *Service) pastRun(a approval, entries []runlog.Entry) RunStatus {
 		if logged {
 			ss.RunID, ss.State, ss.Argv, ss.ExitCode, ss.Summary = e.RunID, StepState(e.State), e.Argv, e.ExitCode, e.Summary
 			ss.StartedAt, ss.EndedAt, ss.Reported = e.StartedAt, e.EndedAt, e.ReportedVersion == e.Version
-			ss.Decision = e.Decision
+			ss.Decision, ss.Withheld = e.Decision, e.Withheld()
 			if e.StdoutPath != "" {
 				ss.OutputDir = s.runDir(a.RequestID)
 			}

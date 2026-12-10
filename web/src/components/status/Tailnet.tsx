@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { confirmSwitch, type Link, type PageLink, setSwitchMode, type TailnetView } from "~/api/client";
+import { confirmSwitch, type Link, type PageLink, releaseHeld, setSwitchMode, type TailnetView } from "~/api/client";
 import { Action } from "~/components/requests/common";
 import { BAD, BANNER, BANNER_ACTIONS, MUTED } from "./classes";
 
@@ -27,8 +27,9 @@ export function TailnetNotice({ view }: { view: TailnetView | null }) {
   };
 
   const p = view.pending;
-  const waiting = (view.waiting ?? []).filter((w) => !p?.runs.includes(w.run_id));
-  if (!p && !view.switched && waiting.length === 0 && !view.error) return null;
+  const held = view.held_runs ?? [];
+  const waiting = (view.waiting ?? []).filter((w) => !p?.runs.includes(w.run_id) && !held.includes(w.run_id));
+  if (!p && !view.switched && waiting.length === 0 && held.length === 0 && !view.error) return null;
   return (
     <div className={BANNER} aria-live="polite">
       {p && (
@@ -52,6 +53,16 @@ export function TailnetNotice({ view }: { view: TailnetView | null }) {
           On {view.switched.to} for {view.batch?.length ? runs(view.batch) : "approved runs"}
           <span className={MUTED}> · back to {view.switched.from} after</span>
         </span>
+      )}
+      {held.length > 0 && (
+        <>
+          <span>
+            {view.held} {view.held === 1 ? "read" : "reads"} with no card held for PCI
+          </span>
+          <span className={BANNER_ACTIONS}>
+            <Action label="Release" primary disabled={busy} onClick={() => void act(releaseHeld)} />
+          </span>
+        </>
       )}
       {waiting.map((w) => (
         <span key={w.run_id} className={MUTED}>

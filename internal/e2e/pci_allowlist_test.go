@@ -14,17 +14,25 @@ import (
 )
 
 // laptopFakeTools are the commands `hopper up` runs, standing in for the real
-// ones: each logs its arguments. The laptop stays on column.com, and any
-// tailscale switch or columnctl call fails.
+// ones: each logs its arguments. The fake tailscale keeps the laptop's
+// tailnet in $FAKE_TAILNET, starting on column.com, and kubectl logs the
+// tailnet it ran on. The fake aws prints $FAKE_AWS_OUT when it exists. Any
+// columnctl call fails.
 var laptopFakeTools = map[string]string{
 	"aws": `echo "aws $*" >> "$FAKE_LOG"
-echo '{"clusters": ["pci-prod-west"]}'`,
-	"kubectl": `echo "kubectl $*" >> "$FAKE_LOG"
+if [ -f "$FAKE_AWS_OUT" ]; then cat "$FAKE_AWS_OUT"; else echo '{"clusters": ["pci-prod-west"]}'; fi`,
+	"kubectl": `echo "kubectl $* on $(cat "$FAKE_TAILNET")" >> "$FAKE_LOG"
 echo '{"items": []}'`,
 	"tailscale": `echo "tailscale $*" >> "$FAKE_LOG"
+on=$(cat "$FAKE_TAILNET")
+main=false; pci=false
+[ "$on" = column.com ] && main=true
+[ "$on" = _column_pci ] && pci=true
 case "$1 $2" in
-"status --json") echo '{"BackendState": "Running", "CurrentTailnet": {"Name": "column.com"}}' ;;
-"switch --list") echo '[{"id": "main", "tailnet": "column.com", "selected": true}, {"id": "pci", "tailnet": "_column_pci"}]' ;;
+"status --json") echo "{\"BackendState\": \"Running\", \"CurrentTailnet\": {\"Name\": \"$on\"}}" ;;
+"switch --list") echo "[{\"id\": \"main\", \"tailnet\": \"column.com\", \"selected\": $main}, {\"id\": \"pci\", \"tailnet\": \"_column_pci\", \"selected\": $pci}]" ;;
+"switch main") echo column.com > "$FAKE_TAILNET" ;;
+"switch pci") echo _column_pci > "$FAKE_TAILNET" ;;
 *) exit 1 ;;
 esac`,
 	"columnctl": `echo "columnctl $*" >> "$FAKE_LOG"
@@ -48,7 +56,7 @@ contexts:
 // laptop is a scratch `hopper up` paired with the scratch daemon, with fake
 // aws, kubectl, tailscale and columnctl first on its PATH.
 type laptop struct {
-	home, fakeLog string
+	home, fakeLog, upLog string
 }
 
 func startLaptop(t *testing.T, d *daemon, clientConfig map[string]any) *laptop {
@@ -57,7 +65,7 @@ func startLaptop(t *testing.T, d *daemon, clientConfig map[string]any) *laptop {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l := &laptop{home: home, fakeLog: filepath.Join(home, "fake-tools.log")}
+	l := &laptop{home: home, fakeLog: filepath.Join(home, "fake-tools.log"), upLog: filepath.Join(home, "up.log")}
 	bin, user := filepath.Join(home, "bin"), filepath.Join(home, "user")
 	for _, dir := range []string{bin, user} {
 		if err := os.Mkdir(dir, 0o700); err != nil {
@@ -69,7 +77,7 @@ func startLaptop(t *testing.T, d *daemon, clientConfig map[string]any) *laptop {
 			t.Fatal(err)
 		}
 	}
-	files := map[string]string{"aws-config": pciAWSConfig, "kubeconfig": pciKubeconfig, "fake-tools.log": ""}
+	files := map[string]string{"aws-config": pciAWSConfig, "kubeconfig": pciKubeconfig, "fake-tools.log": "", "tailnet": "column.com\n"}
 	cfg, err := json.Marshal(clientConfig)
 	if err != nil {
 		t.Fatal(err)
@@ -82,11 +90,11 @@ func startLaptop(t *testing.T, d *daemon, clientConfig map[string]any) *laptop {
 	}
 	env := append(scrubbedEnv(),
 		"HOPPER_HOME="+home, "HOME="+user, "FAKE_LOG="+l.fakeLog,
+		"FAKE_TAILNET="+filepath.Join(home, "tailnet"), "FAKE_AWS_OUT="+filepath.Join(home, "aws-out"),
 		"AWS_CONFIG_FILE="+filepath.Join(home, "aws-config"), "KUBECONFIG="+filepath.Join(home, "kubeconfig"),
 		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 	)
-	logPath := filepath.Join(home, "up.log")
-	logFile, err := os.Create(logPath)
+	logFile, err := os.Create(l.upLog)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +121,7 @@ func startLaptop(t *testing.T, d *daemon, clientConfig map[string]any) *laptop {
 			<-exited
 		}
 		if t.Failed() {
-			t.Logf("hopper up log:\n%s", d.readFile(logPath))
+			t.Logf("hopper up log:\n%s", d.readFile(l.upLog))
 			t.Logf("fake tools log:\n%s", d.readFile(l.fakeLog))
 		}
 		if err := os.RemoveAll(home); err != nil {
@@ -125,19 +133,27 @@ func startLaptop(t *testing.T, d *daemon, clientConfig map[string]any) *laptop {
 
 func (d *daemon) raiseRun(session, yaml string) (string, error) {
 	d.t.Helper()
+	id, _, err := d.raise(session, yaml)
+	return id, err
+}
+
+// raise raises a run as the session's agent, with flags such as --wait, and
+// returns its ID and what hopper run printed.
+func (d *daemon) raise(session, yaml string, flags ...string) (string, string, error) {
+	d.t.Helper()
 	path := filepath.Join(d.home, "run-"+strings.ReplaceAll(time.Now().Format(time.RFC3339Nano), ":", "")+".yaml")
 	if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
 		d.t.Fatal(err)
 	}
-	out, err := d.runAs([]string{"HOPPER_SESSION=" + session}, "run", "-f", path)
+	out, err := d.runAs([]string{"HOPPER_SESSION=" + session}, append([]string{"run", "-f", path}, flags...)...)
 	if err != nil {
-		return "", err
+		return "", out, err
 	}
 	id := regexp.MustCompile(`Raised run (\S+) `).FindStringSubmatch(out)
 	if id == nil {
 		d.t.Fatalf("hopper run printed:\n%s", out)
 	}
-	return id[1], nil
+	return id[1], out, nil
 }
 
 func pciRunFile(step string) string {

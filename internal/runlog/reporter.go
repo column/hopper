@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/column/hopper/internal/api"
+	"github.com/column/hopper/internal/pci"
+	"github.com/column/hopper/internal/run"
 	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/workflow"
 )
@@ -109,6 +111,8 @@ func rank(e Entry) int {
 	return 1
 }
 
+// Report is what the daemon is told of the step. A pci step's summary that
+// trips the output scan stays on the laptop.
 func (e Entry) Report() workflow.StepReport {
 	rep := workflow.StepReport{
 		State:     e.State,
@@ -117,8 +121,21 @@ func (e Entry) Report() workflow.StepReport {
 		ExitCode:  e.ExitCode,
 		Summary:   e.Summary,
 	}
+	if e.Withheld() {
+		rep.Summary = pci.Withheld
+	}
 	if e.StdoutPath != "" {
 		rep.OutputRef = filepath.Dir(e.StdoutPath)
 	}
 	return rep
+}
+
+// Withheld reports whether a pci step's summary looks like it holds a card
+// number or a credential, so it is kept from the daemon.
+func (e Entry) Withheld() bool {
+	if e.Site != string(run.SitePCI) {
+		return false
+	}
+	_, hit := pci.Scan(e.Summary)
+	return hit || e.Summary == pci.Withheld
 }

@@ -140,6 +140,9 @@ type StepStatus struct {
 	// NeverGrantable is a step no grant can cover, so Ben approves it each
 	// time.
 	NeverGrantable bool `json:"never_grantable,omitempty"`
+	// Withheld is a pci step whose summary looked like it held a card
+	// number or a credential, so the daemon was not sent it.
+	Withheld bool `json:"withheld,omitempty"`
 }
 
 type Service struct {
@@ -369,6 +372,18 @@ func (s *Service) Approve(
 	}
 	s.start(id)
 	return s.status(ctx, s.held[id])
+}
+
+// ReleaseHeld is Ben's key on his page: the reads with no card held for the
+// PCI tailnet join the next PCI batch and the switch to it is confirmed.
+// Only the page's server calls it; the daemon has no way to.
+func (s *Service) ReleaseHeld() (TailnetView, error) {
+	n, err := s.switcher.releaseHeld()
+	if err != nil {
+		return TailnetView{}, err
+	}
+	slog.Info("Ben released the reads held for the PCI tailnet", "runs", n)
+	return s.switcher.view(), nil
 }
 
 // Tailnet is the laptop's tailnet and the runs waiting for one.
@@ -648,7 +663,7 @@ func (s *Service) status(ctx context.Context, v workflow.RunView) (RunStatus, er
 		case ran:
 			ss.State, ss.Argv, ss.ExitCode, ss.Summary = StepState(e.State), e.Argv, e.ExitCode, e.Summary
 			ss.StartedAt, ss.EndedAt, ss.Reported = e.StartedAt, e.EndedAt, e.ReportedVersion == e.Version
-			ss.Decision = e.Decision
+			ss.Decision, ss.Withheld = e.Decision, e.Withheld()
 			if e.StdoutPath != "" {
 				ss.OutputDir = s.runDir(v.ID)
 			}

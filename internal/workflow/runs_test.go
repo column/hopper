@@ -3,6 +3,7 @@ package workflow
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -456,5 +457,51 @@ func TestAnAskFromTheLaptopPutsTheTaskInNeedsYouUntilItIsCleared(t *testing.T) {
 	}
 	if err := h.flow.SetAsks(h.ctx, []Ask{{TaskID: h.task.ID, Key: "k", Reason: ""}}); !errors.Is(err, validate.ErrInvalid) {
 		t.Errorf("an ask with no reason: %v; want it refused", err)
+	}
+}
+
+func TestWaitRunReturnsAtOnceForAHeldPCIStep(t *testing.T) {
+	h := newHarness(t)
+	raised, steps := h.raiseTwoStepRun()
+
+	got := make(chan string, 1)
+	go func() {
+		msg, done, err := h.flow.WaitRun(h.ctx, raised.ID, 10*time.Second)
+		if err != nil || done {
+			msg = fmt.Sprintf("done %t, err %v", done, err)
+		}
+		got <- msg
+	}()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		h.flow.mu.Lock()
+		registered := h.flow.waiters[raised.ID] != nil
+		h.flow.mu.Unlock()
+		if registered {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("WaitRun never registered")
+		}
+	}
+	h.report(steps[0].ID, StepReport{State: store.RunApproved})
+	h.report(steps[1].ID, StepReport{State: store.RunApproved})
+	h.report(steps[0].ID, StepReport{State: store.RunApproved, Summary: HeldSummary})
+	select {
+	case msg := <-got:
+		if !strings.Contains(msg, "waiting for the PCI tailnet") {
+			t.Fatalf("WaitRun = %q; want it held", msg)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("WaitRun did not return when the step was held")
+	}
+
+	msg, done, err := h.flow.WaitRun(h.ctx, raised.ID, 10*time.Second)
+	if err != nil || done || !strings.Contains(msg, "waiting for the PCI tailnet") {
+		t.Errorf("a second WaitRun = %q, %t, %v; want held at once", msg, done, err)
+	}
+	h.report(steps[0].ID, StepReport{State: store.RunSucceeded})
+	h.report(steps[1].ID, StepReport{State: store.RunSucceeded})
+	if err := h.flow.DeliverRuns(h.ctx); err != nil || len(h.sent) != 1 {
+		t.Errorf("sent %v, %v; want the result pasted into the session", h.sent, err)
 	}
 }

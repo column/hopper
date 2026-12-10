@@ -47,7 +47,7 @@ func TestMain(m *testing.M) {
 	}
 	binDir = dir
 	hopperBin = filepath.Join(dir, "hopper")
-	if out, err := exec.Command("go", "build", "-o", hopperBin, "github.com/column/hopper/cmd/hopper").CombinedOutput(); err != nil {
+	if out, err := exec.Command("go", "build", "-tags", "hopper_e2e", "-o", hopperBin, "github.com/column/hopper/cmd/hopper").CombinedOutput(); err != nil {
 		fmt.Fprintf(os.Stderr, "build hopper: %s: %v\n", out, err)
 		os.Exit(1)
 	}

@@ -165,6 +165,10 @@ type fakeTailscale struct {
 	// needsLogin is a tailnet whose profile needs a login, so Tailscale
 	// does not run there.
 	needsLogin tailnet.Name
+	// pauseAt, once set, pauses the next switch to it: the switch closes
+	// paused and waits for resume.
+	pauseAt        tailnet.Name
+	paused, resume chan struct{}
 }
 
 func (f *fakeTailscale) Current(context.Context) (tailnet.Status, error) {
@@ -175,6 +179,14 @@ func (f *fakeTailscale) Current(context.Context) (tailnet.Status, error) {
 
 func (f *fakeTailscale) Switch(_ context.Context, name tailnet.Name) error {
 	f.mu.Lock()
+	if name == f.pauseAt {
+		f.pauseAt = ""
+		paused, resume := f.paused, f.resume
+		f.mu.Unlock()
+		close(paused)
+		<-resume
+		f.mu.Lock()
+	}
 	defer f.mu.Unlock()
 	if f.fail != nil {
 		return f.fail
