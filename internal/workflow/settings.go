@@ -157,7 +157,7 @@ func (s *Service) SetSetting(ctx context.Context, c SettingChange) (task.Setting
 	}
 	slog.Info("changed a task setting", "task", taskID, "setting", c.Setting, "on", c.On, "by", by, "to_ben", toBen, "review_starts", reviewStarts)
 	if toBen {
-		s.stopReviewers(ctx, taskID)
+		s.stopReviewers(ctx, taskID, "agent review turned off")
 	}
 	if reviewStarts {
 		s.WakeStarts()
@@ -266,7 +266,7 @@ func cancelReviewerRequests(ctx context.Context, tx store.Tx, taskID string) err
 
 // stopReviewers stops the task's live reviewer sessions once the agent
 // review is over. A failure is logged: the review is already Ben's.
-func (s *Service) stopReviewers(ctx context.Context, taskID string) {
+func (s *Service) stopReviewers(ctx context.Context, taskID, why string) {
 	sessions, err := s.store.ListSessions(ctx, store.SessionFilter{TaskID: taskID})
 	if err != nil {
 		slog.Warn("list the reviewer sessions to stop", "task", taskID, "err", err)
@@ -280,7 +280,7 @@ func (s *Service) stopReviewers(ctx context.Context, taskID string) {
 			slog.Warn("this daemon cannot stop the reviewer", "task", taskID, "session", sess.ID)
 			continue
 		}
-		if err := s.stopSession(ctx, sess.ID, "agent review turned off"); err != nil {
+		if err := s.stopSession(ctx, sess.ID, why); err != nil {
 			slog.Warn("stop the reviewer", "task", taskID, "session", sess.ID, "err", err)
 		}
 	}
