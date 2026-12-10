@@ -34,47 +34,51 @@ export function Question({ request, active, submit }: Props) {
     return false;
   });
 
-  return (
-    <>
+  // The active question is asked in the bar, right above its options; the
+  // others wait as cards.
+  const asked = (
+    <div className="max-h-[40vh] overflow-y-auto">
       <CardText>{q.text}</CardText>
       {q.context && (
         <p className="mt-1.5 text-[13px] whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">
           <Text text={githubMarkdown(q.context)} />
         </p>
       )}
-      {active && (
-        <InBar>
-          {writing && !sending ? (
-            <TextBox
-              label="Your answer for the agent"
-              onCancel={() => setWriting(false)}
-              onSend={(text) => {
-                setWriting(false);
-                void send({ text });
-              }}
-            />
-          ) : (
-            <BarActions>
-              <div className="flex flex-wrap gap-2">
-                {q.options.map((o, i) => (
-                  <Action
-                    key={i}
-                    keyLabel={String(i + 1)}
-                    label={o}
-                    primary={i === 0}
-                    disabled={sending}
-                    className={optionClass}
-                    onClick={() => choose(i + 1)}
-                  />
-                ))}
-                {takesText(q) && <Action keyLabel="t" label="Write an answer" disabled={sending} onClick={() => setWriting(true)} />}
-              </div>
-              {request.raised_by === "agent" && <p className="text-[12px] text-muted-foreground">The agent gets the option you pick as your answer.</p>}
-            </BarActions>
-          )}
-          <Status sending={sending} error={error} />
-        </InBar>
+    </div>
+  );
+  if (!active) return asked;
+  return (
+    <InBar>
+      <div className="mb-3">{asked}</div>
+      {writing && !sending ? (
+        <TextBox
+          label="Your answer for the agent"
+          onCancel={() => setWriting(false)}
+          onSend={(text) => {
+            setWriting(false);
+            void send({ text });
+          }}
+        />
+      ) : (
+        <BarActions>
+          <div className="flex flex-wrap gap-2">
+            {q.options.map((o, i) => (
+              <Action
+                key={i}
+                keyLabel={String(i + 1)}
+                label={o}
+                primary={i === 0}
+                disabled={sending}
+                className={optionClass}
+                onClick={() => choose(i + 1)}
+              />
+            ))}
+            {takesText(q) && <Action keyLabel="t" label="Write an answer" disabled={sending} onClick={() => setWriting(true)} />}
+          </div>
+          {request.raised_by === "agent" && <p className="text-[12px] text-muted-foreground">The agent gets the option you pick as your answer.</p>}
+        </BarActions>
       )}
-    </>
+      <Status sending={sending} error={error} />
+    </InBar>
   );
 }

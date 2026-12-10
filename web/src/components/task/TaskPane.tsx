@@ -256,7 +256,11 @@ function ActionColumn({ row, detail, error, now, cards, activeId, notice, term, 
             }}
             aria-current={(cards.length > 1 && r === active) || undefined}
             onClick={() => onActivate(r.id)}
-            className={cn("border-b px-6 pt-5 pb-6", cards.length > 1 && r === active && "shadow-[inset_2px_0_0_var(--color-blue-500)]")}
+            className={cn(
+              "border-b px-6 pt-5 pb-6",
+              cards.length > 1 && r === active && "shadow-[inset_2px_0_0_var(--color-blue-500)]",
+              r === active && r.type === "question" && "hidden",
+            )}
           >
             <p className="mb-2 flex items-center gap-2 text-[12px] text-muted-foreground">
               <TypeIcon type={r.type} className="size-3.5" />
@@ -280,6 +284,12 @@ function ActionColumn({ row, detail, error, now, cards, activeId, notice, term, 
             {notice && <ErrorText className="mt-0 mb-2">Not sent: {notice}</ErrorText>}
             {cards.length > 1 && !confirming && <p className="mb-2 text-[12px] text-muted-foreground">Answering {cards.indexOf(active) + 1} of {cards.length}; [ and ] switch cards</p>}
             {need && <TaskBastion need={need} />}
+            {active?.type === "question" && !confirming && (
+              <p className="mb-2 flex items-center gap-2 text-[12px] text-muted-foreground">
+                <TypeIcon type="question" className="size-3.5" />
+                {cardLabels.question} · {age(active.created_at, now)}
+              </p>
+            )}
             {cards.length === 0 && !need && row.state === "needs you" && <p className={cn("text-[13px]", closeShown && "mb-2.5")}>Needs you: {row.reason}</p>}
             {row.kind === "chat" && (
               <div className={cn("empty:hidden", !promoting && closeShown && "mb-2.5")}>
