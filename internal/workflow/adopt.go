@@ -48,6 +48,9 @@ func (s *Service) adoptPR(ctx context.Context, tx store.Tx, taskID, url string) 
 		return false, err
 	}
 	if moved {
+		if err := cancelReviewCards(ctx, tx, taskID); err != nil {
+			return false, err
+		}
 		if err := s.Queue(ctx, tx, store.Message{
 			TaskID: taskID, Role: store.SessionRoleMain, Kind: MessagePRAdopted, Body: prAdoptedMessage(s.ticketFor(ctx, *t), canonical),
 		}); err != nil {
@@ -85,4 +88,25 @@ func (s *Service) prRepo(t store.Task) config.Repo {
 	}
 	repo, _ := s.cfg.Repo(cmp.Or(t.Repo, s.cfg.DefaultRepo))
 	return repo
+}
+
+// cancelReviewCards cancels the task's open review cards: they ask Ben to
+// approve work that is now a PR, whose own cards take over.
+func cancelReviewCards(ctx context.Context, tx store.Tx, taskID string) error {
+	open, err := tx.ListRequests(ctx, store.RequestFilter{TaskID: taskID})
+	if err != nil {
+		return err
+	}
+	for _, r := range open {
+		if r.Type != store.RequestReview || r.State != store.RequestOpen {
+			continue
+		}
+		if _, err := tx.UpdateRequest(ctx, r.ID, store.EventRequestCancelled, func(r *store.Request) error {
+			r.State = store.RequestCancelled
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }

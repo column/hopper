@@ -25,6 +25,11 @@ func newAdoptRig(t *testing.T) (*prRig, *store.Session) {
 func TestAPRTheCoderLinksIsAdoptedWithItsReposPolicy(t *testing.T) {
 	t.Parallel()
 	r, sess := newAdoptRig(t)
+	review, err := r.store.CreateRequest(r.ctx, store.Request{TaskID: r.task.ID, SessionID: sess.ID, Type: store.RequestReview,
+		Payload: []byte(`{"summary":"PR is blocked on a review"}`), RaisedBy: store.RaisedByDaemon})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	if _, err := r.flow.SetLink(r.ctx, sess.ID, "https://github.com/column/column/issues/3", ""); err != nil {
 		t.Fatal(err)
@@ -42,6 +47,9 @@ func TestAPRTheCoderLinksIsAdoptedWithItsReposPolicy(t *testing.T) {
 	}
 	if msgs := r.pending(MessagePRAdopted); len(msgs) != 1 || !strings.Contains(msgs[0].Body, "column/column/pull/40298") {
 		t.Errorf("adopted messages = %+v", msgs)
+	}
+	if rq, err := r.store.GetRequest(r.ctx, review.ID); err != nil || rq.State != store.RequestCancelled {
+		t.Errorf("the review card after adoption = %+v, %v; want cancelled", rq, err)
 	}
 	if repo, ok := r.flow.PRRepoOf(*got); !ok || repo.GitHub != "column/column" {
 		t.Errorf("PRRepoOf = %+v, %v; want column/column", repo, ok)
