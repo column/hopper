@@ -69,6 +69,9 @@ func (s *Service) ApplyPR(ctx context.Context, taskID string, now pr.Status) err
 	if err := s.store.InTx(ctx, func(tx store.Tx) error { return cancelStaleCards(ctx, tx, t.ID, now) }); err != nil {
 		return err
 	}
+	if err := s.refreshReviewersCard(ctx, t.ID, now, repo); err != nil {
+		return err
+	}
 	prev, err := s.prStored(ctx, t.ID, now)
 	if err != nil {
 		return err
@@ -545,23 +548,86 @@ func createCard(ctx context.Context, tx store.Tx, taskID string, typ store.Reque
 // the config names one and GitHub answers, else the suggested code owners.
 // hopper's own picks never come from the team: it would ask all of it.
 func (s *Service) reviewerChoices(ctx context.Context, t store.Task, now pr.Status, repo config.Repo) []string {
+	if choices, ok := s.teamChoices(ctx, now, repo); ok {
+		return choices
+	}
+	return s.suggestReviewers(ctx, t, now, repo)
+}
+
+// teamReadEvery is how long the review team's members are kept before
+// GitHub is asked again.
+const teamReadEvery = 10 * time.Minute
+
+// teamChoices is the review team's list for a card, and false when the config
+// names no team or GitHub will not say who is on it.
+func (s *Service) teamChoices(ctx context.Context, now pr.Status, repo config.Repo) ([]string, bool) {
 	team := s.cfg.GitHub.ReviewTeam
 	reads := s.ghRead
 	if reads == nil {
 		reads = s.gh
 	}
 	if team == "" || reads == nil {
-		return s.suggestReviewers(ctx, t, now, repo)
+		return nil, false
 	}
-	ctx, cancel := context.WithTimeout(ctx, ghCallTimeout)
-	defer cancel()
-	members, err := pr.TeamMembers(ctx, reads, team)
-	if err != nil {
-		slog.Warn("read the review team for the reviewers card; suggesting code owners", "task", t.ID, "team", team, "err", err)
-		return s.suggestReviewers(ctx, t, now, repo)
+	s.mu.Lock()
+	members, fresh := s.team, !s.teamAt.IsZero() && s.now().Sub(s.teamAt) < teamReadEvery
+	s.mu.Unlock()
+	if !fresh {
+		rctx, cancel := context.WithTimeout(ctx, ghCallTimeout)
+		read, err := pr.TeamMembers(rctx, reads, team)
+		cancel()
+		if err != nil {
+			slog.Warn("read the review team; the reviewers card suggests code owners", "team", team, "err", err)
+			return nil, false
+		}
+		members = read
+		s.mu.Lock()
+		s.team, s.teamAt = read, s.now()
+		s.mu.Unlock()
 	}
 	choices := pr.TeamChoices(members, now.Author, repo.Reviewbot)
-	return choices[:min(len(choices), request.MaxSuggestions)]
+	return choices[:min(len(choices), request.MaxSuggestions)], true
+}
+
+// refreshReviewersCard keeps an open reviewers card's list the review team's,
+// as the team or the config changes after the card is raised.
+func (s *Service) refreshReviewersCard(ctx context.Context, taskID string, now pr.Status, repo config.Repo) error {
+	if s.cfg.GitHub.ReviewTeam == "" || now.Number == 0 {
+		return nil
+	}
+	open, err := s.store.ListRequests(ctx, store.RequestFilter{TaskID: taskID})
+	if err != nil {
+		return err
+	}
+	for _, r := range open {
+		if r.Type != store.RequestReviewers || r.State != store.RequestOpen {
+			continue
+		}
+		var card request.Reviewers
+		if err := json.Unmarshal(r.Payload, &card); err != nil {
+			return fmt.Errorf("decode reviewers card %s: %w", r.ID, err)
+		}
+		choices, ok := s.teamChoices(ctx, now, repo)
+		if !ok || slices.Equal(card.Suggested, choices) {
+			continue
+		}
+		card.Suggested = choices
+		payload, err := json.Marshal(&card)
+		if err != nil {
+			return fmt.Errorf("encode reviewers card %s: %w", r.ID, err)
+		}
+		if _, err := s.store.UpdateRequest(ctx, r.ID, store.EventRequestUpdated, func(r *store.Request) error {
+			if r.State != store.RequestOpen {
+				return nil
+			}
+			r.Payload = payload
+			return nil
+		}); err != nil {
+			return err
+		}
+		slog.Info("reviewers card lists the review team", "task", taskID, "request", r.ID, "team", s.cfg.GitHub.ReviewTeam)
+	}
+	return nil
 }
 
 func (s *Service) suggestReviewers(ctx context.Context, t store.Task, now pr.Status, repo config.Repo) []string {

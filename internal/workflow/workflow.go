@@ -128,6 +128,9 @@ type Service struct {
 	// idlePolls counts, per task, the PR polls in a row that found no PR
 	// while the coder was idle.
 	idlePolls map[string]int
+	// team is the review team's members as last read, and when.
+	team   []string
+	teamAt time.Time
 	// replacing counts each task's sessions being replaced, whose reviewer
 	// is not missing while it is swapped for a new one.
 	replacing map[string]int

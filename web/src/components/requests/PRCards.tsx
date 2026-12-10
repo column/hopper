@@ -46,7 +46,11 @@ function ItemBox({ title, children }: { title: React.ReactNode; children: React.
 // Reviewers is a pick list: who to ask for a review on the PR.
 export function Reviewers({ request, active, submit, pr }: PRProps) {
   const c = request.payload as ReviewersCard;
-  const [people, setPeople] = useState<string[]>(c.suggested ?? []);
+  // hopper can refresh an open card's list, as when the review team changes,
+  // so only the people Ben added by hand are kept here, below it.
+  const [added, setAdded] = useState<string[]>([]);
+  const suggested = c.suggested ?? [];
+  const people = [...suggested, ...added.filter((who) => !suggested.includes(who))];
   const [picks, setPicks] = useState<string[]>([]);
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState("");
@@ -88,7 +92,7 @@ export function Reviewers({ request, active, submit, pr }: PRProps) {
     }
     setAddError("");
     setAdding(false);
-    setPeople((p) => [...p, ...logins.filter((l) => !p.includes(l))]);
+    setAdded((a) => [...a, ...logins.filter((l) => !a.includes(l))]);
     setPicks((p) => [...p, ...logins.filter((l) => !p.includes(l))].slice(0, maxPicks));
   };
 

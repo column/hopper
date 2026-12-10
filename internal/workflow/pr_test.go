@@ -582,3 +582,36 @@ func TestAReviewTeamGitHubWillNotReadFallsBackToCodeOwners(t *testing.T) {
 		t.Errorf("suggested = %v, want the code-owner suggestions", rv.Suggested)
 	}
 }
+
+// TestAnOpenReviewersCardTakesUpTheReviewTeam: a card raised before
+// review_team was set gets the team's list at the next look, and the team is
+// read from GitHub once for both looks.
+func TestAnOpenReviewersCardTakesUpTheReviewTeam(t *testing.T) {
+	t.Parallel()
+	r := newPRRig(t, "reviewbot: true")
+	r.apply(openPR(nil))
+	card := r.only(store.RequestReviewers)
+	if rv := payloadOf[request.Reviewers](t, card); !slices.Equal(rv.Suggested, []string{pr.ReviewbotLogin}) {
+		t.Fatalf("before the team, suggested = %v", rv.Suggested)
+	}
+	r.reconfigure("repos:\n  hopper: {path: %s, github: column/hopper, reviewbot: true}\ngithub: {poll: 30s, review_team: column/core-eng}\n", r.origin.Clone)
+	r.gh.members = `[{"login":"zed"},{"login":"ben"},{"login":"alice"}]`
+	r.apply(openPR(nil))
+	r.apply(openPR(nil))
+	got := r.only(store.RequestReviewers)
+	if got.ID != card.ID {
+		t.Errorf("the card was raised again as %s, want %s refreshed", got.ID, card.ID)
+	}
+	if rv := payloadOf[request.Reviewers](t, got); !slices.Equal(rv.Suggested, []string{pr.ReviewbotLogin, "alice", "zed"}) {
+		t.Errorf("after the team, suggested = %v", rv.Suggested)
+	}
+	reads := 0
+	for _, c := range r.gh.calls {
+		if strings.Contains(strings.Join(c, " "), "/teams/") {
+			reads++
+		}
+	}
+	if reads != 1 {
+		t.Errorf("the team was read %d times, want once", reads)
+	}
+}
