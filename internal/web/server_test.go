@@ -473,3 +473,36 @@ func TestAKeptKeyLetsTheOpenPageBackIn(t *testing.T) {
 		t.Error("two keys are the same")
 	}
 }
+
+// TestDocRawRelaysTextAndErrors: a doc's file comes back as plain text with
+// nosniff, so the page never runs it; a daemon error stays JSON.
+func TestDocRawRelaysTextAndErrors(t *testing.T) {
+	h := newHarness(t)
+	h.reply = client.Reply{Status: http.StatusOK, Body: []byte("diff --git a/x b/x\n+<script>alert(1)</script>\n")}
+	resp, body := h.do(call{method: "GET", path: "/api/docs/d-1/raw", cookie: h.cookie})
+	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(body, "diff --git") {
+		t.Fatalf("raw: %d %q", resp.StatusCode, body)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "text/plain; charset=utf-8" {
+		t.Errorf("Content-Type %q", ct)
+	}
+	if ns := resp.Header.Get("X-Content-Type-Options"); ns != "nosniff" {
+		t.Errorf("X-Content-Type-Options %q", ns)
+	}
+
+	h.reply = client.Reply{Status: http.StatusNotFound, Body: []byte(`{"code":"not_found","message":"doc d-2: not found"}`)}
+	resp, _ = h.do(call{method: "GET", path: "/api/docs/d-2/raw", cookie: h.cookie})
+	if resp.StatusCode != http.StatusNotFound || resp.Header.Get("Content-Type") != "application/json" {
+		t.Errorf("missing doc: %d %q", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+
+	h.do(call{method: "POST", path: "/api/tasks/t1/actions/diff", cookie: h.cookie, header: map[string]string{"Origin": h.origin()}})
+	want := []relayCall{
+		{"GET", "/v1/docs/d-1/raw", ""},
+		{"GET", "/v1/docs/d-2/raw", ""},
+		{"POST", "/v1/tasks/t1/actions/diff", ""},
+	}
+	if got := h.relayed(); !slices.Equal(got, want) {
+		t.Errorf("relayed %+v, want %+v", got, want)
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -22,6 +23,10 @@ var ErrNoOriginHead = errors.New("origin has no HEAD")
 // Run runs git in dir and returns its standard output. A failure is
 // "git <subcmd>: <output>: <err>".
 func Run(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	return run(ctx, dir, nil, args...)
+}
+
+func run(ctx context.Context, dir string, env []string, args ...string) ([]byte, error) {
 	if len(args) == 0 {
 		return nil, errors.New("git: no subcommand")
 	}
@@ -29,7 +34,7 @@ func Run(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C"), env...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -98,6 +103,56 @@ func HasChanges(ctx context.Context, dir string) (bool, error) {
 		return false, err
 	}
 	return ahead != "0", nil
+}
+
+// DiffFromBase is the checkout at dir against where it left origin's default
+// branch: committed, staged, unstaged and untracked (not ignored) changes, as
+// one unified diff. The work is staged in a copy of the checkout's index, so
+// its own index is left alone and a file it stages with add -f is kept.
+func DiffFromBase(ctx context.Context, dir string) ([]byte, error) {
+	head, err := OriginHead(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	base, err := Output(ctx, dir, "merge-base", head, "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	tmp, err := os.MkdirTemp("", "hopper-diff")
+	if err != nil {
+		return nil, fmt.Errorf("make a scratch index: %w", err)
+	}
+	defer os.RemoveAll(tmp)
+	scratch := filepath.Join(tmp, "index")
+	env := []string{"GIT_INDEX_FILE=" + scratch}
+	if err := copyIndex(ctx, dir, scratch); err != nil {
+		return nil, err
+	}
+	if _, err := run(ctx, dir, env, "add", "--all"); err != nil {
+		return nil, err
+	}
+	return run(ctx, dir, env, "diff", "--cached", "--no-color", "--no-ext-diff", "--no-textconv", base)
+}
+
+// copyIndex copies the checkout's index to scratch, or starts scratch from
+// HEAD when the checkout has none yet.
+func copyIndex(ctx context.Context, dir, scratch string) error {
+	path, err := Output(ctx, dir, "rev-parse", "--path-format=absolute", "--git-path", "index")
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		_, err = run(ctx, dir, []string{"GIT_INDEX_FILE=" + scratch}, "read-tree", "HEAD")
+		return err
+	}
+	if err != nil {
+		return fmt.Errorf("read the index: %w", err)
+	}
+	if err := os.WriteFile(scratch, data, 0o600); err != nil {
+		return fmt.Errorf("copy the index: %w", err)
+	}
+	return nil
 }
 
 // ValidBranch checks name is a valid branch name.

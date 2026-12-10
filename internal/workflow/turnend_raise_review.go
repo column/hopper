@@ -12,9 +12,18 @@ import (
 )
 
 // raiseReview raises a review when the main session's turn ended with nothing
-// open and nothing to wait on, so finished work always reaches Ben.
+// open and nothing to wait on, so finished work always reaches Ben. A task
+// Ben has passed to the PR is left alone: there an idle coder is normal.
 func (s *Service) raiseReview(ctx context.Context, sess *store.Session) (bool, error) {
 	if sess.Role != store.SessionRoleMain {
+		return false, nil
+	}
+	t, err := s.store.GetTask(ctx, sess.TaskID)
+	if err != nil {
+		return false, err
+	}
+	switch t.Stage {
+	case store.StagePR, store.StageLanding, store.StageClosed:
 		return false, nil
 	}
 	open, err := s.store.ListRequests(ctx, store.RequestFilter{TaskID: sess.TaskID})

@@ -240,6 +240,7 @@ func runDaemon(
 		},
 		Linear:   lin,
 		HTTPPort: portOf(httpAddr),
+		DocsDir:  filepath.Join(home, "docs"),
 		Config:   cfg,
 	})
 	sessions = session.NewService(st, runner, flow)

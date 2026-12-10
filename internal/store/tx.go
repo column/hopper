@@ -28,6 +28,20 @@ func (tx Tx) CreateRequest(ctx context.Context, r Request) (*Request, error) {
 	return &r, nil
 }
 
+func (tx Tx) GetRequest(ctx context.Context, id string) (*Request, error) {
+	return getRequest(ctx, tx.tx, id)
+}
+
+// UpdateRequest changes a request in tx, with an event of eventType.
+func (tx Tx) UpdateRequest(
+	ctx context.Context,
+	id string,
+	eventType EventType,
+	update func(*Request) error,
+) (*Request, error) {
+	return updateRequest(ctx, tx.tx, tx.now, id, eventType, update)
+}
+
 func (tx Tx) ListRequests(ctx context.Context, filter RequestFilter) ([]Request, error) {
 	return listRequests(ctx, tx.tx, filter)
 }

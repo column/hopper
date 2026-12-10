@@ -189,27 +189,42 @@ func (s *Store) UpdateRequest(
 ) (*Request, error) {
 	var updated *Request
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		r, err := getRequest(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		if err := update(r); err != nil {
-			return err
-		}
-		if r.ID != id {
-			return fmt.Errorf("update request %s: the ID cannot change", id)
-		}
-		normalizeRequestTimes(r)
-		if err := writeRequest(ctx, tx, r); err != nil {
-			return err
-		}
-		updated = r
-		return appendRequestEvent(ctx, tx, s.now(), eventType, r)
+		var err error
+		updated, err = updateRequest(ctx, tx, s.now(), id, eventType, update)
+		return err
 	})
 	if err != nil {
 		return nil, err
 	}
 	return updated, nil
+}
+
+func updateRequest(
+	ctx context.Context,
+	q querier,
+	now time.Time,
+	id string,
+	eventType EventType,
+	update func(*Request) error,
+) (*Request, error) {
+	r, err := getRequest(ctx, q, id)
+	if err != nil {
+		return nil, err
+	}
+	if err := update(r); err != nil {
+		return nil, err
+	}
+	if r.ID != id {
+		return nil, fmt.Errorf("update request %s: the ID cannot change", id)
+	}
+	normalizeRequestTimes(r)
+	if err := writeRequest(ctx, q, r); err != nil {
+		return nil, err
+	}
+	if err := appendRequestEvent(ctx, q, now, eventType, r); err != nil {
+		return nil, err
+	}
+	return r, nil
 }
 
 func writeRequest(

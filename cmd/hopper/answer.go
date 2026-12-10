@@ -48,7 +48,7 @@ session confirms it arrived.`,
 		if err := c.Call(ctx, "request.answer", params, &result); err != nil {
 			return err
 		}
-		if result.Request.SessionID == "" {
+		if result.Attempts == 0 {
 			fmt.Printf("Answered %s; the daemon acted on it\n", result.Request.ID)
 			return nil
 		}

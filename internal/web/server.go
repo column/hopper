@@ -107,6 +107,10 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("POST /api/tasks/{id}/actions/skip-review", s.relayWrite(func(r *http.Request) string {
 		return "/v1/tasks/" + url.PathEscape(r.PathValue("id")) + "/actions/skip-review"
 	}))
+	apiMux.HandleFunc("POST /api/tasks/{id}/actions/diff", s.relayWrite(func(r *http.Request) string {
+		return "/v1/tasks/" + url.PathEscape(r.PathValue("id")) + "/actions/diff"
+	}))
+	apiMux.HandleFunc("GET /api/docs/{id}/raw", s.docRaw)
 	apiMux.HandleFunc("GET /api/events", s.events)
 	apiMux.HandleFunc("GET /api/runs", s.listRuns)
 	apiMux.HandleFunc("GET /api/runs/{id}", s.getRun)
@@ -195,6 +199,28 @@ func (s *Server) relayWrite(path func(*http.Request) string) http.HandlerFunc {
 		ctx, cancel := context.WithTimeout(r.Context(), writeTimeout)
 		defer cancel()
 		s.forward(ctx, w, r.Method, path(r), body, 0)
+	}
+}
+
+// docRaw relays a doc's file as text. A daemon error stays JSON.
+func (s *Server) docRaw(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), readTimeout)
+	defer cancel()
+	path := "/v1/docs/" + url.PathEscape(r.PathValue("id")) + "/raw"
+	reply, err := s.relay(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		slog.Warn("relay to daemon failed", "method", http.MethodGet, "path", path, "err", err)
+		writeError(w, http.StatusBadGateway, codeUnavailable, err.Error())
+		return
+	}
+	if reply.Status == http.StatusOK {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	} else {
+		w.Header().Set("Content-Type", "application/json")
+	}
+	w.WriteHeader(reply.Status)
+	if _, err := w.Write(reply.Body); err != nil {
+		slog.Debug("write relayed doc", "err", err)
 	}
 }
 

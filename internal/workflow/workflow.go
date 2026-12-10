@@ -44,6 +44,9 @@ type Deps struct {
 	// HTTPPort is the port the daemon serves its HTTP API on, if any. An
 	// agent's link to it is refused, so the page never sends Ben to it.
 	HTTPPort int
+	// DocsDir holds the docs the daemon keeps, one directory per task. Empty
+	// means none are kept: review cards go out without a diff.
+	DocsDir string
 	// Config is the daemon's config; the zero value means config.Default.
 	Config config.Config
 	// Now is the clock; nil means time.Now.
@@ -62,6 +65,7 @@ type Service struct {
 	localAddrs    func() ([]net.Addr, error)
 	cfg           config.Config
 	now           func() time.Time
+	docsDir       string
 
 	deliveryWake chan struct{}
 	startWake    chan struct{}
@@ -103,6 +107,7 @@ func New(d Deps) *Service {
 		lookupIP:       net.DefaultResolver.LookupIPAddr,
 		localAddrs:     net.InterfaceAddrs,
 		cfg:            d.Config,
+		docsDir:        d.DocsDir,
 		now:            d.Now,
 		deliveryWake:   make(chan struct{}, 1),
 		startWake:      make(chan struct{}, 1),
@@ -139,6 +144,9 @@ func (s *Service) Review(
 	sessionID string,
 	r request.Review,
 ) (*store.Request, error) {
+	if field := r.FromDaemonOnly(); field != "" {
+		return nil, validate.Errorf("%s is set only on reviews the daemon raises", field)
+	}
 	return s.raise(ctx, sessionID, store.RequestReview, &r)
 }
 
@@ -201,7 +209,8 @@ func (s *Service) raise(
 // records it. Delivering first keeps the request open if the send fails, and
 // means a turn that ends while the answer waits to be pasted still sees the
 // request open, so it does not raise a review. A daemon question with an
-// action goes to the daemon's handler instead of a session.
+// action, and a checkpoint's review, go to the daemon's handler instead of a
+// session.
 func (s *Service) Answer(
 	ctx context.Context,
 	id string,
@@ -225,6 +234,14 @@ func (s *Service) Answer(
 	}
 	if err := request.ValidateAnswer(shape, a); err != nil {
 		return nil, 0, err
+	}
+	if rv, ok := shape.(*request.Review); ok && rv.Checkpoint != "" {
+		answered, err := s.answerCheckpoint(ctx, id, *rv, a)
+		if err != nil {
+			return nil, 0, err
+		}
+		s.WakeStarts()
+		return answered, 0, nil
 	}
 	var attempts int
 	q, ok := shape.(*request.Question)

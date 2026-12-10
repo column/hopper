@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -33,10 +34,16 @@ const (
 	LoopApprove  LoopEventType = "approve"
 	LoopReady    LoopEventType = "ready"
 	LoopRereview LoopEventType = "rereview"
+	// LoopReset marks where a reset loop ended. The events before it are
+	// history; the loop that follows starts again from round one.
+	LoopReset LoopEventType = "reset"
 )
 
 const (
 	EventLoopUpdated EventType = "loop.updated"
+	// EventLoopReset records a loop removed so the task's next finished turn
+	// starts a new one. Its payload is the loop as it was.
+	EventLoopReset EventType = "loop.reset"
 	// EventLoopVerdictBlocked records that a reviewer's turn was kept going
 	// once for want of a verdict.
 	EventLoopVerdictBlocked EventType = "loop.verdict_blocked"
@@ -108,6 +115,29 @@ ON CONFLICT (task_id) DO UPDATE SET
 	return appendJSONEvent(ctx, tx.tx, tx.now, l.TaskID, EventLoopUpdated, l)
 }
 
+// ResetLoop removes the task's loop, so its next finished coding turn starts
+// a new agent review from round one. The loop's events are kept as history
+// behind a reset event, which CurrentLoopEvents stops at.
+func (tx Tx) ResetLoop(ctx context.Context, taskID string) error {
+	l, err := getLoop(ctx, tx.tx, taskID)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := tx.tx.ExecContext(ctx, `DELETE FROM loop WHERE task_id = ?`, taskID); err != nil {
+		return fmt.Errorf("reset loop for %s: %w", taskID, err)
+	}
+	_, err = tx.tx.ExecContext(ctx, `
+INSERT INTO loop_event (`+loopEventColumns+`)
+VALUES (?, ?, ?, ?, '', '', ?)`, newID("le-"), taskID, l.Round, LoopReset, formatTime(storedTime(tx.now)))
+	if err != nil {
+		return fmt.Errorf("reset loop for %s: %w", taskID, err)
+	}
+	return appendJSONEvent(ctx, tx.tx, tx.now, taskID, EventLoopReset, l)
+}
+
 // AddLoopEvent records what happened in the loop, with an event of type
 // loop.<type>.
 func (tx Tx) AddLoopEvent(ctx context.Context, e LoopEvent) (*LoopEvent, error) {
@@ -135,8 +165,19 @@ func (s *Store) ListLoopEvents(ctx context.Context, taskID string) ([]LoopEvent,
 	return listLoopEvents(ctx, s.db, taskID)
 }
 
-func (tx Tx) ListLoopEvents(ctx context.Context, taskID string) ([]LoopEvent, error) {
-	return listLoopEvents(ctx, tx.tx, taskID)
+// CurrentLoopEvents returns the events of the task's current loop, oldest
+// first: those after the last reset.
+func (tx Tx) CurrentLoopEvents(ctx context.Context, taskID string) ([]LoopEvent, error) {
+	events, err := listLoopEvents(ctx, tx.tx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	for i, e := range slices.Backward(events) {
+		if e.Type == LoopReset {
+			return events[i+1:], nil
+		}
+	}
+	return events, nil
 }
 
 type verdictBlock struct {

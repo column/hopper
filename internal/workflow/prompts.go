@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/column/hopper/internal/brief"
+	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/run"
 	"github.com/column/hopper/internal/store"
 )
@@ -14,8 +15,10 @@ func questionAnswered(id, question, choice string) string {
 	return fmt.Sprintf("Ben answered your question %s (%q): %s", id, question, choice)
 }
 
+// reviewApproved is what the agent is told when Ben approves its review. A
+// next step addressed to Ben is his to do, so it is not handed back.
 func reviewApproved(id, next string) string {
-	if next == "" {
+	if next == "" || request.NextIsForBen(next) {
 		return fmt.Sprintf("Ben approved your review %s. Carry on with the next step in your brief.", id)
 	}
 	return fmt.Sprintf("Ben approved your review %s. Go ahead with your proposed next step: %s", id, next)

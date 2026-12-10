@@ -42,6 +42,7 @@ type TaskDetail struct {
 	Sessions []store.Session `json:"sessions"`
 	Links    []task.Link     `json:"links"`
 	Notes    []store.Note    `json:"notes"`
+	Docs     []store.Doc     `json:"docs"`
 }
 
 var stateOrder = map[task.State]int{task.NeedsYou: 0, task.Working: 1, task.Waiting: 2}
@@ -108,7 +109,11 @@ func (srv *Server) taskDetail(ctx context.Context, r *http.Request) (any, error)
 	if notes == nil {
 		notes = []store.Note{}
 	}
-	return TaskDetail{Seq: seq, Task: row, Brief: b, Sessions: sessions, Links: links, Notes: notes}, nil
+	docs, err := srv.store.ListDocs(ctx, t.ID)
+	if err != nil {
+		return nil, err
+	}
+	return TaskDetail{Seq: seq, Task: row, Brief: b, Sessions: sessions, Links: links, Notes: notes, Docs: docs}, nil
 }
 
 func (srv *Server) row(ctx context.Context, t store.Task) (Row, error) {
@@ -165,4 +170,9 @@ func (srv *Server) answer(ctx context.Context, r *http.Request) (any, error) {
 // one in progress.
 func (srv *Server) skipReview(ctx context.Context, r *http.Request) (any, error) {
 	return srv.flow.SkipReview(ctx, r.PathValue("id"))
+}
+
+// snapshotDiff records the task's diff now.
+func (srv *Server) snapshotDiff(ctx context.Context, r *http.Request) (any, error) {
+	return srv.flow.SnapshotDiff(ctx, r.PathValue("id"))
 }

@@ -153,6 +153,7 @@ func (s *Service) Approve(ctx context.Context, sessionID, summary string) (*stor
 	if err != nil {
 		return nil, err
 	}
+	diff := s.takeDiff(ctx, sess.TaskID)
 	var saved *store.Loop
 	err = s.store.InTx(ctx, func(tx store.Tx) error {
 		l, err := reviewersMove(ctx, tx, sess.TaskID)
@@ -166,8 +167,9 @@ func (s *Service) Approve(ctx context.Context, sessionID, summary string) (*stor
 		}
 		l.Round++
 		saved = l
-		return toBen(ctx, tx, sess.TaskID, l, coder, request.Review{Summary: summary, Next: next})
+		return s.toBen(ctx, tx, sess.TaskID, l, coder, request.Review{Summary: summary, Next: next}, diff)
 	})
+	diff.settle(err)
 	if err != nil {
 		return nil, err
 	}
@@ -221,6 +223,10 @@ func (s *Service) SkipReview(ctx context.Context, taskID string) (*store.Loop, e
 	if err != nil {
 		return nil, err
 	}
+	var diff *diffSnapshot
+	if t.Stage == store.StageReview {
+		diff = s.takeDiff(ctx, taskID)
+	}
 	var saved *store.Loop
 	err = s.store.InTx(ctx, func(tx store.Tx) error {
 		t, err := tx.GetTask(ctx, taskID)
@@ -236,7 +242,7 @@ func (s *Service) SkipReview(ctx context.Context, taskID string) (*store.Loop, e
 			return validate.Errorf("%s is already Ben's to review", taskID)
 		case l != nil && t.Stage == store.StageReview:
 			saved = l
-			return toBen(ctx, tx, taskID, l, coder, request.Review{Summary: skippedSummary(l.Round)})
+			return s.toBen(ctx, tx, taskID, l, coder, request.Review{Summary: skippedSummary(l.Round)}, diff)
 		case t.Stage == store.StageQueued || t.Stage == store.StageCoding:
 			saved = &store.Loop{TaskID: taskID, Round: 1, Phase: store.LoopPhaseBen, WaitingOn: store.WaitingOnCoder}
 			return tx.SaveLoop(ctx, saved)
@@ -244,6 +250,7 @@ func (s *Service) SkipReview(ctx context.Context, taskID string) (*store.Loop, e
 			return validate.Errorf("%s is in %s; there is no agent review to skip", taskID, t.Stage)
 		}
 	})
+	diff.settle(err)
 	if err != nil {
 		return nil, err
 	}
@@ -295,49 +302,10 @@ func reviewersMove(ctx context.Context, tx store.Tx, taskID string) (*store.Loop
 	return l, nil
 }
 
-// toBen ends the agent phase: the task is in review, Ben has it, and the
-// review card is raised for the coder's session, which takes his answer.
-func toBen(
-	ctx context.Context,
-	tx store.Tx,
-	taskID string,
-	l *store.Loop,
-	coder string,
-	review request.Review,
-) error {
-	l.Phase = store.LoopPhaseBen
-	l.WaitingOn = store.WaitingOnBen
-	if err := tx.SaveLoop(ctx, l); err != nil {
-		return err
-	}
-	_, err := tx.UpdateTask(ctx, taskID, func(t *store.Task) error {
-		t.Stage = store.StageReview
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	if err := review.Validate(); err != nil {
-		return err
-	}
-	payload, err := json.Marshal(review)
-	if err != nil {
-		return fmt.Errorf("encode review: %w", err)
-	}
-	_, err = tx.CreateRequest(ctx, store.Request{
-		TaskID:    taskID,
-		SessionID: coder,
-		Type:      store.RequestReview,
-		Payload:   payload,
-		RaisedBy:  store.RaisedByDaemon,
-	})
-	return err
-}
-
 // queueRereview sends the work back to the reviewer with the coder's note on
 // the round's feedback.
 func (s *Service) queueRereview(ctx context.Context, tx store.Tx, l *store.Loop) error {
-	events, err := tx.ListLoopEvents(ctx, l.TaskID)
+	events, err := tx.CurrentLoopEvents(ctx, l.TaskID)
 	if err != nil {
 		return err
 	}
@@ -404,7 +372,11 @@ func (s *Service) answerLoopCap(ctx context.Context, taskID string, option int) 
 	if err != nil {
 		return err
 	}
-	return s.store.InTx(ctx, func(tx store.Tx) error {
+	var diff *diffSnapshot
+	if option != optionOneMore {
+		diff = s.takeDiff(ctx, taskID)
+	}
+	err = s.store.InTx(ctx, func(tx store.Tx) error {
 		l, err := tx.GetLoop(ctx, taskID)
 		if err != nil || l.Phase != store.LoopPhaseAgent || l.WaitingOn != store.WaitingOnCoder {
 			return ignoreNotFound(err)
@@ -413,12 +385,14 @@ func (s *Service) answerLoopCap(ctx context.Context, taskID string, option int) 
 			l.Extended++
 			return s.queueRereview(ctx, tx, l)
 		}
-		events, err := tx.ListLoopEvents(ctx, taskID)
+		events, err := tx.CurrentLoopEvents(ctx, taskID)
 		if err != nil {
 			return err
 		}
-		return toBen(ctx, tx, taskID, l, coder, request.Review{Summary: cappedSummary(l.Round-1, lastFeedback(events))})
+		return s.toBen(ctx, tx, taskID, l, coder, request.Review{Summary: cappedSummary(l.Round-1, lastFeedback(events))}, diff)
 	})
+	diff.settle(err)
+	return err
 }
 
 // answerReviewerSilent reminds the reviewer, or sends the work to Ben.
@@ -427,7 +401,11 @@ func (s *Service) answerReviewerSilent(ctx context.Context, taskID string, optio
 	if err != nil {
 		return err
 	}
-	return s.store.InTx(ctx, func(tx store.Tx) error {
+	var diff *diffSnapshot
+	if option != optionAskAgain {
+		diff = s.takeDiff(ctx, taskID)
+	}
+	err = s.store.InTx(ctx, func(tx store.Tx) error {
 		l, err := tx.GetLoop(ctx, taskID)
 		if err != nil || l.Phase != store.LoopPhaseAgent || l.WaitingOn != store.WaitingOnReviewer {
 			return ignoreNotFound(err)
@@ -437,8 +415,10 @@ func (s *Service) answerReviewerSilent(ctx context.Context, taskID string, optio
 				TaskID: taskID, Role: store.SessionRoleReview, Kind: MessageLoopNudge, Body: reviewerNudge(l.Round),
 			})
 		}
-		return toBen(ctx, tx, taskID, l, coder, request.Review{Summary: silentSummary(l.Round)})
+		return s.toBen(ctx, tx, taskID, l, coder, request.Review{Summary: silentSummary(l.Round)}, diff)
 	})
+	diff.settle(err)
+	return err
 }
 
 func ignoreNotFound(err error) error {
@@ -517,13 +497,15 @@ func (s *Service) maybeStartReviewer(ctx context.Context, taskID string) error {
 	if err != nil {
 		return errors.Join(startErr, err)
 	}
+	diff := s.takeDiff(ctx, taskID)
 	err = s.store.InTx(ctx, func(tx store.Tx) error {
 		l, err := agentLoop(ctx, tx, taskID)
 		if err != nil {
 			return err
 		}
-		return toBen(ctx, tx, taskID, l, coder, request.Review{Summary: reviewerFailedSummary(startErr)})
+		return s.toBen(ctx, tx, taskID, l, coder, request.Review{Summary: reviewerFailedSummary(startErr)}, diff)
 	})
+	diff.settle(err)
 	if err != nil {
 		return errors.Join(startErr, err)
 	}
@@ -539,14 +521,16 @@ func (s *Service) reviewerExited(ctx context.Context, taskID string) error {
 		return err
 	}
 	round := 0
+	diff := s.takeDiff(ctx, taskID)
 	err = s.store.InTx(ctx, func(tx store.Tx) error {
 		l, err := tx.GetLoop(ctx, taskID)
 		if err != nil || l.Phase != store.LoopPhaseAgent {
 			return ignoreNotFound(err)
 		}
 		round = l.Round
-		return toBen(ctx, tx, taskID, l, coder, request.Review{Summary: reviewerExitedSummary(l.Round)})
+		return s.toBen(ctx, tx, taskID, l, coder, request.Review{Summary: reviewerExitedSummary(l.Round)}, diff)
 	})
+	diff.settle(err)
 	if err != nil {
 		return err
 	}

@@ -44,7 +44,7 @@ func (s *Service) loopNext(ctx context.Context, sess *store.Session) (bool, erro
 			return nil
 		}
 		if rounds := l.Round - 1; rounds >= s.cfg.Review.MaxRounds+l.Extended {
-			events, err := tx.ListLoopEvents(ctx, sess.TaskID)
+			events, err := tx.CurrentLoopEvents(ctx, sess.TaskID)
 			if err != nil {
 				return err
 			}

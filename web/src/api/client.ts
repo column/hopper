@@ -69,6 +69,7 @@ export interface TaskDetail {
   sessions: Session[];
   links?: TaskLink[];
   notes?: Note[];
+  docs: Doc[];
 }
 
 // TaskLink is a link on a task: its PR, or one an agent added. text is the label,
@@ -92,6 +93,16 @@ export interface Note {
   created_at: string;
 }
 
+// Doc is a file the daemon keeps for a task, such as a diff snapshot.
+export interface Doc {
+  id: string;
+  task_id: string;
+  kind: "diff" | "doc";
+  title: string;
+  round: number;
+  created_at: string;
+}
+
 export interface Question {
   text: string;
   options: string[];
@@ -100,9 +111,21 @@ export interface Question {
   action?: string;
 }
 
+export interface ReviewItem {
+  kind: "doc" | "diff" | "pr" | "url";
+  title?: string;
+  doc_id?: string;
+  url?: string;
+}
+
 export interface Review {
   summary: string;
   next?: string;
+  items?: ReviewItem[];
+  // Round of Ben's review at a checkpoint; set with checkpoint.
+  round?: number;
+  // Set on a card the daemon raised at a point in the flow, and acts on.
+  checkpoint?: "before_pr";
 }
 
 export interface Resolved {
@@ -267,6 +290,20 @@ export function answer(requestId: string, a: Answer): Promise<unknown> {
 
 export function skipReview(taskId: string): Promise<Loop> {
   return call<Loop>(`/api/tasks/${encodeURIComponent(taskId)}/actions/skip-review`, { method: "POST" });
+}
+
+// getDocRaw reads a doc's file as text.
+export async function getDocRaw(id: string, signal?: AbortSignal): Promise<string> {
+  const resp = await fetch(`/api/docs/${encodeURIComponent(id)}/raw`, { signal });
+  const body = await resp.text();
+  if (resp.ok) return body;
+  let message = body.trim() || resp.statusText;
+  try {
+    message = (JSON.parse(body) as { message?: string }).message ?? message;
+  } catch {
+    // Not JSON; keep the text.
+  }
+  throw new ApiError(resp.status, "error", message);
 }
 
 export function getBastion(signal?: AbortSignal): Promise<BastionStatus> {

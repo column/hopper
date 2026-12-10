@@ -99,7 +99,7 @@ func eventDetail(e store.Event) string {
 			return ""
 		}
 		return fmt.Sprintf("message=%s role=%s kind=%s state=%s attempts=%d", m.ID, m.Role, m.Kind, m.State, m.Attempts)
-	case e.Type == store.EventLoopUpdated:
+	case e.Type == store.EventLoopUpdated || e.Type == store.EventLoopReset:
 		var l store.Loop
 		if err := json.Unmarshal(e.Payload, &l); err != nil {
 			return ""
@@ -141,6 +141,12 @@ func eventDetail(e store.Event) string {
 			return ""
 		}
 		return fmt.Sprintf("comment=%s ticket=%s", p.LinearCommentID, p.Ticket)
+	case e.Type == store.EventDocAdded:
+		var d store.Doc
+		if err := json.Unmarshal(e.Payload, &d); err != nil {
+			return ""
+		}
+		return fmt.Sprintf("doc=%s kind=%s round=%d %s", d.ID, d.Kind, d.Round, d.Title)
 	case strings.HasPrefix(string(e.Type), "agent."):
 		var a store.Agent
 		if err := json.Unmarshal(e.Payload, &a); err != nil {

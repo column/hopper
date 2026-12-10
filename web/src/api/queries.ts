@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type Answer, answer, getRun, getTask, getTaskRuns, getView, listRuns, type Request } from "./client";
+import { type Answer, answer, getDocRaw, getRun, getTask, getTaskRuns, getView, listRuns, type Request } from "./client";
 
 export const keys = {
   view: ["view"] as const,
@@ -8,6 +8,7 @@ export const keys = {
   runs: ["runs"] as const,
   run: (id: string) => ["runs", "one", id] as const,
   taskRuns: (taskId: string) => ["runs", "task", taskId] as const,
+  doc: (id: string) => ["doc", id] as const,
 };
 
 export function useView() {
@@ -16,6 +17,11 @@ export function useView() {
 
 export function useTask(id: string | undefined) {
   return useQuery({ queryKey: keys.task(id ?? ""), queryFn: ({ signal }) => getTask(id!, signal), enabled: !!id });
+}
+
+// useDocRaw reads a doc's text. A doc never changes once written.
+export function useDocRaw(id: string | undefined) {
+  return useQuery({ queryKey: keys.doc(id ?? ""), queryFn: ({ signal }) => getDocRaw(id!, signal), enabled: !!id, staleTime: Infinity });
 }
 
 export function useRunList() {

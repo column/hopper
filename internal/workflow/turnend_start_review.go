@@ -41,6 +41,12 @@ func (s *Service) startReview(ctx context.Context, sess *store.Session) (bool, e
 	}
 	tk := s.ticketFor(ctx, *t)
 	started, skip := false, false
+	// The diff snapshot runs git, so it is taken before the write whenever the
+	// work may go to Ben; the write decides, and settle drops an unused one.
+	var diff *diffSnapshot
+	if l, err := s.store.GetLoop(ctx, t.ID); !s.cfg.Review.Auto || (err == nil && l.Phase == store.LoopPhaseBen) {
+		diff = s.takeDiff(ctx, t.ID)
+	}
 	err = s.store.InTx(ctx, func(tx store.Tx) error {
 		current, err := tx.GetTask(ctx, t.ID)
 		if err != nil || current.Stage != store.StageCoding {
@@ -55,7 +61,7 @@ func (s *Service) startReview(ctx context.Context, sess *store.Session) (bool, e
 		started = true
 		l := &store.Loop{TaskID: t.ID, Round: 1, Phase: store.LoopPhaseAgent, WaitingOn: store.WaitingOnReviewer}
 		if skip {
-			return toBen(ctx, tx, t.ID, l, sess.ID, review)
+			return s.toBen(ctx, tx, t.ID, l, sess.ID, review, diff)
 		}
 		_, err = tx.UpdateTask(ctx, t.ID, func(t *store.Task) error {
 			t.Stage = store.StageReview
@@ -71,6 +77,7 @@ func (s *Service) startReview(ctx context.Context, sess *store.Session) (bool, e
 			TaskID: t.ID, Role: store.SessionRoleReview, Kind: MessageReviewKickoff, Body: reviewerKickoff(tk),
 		})
 	})
+	diff.settle(err)
 	if err != nil || !started {
 		return started, err
 	}

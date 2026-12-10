@@ -126,3 +126,15 @@ func reviewerExitedSummary(round int) string {
 func reviewerFailedSummary(err error) string {
 	return request.SummaryWithin("Sent to you: the reviewer agent did not start. " + err.Error())
 }
+
+func openPRMessage(tk Ticket) string {
+	return fmt.Sprintf("Ben reviewed the diff for %s and approved it. Use the `pr` skill to commit, push and open the pull request.", tk.name())
+}
+
+func benRedirect(text string) string {
+	return fmt.Sprintf(`Ben reviewed the diff and wants changes before the PR:
+
+%s
+
+Make them, then end your turn; hopper sends the work for review again. Do not commit or push.`, text)
+}

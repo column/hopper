@@ -129,3 +129,66 @@ func TestHasChanges(t *testing.T) {
 		t.Error("HasChanges outside a repo is not an error")
 	}
 }
+
+// TestDiffFromBase: the diff covers a commit origin does not have, a change
+// not yet committed and a new file, against where the branch left main, and
+// leaves the checkout's index as it was. A later commit on origin's main is
+// not in it.
+func TestDiffFromBase(t *testing.T) {
+	ctx := context.Background()
+	o := gitorigin.New(t)
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(o.Clone, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(o.Clone, ".gitignore"), []byte("ignored.txt\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	o.Git(o.Clone, "add", ".gitignore")
+	o.Git(o.Clone, "commit", "-q", "-m", "ignore a file")
+	write("README.md", "hello\nworld\n")
+	write("new.txt", "brand new\n")
+	write("ignored.txt", "secret\n")
+	write("forced.txt", "ignored but staged\n")
+	if err := os.WriteFile(filepath.Join(o.Clone, ".gitignore"), []byte("ignored.txt\nforced.txt\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	o.Git(o.Clone, "add", "-f", "forced.txt")
+	o.Commit("main", "later on main", map[string]string{"other.txt": "elsewhere\n"})
+	o.Git(o.Clone, "fetch", "-q", "origin")
+	statusBefore := o.Git(o.Clone, "status", "--porcelain")
+
+	diff, err := DiffFromBase(ctx, o.Clone)
+	if err != nil {
+		t.Fatalf("DiffFromBase: %v", err)
+	}
+	got := string(diff)
+	for _, want := range []string{
+		"diff --git a/.gitignore b/.gitignore",
+		"diff --git a/README.md b/README.md",
+		"+world",
+		"diff --git a/new.txt b/new.txt",
+		"+brand new",
+		"diff --git a/forced.txt b/forced.txt",
+		"+ignored but staged",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("diff lacks %q:\n%s", want, got)
+		}
+	}
+	for _, unwanted := range []string{"b/ignored.txt", "other.txt"} {
+		if strings.Contains(got, unwanted) {
+			t.Errorf("diff has %s:\n%s", unwanted, got)
+		}
+	}
+	if after := o.Git(o.Clone, "status", "--porcelain"); after != statusBefore {
+		t.Errorf("status changed:\nbefore %q\nafter  %q", statusBefore, after)
+	}
+
+	clean := gitorigin.New(t)
+	if diff, err := DiffFromBase(ctx, clean.Clone); err != nil || len(diff) != 0 {
+		t.Errorf("a fresh clone: diff %q, %v; want none", diff, err)
+	}
+}
