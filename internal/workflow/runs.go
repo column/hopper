@@ -322,6 +322,10 @@ func (s *Service) deliverRun(ctx context.Context, requestID string) error {
 	} else if awaitingAck {
 		return nil
 	}
+	if v.SessionID == "" {
+		slog.Info("a run the daemon raised finished; its result stays in hopper runs", "request", requestID, "outcome", v.Outcome)
+		return s.endRunWait(ctx, requestID)
+	}
 	sess, err := s.store.GetSession(ctx, v.SessionID)
 	if err != nil {
 		return err

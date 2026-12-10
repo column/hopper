@@ -85,7 +85,16 @@ const batchReply = `{"data":{
   "author":{"login":"ben"},"headRefOid":"abc","mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED","reviewDecision":"REVIEW_REQUIRED",
   "baseRef":{"refUpdateRule":{"requiredStatusCheckContexts":["build","lint"]},"rules":{"nodes":[{"parameters":{"requiredStatusChecks":[{"context":"e2e"}]}}]}},
   "reviewRequests":{"nodes":[{"requestedReviewer":{"__typename":"User","login":"column-reviewbot"}},{"requestedReviewer":{"__typename":"Team","combinedSlug":"column/core-eng"}}]},
-  "reviews":{"nodes":[{"state":"COMMENTED","body":"Deferring.","submittedAt":"2026-12-09T12:00:00Z","author":{"login":"column-reviewbot"}}]},
+  "reviews":{"nodes":[{"databaseId":501,"url":"https://github.com/column/hopper/pull/7#pullrequestreview-501","state":"COMMENTED","body":"Deferring.","submittedAt":"2026-12-09T12:00:00Z","author":{"login":"column-reviewbot"}},{"databaseId":502,"url":"https://github.com/column/hopper/pull/7#pullrequestreview-502","state":"COMMENTED","body":"Rename this.","submittedAt":"2026-12-09T12:07:00Z","author":{"login":"bob"}},
+   {"databaseId":503,"url":"https://github.com/column/hopper/pull/7#pullrequestreview-503","state":"COMMENTED","body":"","submittedAt":"2026-12-09T11:59:00Z","author":{"login":"dave"},
+    "comments":{"totalCount":2,"nodes":[
+     {"databaseId":701,"url":"https://github.com/column/hopper/pull/7#discussion_r701","body":"Off by one here.","path":"internal/pr/next.go","createdAt":"2026-12-09T11:59:00Z","author":{"login":"dave"}}
+    ]}}]},
+  "comments":{"nodes":[
+   {"databaseId":601,"url":"https://github.com/column/hopper/pull/7#issuecomment-601","body":"Can this reuse the cursor?","createdAt":"2026-12-09T12:05:00Z","author":{"login":"alice"}},
+   {"databaseId":602,"url":"u","body":"Done in abc.","createdAt":"2026-12-09T12:06:00Z","author":{"login":"ben"}},
+   {"databaseId":603,"url":"u","body":"  ","createdAt":"2026-12-09T12:07:00Z","author":{"login":"carol"}}
+  ]},
   "commits":{"nodes":[{"commit":{"oid":"abc","statusCheckRollup":{"id":"R1","contexts":{"pageInfo":{"hasNextPage":true,"endCursor":"c1"},"nodes":[
    {"__typename":"CheckRun","name":"build","status":"COMPLETED","conclusion":"SUCCESS","isRequired":true},
    {"__typename":"CheckRun","name":"flaky","status":"COMPLETED","conclusion":"FAILURE","isRequired":false}
@@ -97,7 +106,9 @@ const batchReply = `{"data":{
 
 const pageReply = `{"data":{"node":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":"c2"},"nodes":[
  {"__typename":"StatusContext","context":"lint","state":"FAILURE","targetUrl":"https://ci/lint","isRequired":true},
- {"__typename":"CheckRun","name":"e2e","status":"COMPLETED","conclusion":"SUCCESS","isRequired":true}
+ {"__typename":"CheckRun","name":"e2e","status":"COMPLETED","conclusion":"SUCCESS","isRequired":true},
+ {"__typename":"CheckRun","databaseId":901,"name":"test","status":"COMPLETED","conclusion":"FAILURE","isRequired":true,
+  "detailsUrl":"https://github.com/column/hopper/actions/runs/55/job/66","checkSuite":{"app":{"slug":"github-actions"}}}
 ]}}}}`
 
 func TestFetch(t *testing.T) {
@@ -131,13 +142,29 @@ func TestFetch(t *testing.T) {
 		open.Mergeable != MergeableClean || open.Author != "ben" || open.HeadSHA != "abc" {
 		t.Errorf("open PR = %+v", open)
 	}
-	if !slices.Equal(open.Failing, []Check{{Name: "lint", URL: "https://ci/lint"}}) {
-		t.Errorf("failing = %+v, want lint from the second page only", open.Failing)
+	wantFailing := []Check{
+		{ID: "status:abc:lint", Name: "lint", URL: "https://ci/lint"},
+		{ID: "check:901", Name: "test", URL: "https://github.com/column/hopper/actions/runs/55/job/66", App: "github-actions"},
+	}
+	if !slices.Equal(open.Failing, wantFailing) {
+		t.Errorf("failing = %+v, want lint and test from the second page only", open.Failing)
+	}
+	var comments []string
+	for _, c := range open.Comments {
+		comments = append(comments, c.ID+" "+c.Author+" "+c.Path)
+	}
+	wantComments := []string{"review_comment:701 dave internal/pr/next.go", "review:503 dave ", "comment:601 alice ", "review:502 bob "}
+	if !slices.Equal(comments, wantComments) {
+		t.Errorf("comments = %q, want %q: oldest first, none by the author, none empty and no reviewbot deferral", comments, wantComments)
+	}
+	if i := slices.IndexFunc(open.Comments, func(c Comment) bool { return c.ID == "review:503" }); i < 0 ||
+		open.Comments[i].Body != "(1 more line comment in this review on GitHub)" {
+		t.Errorf("a review with line comments left out does not say so: %+v", open.Comments)
 	}
 	if !slices.Equal(open.Requested, []string{ReviewbotLogin, "column/core-eng"}) {
 		t.Errorf("requested = %v", open.Requested)
 	}
-	if len(open.Reviews) != 1 || !deferred(open.Reviews[0]) {
+	if len(open.Reviews) != 3 || !deferred(open.Reviews[0]) {
 		t.Errorf("reviews = %+v", open.Reviews)
 	}
 	merged := got[refs[1]]
@@ -206,7 +233,7 @@ func TestSummarize(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got, _ := summarize(tt.items, tt.required); got != tt.want {
+			if got, _ := summarize(tt.items, tt.required, "abc"); got != tt.want {
 				t.Errorf("summarize = %s, want %s", got, tt.want)
 			}
 		})

@@ -41,17 +41,23 @@ func (r *Request) ComposeStep(i int, captured map[string]string) (Command, error
 	s := r.Steps[i]
 	args := make(Args, len(s.Args))
 	for j, arg := range s.Args {
-		var missing string
+		var missing, nested string
 		args[j] = captureRef.ReplaceAllStringFunc(arg, func(ref string) string {
 			name := captureRef.FindStringSubmatch(ref)[1]
 			value, ok := captured[name]
 			if !ok {
 				missing = name
 			}
+			if strings.Contains(value, "{{") {
+				nested = value
+			}
 			return value
 		})
 		if missing != "" {
 			return Command{}, stepError(i, argError(j, arg, "uses {{%s}}, which was not captured", missing))
+		}
+		if nested != "" {
+			return Command{}, stepError(i, argError(j, arg, "would be filled with %q, which holds a {{ placeholder of its own", nested))
 		}
 	}
 	s.Args = args

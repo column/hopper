@@ -288,10 +288,12 @@ func TestReviewersSkipAsksOnlyWhenGitHubRequiresAReview(t *testing.T) {
 
 func TestCIFailedSendsTheChecksToTheCoder(t *testing.T) {
 	r := newPRRig(t, "reviewers: skip")
-	failing := func(s *pr.Status) { s.CI, s.Failing = pr.CIFailing, []pr.Check{{Name: "build"}, {Name: "lint"}} }
+	failing := func(s *pr.Status) {
+		s.CI, s.Failing = pr.CIFailing, []pr.Check{{ID: "check:1", Name: "build"}, {ID: "check:2", Name: "lint"}}
+	}
 	r.apply(openPR(failing))
 	q := payloadOf[request.Question](t, r.only(store.RequestQuestion))
-	if q.Action != request.ActionCIFailed || q.Context != "Failing: build, lint" || q.Key != "ci_failed:abc" {
+	if q.Action != request.ActionCIFailed || q.Context != "Failing: build, lint." || q.Key != "ci_failed:abc" || len(q.Notes) != 2 {
 		t.Errorf("question = %+v", q)
 	}
 	if err := r.answer(r.only(store.RequestQuestion).ID, request.Answer{Option: 1}); err != nil {
@@ -302,7 +304,7 @@ func TestCIFailedSendsTheChecksToTheCoder(t *testing.T) {
 		t.Fatal(err)
 	}
 	if i := slices.IndexFunc(msgs, func(m store.Message) bool { return m.Kind == MessageCIFailed }); i < 0 ||
-		!strings.Contains(msgs[i].Body, "CI failed on PR #7 (https://github.com/column/hopper/pull/7): build, lint.") {
+		!strings.Contains(msgs[i].Body, "CI failed on PR #7 (https://github.com/column/hopper/pull/7):\n- build\n- lint\n") {
 		t.Errorf("messages = %+v", msgs)
 	}
 	r.apply(openPR(failing))
@@ -483,7 +485,9 @@ func TestANoPRQuestionIsRetiredOnceThereIsAPR(t *testing.T) {
 
 func TestACIFailedQuestionIsRetiredWhenItsHeadStopsFailing(t *testing.T) {
 	r := newPRRig(t, "reviewers: skip")
-	failing := func(s *pr.Status) { s.CI, s.Failing = pr.CIFailing, []pr.Check{{Name: "build"}} }
+	failing := func(s *pr.Status) {
+		s.CI, s.Failing = pr.CIFailing, []pr.Check{{ID: "check:" + s.HeadSHA, Name: "build"}}
+	}
 	r.apply(openPR(failing))
 	first := r.only(store.RequestQuestion)
 	r.apply(openPR(func(s *pr.Status) { s.CI = pr.CIPending }))
@@ -494,9 +498,9 @@ func TestACIFailedQuestionIsRetiredWhenItsHeadStopsFailing(t *testing.T) {
 		t.Errorf("question once CI reran = %+v, %v", got, err)
 	}
 
-	r.apply(openPR(func(s *pr.Status) { failing(s); s.HeadSHA = "def" }))
+	r.apply(openPR(func(s *pr.Status) { s.HeadSHA = "def"; failing(s) }))
 	second := r.only(store.RequestQuestion)
-	r.apply(openPR(func(s *pr.Status) { failing(s); s.HeadSHA = "fed" }))
+	r.apply(openPR(func(s *pr.Status) { s.HeadSHA = "fed"; failing(s) }))
 	if got, err := r.store.GetRequest(r.ctx, second.ID); err != nil || got.State != store.RequestCancelled {
 		t.Errorf("question for def once the head is fed = %+v, %v", got, err)
 	}

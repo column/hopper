@@ -54,22 +54,41 @@ type PR struct {
 	Requested      []string  `json:"requested,omitempty"`
 	Reviews        []Review  `json:"reviews,omitempty"`
 	MergedAt       time.Time `json:"merged_at,omitzero"`
+	Comments       []Comment `json:"comments,omitempty"`
 }
 
 func (p PR) URL() string { return fmt.Sprintf("https://github.com/%s/pull/%d", p.Repo, p.Number) }
 
 // Check is a check run: Status QUEUED, IN_PROGRESS or COMPLETED, and once
 // completed a Conclusion such as SUCCESS or FAILURE.
+// ID, App and URL are the run's database ID, the app that ran it and its
+// link; unset, they are left out of the reply.
 type Check struct {
 	Name       string `json:"name"`
 	Status     string `json:"status"`
 	Conclusion string `json:"conclusion,omitempty"`
+	ID         int64  `json:"id,omitempty"`
+	App        string `json:"app,omitempty"`
+	URL        string `json:"url,omitempty"`
 }
 
 type Review struct {
 	Author string    `json:"author"`
 	State  string    `json:"state"`
 	Body   string    `json:"body,omitempty"`
+	At     time.Time `json:"at"`
+	ID     int64     `json:"id,omitempty"`
+	// Comments are the review's line comments, each with a Path.
+	Comments []Comment `json:"comments,omitempty"`
+}
+
+// Comment is a conversation comment on the PR, or with a Path a review's
+// comment on a line.
+type Comment struct {
+	ID     int64     `json:"id"`
+	Author string    `json:"author"`
+	Body   string    `json:"body"`
+	Path   string    `json:"path,omitempty"`
 	At     time.Time `json:"at"`
 }
 
@@ -419,8 +438,19 @@ func node(p PR) map[string]any {
 	contexts := []any{}
 	for _, c := range p.Checks {
 		required = append(required, c.Name)
-		contexts = append(contexts, map[string]any{"__typename": "CheckRun", "name": c.Name, "status": c.Status, "conclusion": c.Conclusion,
-			"detailsUrl": p.URL() + "/checks", "isRequired": true})
+		check := map[string]any{"__typename": "CheckRun", "name": c.Name, "status": c.Status, "conclusion": c.Conclusion,
+			"detailsUrl": cmpOr(c.URL, p.URL()+"/checks"), "isRequired": true}
+		if c.ID != 0 {
+			check["databaseId"] = c.ID
+		}
+		if c.App != "" {
+			check["checkSuite"] = map[string]any{"app": map[string]any{"slug": c.App}}
+		}
+		contexts = append(contexts, check)
+	}
+	comments := []any{}
+	for _, c := range p.Comments {
+		comments = append(comments, commentNode(c, fmt.Sprintf("%s#issuecomment-%d", p.URL(), c.ID)))
 	}
 	requests := []any{}
 	for _, login := range p.Requested {
@@ -428,7 +458,18 @@ func node(p PR) map[string]any {
 	}
 	reviews := []any{}
 	for _, r := range p.Reviews {
-		reviews = append(reviews, map[string]any{"state": r.State, "body": r.Body, "submittedAt": r.At.Format(time.RFC3339), "author": map[string]any{"login": r.Author}})
+		review := map[string]any{"state": r.State, "body": r.Body, "submittedAt": r.At.Format(time.RFC3339), "author": map[string]any{"login": r.Author}}
+		if r.ID != 0 {
+			review["databaseId"], review["url"] = r.ID, fmt.Sprintf("%s#pullrequestreview-%d", p.URL(), r.ID)
+		}
+		lines := []any{}
+		for _, c := range r.Comments {
+			line := commentNode(c, fmt.Sprintf("%s#discussion_r%d", p.URL(), c.ID))
+			line["path"] = c.Path
+			lines = append(lines, line)
+		}
+		review["comments"] = map[string]any{"totalCount": len(lines), "nodes": lines}
+		reviews = append(reviews, review)
 	}
 	n := map[string]any{
 		"number": p.Number, "url": p.URL(), "title": p.Title, "state": p.State, "author": map[string]any{"login": p.Author},
@@ -439,6 +480,7 @@ func node(p PR) map[string]any {
 		},
 		"reviewRequests": map[string]any{"nodes": requests},
 		"reviews":        map[string]any{"nodes": reviews},
+		"comments":       map[string]any{"nodes": comments},
 		"commits": map[string]any{"nodes": []any{map[string]any{"commit": map[string]any{
 			"oid": p.HeadSHA,
 			"statusCheckRollup": map[string]any{"id": "rollup-" + strconv.Itoa(p.Number), "contexts": map[string]any{
@@ -460,4 +502,9 @@ func cmpOr(a, b string) string {
 		return a
 	}
 	return b
+}
+
+func commentNode(c Comment, url string) map[string]any {
+	return map[string]any{"databaseId": c.ID, "url": url, "body": c.Body, "createdAt": c.At.Format(time.RFC3339),
+		"author": map[string]any{"login": c.Author}}
 }

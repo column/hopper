@@ -27,6 +27,9 @@ const (
 	ToolKubectl Tool = "kubectl"
 	ToolScript  Tool = "script"
 	ToolHTTP    Tool = "http"
+	// ToolGH and ToolDepot only rerun CI, and only on the laptop.
+	ToolGH    Tool = "gh"
+	ToolDepot Tool = "depot"
 )
 
 // Grantable is whether a grant can ever cover a step of this tool. A script
@@ -68,6 +71,10 @@ type Target struct {
 	Region    string `json:"region,omitempty" yaml:"region"`
 	Context   string `json:"context,omitempty" yaml:"context"`
 	Namespace string `json:"namespace,omitempty" yaml:"namespace"`
+	// Repo is gh's GitHub repo, as owner/name.
+	Repo string `json:"repo,omitempty" yaml:"repo"`
+	// Org is depot's organization ID.
+	Org string `json:"org,omitempty" yaml:"org"`
 }
 
 type Args []string

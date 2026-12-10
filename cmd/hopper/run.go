@@ -21,7 +21,7 @@ import (
 
 var runCmd = &cobra.Command{
 	Use:   "run -f <run.yaml>",
-	Short: "Ask Ben to run aws, kubectl, script or http steps for you, then end your turn",
+	Short: "Ask Ben to run aws, kubectl, script, http, gh or depot steps for you, then end your turn",
 	Long: `Ask Ben to run commands. The run is a YAML file of steps; see the hopper
 skill for the format. An aws or kubectl step is a tool, a target and an
 argument list: hopper turns it into an exact argument list with no shell, and
@@ -29,6 +29,11 @@ refuses any argument that sets the target itself, such as --profile, --region,
 --context or -n. A script step runs an attached file with bash, shown to Ben
 in full and never covered by a grant. An http step (site proxy) is a POST,
 PUT, PATCH or DELETE to internalappsproxy that the laptop makes as Ben.
+
+gh and depot run on the laptop only, and only rerun CI: gh takes
+[run, rerun, <run-id>] with an optional --failed and target.repo; depot takes
+[ci, retry, <run-id>, --failed, --workflow, <workflow-id>] with target.org,
+and [ci, workflow, show, <workflow-id>, --output, json] to find the run ID.
 
 Limits: reason 300 characters, evidence 600, expected 160; 1 to 10 steps; 100
 arguments a step, 4096 bytes each; 5 attached files, 256 KB in total; an http
@@ -180,8 +185,13 @@ func printStep(i int, step run.Step, c run.Command) {
 }
 
 func describeTarget(t run.Target, c run.Command) string {
-	if c.Tool == run.ToolAWS {
+	switch c.Tool {
+	case run.ToolAWS:
 		return fmt.Sprintf("profile %s, region %s", t.Profile, t.Region)
+	case run.ToolGH:
+		return "repo " + t.Repo
+	case run.ToolDepot:
+		return "org " + t.Org
 	}
 	switch c.Namespace {
 	case "":
@@ -199,9 +209,12 @@ func describeResolved(tool run.Tool, r run.Resolved) string {
 		return "runs in a new directory holding the attached files"
 	case run.ToolHTTP:
 		return "resolves to " + r.URL
-	}
-	if tool == run.ToolAWS {
+	case run.ToolAWS:
 		return fmt.Sprintf("resolves to account %s (%s), role %s, region %s", r.AccountID, r.AccountName, r.Role, r.Region)
+	case run.ToolGH:
+		return "runs as the laptop's gh login, on " + r.Repo
+	case run.ToolDepot:
+		return "runs as the laptop's depot login, in org " + r.Org
 	}
 	namespace := r.Namespace
 	if namespace == "" {

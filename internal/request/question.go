@@ -27,8 +27,15 @@ const (
 	// ActionLinearComment asks whether to send the agent comments from Linear
 	// that hopper held back, which are the question's notes.
 	ActionLinearComment Action = "linear_comment"
-	// ActionCIFailed asks whether to send a PR's failing checks to the coder.
+	// ActionCIFailed asks whether to send a PR's failing checks, the
+	// question's notes, to the coder, or to rerun them on the laptop.
 	ActionCIFailed Action = "ci_failed"
+	// ActionPRComments asks whether to send the coder new PR comments, the
+	// question's notes.
+	ActionPRComments Action = "pr_comments"
+	// ActionConflict asks, when the PR is still in conflict at the head the
+	// coder was sent to rebase, whether to send it to rebase again.
+	ActionConflict Action = "conflict"
 	// ActionNoPR asks, when the coder went idle with no PR on its branch,
 	// whether to send it to open one again.
 	ActionNoPR Action = "no_pr"
@@ -60,7 +67,8 @@ func (q *Question) Validate() error {
 		return validate.Errorf("notes are set only on questions the daemon raises")
 	}
 	switch q.Action {
-	case "", ActionStartFailed, ActionLoopCap, ActionReviewerSilent, ActionLinearComment, ActionCIFailed, ActionNoPR:
+	case "", ActionStartFailed, ActionLoopCap, ActionReviewerSilent, ActionCIFailed, ActionPRComments, ActionConflict, ActionNoPR,
+		ActionLinearComment:
 		return nil
 	default:
 		return validate.Errorf("unknown question action %q", q.Action)

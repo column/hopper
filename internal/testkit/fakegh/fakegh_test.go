@@ -73,7 +73,7 @@ func TestHoppersCallsAgainstTheFake(t *testing.T) {
 		p.Reviews = []fakegh.Review{{Author: pr.ReviewbotLogin, State: "COMMENTED", Body: "Deferring.", At: at}}
 	})
 	st = status()
-	if st.CI != pr.CIFailing || !slices.Equal(st.Failing, []pr.Check{{Name: "build", URL: st.URL + "/checks"}}) ||
+	if st.CI != pr.CIFailing || !slices.Equal(st.Failing, []pr.Check{{ID: "check:" + head + ":build", Name: "build", URL: st.URL + "/checks"}}) ||
 		!slices.Equal(st.Requested, []string{pr.ReviewbotLogin}) || st.ReviewDecision != "REVIEW_REQUIRED" ||
 		len(st.Reviews) != 1 || !st.Reviews[0].At.Equal(at) {
 		t.Errorf("status = %+v", st)

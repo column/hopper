@@ -91,12 +91,29 @@ type Status struct {
 	Requested []string  `json:"requested,omitempty"`
 	Reviews   []Review  `json:"reviews,omitempty"`
 	MergedAt  time.Time `json:"merged_at,omitzero"`
+	// Comments are what people and bots other than the PR's author wrote on
+	// it, oldest first.
+	Comments []Comment `json:"comments,omitempty"`
 }
 
-// Check is one failing required check.
+// Check is one failing required check. ID names this run of it, so a rerun
+// that fails again is a new ID. App is the GitHub app that ran it.
 type Check struct {
+	ID   string `json:"id"`
 	Name string `json:"name"`
 	URL  string `json:"url,omitempty"`
+	App  string `json:"app,omitempty"`
+}
+
+// Comment is a PR conversation comment, a review's body or a review
+// comment on a line. ID is unique on GitHub, prefixed by which it is.
+type Comment struct {
+	ID     string    `json:"id"`
+	Author string    `json:"author"`
+	Body   string    `json:"body"`
+	URL    string    `json:"url,omitempty"`
+	Path   string    `json:"path,omitempty"`
+	At     time.Time `json:"at"`
 }
 
 // Review is a submitted review: APPROVED, CHANGES_REQUESTED, COMMENTED or

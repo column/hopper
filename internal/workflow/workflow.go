@@ -304,6 +304,13 @@ func (s *Service) Answer(
 	}
 	var attempts int
 	q, ok := shape.(*request.Question)
+	if ok && (q.Action == request.ActionPRComments || q.Action == request.ActionCIFailed) {
+		answered, err := s.answerNoteCard(ctx, *req, q.Action, a)
+		if err != nil {
+			return nil, 0, err
+		}
+		return answered, 0, nil
+	}
 	handled := ok && q.Action != ""
 	if handled {
 		if err := s.act(ctx, *req, q.Action, a); err != nil {

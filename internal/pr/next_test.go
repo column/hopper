@@ -21,6 +21,16 @@ func TestNext(t *testing.T) {
 	}
 	ask := Policy{Reviewbot: true}
 	skip := Policy{SkipReviewers: true}
+	build := Check{ID: "check:1", Name: "build"}
+	lint := Check{ID: "check:2", Name: "lint"}
+	comment := Comment{ID: "comment:9", Author: "alice", Body: "Why not reuse the cursor?"}
+	noted := func(ids ...string) Stored {
+		s := Stored{Noted: map[string]bool{}}
+		for _, id := range ids {
+			s.Noted[id] = true
+		}
+		return s
+	}
 	asked := func(keys ...string) Stored {
 		s := Stored{Asked: map[string]bool{}}
 		for _, k := range keys {
@@ -60,17 +70,60 @@ func TestNext(t *testing.T) {
 			want: []Step{{Kind: WaitCI}},
 		},
 		{
-			name: "a check failed", now: open(func(s *Status) { s.CI = CIFailing }), p: skip,
+			name: "a check failed", now: open(func(s *Status) { s.CI, s.Failing = CIFailing, []Check{build} }), p: skip,
 			want: []Step{{Kind: AskCIFailed, Key: "ci_failed:abc"}},
 		},
 		{
-			name: "a check failed, already asked at this head", prev: asked("ci_failed:abc"),
-			now: open(func(s *Status) { s.CI = CIFailing }), p: skip,
+			name: "a check failed that has a note", prev: noted("check:1"),
+			now: open(func(s *Status) { s.CI, s.Failing = CIFailing, []Check{build} }), p: skip,
 		},
 		{
-			name: "a check failed at a new head", prev: asked("ci_failed:abc"),
-			now: open(func(s *Status) { s.CI, s.HeadSHA = CIFailing, "def" }), p: skip,
+			name: "another check failed at the same head", prev: noted("check:1"),
+			now: open(func(s *Status) { s.CI, s.Failing = CIFailing, []Check{build, lint} }), p: skip,
+			want: []Step{{Kind: AskCIFailed, Key: "ci_failed:abc"}},
+		},
+		{
+			name: "a check failed at a new head", prev: noted("check:1"),
+			now: open(func(s *Status) {
+				s.CI, s.HeadSHA, s.Failing = CIFailing, "def", []Check{{ID: "check:3", Name: "build"}}
+			}), p: skip,
 			want: []Step{{Kind: AskCIFailed, Key: "ci_failed:def"}},
+		},
+		{
+			name: "a new comment", now: open(func(s *Status) { s.Comments = []Comment{comment} }), p: skip,
+			want: []Step{{Kind: AskPRComments, Key: "pr_comments"}},
+		},
+		{
+			name: "a comment that has a note", prev: noted("comment:9"),
+			now: open(func(s *Status) { s.Comments = []Comment{comment} }), p: skip,
+		},
+		{
+			name: "a conflict while the coder works", prev: Stored{LocalHead: "abc"},
+			now: open(func(s *Status) { s.Mergeable = MergeableConflict }), p: skip,
+		},
+		{
+			name: "a conflict with commits GitHub has not seen", prev: Stored{CoderIdle: true, LocalHead: "fff"},
+			now: open(func(s *Status) { s.Mergeable = MergeableConflict }), p: skip,
+		},
+		{
+			name: "a conflict, coder idle at the PR head", prev: Stored{CoderIdle: true, LocalHead: "abc"},
+			now: open(func(s *Status) { s.Mergeable = MergeableConflict }), p: skip,
+			want: []Step{{Kind: SendRebase, Key: "rebase:abc"}},
+		},
+		{
+			name: "still in conflict at the head tried", prev: Stored{CoderIdle: true, LocalHead: "abc", Rebased: map[string]bool{"abc": true}},
+			now: open(func(s *Status) { s.Mergeable = MergeableConflict }), p: skip,
+			want: []Step{{Kind: AskConflict, Key: "conflict:abc"}},
+		},
+		{
+			name: "still in conflict, Ben already asked", prev: Stored{CoderIdle: true, LocalHead: "abc", Rebased: map[string]bool{"abc": true},
+				Asked: map[string]bool{"conflict:abc": true}},
+			now: open(func(s *Status) { s.Mergeable = MergeableConflict }), p: skip,
+		},
+		{
+			name: "in conflict at a new head after the rebase", prev: Stored{CoderIdle: true, LocalHead: "def", Rebased: map[string]bool{"abc": true}},
+			now: open(func(s *Status) { s.Mergeable, s.HeadSHA = MergeableConflict, "def" }), p: skip,
+			want: []Step{{Kind: SendRebase, Key: "rebase:def"}},
 		},
 		{
 			name: "reviewers card already open", prev: Stored{Open: map[StepKind]bool{AskReviewers: true}}, now: open(nil), p: ask,

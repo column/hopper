@@ -99,11 +99,31 @@ func (s Step) compose(site Site, files map[string][]byte) (Command, error) {
 		return composeScript(site, s, files)
 	case ToolHTTP:
 		return composeHTTP(site, s)
+	case ToolGH, ToolDepot:
+		return s.composeCI(site)
 	case "":
-		return Command{}, validate.Errorf("tool is required: aws, kubectl, script or http")
+		return Command{}, validate.Errorf("tool is required: aws, kubectl, script, http, gh or depot")
 	default:
-		return Command{}, validate.Errorf("tool %q is not supported yet; use aws, kubectl, script or http", s.Tool)
+		return Command{}, validate.Errorf("tool %q is not supported yet; use aws, kubectl, script, http, gh or depot", s.Tool)
 	}
+}
+
+// composeCI composes a gh or depot step, which reruns CI with Ben's own
+// login and so runs only on the laptop.
+func (s Step) composeCI(site Site) (Command, error) {
+	if site != SiteLaptop {
+		return Command{}, validate.Errorf("tool %s runs only on the laptop site, with Ben's own login", s.Tool)
+	}
+	if err := s.onlyFields("target", "args"); err != nil {
+		return Command{}, err
+	}
+	if err := checkArgLimits(s.Args); err != nil {
+		return Command{}, err
+	}
+	if s.Tool == ToolGH {
+		return composeGH(s.Target, s.Args)
+	}
+	return composeDepot(s.Target, s.Args)
 }
 
 func (s Step) composeCLI(site Site) (Command, error) {
@@ -162,7 +182,7 @@ func (s Step) onlyFields(allowed ...string) error {
 }
 
 func composeAWS(t Target, args Args) (Command, error) {
-	if err := requireEmpty(ToolAWS, map[string]string{"context": t.Context, "namespace": t.Namespace}); err != nil {
+	if err := requireEmpty(ToolAWS, map[string]string{"context": t.Context, "namespace": t.Namespace, "repo": t.Repo, "org": t.Org}); err != nil {
 		return Command{}, err
 	}
 	if err := checkTargetValue("profile", t.Profile, profilePattern, 128, "an AWS profile name"); err != nil {
@@ -204,7 +224,7 @@ func checkAWSArg(i int, arg string) error {
 }
 
 func composeKubectl(t Target, args Args) (Command, error) {
-	if err := requireEmpty(ToolKubectl, map[string]string{"profile": t.Profile, "region": t.Region}); err != nil {
+	if err := requireEmpty(ToolKubectl, map[string]string{"profile": t.Profile, "region": t.Region, "repo": t.Repo, "org": t.Org}); err != nil {
 		return Command{}, err
 	}
 	if err := checkTargetValue("context", t.Context, contextPattern, 253, "a kube context name"); err != nil {

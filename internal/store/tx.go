@@ -17,12 +17,13 @@ func (tx Tx) UpdateTask(
 	return updateTask(ctx, tx.tx, tx.now, id, update)
 }
 
-// CreateRequest raises r in tx. It sets r's ID, state and creation time.
-func (tx Tx) CreateRequest(ctx context.Context, r Request) (*Request, error) {
+// CreateRequest raises r in tx, with a run row per step for a run. It sets
+// r's ID, state and creation time.
+func (tx Tx) CreateRequest(ctx context.Context, r Request, runs ...Run) (*Request, error) {
 	if r.TaskID == "" {
 		return nil, fmt.Errorf("create request: missing task ID")
 	}
-	if err := insertRequest(ctx, tx.tx, tx.now, &r, nil); err != nil {
+	if err := insertRequest(ctx, tx.tx, tx.now, &r, runs); err != nil {
 		return nil, err
 	}
 	return &r, nil

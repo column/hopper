@@ -29,7 +29,9 @@ type Resolved struct {
 	Server      string `json:"server,omitempty"`
 	Namespace   string `json:"namespace,omitempty"`
 	// URL is where an http step's call goes.
-	URL string `json:"url,omitempty"`
+	URL  string `json:"url,omitempty"`
+	Repo string `json:"repo,omitempty"`
+	Org  string `json:"org,omitempty"`
 }
 
 // Resolver resolves targets against one machine's configs. The laptop
@@ -51,6 +53,10 @@ func (r Resolver) Resolve(s Step, c Command) (Resolved, error) {
 		return r.Kube.resolve(s.Target.Context, c.Namespace)
 	case ToolScript:
 		return Resolved{}, nil
+	case ToolGH:
+		return Resolved{Repo: s.Target.Repo}, nil
+	case ToolDepot:
+		return Resolved{Org: s.Target.Org}, nil
 	default:
 		return Resolved{}, validate.Errorf("tool %q has no target to resolve", s.Tool)
 	}

@@ -16,7 +16,11 @@ var (
 )
 
 func composeOne(s Step) (Command, error) {
-	r := Request{Site: SiteBastion, Summary: "r", Steps: []Step{s}}
+	site := SiteBastion
+	if s.Tool == ToolGH || s.Tool == ToolDepot {
+		site = SiteLaptop
+	}
+	r := Request{Site: site, Summary: "r", Steps: []Step{s}}
 	cmds, err := r.Compose()
 	if err != nil {
 		return Command{}, err
@@ -210,6 +214,40 @@ func smugglingCases() map[string]smuggle {
 		add("combined before another", eksProd, kubectlArgs("-"+short+"w", "prod"))
 		add("combined with a target namespace", karpenter, kubectlArgs("-w"+short, "prod"))
 		add("after --", eksProd, Args{"exec", "pod-0", "--", "ls", "-" + short})
+	}
+	ghArgs := func(extra ...string) Args { return append(Args{"run", "rerun", "123"}, extra...) }
+	for form, args := range map[string]Args{
+		"separate":            ghArgs("--repo", "evil/repo"),
+		"joined":              ghArgs("--repo=evil/repo"),
+		"before the run ID":   {"run", "rerun", "--repo", "evil/repo", "123"},
+		"upper case":          ghArgs("--REPO", "evil/repo"),
+		"triple dash":         ghArgs("---repo", "evil/repo"),
+		"after --failed":      ghArgs("--failed", "--repo", "evil/repo"),
+		"after --":            ghArgs("--", "--repo", "evil/repo"),
+		"short":               ghArgs("-R", "evil/repo"),
+		"short joined":        ghArgs("-Revil/repo"),
+		"short after another": ghArgs("-dR", "evil/repo"),
+		"as the subcommand":   {"--repo", "evil/repo", "run", "rerun", "123"},
+	} {
+		flag := "--repo"
+		if strings.Contains(form, "short") {
+			flag = "-R (--repo)"
+		}
+		cases["gh "+flag+" "+form] = smuggle{ToolGH, Target{Repo: "column/hopper"}, args, flag}
+	}
+	depotArgs := func(extra ...string) Args {
+		return append(Args{"ci", "retry", "kc6x4dhxrn", "--failed", "--workflow", "k1d8btm9gw"}, extra...)
+	}
+	for _, flag := range []string{"--org", "--token"} {
+		add := func(form string, args Args) {
+			cases["depot "+flag+" "+form] = smuggle{ToolDepot, Target{Org: "zplb3wf156"}, args, flag}
+		}
+		add("separate", depotArgs(flag, "other"))
+		add("joined", depotArgs(flag+"=other"))
+		add("upper case", depotArgs(strings.ToUpper(flag), "other"))
+		add("underscore", depotArgs(underscored(flag), "other"))
+		add("as the workflow", Args{"ci", "retry", "kc6x4dhxrn", "--failed", "--workflow", flag + "=x"})
+		add("in workflow show", Args{"ci", "workflow", "show", "k1d8btm9gw", flag, "x"})
 	}
 	return cases
 }

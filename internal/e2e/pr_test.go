@@ -302,7 +302,7 @@ func TestPRNoneAndFailedCIGoBackToTheCoder(t *testing.T) {
 	d.answer(task, failed, map[string]any{"option": 1})
 	d.waitFor("the coder is sent the failing check", func() bool {
 		prompts := d.coderPrompts(task)
-		return len(prompts) > 0 && strings.HasPrefix(prompts[len(prompts)-1], "CI failed on PR #1 (https://github.com/column/hopper/pull/1): build.")
+		return len(prompts) > 0 && strings.HasPrefix(prompts[len(prompts)-1], "CI failed on PR #1 (https://github.com/column/hopper/pull/1):\n- build: ")
 	})
 	d.waitForEvent("the coder's CI turn ends", func(e event) bool {
 		return e.Task == task && e.Type == "session.turn_ended" && e.field("harness") == "claude" && e.field("turn") == "5"

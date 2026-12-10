@@ -1,6 +1,7 @@
 package pr
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -17,6 +18,9 @@ const (
 	WaitMerge     StepKind = "wait merge"
 	AskClose      StepKind = "ask close"
 	AskNoPR       StepKind = "ask no_pr"
+	AskPRComments StepKind = "ask pr_comments"
+	SendRebase    StepKind = "send rebase"
+	AskConflict   StepKind = "ask conflict"
 )
 
 // Why is why a reviewers card is raised.
@@ -59,6 +63,15 @@ type Stored struct {
 	// was idle; Sends counts the times the coder was sent to open one.
 	IdlePolls int
 	Sends     int
+	// Noted holds the IDs of the comments and failing checks hopper has
+	// made notes of.
+	Noted map[string]bool
+	// CoderIdle is the coder having no turn running and nothing queued, and
+	// LocalHead the commit its worktree is at.
+	CoderIdle bool
+	LocalHead string
+	// Rebased holds the PR heads the coder was sent to rebase at.
+	Rebased map[string]bool
 }
 
 // IdlePollsForNoPR is how many idle polls without a PR raise no_pr.
@@ -91,7 +104,24 @@ func Next(prev Stored, now Status, p Policy) []Step {
 	case CIPending:
 		steps = append(steps, Step{Kind: WaitCI})
 	case CIFailing:
-		ask(AskCIFailed, CIFailedKey(now.HeadSHA), "")
+		// A note per failing check: the card is raised, or the new ones join
+		// the open one, whenever a check fails that has no note yet.
+		if slices.ContainsFunc(now.Failing, func(c Check) bool { return !prev.Noted[c.ID] }) {
+			steps = append(steps, Step{Kind: AskCIFailed, Key: CIFailedKey(now.HeadSHA)})
+		}
+	}
+	if slices.ContainsFunc(now.Comments, func(c Comment) bool { return !prev.Noted[c.ID] }) {
+		steps = append(steps, Step{Kind: AskPRComments, Key: "pr_comments"})
+	}
+	// One rebase attempt per head, made only when the coder is idle and
+	// GitHub has its branch as it is locally; still in conflict at a head
+	// tried, Ben is asked.
+	if now.Mergeable == MergeableConflict && prev.CoderIdle && prev.LocalHead == now.HeadSHA {
+		if prev.Rebased[now.HeadSHA] {
+			ask(AskConflict, ConflictKey(now.HeadSHA), "")
+		} else {
+			steps = append(steps, Step{Kind: SendRebase, Key: "rebase:" + now.HeadSHA})
+		}
 	}
 	if len(now.Requested) > 0 {
 		steps = append(steps, Step{Kind: WaitReviewers})
@@ -119,6 +149,9 @@ func CanMerge(mergeState string) bool {
 
 // CIFailedKey is the ask key of the ci_failed question about head.
 func CIFailedKey(head string) string { return "ci_failed:" + head }
+
+// ConflictKey is the ask key of the conflict question about head.
+func ConflictKey(head string) string { return "conflict:" + head }
 
 // reviewersWhy is why Ben should pick reviewers now, with a key for the
 // occasion, or "" when he should not. Nobody is waited on here. A reviewbot

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -50,9 +52,31 @@ fragment prFields on PullRequest {
   }
   reviews(last: 50) {
     nodes {
+      databaseId
+      url
       state
       body
       submittedAt
+      author { login }
+      comments(first: 50) {
+        totalCount
+        nodes {
+          databaseId
+          url
+          body
+          path
+          createdAt
+          author { login }
+        }
+      }
+    }
+  }
+  comments(last: 50) {
+    nodes {
+      databaseId
+      url
+      body
+      createdAt
       author { login }
     }
   }
@@ -85,10 +109,12 @@ func contextsSelection(number int) string {
             nodes {
               __typename
               ... on CheckRun {
+                databaseId
                 name
                 status
                 conclusion
                 detailsUrl
+                checkSuite { app { slug } }
                 isRequired(pullRequestNumber: %[1]d)
               }
               ... on StatusContext {
@@ -115,6 +141,7 @@ type contexts struct {
 
 // rollupItem is the union of the CheckRun and StatusContext fields read.
 type rollupItem struct {
+	DatabaseID int64  `json:"databaseId"`
 	Name       string `json:"name"`
 	Context    string `json:"context"`
 	Status     string `json:"status"`
@@ -123,6 +150,48 @@ type rollupItem struct {
 	DetailsURL string `json:"detailsUrl"`
 	TargetURL  string `json:"targetUrl"`
 	Required   bool   `json:"isRequired"`
+	CheckSuite *struct {
+		App *struct {
+			Slug string `json:"slug"`
+		} `json:"app"`
+	} `json:"checkSuite"`
+}
+
+func (it rollupItem) app() string {
+	if it.CheckSuite == nil || it.CheckSuite.App == nil {
+		return ""
+	}
+	return it.CheckSuite.App.Slug
+}
+
+// reviewNode is a review with its line comments. A reply in a review thread,
+// however old the thread, is a comment of the new review that holds it, so
+// the latest reviews carry every new line comment.
+type reviewNode struct {
+	commentNode
+	Comments struct {
+		TotalCount int           `json:"totalCount"`
+		Nodes      []commentNode `json:"nodes"`
+	} `json:"comments"`
+}
+
+// commentNode is a comment, a review or a review's line comment.
+type commentNode struct {
+	DatabaseID  int64     `json:"databaseId"`
+	URL         string    `json:"url"`
+	State       string    `json:"state"`
+	Body        string    `json:"body"`
+	Path        string    `json:"path"`
+	CreatedAt   time.Time `json:"createdAt"`
+	SubmittedAt time.Time `json:"submittedAt"`
+	Author      *login    `json:"author"`
+}
+
+func (c commentNode) author() string {
+	if c.Author == nil {
+		return ""
+	}
+	return c.Author.Login
 }
 
 type login struct {
@@ -163,13 +232,11 @@ type prNode struct {
 		} `json:"nodes"`
 	} `json:"reviewRequests"`
 	Reviews struct {
-		Nodes []struct {
-			State       string    `json:"state"`
-			Body        string    `json:"body"`
-			SubmittedAt time.Time `json:"submittedAt"`
-			Author      *login    `json:"author"`
-		} `json:"nodes"`
+		Nodes []reviewNode `json:"nodes"`
 	} `json:"reviews"`
+	Comments struct {
+		Nodes []commentNode `json:"nodes"`
+	} `json:"comments"`
 	Commits struct {
 		Nodes []struct {
 			Commit struct {
@@ -231,9 +298,9 @@ func (n *prNode) status() Status {
 			// nothing about the new one.
 			st.CI = CIPending
 		case commit.StatusCheckRollup != nil:
-			st.CI, st.Failing = summarize(commit.StatusCheckRollup.Contexts.Nodes, n.requiredContexts())
+			st.CI, st.Failing = summarize(commit.StatusCheckRollup.Contexts.Nodes, n.requiredContexts(), commit.OID)
 		default:
-			st.CI, st.Failing = summarize(nil, n.requiredContexts())
+			st.CI, st.Failing = summarize(nil, n.requiredContexts(), commit.OID)
 		}
 	}
 	seen := map[string]bool{}
@@ -248,18 +315,57 @@ func (n *prNode) status() Status {
 		}
 	}
 	for _, r := range n.Reviews.Nodes {
-		if r.Author == nil || r.Author.Login == "" {
+		if r.author() == "" {
 			continue
 		}
-		st.Reviews = append(st.Reviews, Review{Author: r.Author.Login, State: r.State, Body: r.Body, At: r.SubmittedAt})
+		st.Reviews = append(st.Reviews, Review{Author: r.author(), State: r.State, Body: r.Body, At: r.SubmittedAt})
 	}
+	st.Comments = n.comments(st.Author)
 	return st
+}
+
+// comments are the PR's conversation comments, the bodies of its reviews and
+// its review threads' comments, by anyone but the PR's author, oldest first.
+// The author is the agent, answering.
+func (n *prNode) comments(author string) []Comment {
+	var out []Comment
+	add := func(kind string, c commentNode, at time.Time) {
+		who := c.author()
+		if who == "" || who == author || strings.TrimSpace(c.Body) == "" || c.DatabaseID == 0 {
+			return
+		}
+		out = append(out, Comment{ID: kind + ":" + strconv.FormatInt(c.DatabaseID, 10), Author: who, Body: c.Body, URL: c.URL, Path: c.Path, At: at})
+	}
+	for _, c := range n.Comments.Nodes {
+		add("comment", c, c.CreatedAt)
+	}
+	for _, r := range n.Reviews.Nodes {
+		for _, c := range r.Comments.Nodes {
+			add("review_comment", c, c.CreatedAt)
+		}
+		// A deferral is reviewbot handing the PR to a person, which the
+		// reviewers card already shows.
+		if strings.EqualFold(r.author(), ReviewbotLogin) && deferred(Review{State: r.State, Body: r.Body}) {
+			continue
+		}
+		review := r.commentNode
+		if more := r.Comments.TotalCount - len(r.Comments.Nodes); more > 0 {
+			tail := "1 more line comment"
+			if more > 1 {
+				tail = fmt.Sprintf("%d more line comments", more)
+			}
+			review.Body = strings.TrimSpace(review.Body + "\n\n(" + tail + " in this review on GitHub)")
+		}
+		add("review", review, r.SubmittedAt)
+	}
+	slices.SortStableFunc(out, func(a, b Comment) int { return a.At.Compare(b.At) })
+	return out
 }
 
 // summarize reads required checks only: they are what merging waits on. A
 // required check not reported yet counts as running, as GitHub shows it
 // "Expected".
-func summarize(items []rollupItem, required []string) (CI, []Check) {
+func summarize(items []rollupItem, required []string, head string) (CI, []Check) {
 	running := false
 	var failing []Check
 	reported := map[string]bool{}
@@ -280,13 +386,17 @@ func summarize(items []rollupItem, required []string) (CI, []Check) {
 		}
 		switch it.Conclusion {
 		case "FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE":
-			failing = append(failing, Check{Name: name, URL: it.DetailsURL})
+			id := "check:" + strconv.FormatInt(it.DatabaseID, 10)
+			if it.DatabaseID == 0 {
+				id = "check:" + head + ":" + name
+			}
+			failing = append(failing, Check{ID: id, Name: name, URL: it.DetailsURL, App: it.app()})
 		}
 		switch it.State {
 		case "PENDING", "EXPECTED":
 			running = true
 		case "FAILURE", "ERROR":
-			failing = append(failing, Check{Name: name, URL: it.TargetURL})
+			failing = append(failing, Check{ID: "status:" + head + ":" + name, Name: name, URL: it.TargetURL})
 		}
 	}
 	for _, c := range required {

@@ -27,7 +27,7 @@ export function Notes({ notes, now }: { notes: Note[]; now: number }) {
                 meta(n, now)
               )}
             </p>
-            <p className="mt-0.5 line-clamp-4 whitespace-pre-wrap [overflow-wrap:anywhere]">{n.body}</p>
+            <p className="mt-0.5 line-clamp-4 whitespace-pre-wrap [overflow-wrap:anywhere]">{n.source === "ci_failed" ? `${n.body} failed` : n.body}</p>
           </li>
         ))}
       </ul>

@@ -135,11 +135,49 @@ func openPRAgainMessage(tk Ticket) string {
 	return fmt.Sprintf("Your branch for %s has no open pull request. Use the `pr` skill to commit, push and open it.", tk.name())
 }
 
-func ciFailedMessage(p store.PR) string {
-	return fmt.Sprintf(`CI failed on PR #%d (%s): %s.
+func ciFailedMessage(p store.PR, checks []store.Note) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "CI failed on PR #%d (%s):", p.Number, p.URL)
+	for _, c := range checks {
+		fmt.Fprintf(&b, "\n- %s", c.Body)
+		if c.URL != "" {
+			fmt.Fprintf(&b, ": %s", c.URL)
+		}
+	}
+	fmt.Fprintf(&b, "\n\nRead the failures with `gh pr checks %d` and the run logs, fix them, push, and end your turn.", p.Number)
+	return b.String()
+}
 
-Read the failures with `+"`gh pr checks %d`"+` and the run logs, fix them, push, and end your turn.`,
-		p.Number, p.URL, strings.Join(p.Failing, ", "), p.Number)
+func prCommentsMessage(p *store.PR, comments []store.Note) string {
+	var b strings.Builder
+	on := "the PR"
+	if p != nil {
+		on = fmt.Sprintf("PR #%d (%s)", p.Number, p.URL)
+	}
+	fmt.Fprintf(&b, "Ben sent you %s on %s:", plural(len(comments), "a comment", "comments"), on)
+	for _, c := range comments {
+		author := c.Author
+		if author == "" {
+			author = "Someone"
+		}
+		fmt.Fprintf(&b, "\n\n%s", author)
+		if c.URL != "" {
+			fmt.Fprintf(&b, " (%s)", c.URL)
+		}
+		fmt.Fprintf(&b, ":\n%s", strings.TrimSpace(c.Body))
+	}
+	b.WriteString("\n\nAct on each: change the code and push, or answer it on GitHub with `gh`. Then end your turn.")
+	return b.String()
+}
+
+// rebaseMessage is tape's rebase prompt.
+func rebaseMessage(number int) string {
+	return fmt.Sprintf("PR #%d now has merge conflicts with its base branch. "+
+		"Fetch the latest base branch (`gh pr view --json baseRefName`) and rebase this branch onto it, "+
+		"resolving the conflicts while keeping the intent of our changes. "+
+		"Re-run the checks relevant to the conflicted files, then force push with `git push --force-with-lease`. "+
+		"If a conflict needs a decision you can't make confidently, such as both sides changing behavior in "+
+		"incompatible ways, run `git rebase --abort`, do not push, and explain the decision needed in your final message.", number)
 }
 
 func benRedirect(text string) string {

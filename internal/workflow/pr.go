@@ -195,6 +195,27 @@ func (s *Service) prStored(ctx context.Context, taskID string, now pr.Status) (p
 			}
 		}
 	}
+	notes, err := s.store.ListNotes(ctx, store.NoteFilter{TaskID: taskID})
+	if err != nil {
+		return pr.Stored{}, err
+	}
+	st.Noted = map[string]bool{}
+	for _, n := range notes {
+		if n.Source == store.NotePRComments || n.Source == store.NoteCIFailed {
+			st.Noted[n.ExternalID] = true
+		}
+	}
+	if now.Mergeable == pr.MergeableConflict {
+		if st.CoderIdle, err = s.coderIdle(ctx, taskID); err != nil {
+			return pr.Stored{}, err
+		}
+		if st.Rebased, err = s.store.RebasedHeads(ctx, taskID); err != nil {
+			return pr.Stored{}, err
+		}
+		if t, err := s.store.GetTask(ctx, taskID); err == nil {
+			st.LocalHead = localHead(ctx, t.Worktree)
+		}
+	}
 	s.mu.Lock()
 	st.IdlePolls = s.idlePolls[taskID]
 	s.mu.Unlock()
@@ -227,6 +248,10 @@ func prCardOf(r store.Request) (pr.StepKind, string, request.Shape) {
 		switch q.Action {
 		case request.ActionCIFailed:
 			return pr.AskCIFailed, q.Key, &q
+		case request.ActionPRComments:
+			return pr.AskPRComments, q.Key, &q
+		case request.ActionConflict:
+			return pr.AskConflict, q.Key, &q
 		case request.ActionNoPR:
 			return pr.AskNoPR, q.Key, &q
 		}
@@ -297,6 +322,8 @@ func cancelStaleCards(ctx context.Context, tx store.Tx, taskID string, now pr.St
 			stale = card.(*request.Merge).Head != now.HeadSHA
 		case kind == pr.AskCIFailed:
 			stale = now.CI != pr.CIFailing || key != pr.CIFailedKey(now.HeadSHA)
+		case kind == pr.AskConflict:
+			stale = now.Mergeable != pr.MergeableConflict || key != pr.ConflictKey(now.HeadSHA)
 		}
 		if !stale {
 			continue
@@ -305,6 +332,10 @@ func cancelStaleCards(ctx context.Context, tx store.Tx, taskID string, now pr.St
 			r.State = store.RequestCancelled
 			return nil
 		}); err != nil {
+			return err
+		}
+		// The notes it showed are about a head or a PR that is gone.
+		if _, err := settleNotes(ctx, tx, notesOfCard(r), store.NoteDismissed); err != nil {
 			return err
 		}
 	}
@@ -350,13 +381,23 @@ func (s *Service) prCards(ctx context.Context, t store.Task, now pr.Status, repo
 				Comment: closeComment(now, b), CloseState: s.cfg.Linear.CloseState}
 			cards = append(cards, raiseCard(t.ID, store.RequestClose, &card))
 		case pr.AskCIFailed:
-			q := request.Question{
-				Text:    request.QuestionWithin(fmt.Sprintf("CI failed on PR #%d. Send the failing checks to the coder?", now.Number)),
-				Options: []string{"Send the failing checks to the coder", "Leave it"},
-				Context: request.ContextWithin("Failing: " + checkNames(now.Failing)),
-				Action:  request.ActionCIFailed,
-				Key:     st.Key,
-			}
+			key, notes := st.Key, checkNotes(now)
+			cards = append(cards, func(ctx context.Context, tx store.Tx) error {
+				return noteCard(ctx, tx, t.ID, request.ActionCIFailed, notes, func(shown []store.Note) request.Question {
+					return ciFailedCard(now.Number, key, shown)
+				})
+			})
+		case pr.AskPRComments:
+			notes := commentNotes(now)
+			cards = append(cards, func(ctx context.Context, tx store.Tx) error {
+				return noteCard(ctx, tx, t.ID, request.ActionPRComments, notes, func(shown []store.Note) request.Question {
+					return prCommentsCard(now.Number, shown)
+				})
+			})
+		case pr.SendRebase:
+			cards = append(cards, s.sendRebase(t.ID, now.Number, now.HeadSHA))
+		case pr.AskConflict:
+			q := conflictCard(now.Number, st.Key)
 			cards = append(cards, raiseCard(t.ID, store.RequestQuestion, &q))
 		case pr.AskNoPR:
 			q := request.Question{
@@ -536,25 +577,6 @@ func (s *Service) recordAnswer(ctx context.Context, id string, a request.Answer,
 		return err
 	})
 	return answered, err
-}
-
-// answerCIFailed sends the failing checks to the coder on Send.
-func (s *Service) answerCIFailed(ctx context.Context, req store.Request, option int) error {
-	if option != optionSend {
-		return nil
-	}
-	taskID := req.TaskID
-	p, err := s.store.GetPR(ctx, taskID)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return err
-	}
-	if _, key, _ := prCardOf(req); p == nil || p.CI != string(pr.CIFailing) || key != pr.CIFailedKey(p.HeadSHA) {
-		return fmt.Errorf("%w: CI is no longer failing at the head this question is about; nothing was sent, "+
-			"and the next look at GitHub retires the question", validate.ErrInvalid)
-	}
-	return s.store.InTx(ctx, func(tx store.Tx) error {
-		return s.Queue(ctx, tx, store.Message{TaskID: taskID, Role: store.SessionRoleMain, Kind: MessageCIFailed, Body: ciFailedMessage(*p)})
-	})
 }
 
 // answerNoPR sends the coder to open the PR again on Send, and starts the

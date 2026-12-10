@@ -3,6 +3,7 @@ package approve
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -529,6 +530,39 @@ func TestACapturedValueCannotSetTheTarget(t *testing.T) {
 	}
 	if len(h.site.ran()) != 1 {
 		t.Errorf("ran %q; want the smuggled step never run", h.site.ran())
+	}
+}
+
+// TestACapturedDepotRunIDIsCheckedBeforeTheRetry: the run ID depot ci retry
+// reads comes from Depot's JSON, so once filled in it goes through the same
+// check as an ID the agent wrote, and a flag or a split value never runs.
+func TestACapturedDepotRunIDIsCheckedBeforeTheRetry(t *testing.T) {
+	for _, bad := range []string{"--token=x", "abc def", "--org", "kc6x4dhxrn --org=other", "{{run_id}}", ""} {
+		t.Run(bad, func(t *testing.T) {
+			out, _ := json.Marshal(map[string]any{"run": map[string]any{"run_id": bad}})
+			h := newHarness(t, scripted{stdout: string(out)}, scripted{stdout: "retried"})
+			org := run.Target{Org: "zplb3wf156"}
+			v := h.offer(run.Request{
+				Site:    run.SiteLaptop,
+				Summary: "Rerun the failed checks on PR #1",
+				Steps: []run.Step{
+					{Title: "Find the Depot run", Tool: run.ToolDepot, Target: org, Args: run.Args{"ci", "workflow", "show", "k1d8btm9gw", "--output", "json"},
+						Capture: map[string]string{"run_id": ".run.run_id"}},
+					{Title: "Rerun the failed Depot jobs", Tool: run.ToolDepot, Target: org,
+						Args: run.Args{"ci", "retry", "{{run_id}}", "--failed", "--workflow", "k1d8btm9gw"}},
+				},
+			})
+			if _, err := h.svc.Approve(h.ctx, v.ID, h.status(v.ID).Digest, nil); err != nil {
+				t.Fatal(err)
+			}
+			st := h.settle(v.ID)
+			if st.Steps[1].State != StepState(store.RunFailed) || !strings.Contains(st.Steps[1].Summary, "compose the step with its captured values") {
+				t.Errorf("step 2 = %s %q; want it failed before running", st.Steps[1].State, st.Steps[1].Summary)
+			}
+			if ran := h.site.ran(); len(ran) != 1 {
+				t.Errorf("ran %q; want only the workflow show", ran)
+			}
+		})
 	}
 }
 

@@ -123,7 +123,7 @@ export interface Note {
   author?: string;
   body: string;
   url?: string;
-  state: "new" | "sent" | "dismissed" | "nudged";
+  state: "new" | "sent" | "dismissed" | "nudged" | "rerun";
   created_at: string;
 }
 
