@@ -8,7 +8,7 @@ import { BarRow, InBar } from "~/components/action/bar";
 import { AppLinks } from "~/components/task/Links";
 import { useKeys } from "~/lib/keys";
 import { Markdown } from "~/review/Blocks";
-import { Action, BarActions, Status, type Submit, TextBox, useSend } from "./common";
+import { Action, BarActions, optionClass, Status, type Submit, TextBox, useSend } from "./common";
 import { approval, commentsChoice, diffDoc, draftCount, forBenText, nextIsForBen, readyOptions, redirect, stageTitle } from "./reviewing";
 
 interface Props {
@@ -114,6 +114,7 @@ export function Review({ request, active, submit }: Props) {
                         label={o.label}
                         primary={o.action === "comments" || (drafts === 0 && i === 0)}
                         disabled={sending}
+                        className={optionClass}
                         onClick={() => void send({ option: o.option })}
                       />
                     }

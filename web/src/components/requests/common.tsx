@@ -119,3 +119,7 @@ export function Fields({ className, rows }: { className?: string; rows: [string,
     </dl>
   );
 }
+
+// optionClass lets a long option wrap inside its button rather than run off
+// the bar.
+export const optionClass = "h-auto min-h-8 max-w-full py-1.5 text-left whitespace-normal [overflow-wrap:anywhere]";
