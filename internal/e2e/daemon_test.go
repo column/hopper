@@ -55,10 +55,13 @@ func TestMain(m *testing.M) {
 }
 
 // daemon is a scratch `hopper daemon` with its own home, HTTP port and tmux
-// server, running the fake agent as Claude.
+// server, running the fake agent as Claude and as Codex.
 type daemon struct {
-	t          *testing.T
-	home       string
+	t    *testing.T
+	home string
+	// userHome is the daemon's $HOME, where Codex skills go; codexHome is its $CODEX_HOME.
+	userHome   string
+	codexHome  string
 	addr       string
 	tmuxServer string
 	agentLog   string
@@ -79,7 +82,20 @@ func requireTmux(t *testing.T) {
 	t.Skip("tmux is not installed")
 }
 
+// setup is what a test's scratch daemon runs with.
+type setup struct {
+	// rules are the fake agent's, in both dialects.
+	rules []fakeagent.Rule
+	// config is the daemon's config file; empty is the defaults.
+	config string
+}
+
 func startDaemon(t *testing.T, rules ...fakeagent.Rule) *daemon {
+	t.Helper()
+	return startDaemonWith(t, setup{rules: rules})
+}
+
+func startDaemonWith(t *testing.T, s setup) *daemon {
 	t.Helper()
 	requireTmux(t)
 	// macOS caps unix socket paths at 104 bytes, which t.TempDir() can exceed.
@@ -96,28 +112,39 @@ func startDaemon(t *testing.T, rules ...fakeagent.Rule) *daemon {
 		daemonLog:  filepath.Join(home, "daemon.log"),
 		exited:     make(chan struct{}),
 	}
-	// Claude trust entries go to a scratch config, not the user's ~/.claude.json.
+	// Claude trust entries, Codex hooks and Codex skills go to scratch
+	// directories, not the user's ~/.claude.json, ~/.codex or ~/.agents.
 	claudeConfig := filepath.Join(home, "claude-config")
-	if err := os.Mkdir(claudeConfig, 0o700); err != nil {
-		t.Fatal(err)
+	d.userHome = filepath.Join(home, "user")
+	d.codexHome = filepath.Join(home, "codex")
+	for _, dir := range []string{claudeConfig, d.userHome} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
-	d.env = append(scrubbedEnv(), "HOPPER_HOME="+home, "CLAUDE_CONFIG_DIR="+claudeConfig)
-	script := fakeagent.Script{Hopper: hopperBin, Log: d.agentLog, Rules: rules}
-	scriptPath := filepath.Join(home, "fakeagent.json")
-	if err := script.Write(scriptPath); err != nil {
-		t.Fatal(err)
+	d.env = append(scrubbedEnv(), "HOPPER_HOME="+home, "CLAUDE_CONFIG_DIR="+claudeConfig, "HOME="+d.userHome, "CODEX_HOME="+d.codexHome)
+	configPath := filepath.Join(home, "config.yaml")
+	if s.config != "" {
+		if err := os.WriteFile(configPath, []byte(s.config), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	harnessFlags := make([]string, 0, 4)
+	for _, dialect := range []fakeagent.Dialect{fakeagent.Claude, fakeagent.Codex} {
+		script := fakeagent.Script{Dialect: dialect, Hopper: hopperBin, Log: d.agentLog, Rules: s.rules}
+		scriptPath := filepath.Join(home, "fakeagent-"+string(dialect)+".json")
+		if err := script.Write(scriptPath); err != nil {
+			t.Fatal(err)
+		}
+		harnessFlags = append(harnessFlags, "--harness", string(dialect)+"="+fakeAgentBin+" --script "+scriptPath)
 	}
 
 	logFile, err := os.Create(d.daemonLog)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(hopperBin, "daemon",
-		"--dev", "--listen", d.addr,
-		"--tmux-server", d.tmuxServer,
-		"--harness", "claude="+fakeAgentBin+" --script "+scriptPath,
-		"--config", filepath.Join(home, "config.yaml"),
-	)
+	args := append([]string{"daemon", "--dev", "--listen", d.addr, "--tmux-server", d.tmuxServer, "--config", configPath}, harnessFlags...)
+	cmd := exec.Command(hopperBin, args...)
 	cmd.Env = d.env
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
@@ -177,13 +204,15 @@ func (d *daemon) stop(cmd *exec.Cmd) {
 }
 
 // scrubbedEnv is this process's environment without anything that would tie
-// the scratch daemon to a real hopper or Claude session.
+// the scratch daemon to a real hopper, Claude or Codex session, or to the
+// user's home.
 func scrubbedEnv() []string {
 	var env []string
 	for _, kv := range os.Environ() {
 		name, _, _ := strings.Cut(kv, "=")
 		switch {
-		case name == "HOPPER_HOME", name == "HOPPER_SESSION", name == "CLAUDE_CONFIG_DIR", name == "TMUX", name == "TMUX_PANE":
+		case name == "HOPPER_HOME", name == "HOPPER_SESSION", name == "CLAUDE_CONFIG_DIR", name == "CODEX_HOME", name == "HOME",
+			name == "TMUX", name == "TMUX_PANE":
 		default:
 			env = append(env, kv)
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -120,13 +121,19 @@ func (r *TmuxRunner) StartSession(ctx context.Context, spec Spec) (Ref, error) {
 		return Ref{}, err
 	}
 
+	env := maps.Clone(launch.Env)
+	if env == nil {
+		env = map[string]string{}
+	}
+	env["HOPPER_SESSION"], env["HOPPER_HOME"] = spec.ID, r.home
+
 	// Track before launching: the harness can report SessionStart before
 	// new-session returns.
 	r.track(ref, false, false, false)
 	err = r.tmux.NewSession(ctx, tmux.Session{
 		Name:    ref.TmuxName,
 		Dir:     spec.Dir,
-		Env:     map[string]string{"HOPPER_SESSION": spec.ID, "HOPPER_HOME": r.home},
+		Env:     env,
 		Command: argv,
 	})
 	if err != nil {

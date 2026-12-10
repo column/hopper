@@ -46,7 +46,29 @@ func runAgent(
 	args ...string,
 ) agentRun {
 	t.Helper()
-	dir := t.TempDir()
+	return runAgentIn(t, t.TempDir(), true, s, input, args...)
+}
+
+// runAgentIn runs the agent with dir as its CODEX_HOME and scratch
+// directory. trust writes the Codex trust entry for the working directory.
+func runAgentIn(
+	t *testing.T,
+	dir string,
+	trust bool,
+	s Script,
+	input string,
+	args ...string,
+) agentRun {
+	t.Helper()
+	if trust {
+		cwd, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := harness.TrustCodexFolders(filepath.Join(dir, "config.toml"), cwd); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if s.Hopper == "" {
 		s.Hopper = fakeHopper(t, dir)
 	}
@@ -56,6 +78,7 @@ func runAgent(
 		t.Fatalf("write script: %v", err)
 	}
 	t.Setenv("HOPPER_SESSION", "s-1")
+	t.Setenv("CODEX_HOME", dir)
 	var stdout, stderr bytes.Buffer
 	argv := append([]string{"--script", scriptPath}, args...)
 	if code := Main(argv, strings.NewReader(input), &stdout, &stderr); code != 0 {
@@ -173,6 +196,72 @@ func TestCodexDialectResumesAndSendsItsPayload(t *testing.T) {
 	}
 	if r.entries[0].Resume != "thread-9" {
 		t.Errorf("start = %+v, want resume thread-9", r.entries[0])
+	}
+}
+
+func TestCodexRunsTheHooksInCodexHome(t *testing.T) {
+	dir := t.TempDir()
+	hopper := fakeHopper(t, dir)
+	if err := harness.WriteCodexHooks(filepath.Join(dir, "hooks.json"), hopper); err != nil {
+		t.Fatal(err)
+	}
+	s := Script{Dialect: Codex, Hopper: hopper}
+	r := runAgentIn(t, dir, true, s, "hello\r", "--enable", "hooks")
+
+	want := []string{"start", "hook SessionStart", "prompt", "hook UserPromptSubmit", "hook Stop", "blocked", "hook Stop"}
+	if got := r.events(); !slices.Equal(got, want) {
+		t.Errorf("events = %q\nwant %q", got, want)
+	}
+	if from := r.entries[0].HooksFrom; from != filepath.Join(dir, "hooks.json") {
+		t.Errorf("hooks read from %q", from)
+	}
+	calls, err := os.ReadFile(filepath.Join(dir, "calls"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "hook SessionStart\nhook UserPromptSubmit\nhook Stop\nhook Stop\n"; string(calls) != want {
+		t.Errorf("hopper calls:\n%s\nwant:\n%s", calls, want)
+	}
+	hooks := r.hooks(t)
+	if hooks[2]["stop_hook_active"] != false || hooks[3]["stop_hook_active"] != true || hooks[3]["permission_mode"] != "bypassPermissions" {
+		t.Errorf("Stop payloads = %v, %v; want the second marked as the continuation", hooks[2], hooks[3])
+	}
+}
+
+// TestCodexWithoutAHooksFileRunsHopperHook: with no hooks.json in
+// $CODEX_HOME each hook runs `<hopper> hook <event>`; ~/.codex is never read.
+func TestCodexWithoutAHooksFileRunsHopperHook(t *testing.T) {
+	r := runAgent(t, Script{Dialect: Codex}, "hello\r")
+	if from := r.entries[0].HooksFrom; from != "" {
+		t.Errorf("hooks read from %q", from)
+	}
+	calls, err := os.ReadFile(filepath.Join(r.dir, "calls"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "hook SessionStart\nhook UserPromptSubmit\nhook Stop\nhook Stop\n"; string(calls) != want {
+		t.Errorf("hopper calls:\n%s\nwant:\n%s", calls, want)
+	}
+}
+
+// TestCodexStopsAtTheTrustPrompt: with no trust entry for its folder the
+// fake Codex asks before SessionStart, and the first text typed answers it.
+func TestCodexStopsAtTheTrustPrompt(t *testing.T) {
+	r := runAgentIn(t, t.TempDir(), false, Script{Dialect: Codex}, "first message\rsecond\r")
+	want := []string{"start", "trust_prompt", "trust_answered", "hook SessionStart", "prompt", "hook UserPromptSubmit", "hook Stop", "blocked", "hook Stop"}
+	if got := r.events(); !slices.Equal(got, want) {
+		t.Errorf("events = %q\nwant %q", got, want)
+	}
+	if r.entries[2].Text != "first message" || r.entries[4].Text != "second" {
+		t.Errorf("entries = %+v", r.entries)
+	}
+	if !strings.Contains(r.out, "Do you trust the contents of this directory?") {
+		t.Errorf("output:\n%s", r.out)
+	}
+
+	claude := runAgentIn(t, t.TempDir(), false, Script{}, "hello\r")
+	if slices.Contains(claude.events(), "trust_prompt") {
+		t.Errorf("Claude's dialect asked about Codex trust: %q", claude.events())
 	}
 }
 

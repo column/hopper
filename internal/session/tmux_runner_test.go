@@ -73,10 +73,17 @@ func newRig(t *testing.T, rules ...fakeagent.Rule) *rig {
 		t.Fatalf("make home: %v", err)
 	}
 	t.Cleanup(func() { os.RemoveAll(home) })
-	script := fakeagent.Script{Hopper: hopperBin, Log: filepath.Join(home, "fakeagent.log"), Rules: rules}
-	scriptPath := filepath.Join(home, "fakeagent.json")
-	if err := script.Write(scriptPath); err != nil {
-		t.Fatal(err)
+	// Codex's hooks and skills go to scratch directories, not ~/.codex and ~/.agents.
+	t.Setenv("HOME", filepath.Join(home, "user"))
+	t.Setenv("CODEX_HOME", filepath.Join(home, "codex"))
+	commands := map[string][]string{}
+	for _, dialect := range []fakeagent.Dialect{fakeagent.Claude, fakeagent.Codex} {
+		script := fakeagent.Script{Dialect: dialect, Hopper: hopperBin, Log: filepath.Join(home, "fakeagent.log"), Rules: rules}
+		scriptPath := filepath.Join(home, "fakeagent-"+string(dialect)+".json")
+		if err := script.Write(scriptPath); err != nil {
+			t.Fatal(err)
+		}
+		commands[string(dialect)] = []string{fakeAgentBin, "--script", scriptPath}
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -85,9 +92,7 @@ func newRig(t *testing.T, rules ...fakeagent.Rule) *rig {
 		t.Fatalf("open store: %v", err)
 	}
 	tm := tmux.New(fmt.Sprintf("hopper-test-%d-%d", os.Getpid(), time.Now().UnixNano()))
-	runner := NewTmuxRunner(tm, home, hopperBin).WithCommands(map[string][]string{
-		harness.Claude: {fakeAgentBin, "--script", scriptPath},
-	})
+	runner := NewTmuxRunner(tm, home, hopperBin).WithCommands(commands)
 	runner.confirmTimeout = time.Second
 	runner.pollInterval = 100 * time.Millisecond
 	var svc *Service
@@ -132,11 +137,16 @@ func newRig(t *testing.T, rules ...fakeagent.Rule) *rig {
 	if err != nil {
 		t.Fatalf("create task: %v", err)
 	}
-	r := &rig{home: home, store: st, tmux: tm, runner: runner, svc: svc, flow: flow, task: task, log: script.Log}
-	runner.trust = func(_ harness.Kind, dir string) error {
+	r := &rig{home: home, store: st, tmux: tm, runner: runner, svc: svc, flow: flow, task: task, log: filepath.Join(home, "fakeagent.log")}
+	// Claude's trust entries would go to the user's ~/.claude.json, so they
+	// are only recorded; Codex's go to the scratch CODEX_HOME.
+	runner.trust = func(kind harness.Kind, dir string) error {
 		r.mu.Lock()
-		defer r.mu.Unlock()
 		r.trusted = append(r.trusted, dir)
+		r.mu.Unlock()
+		if kind.Name == harness.Codex {
+			return kind.Trust(dir)
+		}
 		return nil
 	}
 	return r
@@ -481,6 +491,49 @@ func TestStartLaunchesTheHarnessWithItsModelAndResumePoint(t *testing.T) {
 	argv := strings.Join(starts[1].Argv, " ")
 	if !strings.Contains(argv, "--settings "+filepath.Join(r.home, "claude-settings.json")) {
 		t.Errorf("argv %q does not load hopper's settings", argv)
+	}
+}
+
+// TestACodexSessionResumesItsRecordedThread: the thread ID Codex reports on
+// SessionStart is the session's native ID, and a start that resumes it
+// launches `codex resume <id>` with hopper's hooks from $CODEX_HOME.
+func TestACodexSessionResumesItsRecordedThread(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t)
+	first, err := r.svc.Start(ctx, Start{TaskID: r.task.ID, Harness: harness.Codex, Model: "gpt-5", Dir: r.task.Worktree})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	waitUntil(t, "the first session starts", func() bool { return r.session(t, first.ID).NativeID != "" })
+	native := r.session(t, first.ID).NativeID
+	if native != "fake-"+first.ID {
+		t.Errorf("native ID = %q, want the thread ID from SessionStart", native)
+	}
+
+	second, err := r.svc.Start(ctx, Start{TaskID: r.task.ID, Harness: harness.Codex, Dir: r.task.Worktree, ResumeID: native})
+	if err != nil {
+		t.Fatalf("start resumed: %v", err)
+	}
+	waitUntil(t, "the resumed session starts", func() bool { return r.session(t, second.ID).NativeID != "" })
+	if got := r.session(t, second.ID); got.NativeID != native || got.ResumedFrom != first.ID || got.Harness != harness.Codex {
+		t.Errorf("resumed session = %+v, want Codex on thread %s resumed from %s", got, native, first.ID)
+	}
+
+	var starts []fakeagent.Entry
+	for _, e := range r.agentLog(t) {
+		if e.Event == "start" {
+			starts = append(starts, e)
+		}
+	}
+	if len(starts) != 2 {
+		t.Fatalf("agent started %d times, want 2", len(starts))
+	}
+	hooks := filepath.Join(os.Getenv("CODEX_HOME"), "hooks.json")
+	if starts[0].Model != "gpt-5" || starts[0].Resume != "" || starts[0].HooksFrom != hooks {
+		t.Errorf("first launch = %+v, want gpt-5, no resume, hooks from %s", starts[0], hooks)
+	}
+	if starts[1].Resume != native || starts[1].Argv[0] != "resume" || starts[1].Argv[1] != native || starts[1].HooksFrom != hooks {
+		t.Errorf("second launch = %+v, want `resume %s` first and hooks from %s", starts[1], native, hooks)
 	}
 }
 

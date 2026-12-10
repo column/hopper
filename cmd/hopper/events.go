@@ -77,6 +77,12 @@ func eventDetail(e store.Event) string {
 			return ""
 		}
 		return fmt.Sprintf("message=%s role=%s kind=%s state=%s attempts=%d", m.ID, m.Role, m.Kind, m.State, m.Attempts)
+	case strings.HasPrefix(string(e.Type), "agent."):
+		var a store.Agent
+		if err := json.Unmarshal(e.Payload, &a); err != nil {
+			return ""
+		}
+		return fmt.Sprintf("role=%s harness=%s model=%s", a.Role, a.Harness, a.Model)
 	}
 	return ""
 }
@@ -86,7 +92,7 @@ func sessionDetail(payload json.RawMessage) string {
 	if err := json.Unmarshal(payload, &s); err != nil || s.Harness == "" {
 		return ""
 	}
-	detail := fmt.Sprintf("session=%s turn=%d state=%s", s.ID, s.Turn, s.TurnState)
+	detail := fmt.Sprintf("session=%s harness=%s turn=%d state=%s", s.ID, s.Harness, s.Turn, s.TurnState)
 	if s.NativeID != "" {
 		detail += " native_id=" + s.NativeID
 	}

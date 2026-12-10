@@ -251,3 +251,78 @@ func TestStartCarriesRoleHarnessModelAndResume(t *testing.T) {
 		t.Errorf("sessions = %d, %v; want 2 (no row for the refused start)", len(sessions), err)
 	}
 }
+
+func TestStartForTaskRunsTheCodersHarnessAndModel(t *testing.T) {
+	ctx := context.Background()
+	svc, runner, _ := newTestService(t)
+	task, err := svc.store.CreateTask(ctx, store.Task{Title: "codex task", Worktree: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.store.SetAgentsIfAbsent(ctx, []store.Agent{
+		{TaskID: task.ID, Role: store.SessionRoleMain, Harness: harness.Codex, Model: "gpt-5"},
+		{TaskID: task.ID, Role: store.SessionRoleReview, Harness: harness.Claude},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := svc.StartForTask(ctx, task.ID)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	got := runner.started[len(runner.started)-1]
+	if got.Harness != harness.Codex || got.Model != "gpt-5" || sess.Harness != harness.Codex || sess.Model != "gpt-5" || sess.Role != store.SessionRoleMain {
+		t.Errorf("started %+v as %+v, want the main session on Codex gpt-5", got, sess)
+	}
+}
+
+// TestACodexContinuationIsNeverBlocked: Codex marks the Stop of a turn a
+// block continued with stop_hook_active, and hopper lets that one end even
+// when the gate would block again. The gate is still asked, so it can record
+// that the turn ended unblocked.
+func TestACodexContinuationIsNeverBlocked(t *testing.T) {
+	ctx := context.Background()
+	svc, runner, _ := newTestService(t)
+	task, err := svc.store.CreateTask(ctx, store.Task{Title: "codex task", Worktree: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := svc.Start(ctx, Start{TaskID: task.ID, Harness: harness.Codex, Dir: task.Worktree})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate := &fakeGate{blocks: []string{"rewrite the brief", "rewrite the brief", "rewrite the brief"}}
+	svc.gate = gate
+	hook := func(event, payload string) string {
+		t.Helper()
+		out, err := svc.Hook(ctx, sess.ID, event, []byte(payload))
+		if err != nil {
+			t.Fatalf("hook %s: %v", event, err)
+		}
+		return out
+	}
+
+	hook("SessionStart", `{"session_id":"019a-thread","source":"startup"}`)
+	hook("UserPromptSubmit", `{"session_id":"019a-thread","prompt":"go","turn_id":"t-1"}`)
+	if out := hook("Stop", `{"session_id":"019a-thread","stop_hook_active":false,"turn_id":"t-1"}`); out != `{"decision":"block","reason":"rewrite the brief"}` {
+		t.Fatalf("first stop: got %q, want the block decision", out)
+	}
+	if out := hook("Stop", `{"session_id":"019a-thread","stop_hook_active":true,"turn_id":"t-1"}`); out != "" {
+		t.Fatalf("the continuation's stop: got %q, want no block", out)
+	}
+	got, err := svc.store.GetSession(ctx, sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.NativeID != "019a-thread" || got.Turn != 1 || got.TurnState != store.TurnIdle {
+		t.Errorf("session = %+v, want native 019a-thread, turn 1 idle", got)
+	}
+	if gate.before != 2 || gate.after != 1 || countOf(runner.observed, harness.SignalTurnEnded) != 1 {
+		t.Errorf("gate before %d after %d, runner turn ends %d; want 2, 1, 1", gate.before, gate.after, countOf(runner.observed, harness.SignalTurnEnded))
+	}
+
+	hook("UserPromptSubmit", `{"session_id":"019a-thread","prompt":"explore","agent_id":"a-1"}`)
+	if got, err := svc.store.GetSession(ctx, sess.ID); err != nil || got.Turn != 1 || got.TurnState != store.TurnIdle {
+		t.Errorf("a subagent's prompt changed the session: %+v, %v", got, err)
+	}
+}

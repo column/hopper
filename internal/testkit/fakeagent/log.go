@@ -15,7 +15,8 @@ import (
 // Entry is one line of the agent's log.
 type Entry struct {
 	At time.Time `json:"at"`
-	// Event is start, prompt, dropped, hook, hopper, blocked, hang or exit.
+	// Event is start, trust_prompt, trust_answered, prompt, dropped, hook,
+	// hopper, blocked, hang or exit.
 	Event   string   `json:"event"`
 	Session string   `json:"session,omitempty"`
 	Text    string   `json:"text,omitempty"`
@@ -23,8 +24,11 @@ type Entry struct {
 	Model   string   `json:"model,omitempty"`
 	Resume  string   `json:"resume,omitempty"`
 	Hook    string   `json:"hook,omitempty"`
-	Output  string   `json:"output,omitempty"`
-	Err     string   `json:"err,omitempty"`
+	// HooksFrom, on start, is the settings or hooks file the hook commands
+	// were read from; empty means each hook runs `<hopper> hook <event>`.
+	HooksFrom string `json:"hooks_from,omitempty"`
+	Output    string `json:"output,omitempty"`
+	Err       string `json:"err,omitempty"`
 }
 
 // ReadLog returns the entries in the log at path; a log not yet written is empty.

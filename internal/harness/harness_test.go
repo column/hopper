@@ -252,18 +252,20 @@ func TestPrepareClaudeWritesUnderHome(t *testing.T) {
 	}
 }
 
-func TestLookupKnowsOnlyClaude(t *testing.T) {
-	kind, err := Lookup(Claude)
-	if err != nil {
-		t.Fatalf("lookup claude: %v", err)
+func TestLookupKnowsClaudeAndCodex(t *testing.T) {
+	for _, name := range []string{Claude, Codex} {
+		kind, err := Lookup(name)
+		if err != nil {
+			t.Fatalf("lookup %s: %v", name, err)
+		}
+		if kind.Name != name || kind.Prepare == nil || kind.Trust == nil || kind.Command == nil || kind.ParseHook == nil || kind.StopBlock == nil {
+			t.Errorf("%s kind is incomplete: %+v", name, kind)
+		}
 	}
-	if kind.Name != Claude || kind.Prepare == nil || kind.Trust == nil || kind.Command == nil || kind.ParseHook == nil || kind.StopBlock == nil {
-		t.Errorf("claude kind is incomplete: %+v", kind)
+	if _, err := Lookup("gemini"); !errors.Is(err, ErrUnknownHarness) {
+		t.Errorf("gemini: got %v, want ErrUnknownHarness", err)
 	}
-	if _, err := Lookup("codex"); !errors.Is(err, ErrUnknownHarness) {
-		t.Errorf("codex: got %v, want ErrUnknownHarness", err)
-	}
-	if got := Names(); !slices.Equal(got, []string{Claude}) {
+	if got := Names(); !slices.Equal(got, []string{Claude, Codex}) {
 		t.Errorf("names = %q", got)
 	}
 }

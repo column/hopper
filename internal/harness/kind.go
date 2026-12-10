@@ -18,6 +18,8 @@ type Launch struct {
 	Model        string
 	// ResumeID is the harness's own conversation ID; empty starts a new conversation.
 	ResumeID string
+	// Env is set in the session's environment.
+	Env map[string]string
 }
 
 // Kind is everything that differs between harnesses.
@@ -42,6 +44,14 @@ var kinds = map[string]Kind{
 		Command:   ClaudeCommand,
 		ParseHook: ParseClaudeHook,
 		StopBlock: ClaudeStopBlock,
+	},
+	Codex: {
+		Name:      Codex,
+		Prepare:   PrepareCodex,
+		Trust:     TrustCodex,
+		Command:   CodexCommand,
+		ParseHook: ParseCodexHook,
+		StopBlock: CodexStopBlock,
 	},
 }
 

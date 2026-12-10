@@ -51,9 +51,10 @@ at start (default ` + config.DefaultPath + `). A missing file means the defaults
 and no repos; an unknown key stops the daemon.
 
 --harness <name>=<command> replaces the command a harness is launched with
-(its binary and any fixed flags, split at spaces); hopper still adds its own
-flags. --tmux-server runs sessions on a tmux server of that name (tmux -L), so
-a scratch daemon keeps its sessions apart from the real one's.`,
+(its binary and any fixed flags, split at spaces), over the config's
+harness.<name>.command; hopper still adds its own flags. --tmux-server runs
+sessions on a tmux server of that name (tmux -L), so a scratch daemon keeps
+its sessions apart from the real one's.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		listen, _ := cmd.Flags().GetString("listen")
@@ -74,7 +75,7 @@ a scratch daemon keeps its sessions apart from the real one's.`,
 			return err
 		}
 		harnessFlags, _ := cmd.Flags().GetStringArray("harness")
-		commands, err := parseHarnessCommands(harnessFlags)
+		commands, err := harnessCommands(harnessFlags, cfg)
 		if err != nil {
 			return err
 		}
@@ -90,6 +91,24 @@ a scratch daemon keeps its sessions apart from the real one's.`,
 type sessionConfig struct {
 	tmuxServer string
 	commands   map[string][]string
+}
+
+// harnessCommands is each harness's command: a --harness flag's, or else the
+// config's harness.<name>.command.
+func harnessCommands(values []string, cfg config.Config) (map[string][]string, error) {
+	commands, err := parseHarnessCommands(values)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range harness.Names() {
+		if _, set := commands[name]; set {
+			continue
+		}
+		if h, ok := cfg.Harness(name); ok {
+			commands[name] = h.Command()
+		}
+	}
+	return commands, nil
 }
 
 // parseHarnessCommands reads --harness <name>=<command> values.

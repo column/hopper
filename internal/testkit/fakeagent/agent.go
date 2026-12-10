@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -77,17 +78,18 @@ func ParseArgs(argv []string) (Args, error) {
 }
 
 type agent struct {
-	script  *Script
-	args    Args
-	hopper  string
-	hooks   map[string][]string
-	native  string
-	cwd     string
-	out     io.Writer
-	errOut  io.Writer
-	matched []int
-	log     *os.File
-	turn    int
+	script    *Script
+	args      Args
+	hopper    string
+	hooks     map[string][]string
+	hooksFrom string
+	native    string
+	cwd       string
+	out       io.Writer
+	errOut    io.Writer
+	matched   []int
+	log       *os.File
+	turn      int
 }
 
 // Main runs the fake agent until its input ends or a rule exits it, and
@@ -140,10 +142,8 @@ func run(
 		}
 		defer a.log.Close()
 	}
-	if args.Settings != "" && script.Dialect == Claude {
-		if a.hooks, err = readHookCommands(args.Settings); err != nil {
-			return err
-		}
+	if a.hooks, a.hooksFrom, err = hookCommands(script.Dialect, args); err != nil {
+		return err
 	}
 	a.native = args.Resume
 	if a.native == "" {
@@ -160,7 +160,21 @@ func run(
 func (a *agent) loop(in *input) error {
 	fmt.Fprint(a.out, bracketedPaste)
 	fmt.Fprintf(a.out, "fakeagent %s: session %s model %q resume %q\n", a.script.Dialect, a.native, a.args.Model, a.args.Resume)
-	a.record(Entry{Event: "start", Argv: a.args.Argv, Model: a.args.Model, Resume: a.args.Resume, Session: a.native})
+	a.record(Entry{Event: "start", Argv: a.args.Argv, Model: a.args.Model, Resume: a.args.Resume, Session: a.native, HooksFrom: a.hooksFrom})
+	if a.script.Dialect == Codex && !codexTrusts(a.cwd) {
+		// Codex asks before its session starts in a folder with no trust
+		// entry, and whatever is typed first answers the question.
+		fmt.Fprintln(a.out, "Do you trust the contents of this directory? 1. Yes 2. No")
+		a.record(Entry{Event: "trust_prompt", Text: a.cwd})
+		text, err := in.next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("read input: %w", err)
+		}
+		a.record(Entry{Event: "trust_answered", Text: text})
+	}
 	source := "startup"
 	if a.args.Resume != "" {
 		source = "resume"
@@ -309,6 +323,7 @@ func (a *agent) payload(event string, extra map[string]any) map[string]any {
 	}
 	if a.script.Dialect == Codex {
 		p["model"] = a.args.Model
+		p["permission_mode"] = "bypassPermissions"
 		if event == "UserPromptSubmit" || event == "Stop" {
 			p["turn_id"] = fmt.Sprintf("turn-%d", a.turn)
 		}
@@ -356,12 +371,37 @@ func (a *agent) record(e Entry) {
 	}
 }
 
-// readHookCommands reads the hook commands from a Claude Code settings file,
-// as Claude Code does.
+// hookCommands reads the hook commands the harness would: Claude Code's from
+// its --settings file, Codex's from $CODEX_HOME/hooks.json. Without either,
+// nil means each hook runs `<hopper> hook <event>`. The fake never reads
+// ~/.codex, so a test cannot run the user's own hooks.
+func hookCommands(dialect Dialect, args Args) (map[string][]string, string, error) {
+	path := args.Settings
+	if dialect == Codex {
+		path = ""
+		if dir := os.Getenv("CODEX_HOME"); dir != "" {
+			path = filepath.Join(dir, "hooks.json")
+		}
+	}
+	if path == "" {
+		return nil, "", nil
+	}
+	hooks, err := readHookCommands(path)
+	if dialect == Codex && errors.Is(err, os.ErrNotExist) {
+		return nil, "", nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	return hooks, path, nil
+}
+
+// readHookCommands reads the hook commands from a Claude Code settings file
+// or a Codex hooks.json, which share their shape.
 func readHookCommands(path string) (map[string][]string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("read settings: %w", err)
+		return nil, fmt.Errorf("read hooks: %w", err)
 	}
 	var settings struct {
 		Hooks map[string][]struct {
@@ -372,7 +412,7 @@ func readHookCommands(path string) (map[string][]string, error) {
 		} `json:"hooks"`
 	}
 	if err := json.Unmarshal(data, &settings); err != nil {
-		return nil, fmt.Errorf("parse settings %s: %w", path, err)
+		return nil, fmt.Errorf("parse hooks %s: %w", path, err)
 	}
 	hooks := map[string][]string{}
 	for event, groups := range settings.Hooks {
@@ -416,4 +456,46 @@ func errString(err error) string {
 		return ""
 	}
 	return err.Error()
+}
+
+// codexTrusts reports whether $CODEX_HOME/config.toml has a
+// [projects."<dir>"] table with trust_level = "trusted", for dir or the path
+// it resolves to. It is a line scan, separate from hopper's writer, and with
+// no CODEX_HOME it reports true: the fake never reads ~/.codex.
+func codexTrusts(dir string) bool {
+	home := os.Getenv("CODEX_HOME")
+	if home == "" {
+		return true
+	}
+	data, err := os.ReadFile(filepath.Join(home, "config.toml"))
+	if err != nil {
+		return false
+	}
+	dirs := []string{dir}
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dirs = append(dirs, resolved)
+	}
+	headers := map[string]bool{}
+	for _, d := range dirs {
+		quoted, _ := json.Marshal(d)
+		headers["[projects."+string(quoted)+"]"] = true
+		headers["[projects.'"+d+"']"] = true
+	}
+	inTable := false
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "[") {
+			inTable = headers[line]
+			continue
+		}
+		if !inTable {
+			continue
+		}
+		key, value, ok := strings.Cut(line, "=")
+		value = strings.TrimSpace(value)
+		if ok && strings.TrimSpace(key) == "trust_level" && (value == `"trusted"` || value == "'trusted'") {
+			return true
+		}
+	}
+	return false
 }

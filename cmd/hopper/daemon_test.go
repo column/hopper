@@ -5,6 +5,8 @@ import (
 	"errors"
 	"slices"
 	"testing"
+
+	"github.com/column/hopper/internal/config"
 )
 
 func TestHTTPListenAddr(t *testing.T) {
@@ -62,6 +64,24 @@ func TestResolveTailnetHost(t *testing.T) {
 				t.Errorf("got %q, %v; want %q, error %v", got, err, tt.want, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestHarnessCommandsFallBackToTheConfig(t *testing.T) {
+	cfg, err := config.Parse([]byte("harness:\n  codex: {command: [/opt/codex, --profile, box]}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := harnessCommands([]string{"claude=/tmp/fakeagent --script /tmp/s.json"}, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got["claude"], []string{"/tmp/fakeagent", "--script", "/tmp/s.json"}) || !slices.Equal(got["codex"], []string{"/opt/codex", "--profile", "box"}) {
+		t.Errorf("got %q, want claude from the flag and codex from the config", got)
+	}
+	got, err = harnessCommands([]string{"codex=/tmp/fakeagent"}, cfg)
+	if err != nil || !slices.Equal(got["codex"], []string{"/tmp/fakeagent"}) || !slices.Equal(got["claude"], []string{"claude"}) {
+		t.Errorf("got %q, %v; want the flag over the config and claude's default", got, err)
 	}
 }
 

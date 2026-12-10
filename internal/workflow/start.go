@@ -311,6 +311,9 @@ func (s *Service) start(ctx context.Context, t store.Task) error {
 	if err := worktree.Prepare(ctx, w, repo.Vendor); err != nil {
 		return err
 	}
+	if _, err := s.store.SetAgentsIfAbsent(ctx, agentsFor(t.ID, s.cfg.Agents)); err != nil {
+		return fmt.Errorf("record the task's coder and reviewer: %w", err)
+	}
 	_, err = s.store.UpdateTask(ctx, t.ID, func(t *store.Task) error {
 		if t.Stage != store.StageQueued {
 			return errNotQueued
@@ -346,6 +349,22 @@ func (s *Service) start(ctx context.Context, t store.Task) error {
 		slog.Warn("clear the start errors of a started task", "task", t.ID, "err", err)
 	}
 	return nil
+}
+
+// agentsFor is the task's coder and reviewer from the config. A reviewer
+// with no harness set uses the harness the coder is not using.
+func agentsFor(taskID string, a config.Agents) []store.Agent {
+	reviewer := a.Reviewer
+	if reviewer.Harness == "" {
+		reviewer.Harness = config.HarnessCodex
+		if a.Coder.Harness == config.HarnessCodex {
+			reviewer.Harness = config.HarnessClaude
+		}
+	}
+	return []store.Agent{
+		{TaskID: taskID, Role: store.SessionRoleMain, Harness: a.Coder.Harness, Model: a.Coder.Model},
+		{TaskID: taskID, Role: store.SessionRoleReview, Harness: reviewer.Harness, Model: reviewer.Model},
+	}
 }
 
 func (s *Service) worktreeFor(t store.Task) (config.Repo, worktree.Worktree, error) {

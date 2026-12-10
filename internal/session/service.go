@@ -49,13 +49,23 @@ type Start struct {
 	ResumeID string
 }
 
-// StartForTask starts the task's main session in its worktree.
+// StartForTask starts the task's main session in its worktree, on the
+// coder's harness and model. A task with no coder row runs Claude.
 func (s *Service) StartForTask(ctx context.Context, taskID string) (*store.Session, error) {
 	task, err := s.store.GetTask(ctx, taskID)
 	if err != nil {
 		return nil, err
 	}
-	return s.Start(ctx, Start{TaskID: task.ID, Role: store.SessionRoleMain, Harness: harness.Claude, Dir: task.Worktree})
+	spec := Start{TaskID: task.ID, Role: store.SessionRoleMain, Harness: harness.Claude, Dir: task.Worktree}
+	coder, err := s.store.GetAgent(ctx, task.ID, store.SessionRoleMain)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+	case err != nil:
+		return nil, err
+	default:
+		spec.Harness, spec.Model = coder.Harness, coder.Model
+	}
+	return s.Start(ctx, spec)
 }
 
 // Start launches a session. It never carries a first message: that is queued
@@ -218,7 +228,12 @@ func (s *Service) maybeBlockTurnEnd(
 		slog.Error("check before turn end", "session", id, "err", err)
 		return ""
 	}
-	if block != "" {
+	switch {
+	case block == "":
+	case sig.Continuation:
+		slog.Info("let a continued turn end without blocking it again", "session", id)
+		return ""
+	default:
 		slog.Info("kept a turn going", "session", id)
 	}
 	return block

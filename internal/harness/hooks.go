@@ -26,6 +26,9 @@ type Signal struct {
 	Reason   string
 	// CanBlock is set when the harness waits for the hook and lets it stop the turn from ending.
 	CanBlock bool
+	// Continuation marks a turn end in the turn a block already continued,
+	// which is never blocked again.
+	Continuation bool
 }
 
 var ErrUnknownHook = errors.New("unknown hook event")
