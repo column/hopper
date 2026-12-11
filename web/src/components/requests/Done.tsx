@@ -19,8 +19,8 @@ interface Props {
   submit: Submit;
 }
 
-// Done is a chat's agent saying every todo is finished: Ben closes the chat,
-// or says what else, which the agent gets as his message.
+// Done is an agent saying every todo is finished: Ben closes its chat or
+// task, or says what else, which the agent gets as his message.
 export function Done({ request, active, submit }: Props) {
   const c = request.payload as DoneCard;
   const [more, setMore] = useState(false);
@@ -61,7 +61,7 @@ export function Done({ request, active, submit }: Props) {
                 button={
                   <Action
                     keyLabel="⏎"
-                    label="Close the chat"
+                    label="Close"
                     primary
                     disabled={sending}
                     onClick={close}
@@ -80,7 +80,7 @@ export function Done({ request, active, submit }: Props) {
                   />
                 }
               >
-                Write what else to do; the chat carries on
+                Write what else to do; the agent carries on
               </BarRow>
             </BarActions>
           )}

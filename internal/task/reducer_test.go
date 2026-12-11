@@ -154,6 +154,16 @@ func TestReduce(t *testing.T) {
 			wantState: NeedsYou, wantReason: "idle, nothing asked", wantSince: t0.Add(2 * time.Minute),
 		},
 		{
+			rule: 6, name: "idle with every todo finished",
+			in:        Input{Stage: "coding", CreatedAt: created, Sessions: idle, BriefDone: 2},
+			wantState: NeedsYou, wantReason: ReasonFinished, wantSince: t0.Add(2 * time.Minute),
+		},
+		{
+			rule: 6, name: "idle with a todo still open is not finished",
+			in:        Input{Stage: "coding", CreatedAt: created, Sessions: idle, BriefTodo: []string{"demo"}, BriefDone: 2},
+			wantState: NeedsYou, wantReason: "idle, nothing asked", wantSince: t0.Add(2 * time.Minute),
+		},
+		{
 			rule: 6, name: "no live session",
 			in:        Input{Stage: "coding", CreatedAt: created},
 			wantState: NeedsYou, wantReason: "no session is running", wantSince: created,

@@ -49,6 +49,9 @@ type Input struct {
 	// which are not requests.
 	Asks      []Request
 	BriefTodo []string
+	// BriefDone counts the todos finished; with none open, the task is
+	// finished.
+	BriefDone int
 	Waits     []Wait
 	// AgentReview, set while the reviewer agent has the task, says whose
 	// move it is.
@@ -76,6 +79,9 @@ const (
 	// ReasonYourTurn is a chat whose agent ended its turn with every todo
 	// finished and nothing asked: Ben replies, or closes it.
 	ReasonYourTurn = "Your turn"
+	// ReasonFinished is a task whose agent ended its turn with every todo
+	// finished and nothing asked: Ben closes it, or types to its agent.
+	ReasonFinished = "Finished"
 )
 
 // Reduce is the only place a task's state is computed; state is never stored.
@@ -118,6 +124,9 @@ func Reduce(in Input) Verdict {
 	}
 	if len(in.Sessions) == 0 {
 		return Verdict{NeedsYou, "no session is running", in.CreatedAt}
+	}
+	if len(in.BriefTodo) == 0 && in.BriefDone > 0 {
+		return Verdict{NeedsYou, ReasonFinished, lastEvent(in.CreatedAt, in.Sessions)}
 	}
 	return Verdict{NeedsYou, "idle, nothing asked", lastEvent(in.CreatedAt, in.Sessions)}
 }

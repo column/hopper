@@ -329,8 +329,16 @@ func TestTaskViewFeedsTheReducer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if view.State != task.NeedsYou || view.Reason != "Tabs or spaces?" || !view.BriefStale {
-		t.Errorf("asked: %+v", view)
+	if view.State != task.Working || len(view.Requests) != 0 || !view.BriefStale {
+		t.Errorf("asked mid-turn: %+v, want working with the card held", view)
+	}
+	h.setTurn(h.sess.ID, store.TurnIdle)
+	view, err = h.flow.TaskView(h.ctx, *h.task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.State != task.NeedsYou || view.Reason != "Tabs or spaces?" || len(view.Requests) != 1 {
+		t.Errorf("asked, turn over: %+v", view)
 	}
 }
 

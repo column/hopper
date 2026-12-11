@@ -111,10 +111,11 @@ var todoLsCmd = &cobra.Command{
 
 var doneCmd = &cobra.Command{
 	Use:   "done",
-	Short: "Say this chat's work is all done: Ben closes it or says what else",
-	Long: "Raise the card \"All done. Anything else?\" for this chat, with a --summary of what it did, then end your turn. " +
-		"Every todo must be done or dropped first. Ben closes the chat from the card, or what he writes comes to you as his next message. " +
-		"A ticket's task doesn't use it: its finished work ends the turn and goes on to review.",
+	Short: "Say this chat's or task's work is all done: Ben closes it or says what else",
+	Long: "Raise the card \"All done. Anything else?\" for this chat or task, with a --summary of what it did, then end your turn. " +
+		"Every todo must be done or dropped first. Ben closes it from the card, or what he writes comes to you as his next message. " +
+		"On a ticket, finished code needs only the end of your turn, which takes it on to review; done is for a task with nothing left for that flow, " +
+		"such as one whose work is already on main or needed no change. A plan moves on with hopper ready.",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		summary, _ := cmd.Flags().GetString("summary")
@@ -130,7 +131,7 @@ var doneCmd = &cobra.Command{
 		if err := c.Call(cmd.Context(), "task.done", map[string]any{"session_id": sessionID, "summary": summary}, &r); err != nil {
 			return err
 		}
-		fmt.Printf("Raised %s: All done. Anything else? End your turn now; Ben's answer arrives as your next message, or he closes the chat.\n", r.ID)
+		fmt.Printf("Raised %s: All done. Anything else? End your turn now; Ben's answer arrives as your next message, or he closes it.\n", r.ID)
 		return nil
 	},
 }
@@ -183,6 +184,6 @@ func init() {
 	todoDoneCmd.Flags().String("note", "", fmt.Sprintf("What finishing it showed, in a line (at most %d characters)", workflow.NoteLimit))
 	todoDropCmd.Flags().String("reason", "", fmt.Sprintf("Why it no longer belongs (required, at most %d characters)", workflow.NoteLimit))
 	todoCmd.AddCommand(todoAddCmd, todoStartCmd, todoDoneCmd, todoDropCmd, todoLsCmd)
-	doneCmd.Flags().String("summary", "", "What the chat did, for Ben, in a sentence or two (required, at most 400 characters)")
+	doneCmd.Flags().String("summary", "", "What the work did, for Ben, in a sentence or two (required, at most 400 characters)")
 	rootCmd.AddCommand(todoCmd, doneCmd)
 }

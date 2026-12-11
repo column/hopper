@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -76,10 +77,29 @@ func TestAChatsAgentSaysItIsDoneAndBenClosesOrSaysWhatElse(t *testing.T) {
 	}
 }
 
-func TestATicketsTaskIsNotDoneThisWay(t *testing.T) {
+func TestATasksAgentSaysItIsDoneAndBenClosesItFromTheCard(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	if _, err := h.flow.Done(h.ctx, h.sess.ID, "Finished"); !errors.Is(err, validate.ErrInvalid) || !strings.Contains(err.Error(), "for a chat") {
-		t.Errorf("done on a ticket's task: %v", err)
+	var stopped []string
+	h.flow.stopSessions = func(_ context.Context, taskID string) error {
+		stopped = append(stopped, taskID)
+		return nil
+	}
+	card, err := h.flow.Done(h.ctx, h.sess.ID, "Already on main as 49b91e2 and deployed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if card.Type != store.RequestDone {
+		t.Fatalf("card = %+v", card)
+	}
+	if _, _, err := h.flow.Answer(h.ctx, card.ID, request.Answer{Option: request.OptionDoneClose}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := h.store.GetTask(h.ctx, h.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Stage != store.StageClosed || len(stopped) != 1 {
+		t.Errorf("the task is %s, stopped %v, after Close on its done card; want closed and its sessions stopped", got.Stage, stopped)
 	}
 }

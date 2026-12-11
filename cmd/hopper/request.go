@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 
 	"github.com/spf13/cobra"
 
@@ -28,7 +29,12 @@ var requestLsCmd = &cobra.Command{
 			return err
 		}
 		var requests []workflow.RequestView
-		if err := c.Call(cmd.Context(), "request.list", map[string]any{"all": all, "task_id": task}, &requests); err != nil {
+		params := map[string]any{"all": all, "task_id": task}
+		if task == "" {
+			// Inside a session, its own task's.
+			params["session_id"] = os.Getenv("HOPPER_SESSION")
+		}
+		if err := c.Call(cmd.Context(), "request.list", params, &requests); err != nil {
 			return err
 		}
 		if len(requests) == 0 {
@@ -38,6 +44,33 @@ var requestLsCmd = &cobra.Command{
 		for _, r := range requests {
 			printRequest(r)
 		}
+		return nil
+	},
+}
+
+var requestWithdrawCmd = &cobra.Command{
+	Use:   "withdraw <request-id>",
+	Short: "Take a card off your task: one an agent raised, or hopper's turn-end review",
+	Long: "Take an open card off your task's page when it no longer says where things stand: a question, review, ready or done card an agent raised, " +
+		"or the review hopper raised when a turn ended with todos open. A run is withdrawn the same way while Ben has decided none of it. " +
+		"A grant, and every other card hopper raised (CI, PR comments, merge, close, errors), closes when what it asks is done. " +
+		"hopper request ls --task <task> lists your task's cards.",
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		reason, _ := cmd.Flags().GetString("reason")
+		sessionID, err := agentSession("request withdraw")
+		if err != nil {
+			return err
+		}
+		c, err := daemonClient()
+		if err != nil {
+			return err
+		}
+		var r store.Request
+		if err := c.Call(cmd.Context(), "request.withdraw", map[string]any{"session_id": sessionID, "request_id": args[0], "reason": reason}, &r); err != nil {
+			return err
+		}
+		fmt.Printf("Withdrew %s (%s).\n", r.ID, r.Type)
 		return nil
 	},
 }
@@ -72,7 +105,8 @@ func printRequest(r workflow.RequestView) {
 
 func init() {
 	requestLsCmd.Flags().Bool("all", false, "Include answered requests")
-	requestLsCmd.Flags().String("task", "", "Only requests of this task")
-	requestCmd.AddCommand(requestLsCmd)
+	requestLsCmd.Flags().String("task", "", "Only requests of this task (inside a session, its own task's by default)")
+	requestWithdrawCmd.Flags().String("reason", "", "Why, for the daemon's log")
+	requestCmd.AddCommand(requestLsCmd, requestWithdrawCmd)
 	rootCmd.AddCommand(requestCmd)
 }

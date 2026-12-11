@@ -653,7 +653,7 @@ func (s *Service) taskView(ctx context.Context, t store.Task, q *startQueue) (Ta
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return TaskView{}, err
 	}
-	in := task.Input{Kind: string(t.Kind), Stage: string(t.Stage), CreatedAt: t.CreatedAt, BriefTodo: current.Todo, Paused: t.PauseReason, PausedAt: t.PausedAt}
+	in := task.Input{Kind: string(t.Kind), Stage: string(t.Stage), CreatedAt: t.CreatedAt, BriefTodo: current.Todo, BriefDone: len(current.Done), Paused: t.PauseReason, PausedAt: t.PausedAt}
 	if loop != nil && loop.Phase == store.LoopPhaseAgent {
 		in.AgentReview = agentReviewReason(loop)
 	}
@@ -678,11 +678,17 @@ func (s *Service) taskView(ctx context.Context, t store.Task, q *startQueue) (Ta
 		}
 		in.Waits = append(in.Waits, task.Wait{Reason: reason, Since: w.CreatedAt})
 	}
+	working := false
 	for _, sess := range sessions {
-		in.Sessions = append(in.Sessions, task.Session{Running: sess.TurnState == store.TurnRunning, LastEventAt: sess.LastEventAt})
+		running := sess.TurnState == store.TurnRunning
+		working = working || running
+		in.Sessions = append(in.Sessions, task.Session{Running: running, LastEventAt: sess.LastEventAt})
 	}
 	views := make([]RequestView, 0, len(open))
 	for _, r := range open {
+		if working && heldWhileWorking(r) {
+			continue
+		}
 		view := ViewRequest(r)
 		views = append(views, view)
 		in.OpenRequests = append(in.OpenRequests, task.Request{Title: view.Title, CreatedAt: r.CreatedAt})
@@ -719,6 +725,16 @@ func (s *Service) taskView(ctx context.Context, t store.Task, q *startQueue) (Ta
 		Requests:     views,
 		Loop:         loop,
 	}, nil
+}
+
+// heldWhileWorking reports whether a card waits out an agent's turn before
+// Ben sees it. While any of the task's agents is mid-turn, Ben sees only
+// what it can be blocked on as it works, a run (hopper run --wait): a card
+// raised during the turn shows once the turn ends, and one already open
+// steps aside, so the agent's work and the daemon's cards never ask him at
+// once.
+func heldWhileWorking(r store.Request) bool {
+	return r.Type != store.RequestRun
 }
 
 type RequestView struct {

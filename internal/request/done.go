@@ -14,7 +14,7 @@ const (
 
 var doneChoices = []string{"Close", "Anything else"}
 
-// Done is a chat's agent saying every todo is finished. Ben closes the chat,
+// Done is an agent saying every todo is finished. Ben closes the chat or task,
 // or says what else to do, which goes to the agent as his message.
 type Done struct {
 	Summary string `json:"summary"`

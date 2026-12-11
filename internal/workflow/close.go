@@ -65,6 +65,14 @@ type closeOptions struct {
 // a task with no open PR. The PR's own close card is how a task with one
 // ends. Closing a plan leaves the tickets it filed to their tasks.
 func (s *Service) CloseTask(ctx context.Context, taskID string, o CloseOptions) (*store.Task, error) {
+	return s.closeByHand(ctx, taskID, closeOptions{CloseOptions: o}, func(ctx context.Context, step checkpointStep) error {
+		return s.store.InTx(ctx, func(tx store.Tx) error { return step(ctx, tx) })
+	})
+}
+
+// closeByHand is CloseTask with o, whose close commit writes: on its own, or
+// with the answer to the card that asked for it.
+func (s *Service) closeByHand(ctx context.Context, taskID string, o closeOptions, commit func(context.Context, checkpointStep) error) (*store.Task, error) {
 	t, err := s.store.GetTask(ctx, taskID)
 	if err != nil {
 		return nil, err
@@ -84,11 +92,11 @@ func (s *Service) CloseTask(ctx context.Context, taskID string, o CloseOptions) 
 		return nil, err
 	}
 	defer s.markClosing(taskID)()
-	step, err := s.closeTask(ctx, taskID, closeOptions{CloseOptions: o})
+	step, err := s.closeTask(ctx, taskID, o)
 	if err != nil {
 		return nil, fmt.Errorf("close %s: %w", taskID, err)
 	}
-	if err := s.store.InTx(ctx, func(tx store.Tx) error { return step(ctx, tx) }); err != nil {
+	if err := commit(ctx, step); err != nil {
 		return nil, err
 	}
 	return s.store.GetTask(ctx, taskID)

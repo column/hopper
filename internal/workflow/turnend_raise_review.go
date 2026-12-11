@@ -13,8 +13,12 @@ import (
 	"github.com/column/hopper/internal/store"
 )
 
-// raiseReview raises a review when the main session's turn ended with nothing
-// open and nothing to wait on, so finished work always reaches Ben. A task
+// raiseReview raises a review when the main session's turn ended with
+// nothing asked and nothing to wait on, so an agent that stopped short
+// reaches Ben, whose Approve sends it on to its next todo. With every todo
+// finished there is nothing to approve: the task shows as finished, for
+// Ben to close or to type to its agent, unless the agent raised its own card
+// (hopper done, ready or review). A task
 // Ben has passed to the PR or to landing is left alone: there an idle coder
 // is normal, as is an idle plan once Ben has approved its tickets. A chat's
 // turn ending is Ben's to read, not a review.
@@ -48,6 +52,13 @@ func (s *Service) raiseReview(ctx context.Context, sess *store.Session) (bool, e
 	if len(waits) > 0 {
 		return false, nil
 	}
+	current, err := s.briefOrEmpty(ctx, sess.TaskID)
+	if err != nil {
+		return false, err
+	}
+	if len(current.Todo) == 0 && len(current.Done) > 0 {
+		return false, nil
+	}
 	review, err := s.briefReview(ctx, sess.TaskID)
 	if err != nil {
 		return false, err
@@ -68,6 +79,20 @@ func (s *Service) raiseReview(ctx context.Context, sess *store.Session) (bool, e
 	}
 	slog.Info("turn ended with nothing asked; raised a review", "task", sess.TaskID, "session", sess.ID, "request", req.ID)
 	return true, nil
+}
+
+// isTurnEndReview reports whether r is a review raiseReview raised: the
+// daemon's, with no checkpoint and no stage, which tells it from the
+// before-PR checkpoint card the daemon also raises.
+func isTurnEndReview(r store.Request) bool {
+	if r.Type != store.RequestReview || r.RaisedBy != store.RaisedByDaemon {
+		return false
+	}
+	var rv request.Review
+	if err := json.Unmarshal(r.Payload, &rv); err != nil {
+		return false
+	}
+	return rv.Checkpoint == "" && rv.Stage == ""
 }
 
 // briefReview is a review card made from the task's brief: its status, or

@@ -12,9 +12,11 @@ import (
 	"github.com/column/hopper/internal/validate"
 )
 
-// Done raises the "All done. Anything else?" card for the chat of the
-// agent's session. Every todo must be finished or dropped first. A ticket's
-// finished work ends its turn instead, and hopper takes it on to review.
+// Done raises the "All done. Anything else?" card for the chat or task of the
+// agent's session: Ben closes it, or says what else. Every todo must be
+// finished or dropped first. A ticket's finished code ends its turn instead,
+// and hopper takes it on to review; done is for work with nothing left for
+// hopper's flow to do. A plan moves on with ready.
 func (s *Service) Done(ctx context.Context, sessionID, summary string) (*store.Request, error) {
 	sess, err := s.mainSession(ctx, sessionID, "says the work is done")
 	if err != nil {
@@ -24,8 +26,8 @@ func (s *Service) Done(ctx context.Context, sessionID, summary string) (*store.R
 	if err != nil {
 		return nil, err
 	}
-	if t.Kind != store.TaskKindChat {
-		return nil, validate.Errorf("hopper done is for a chat; %s is a ticket's task, whose finished work ends the turn and goes on to review", t.ID)
+	if t.Kind == store.TaskKindPlan {
+		return nil, validate.Errorf("%s is a plan, which moves on with hopper ready", t.ID)
 	}
 	card := &request.Done{Summary: strings.TrimSpace(summary)}
 	if err := card.Validate(); err != nil {
@@ -62,15 +64,31 @@ func (s *Service) Done(ctx context.Context, sessionID, summary string) (*store.R
 	if err != nil {
 		return nil, err
 	}
-	slog.Info("a chat's agent said it is done", "task", t.ID, "request", raised.ID)
+	slog.Info("an agent said its work is done", "task", t.ID, "kind", t.Kind, "request", raised.ID)
 	return raised, nil
 }
 
-// answerDone closes the chat, or sends Ben's "anything else" to its agent as
-// his message. The card stays open if that fails.
+// answerDone closes the chat or task, or sends Ben's "anything else" to its
+// agent as his message. The card stays open if that fails.
 func (s *Service) answerDone(ctx context.Context, req store.Request, a request.Answer) (*store.Request, error) {
 	switch a.Option {
 	case request.OptionDoneClose:
+		t, err := s.store.GetTask(ctx, req.TaskID)
+		if err != nil {
+			return nil, err
+		}
+		if t.Kind != store.TaskKindChat {
+			var answered *store.Request
+			_, err := s.closeByHand(ctx, t.ID, closeOptions{card: req.ID}, func(ctx context.Context, step checkpointStep) error {
+				var err error
+				answered, err = s.recordAnswer(ctx, req.ID, a, step)
+				return err
+			})
+			if err != nil {
+				return nil, fmt.Errorf("close %s (%s is still open; close it from its menu to choose what happens to its worktree): %w", t.ID, req.ID, err)
+			}
+			return answered, nil
+		}
 		if _, err := s.CloseChat(ctx, req.TaskID, WorktreeChoice{}); err != nil {
 			return nil, fmt.Errorf("close the chat (%s is still open; close it from its menu to choose what happens to its worktree): %w", req.ID, err)
 		}
@@ -83,12 +101,13 @@ func (s *Service) answerDone(ctx context.Context, req store.Request, a request.A
 	}
 }
 
-// AfterTurnStart ends the task's date wait and cancels a chat's open done
-// card when a new turn of its main session starts: Ben typed to the agent
-// instead of answering it, or the agent took up something else, so neither
-// says where things stand any more. A turn hopper did not start is Ben
-// typing to the agent, which answers the questions the session left open, so
-// their cards close too instead of keeping the task in Needs you.
+// AfterTurnStart ends the task's date wait and cancels the cards a new turn
+// of its main session leaves out of date: a chat's done card and the review
+// the daemon raised when the last turn ended with nothing asked. Ben typed to
+// the agent or the agent took up something else, so neither says where
+// things stand any more; the next turn's end raises what it needs. A turn
+// hopper did not start is Ben typing to the agent, which answers the
+// questions the session left open, so their cards close too.
 func (s *Service) AfterTurnStart(ctx context.Context, sessionID string) error {
 	sess, err := s.store.GetSession(ctx, sessionID)
 	if err != nil {
@@ -102,37 +121,48 @@ func (s *Service) AfterTurnStart(ctx context.Context, sessionID string) error {
 		return err
 	}
 	return s.store.InTx(ctx, func(tx store.Tx) error {
-		if err := cancelDoneCards(ctx, tx, sess.TaskID); err != nil {
+		open, err := tx.ListRequests(ctx, store.RequestFilter{TaskID: sess.TaskID})
+		if err != nil {
 			return err
 		}
-		if !typed {
-			return nil
+		for _, r := range open {
+			why := turnStartCloses(r, sess.ID, typed)
+			if why == "" {
+				continue
+			}
+			if err := cancelRequest(ctx, tx, r.ID); err != nil {
+				return err
+			}
+			slog.Info("card closed as a turn started", "task", sess.TaskID, "session", sess.ID, "request", r.ID, "type", r.Type, "why", why)
 		}
-		return cancelOpenQuestions(ctx, tx, sess.TaskID, sess.ID)
+		return nil
 	})
 }
 
-// cancelOpenQuestions closes the questions the session asked with hopper ask
-// that are still open. A question the daemon raised has its own handler and
-// stays.
-func cancelOpenQuestions(ctx context.Context, tx store.Tx, taskID, sessionID string) error {
-	open, err := tx.ListRequests(ctx, store.RequestFilter{TaskID: taskID, Type: store.RequestQuestion})
-	if err != nil {
-		return err
+// turnStartCloses is why a turn of the main session sessionID starting
+// closes r, or "". A question the daemon raised has its own handler, and a
+// review or ready card the agent raised waits for Ben's answer: both stay.
+func turnStartCloses(r store.Request, sessionID string, typed bool) string {
+	if r.State != store.RequestOpen {
+		return ""
 	}
-	for _, r := range open {
-		if r.State != store.RequestOpen || r.RaisedBy != store.RaisedByAgent || r.SessionID != sessionID {
-			continue
-		}
-		if _, err := tx.UpdateRequest(ctx, r.ID, store.EventRequestCancelled, func(r *store.Request) error {
-			r.State = store.RequestCancelled
-			return nil
-		}); err != nil {
-			return err
-		}
-		slog.Info("question closed: Ben typed to the agent instead", "task", taskID, "session", sessionID, "request", r.ID)
+	switch {
+	case r.Type == store.RequestDone:
+		return "a new turn"
+	case isTurnEndReview(r):
+		return "a new turn"
+	case typed && r.SessionID == sessionID && r.Type == store.RequestQuestion && r.RaisedBy == store.RaisedByAgent:
+		return "Ben typed to the agent"
 	}
-	return nil
+	return ""
+}
+
+func cancelRequest(ctx context.Context, tx store.Tx, id string) error {
+	_, err := tx.UpdateRequest(ctx, id, store.EventRequestCancelled, func(r *store.Request) error {
+		r.State = store.RequestCancelled
+		return nil
+	})
+	return err
 }
 
 func cancelDoneCards(ctx context.Context, tx store.Tx, taskID string) error {

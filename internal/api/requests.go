@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
 	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/store"
@@ -62,11 +63,19 @@ func (srv *Server) requestAnswer(ctx context.Context, params json.RawMessage) (a
 
 func (srv *Server) requestList(ctx context.Context, params json.RawMessage) (any, error) {
 	var p struct {
-		TaskID string `json:"task_id"`
-		All    bool   `json:"all"`
+		TaskID    string `json:"task_id"`
+		SessionID string `json:"session_id"`
+		All       bool   `json:"all"`
 	}
 	if err := decode(params, &p); err != nil {
 		return nil, err
+	}
+	if p.TaskID == "" && p.SessionID != "" {
+		sess, err := srv.store.GetSession(ctx, p.SessionID)
+		if err != nil {
+			return nil, fmt.Errorf("get session %s: %w", p.SessionID, err)
+		}
+		p.TaskID = sess.TaskID
 	}
 	requests, err := srv.store.ListRequests(ctx, store.RequestFilter{TaskID: p.TaskID, IncludeClosed: p.All})
 	if err != nil {
@@ -77,4 +86,22 @@ func (srv *Server) requestList(ctx context.Context, params json.RawMessage) (any
 		views = append(views, workflow.ViewRequest(r))
 	}
 	return views, nil
+}
+
+func (srv *Server) requestWithdraw(ctx context.Context, params json.RawMessage) (any, error) {
+	var p struct {
+		SessionID string `json:"session_id"`
+		RequestID string `json:"request_id"`
+		Reason    string `json:"reason"`
+	}
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	if err := required("session_id", p.SessionID); err != nil {
+		return nil, err
+	}
+	if err := required("request_id", p.RequestID); err != nil {
+		return nil, err
+	}
+	return srv.flow.WithdrawCard(ctx, p.SessionID, p.RequestID, p.Reason)
 }

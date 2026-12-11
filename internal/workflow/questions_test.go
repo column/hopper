@@ -53,3 +53,39 @@ func TestBenTypingToTheAgentClosesTheQuestionsItLeftOpen(t *testing.T) {
 		t.Errorf("answering the closed question later succeeded")
 	}
 }
+
+func TestBenTypingToTheAgentClosesTheDaemonsTurnEndReviewOnly(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.started(h.sess.ID)
+	h.startTurn(h.sess.ID)
+	h.setTurn(h.sess.ID, store.TurnIdle)
+	if err := h.flow.AfterTurnEnd(h.ctx, h.sess.ID); err != nil {
+		t.Fatalf("after turn end: %v", err)
+	}
+	open := h.open()
+	if len(open) != 1 || open[0].Type != store.RequestReview || open[0].RaisedBy != store.RaisedByDaemon {
+		t.Fatalf("open after an idle turn end = %+v, want the daemon's review", open)
+	}
+	turnEnd := open[0]
+
+	ready, err := h.flow.Review(h.ctx, h.sess.ID, request.Review{Summary: "Plan written", Stage: request.StageBen})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Ben types in the agent's terminal.
+	if err := h.flow.AfterTurnStart(h.ctx, h.sess.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, err := h.store.GetRequest(h.ctx, turnEnd.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != store.RequestCancelled {
+		t.Errorf("turn-end review %s is %s, want cancelled", turnEnd.ID, got.State)
+	}
+	if open := h.open(); len(open) != 1 || open[0].ID != ready.ID {
+		t.Errorf("open after Ben typed = %+v, want only the agent's card %s", open, ready.ID)
+	}
+}
