@@ -15,12 +15,56 @@ import (
 
 	"github.com/column/hopper/internal/api"
 	"github.com/column/hopper/internal/plan"
+	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/workflow"
 )
 
 var planCmd = &cobra.Command{
 	Use:   "plan",
-	Short: "File a plan's tickets so hopper works them in order",
+	Short: "Start a plan, or file a plan's tickets so hopper works them in order",
+}
+
+var planNewCmd = &cobra.Command{
+	Use:   `new <title> --under <parent|project> (--prompt "..." | --prompt-file <file>) [--repo <repo>]`,
+	Short: "Start a plan: its ticket is filed and tracked, and its agent shapes the work with you",
+	Long: `Start a plan, a task that moves through shaping, slicing, filing,
+implementing and done.
+
+Its own ticket is filed in Backlog under --under (a tracked parent issue or
+project, by its ticket, title or ID) and tracked as a parent, so the tickets
+the plan files under it become tasks. Its agent runs the plan skill with your
+prompt, in a worktree of --repo or, with none, a scratch directory. Each gate
+is a card you approve: the plan doc moves it to slicing, the tickets to
+filing, which files them and moves it to implementing. It is done once every
+ticket has landed or been dropped.`,
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		under, _ := cmd.Flags().GetString("under")
+		repo, _ := cmd.Flags().GetString("repo")
+		prompt, _ := cmd.Flags().GetString("prompt")
+		promptFile, _ := cmd.Flags().GetString("prompt-file")
+		if (prompt == "") == (promptFile == "") {
+			return errors.New("give the prompt with --prompt or --prompt-file, one of them")
+		}
+		if promptFile != "" {
+			data, err := readFileOrStdin(promptFile)
+			if err != nil {
+				return fmt.Errorf("read the prompt: %w", err)
+			}
+			prompt = string(data)
+		}
+		c, err := daemonClient()
+		if err != nil {
+			return err
+		}
+		var t store.Task
+		params := map[string]string{"title": args[0], "prompt": prompt, "under": under, "repo": repo}
+		if err := c.Call(cmd.Context(), "plan.create", params, &t); err != nil {
+			return err
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "Started plan %s on %s: %s\n", t.ID, t.Ticket, t.Title)
+		return nil
+	},
 }
 
 var planFileCmd = &cobra.Command{
@@ -101,19 +145,19 @@ The file is YAML:
 }
 
 func readPlanFile(path string) (plan.File, error) {
-	var (
-		data []byte
-		err  error
-	)
-	if path == "-" {
-		data, err = io.ReadAll(os.Stdin)
-	} else {
-		data, err = os.ReadFile(path)
-	}
+	data, err := readFileOrStdin(path)
 	if err != nil {
 		return plan.File{}, fmt.Errorf("read the ticket file: %w", err)
 	}
 	return plan.Parse(data)
+}
+
+// readFileOrStdin reads path, or standard input for "-".
+func readFileOrStdin(path string) ([]byte, error) {
+	if path == "-" {
+		return io.ReadAll(os.Stdin)
+	}
+	return os.ReadFile(path)
 }
 
 func printFiledPlan(out io.Writer, filed workflow.FiledPlan) error {
@@ -145,6 +189,10 @@ func init() {
 	planFileCmd.Flags().StringP("file", "f", "", "The ticket file (YAML; - reads standard input)")
 	planFileCmd.Flags().String("parent", "", "The tracked parent issue to file under, instead of the file's parent")
 	planFileCmd.Flags().Bool("dry-run", false, "Check the plan and show what filing would do, filing nothing")
-	planCmd.AddCommand(planFileCmd)
+	planNewCmd.Flags().String("under", "", "The tracked parent issue or project the plan's ticket is filed under")
+	planNewCmd.Flags().String("repo", "", "The repo the plan's agent works in (default: a scratch directory)")
+	planNewCmd.Flags().String("prompt", "", "What the plan is for")
+	planNewCmd.Flags().String("prompt-file", "", "A file holding the prompt (- reads standard input)")
+	planCmd.AddCommand(planFileCmd, planNewCmd)
 	rootCmd.AddCommand(planCmd)
 }

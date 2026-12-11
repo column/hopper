@@ -18,3 +18,25 @@ func (srv *Server) planFile(ctx context.Context, params json.RawMessage) (any, e
 	}
 	return srv.flow.FilePlan(ctx, workflow.PlanFiling{File: p.File, DryRun: p.DryRun})
 }
+
+func (srv *Server) planCreate(ctx context.Context, params json.RawMessage) (any, error) {
+	var p struct {
+		Title  string `json:"title"`
+		Prompt string `json:"prompt"`
+		Under  string `json:"under"`
+		Repo   string `json:"repo"`
+	}
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	if err := required("title", p.Title); err != nil {
+		return nil, err
+	}
+	if err := required("prompt", p.Prompt); err != nil {
+		return nil, err
+	}
+	if err := required("under", p.Under); err != nil {
+		return nil, err
+	}
+	return srv.flow.CreatePlan(ctx, workflow.NewPlan{Title: p.Title, Prompt: p.Prompt, Under: p.Under, Repo: p.Repo})
+}

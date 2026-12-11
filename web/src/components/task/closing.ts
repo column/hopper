@@ -48,7 +48,7 @@ export function closeChoices(
   };
   const close: CloseChoice = {
     key: "⏎",
-    label: chat ? "Close chat" : "Close task",
+    label: `Close ${row.kind === "chat" || row.kind === "plan" ? row.kind : "task"}`,
     primary: true,
     keep: false,
     discard: false,

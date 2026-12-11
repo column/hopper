@@ -147,7 +147,7 @@ func (s *Service) wanted(ctx context.Context, t store.Task, role store.SessionRo
 	}
 	switch role {
 	case store.SessionRoleMain:
-		if t.Kind == store.TaskKindChat {
+		if t.Kind == store.TaskKindChat || t.Kind == store.TaskKindPlan {
 			return true, nil
 		}
 		switch t.Stage {

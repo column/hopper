@@ -25,6 +25,7 @@ import { Brief } from "./Brief";
 import { CI } from "./CI";
 import { Links } from "./Links";
 import { Notes } from "./Notes";
+import { Plan } from "./Plan";
 import { Close } from "./Close";
 import { StageChip } from "./StageChip";
 import { statusBesideChip } from "./stage";
@@ -103,6 +104,13 @@ function termTabs(row: Row, detail: TaskDetail | null): TermTab[] {
       { id: "runs", label: "Approved commands", kind: "runs" },
     ];
   }
+  if (row.kind === "plan") {
+    return [
+      attach("coder", "Plan agent", coder, false),
+      coder ? attach("shell", "Shell", coder, true) : { id: "shell", label: "Shell", kind: "none", note: "The shell opens in the plan's directory, once its agent runs" },
+      { id: "runs", label: "Approved commands", kind: "runs" },
+    ];
+  }
   return [
     attach("coder", "Code agent", coder, false),
     ...(reviewer || detail?.had_reviewer ? [attach("reviewer", "Review agent", reviewer, false)] : []),
@@ -134,7 +142,7 @@ export function TaskPane(props: Props) {
           )}
         </ResizablePanel>
       </ResizablePanelGroup>
-      {row.kind !== "chat" && <TaskSettings key={row.id} row={row} />}
+      {row.kind === "task" && <TaskSettings key={row.id} row={row} />}
     </div>
   );
 }
@@ -207,6 +215,11 @@ function BriefAndWork({ row, now, cards, loaded }: { row: Row; now: number; card
   const brief = loaded.brief && { ...loaded.brief, status: statusBesideChip(loaded.brief.status, row.pr) };
   return (
     <>
+      {loaded.plan && (
+        <div className="border-b px-6 pt-5 pb-6">
+          <Plan taskId={row.id} plan={loaded.plan} docs={loaded.docs ?? []} now={now} />
+        </div>
+      )}
       <div className="border-b px-6 pt-5 pb-6 empty:hidden">
         <Brief taskId={row.id} brief={brief} todos={loaded.todos ?? []} open={!row.closed_at} shown={shownInCards(row.requests)} />
       </div>
@@ -244,7 +257,7 @@ function ActionColumn({ row, detail, error, now, cards, activeId, notice, term, 
     return true;
   });
   const need = useBastionNeed(row.id);
-  const closes = row.kind === "chat" || (row.kind === "task" && row.stage !== "closed");
+  const closes = row.kind === "chat" || ((row.kind === "task" || row.kind === "plan") && row.stage !== "closed");
   const closeShown = closes && cards.length === 0 && !need;
   const loaded = detail?.task.id === row.id ? detail : null;
   const watching = watched?.task_id === row.id && !cards.some((c) => c.id === watched.id) ? watched : null;

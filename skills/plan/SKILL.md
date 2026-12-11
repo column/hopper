@@ -9,6 +9,15 @@ Turn what Ben wants into tickets that hopper's coders can each pick up cold. You
 
 You reach Ben only through hopper (the `hopper` skill): questions with `hopper ask`, docs with `hopper show` then `hopper review`. Never `AskUserQuestion`, and nothing in a `.henry/` directory.
 
+## In a plan task
+
+A plan task (hopper's first message says so) has its own ticket, already tracked as the parent of everything it files, and hopper moves it through its stages on Ben's cards instead of `hopper review`:
+
+- **Shaping** is steps 1 to 3. When the plan doc is ready, `hopper show` it and run `hopper ready slicing --doc <doc-id> --summary "..."` instead of `hopper review`. Raise it again with a revised doc after Ben's comments. His approval moves the plan to slicing.
+- **Slicing** is step 4. Leave `parent` out of the file, or set it to the plan's ticket: step 5 is done. Check it with `--dry-run --parent <the plan's ticket>`, then run `hopper ready filing -f <file> --summary "..."`.
+- **Filing** is step 6, and hopper does it when Ben approves the tickets: don't run `hopper plan file` without `--dry-run` yourself. If filing fails and Ben sends the plan back, the error is in your next message: fix the file and run `hopper ready filing` again.
+- **Implementing:** the tickets are tasks now. The plan is done once each has landed or been dropped.
+
 ## Size it as you go
 
 There is one flow, at whatever depth the work needs. Start with the least process that could work: one plan doc and one review. Add a step only when you find a reason for it, and tell Ben the reason when you add it:

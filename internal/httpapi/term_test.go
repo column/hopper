@@ -139,9 +139,9 @@ func TestTermTypesResizesAndDetachesWithoutEndingTheSession(t *testing.T) {
 	_, sess := h.termTask(t)
 	pane := "=" + sess.TmuxName + ":"
 
-	// The window is a row shorter than the terminal: tmux's status line takes one.
+	// The window is the terminal's size: hopper's sessions hide tmux's status line.
 	term := h.dialTerm(t, "/v1/term/"+sess.ID+"?cols=100&rows=30")
-	h.waitForTmux(t, "100x29", "display-message", "-p", "-t", pane, "#{window_width}x#{window_height}")
+	h.waitForTmux(t, "100x30", "display-message", "-p", "-t", pane, "#{window_width}x#{window_height}")
 	term.send("echo typed-''-here\r")
 	term.waitForOutput("typed--here")
 
@@ -154,7 +154,7 @@ func TestTermTypesResizesAndDetachesWithoutEndingTheSession(t *testing.T) {
 	if err := term.conn.Write(context.Background(), websocket.MessageText, []byte(`{"type":"resize","cols":120,"rows":40}`)); err != nil {
 		t.Fatalf("resize: %v", err)
 	}
-	h.waitForTmux(t, "120x39", "display-message", "-p", "-t", pane, "#{window_width}x#{window_height}")
+	h.waitForTmux(t, "120x40", "display-message", "-p", "-t", pane, "#{window_width}x#{window_height}")
 
 	if err := term.conn.Close(websocket.StatusNormalClosure, "pane closed"); err != nil {
 		t.Fatalf("close: %v", err)

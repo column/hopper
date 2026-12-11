@@ -153,6 +153,36 @@ func TestReduce(t *testing.T) {
 			in:        Input{Stage: "coding", CreatedAt: created, Sessions: []Session{{}}},
 			wantState: NeedsYou, wantReason: "idle, nothing asked", wantSince: created,
 		},
+		{
+			rule: 6, name: "a plan whose session has not started",
+			in:        Input{Kind: "plan", Stage: "shaping", CreatedAt: created},
+			wantState: Working, wantReason: ReasonStarting, wantSince: created,
+		},
+		{
+			rule: 6, name: "a plan hopper stopped trying to start",
+			in:        Input{Kind: "plan", Stage: "shaping", CreatedAt: created, StartFailed: "no repo"},
+			wantState: NeedsYou, wantReason: "Not started: no repo", wantSince: created,
+		},
+		{
+			rule: 6, name: "a plan idle while it is shaped",
+			in:        Input{Kind: "plan", Stage: "shaping", CreatedAt: created, Sessions: idle},
+			wantState: NeedsYou, wantReason: "idle, nothing asked", wantSince: t0.Add(2 * time.Minute),
+		},
+		{
+			rule: 6, name: "a plan being filed",
+			in:        Input{Kind: "plan", Stage: "filing", CreatedAt: created, Sessions: idle},
+			wantState: Working, wantReason: ReasonFiling, wantSince: t0.Add(2 * time.Minute),
+		},
+		{
+			rule: 6, name: "a plan whose tickets are being worked waits on them",
+			in:        Input{Kind: "plan", Stage: "implementing", CreatedAt: created, Sessions: idle},
+			wantState: Later, wantReason: ReasonImplementing, wantSince: t0.Add(2 * time.Minute),
+		},
+		{
+			rule: 6, name: "a done plan is Ben's to close",
+			in:        Input{Kind: "plan", Stage: "done", CreatedAt: created, Sessions: idle},
+			wantState: NeedsYou, wantReason: ReasonPlanDone, wantSince: t0.Add(2 * time.Minute),
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -16,7 +16,8 @@ import (
 // raiseReview raises a review when the main session's turn ended with nothing
 // open and nothing to wait on, so finished work always reaches Ben. A task
 // Ben has passed to the PR or to landing is left alone: there an idle coder
-// is normal. A chat's turn ending is Ben's to read, not a review.
+// is normal, as is an idle plan once Ben has approved its tickets. A chat's
+// turn ending is Ben's to read, not a review.
 func (s *Service) raiseReview(ctx context.Context, sess *store.Session) (bool, error) {
 	if sess.Role != store.SessionRoleMain {
 		return false, nil
@@ -29,7 +30,8 @@ func (s *Service) raiseReview(ctx context.Context, sess *store.Session) (bool, e
 		return false, err
 	}
 	switch t.Stage {
-	case store.StagePR, store.StageLanding, store.StageLanded, store.StageClosed:
+	case store.StagePR, store.StageLanding, store.StageLanded, store.StageClosed,
+		store.StageFiling, store.StageImplementing, store.StageDone:
 		return false, nil
 	}
 	open, err := s.store.ListRequests(ctx, store.RequestFilter{TaskID: sess.TaskID})

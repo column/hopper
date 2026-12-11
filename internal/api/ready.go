@@ -19,6 +19,8 @@ func (srv *Server) taskReady(ctx context.Context, params json.RawMessage) (any, 
 		Stage     request.ReadyStage `json:"stage"`
 		Summary   string             `json:"summary"`
 		Options   []request.Option   `json:"options"`
+		DocID     string             `json:"doc_id"`
+		Tickets   string             `json:"tickets"`
 	}
 	if err := decode(params, &p); err != nil {
 		return nil, err
@@ -29,7 +31,7 @@ func (srv *Server) taskReady(ctx context.Context, params json.RawMessage) (any, 
 	if err := required("stage", string(p.Stage)); err != nil {
 		return nil, err
 	}
-	id, err := srv.flow.ReadyFor(ctx, workflow.ReadyCall{SessionID: p.SessionID, Stage: p.Stage, Summary: p.Summary, Options: p.Options})
+	id, err := srv.flow.ReadyFor(ctx, workflow.ReadyCall{SessionID: p.SessionID, Stage: p.Stage, Summary: p.Summary, Options: p.Options, DocID: p.DocID, Tickets: p.Tickets})
 	if err != nil {
 		return nil, err
 	}

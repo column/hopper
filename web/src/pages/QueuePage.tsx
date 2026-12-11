@@ -8,6 +8,7 @@ import { useAnswer, useTask, useView } from "~/api/queries";
 import { Mark } from "~/components/layout/Mark";
 import { LaterPane } from "~/chat/LaterPane";
 import { NewChatForm } from "~/chat/NewChatForm";
+import { NewPlanForm } from "~/chat/NewPlanForm";
 import { ParentForm } from "~/chat/ParentForm";
 import { QueueActions } from "~/chat/QueueActions";
 import { QuickTaskForm } from "~/chat/QuickTaskForm";
@@ -59,7 +60,7 @@ export function QueuePage({ review = false }: { review?: boolean }) {
   const [watched, setWatched] = useState<Request | null>(null);
   // composing is the pane open in place of the task: a new chat or task, the
   // settings, parents, or what waits for later.
-  const [composing, setComposing] = useState<"chat" | "task" | "parent" | "later" | "settings" | null>(null);
+  const [composing, setComposing] = useState<"chat" | "task" | "plan" | "parent" | "later" | "settings" | null>(null);
   // movedTo is the task the page moved to by itself, which fades in.
   const [movedTo, setMovedTo] = useState<string | null>(null);
 
@@ -182,6 +183,7 @@ export function QueuePage({ review = false }: { review?: boolean }) {
           <QueueActions
             onNewChat={() => setComposing("chat")}
             onNewTask={() => setComposing("task")}
+            onNewPlan={() => setComposing("plan")}
             onNewParent={() => setComposing("parent")}
             onLater={() => setComposing("later")}
             onSettings={() => setComposing("settings")}
@@ -194,6 +196,7 @@ export function QueuePage({ review = false }: { review?: boolean }) {
         <ResizablePanel id="task" defaultSize="78%" minSize="480px" className={PANE}>
           {composing === "chat" && <NewChatForm onChat={(r) => pick(r.id)} onCancel={() => setComposing(null)} />}
           {composing === "task" && <QuickTaskForm selected={row} onFiled={(r) => pick(r.id)} onCancel={() => setComposing(null)} />}
+          {composing === "plan" && <NewPlanForm selected={row} onStarted={(r) => pick(r.id)} onCancel={() => setComposing(null)} />}
           {composing === "parent" && <ParentForm onCancel={() => setComposing(null)} />}
           {composing === "settings" && <SettingsPane now={now} onClose={() => setComposing(null)} />}
           {composing === "later" && <LaterPane held={held} laters={laters} now={now} onPick={pick} onClose={() => setComposing(null)} />}

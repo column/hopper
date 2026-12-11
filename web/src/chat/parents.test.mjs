@@ -1,7 +1,7 @@
 // Run with `npm test`, which compiles parents.ts first.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chatTitle, fileBlocked, firstParent, promotion, repoKey, tracked } from "../../.test-out/chat/parents.js";
+import { chatTitle, fileBlocked, firstParent, planBlocked, promotion, repoKey, tracked } from "../../.test-out/chat/parents.js";
 
 const issue = { id: "p1", ticket: "ENG-1", title: "Phase 1", kind: "issue" };
 const project = { id: "p2", title: "Hopper", kind: "project" };
@@ -34,6 +34,14 @@ test("the new-task form says why it can't file", () => {
   assert.equal(fileBlocked("Fix it", "p-1", ""), "Pick a repo");
   assert.match(fileBlocked("Fix it", "", "column"), /^No tracked parent to file under/);
   assert.match(fileBlocked("Fix it", "", "", "Linear is down"), /Linear is down/);
+});
+
+test("the new-plan form says why it can't start, and needs no repo", () => {
+  assert.equal(planBlocked("Widgets", "Plan them", "p-1"), "");
+  assert.equal(planBlocked(" ", "Plan them", "p-1"), "Write a title first");
+  assert.equal(planBlocked("Widgets", "  ", "p-1"), "Say what the plan is for");
+  assert.match(planBlocked("Widgets", "Plan them", ""), /^No tracked parent or project/);
+  assert.match(planBlocked("Widgets", "Plan them", "", "Linear is down"), /Linear is down/);
 });
 
 test("the new-chat picker keys the first nine repos 1 to 9", () => {

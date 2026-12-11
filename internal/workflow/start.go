@@ -534,6 +534,8 @@ func (s *Service) act(ctx context.Context, req store.Request, action request.Act
 		return s.answerConflict(ctx, req, a.Option)
 	case request.ActionNoPR:
 		return s.answerNoPR(ctx, req.TaskID, a.Option)
+	case request.ActionPlanFiling:
+		return s.answerPlanFiling(ctx, req.TaskID, a.Option)
 	default:
 		return fmt.Errorf("no handler for question action %q", action)
 	}
@@ -541,10 +543,11 @@ func (s *Service) act(ctx context.Context, req store.Request, action request.Act
 
 // answerStartFailed puts the task back in line on Retry, once the answer is
 // recorded and the request no longer holds it out, and keeps it out on Leave
-// it. A task that has started since is left alone.
+// it. A task that has started since is left alone. A plan's start is retried
+// or left the same way.
 func (s *Service) answerStartFailed(ctx context.Context, taskID string, option int) error {
 	_, err := s.store.UpdateTask(ctx, taskID, func(t *store.Task) error {
-		if t.Stage != store.StageQueued {
+		if t.Stage != store.StageQueued && t.Kind != store.TaskKindPlan {
 			return nil
 		}
 		switch option {
@@ -560,6 +563,7 @@ func (s *Service) answerStartFailed(ctx context.Context, taskID string, option i
 	}
 	if option == optionRetry {
 		s.forgetStart(taskID)
+		s.WakePlans()
 	}
 	return nil
 }
@@ -568,25 +572,21 @@ func (s *Service) answerStartFailed(ctx context.Context, taskID string, option i
 // failed and is tried again leaves the first one pending for the session
 // that does start.
 func (s *Service) queueKickoff(ctx context.Context, t store.Task) error {
-	queued := false
+	return s.queueFirst(ctx, t.ID, coderKickoff(s.ticketFor(ctx, t)))
+}
+
+// queueFirst queues body as the main session's first message, unless the
+// task has had one.
+func (s *Service) queueFirst(ctx context.Context, taskID, body string) error {
 	err := s.store.InTx(ctx, func(tx store.Tx) error {
-		var err error
-		queued, err = tx.HasMessage(ctx, t.ID, store.SessionRoleMain, store.MessageKickoff)
-		return err
-	})
-	if err != nil || queued {
-		return err
-	}
-	body := coderKickoff(s.ticketFor(ctx, t))
-	err = s.store.InTx(ctx, func(tx store.Tx) error {
-		queued, err := tx.HasMessage(ctx, t.ID, store.SessionRoleMain, store.MessageKickoff)
+		queued, err := tx.HasMessage(ctx, taskID, store.SessionRoleMain, store.MessageKickoff)
 		if err != nil || queued {
 			return err
 		}
-		return s.Queue(ctx, tx, store.Message{TaskID: t.ID, Role: store.SessionRoleMain, Kind: store.MessageKickoff, Body: body})
+		return s.Queue(ctx, tx, store.Message{TaskID: taskID, Role: store.SessionRoleMain, Kind: store.MessageKickoff, Body: body})
 	})
 	if err != nil {
-		return fmt.Errorf("queue the coder's first message: %w", err)
+		return fmt.Errorf("queue the first message: %w", err)
 	}
 	return nil
 }

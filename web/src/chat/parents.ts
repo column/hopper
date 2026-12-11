@@ -43,6 +43,17 @@ export function fileBlocked(title: string, parent: string, repo: string, parents
   return "";
 }
 
+// planBlocked says why the new-plan form can't start the plan yet, or ""
+// when it can. The repo is optional: without one the plan works in a scratch
+// directory.
+export function planBlocked(title: string, prompt: string, parent: string, parentsError?: string): string {
+  if (parentsError) return `Can't load the parents to file under: ${parentsError}`;
+  if (parent === "") return "No tracked parent or project for the plan's ticket. Track one under Parents (p).";
+  if (title.trim() === "") return "Write a title first";
+  if (prompt.trim() === "") return "Say what the plan is for";
+  return "";
+}
+
 // repoKey is the digit that picks the repo at index i in the new-chat picker,
 // or "" past the ninth.
 export function repoKey(i: number): string {

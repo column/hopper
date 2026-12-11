@@ -38,13 +38,15 @@ export function Review({ request, active, submit }: Props) {
   // approves or sends comments.
   const options = readyOptions(r, drafts);
   const offered = (r.options?.length ?? 0) > 0;
+  // A plan has docs to read but no diff.
+  const hasDiff = detail?.task.kind !== "plan";
 
   useKeys((e) => {
     if (!active || sending || redirecting) return false;
     if (offered) {
       // a and s keep approving and sending comments, as on older cards.
       const chosen = options.find(
-        (o) => String(o.option) === e.key || (e.key === "a" && (o.action === "land" || o.action === "pr")) || (e.key === "s" && o.action === "comments"),
+        (o) => String(o.option) === e.key || (e.key === "a" && (o.action === "land" || o.action === "pr" || o.action === "approve")) || (e.key === "s" && o.action === "comments"),
       );
       if (chosen) {
         void send({ option: chosen.option });
@@ -58,7 +60,7 @@ export function Review({ request, active, submit }: Props) {
       setRedirecting(true);
       return true;
     }
-    if (e.key === "v") {
+    if (e.key === "v" && hasDiff) {
       navigate(`/tasks/${encodeURIComponent(request.task_id)}/review`);
       return true;
     }
@@ -87,7 +89,7 @@ export function Review({ request, active, submit }: Props) {
           ))}
         </ol>
       )}
-      {!r.items?.some((it) => it.doc_id === diff) && (
+      {hasDiff && !r.items?.some((it) => it.doc_id === diff) && (
         <p className="mt-2 text-meta text-muted-foreground">
           <Kbd>v</Kbd> reviews the diff in Crit
         </p>

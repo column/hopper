@@ -225,3 +225,22 @@ func (c *Client) CheckLabel(ctx context.Context, parent, name string) error {
 	_, err = c.label(ctx, name, t.ID)
 	return err
 }
+
+// UpdateText sets an issue's title and description, by its Linear ID.
+func (c *Client) UpdateText(ctx context.Context, id, title, description string) error {
+	m := `mutation UpdateIssueText($id: String!, $title: String!, $description: String!) {
+	issueUpdate(id: $id, input: {title: $title, description: $description}) { success }
+}`
+	var out struct {
+		IssueUpdate struct {
+			Success bool `json:"success"`
+		} `json:"issueUpdate"`
+	}
+	if err := c.query(ctx, "UpdateIssueText", m, map[string]any{"id": id, "title": title, "description": description}, &out); err != nil {
+		return err
+	}
+	if !out.IssueUpdate.Success {
+		return fmt.Errorf("linear did not update the text of %s", id)
+	}
+	return nil
+}

@@ -251,9 +251,10 @@ func oneLine(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-// chatKind names a chat's kind; a task's, the usual, is left out.
+// chatKind names a chat's or a plan's kind; a task's, the usual, is left
+// out.
 func chatKind(k store.TaskKind) string {
-	if k == store.TaskKindChat {
+	if k == store.TaskKindChat || k == store.TaskKindPlan {
 		return string(k)
 	}
 	return ""

@@ -79,6 +79,9 @@ test("a ready card's buttons are the agent's options", () => {
   assert.match(two[0].does, /Your 2 drafts stay unsent$/);
   assert.match(readyOptions({ options: [{ label: "Approve → open PR", action: "pr" }] }, 0)[0].does, /opens the pull request$/);
   assert.deepEqual(readyOptions({}, 3), []);
+  assert.match(readyOptions({ stage: "filing", options: [{ label: "Approve", action: "approve" }] }, 0)[0].does, /^Approve the tickets: hopper files them/);
+  assert.match(readyOptions({ stage: "slicing", options: [{ label: "Approve", action: "approve" }] }, 0)[0].does, /^Approve the plan/);
+  assert.equal(stageTitle("filing"), "Tickets ready to file");
   assert.equal(stageTitle("merge"), "Ready to merge");
   assert.equal(stageTitle(undefined), null);
   assert.equal(redirect({ stage: "ben", checkpoint: "before_pr" }).label, "Write a note");

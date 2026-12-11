@@ -12,9 +12,12 @@ import (
 const (
 	kindQuickTask = "task"
 	kindChat      = "chat"
+	kindPlan      = "plan"
 )
 
-// createTask files a quick task, or starts a chat. A chat with no spare to
+// createTask files a quick task, starts a chat, or starts a plan: its title,
+// its prompt as text, and the tracked parent or project its ticket goes
+// under as parent. A chat with no spare to
 // claim makes its worktree first, which outlasts a request's usual timeout,
 // and carries on if the caller hangs up.
 func (srv *Server) createTask(ctx context.Context, r *http.Request) (any, error) {
@@ -38,10 +41,12 @@ func (srv *Server) createTask(ctx context.Context, r *http.Request) (any, error)
 		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), api.ChatStartTimeout)
 		defer cancel()
 		t, err = srv.flow.NewChat(ctx, body.Repo)
+	case kindPlan:
+		t, err = srv.flow.CreatePlan(ctx, workflow.NewPlan{Title: body.Title, Prompt: body.Text, Under: body.Parent, Repo: body.Repo})
 	case kindQuickTask, "":
 		t, err = srv.flow.CreateQuickTask(ctx, workflow.QuickTask{Title: body.Title, Text: body.Text, Parent: body.Parent, Repo: body.Repo})
 	default:
-		return nil, &api.Error{Code: api.CodeInvalidParams, Message: "kind must be task or chat, not " + body.Kind}
+		return nil, &api.Error{Code: api.CodeInvalidParams, Message: "kind must be task, chat or plan, not " + body.Kind}
 	}
 	if err != nil {
 		return nil, err

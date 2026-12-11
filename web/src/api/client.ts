@@ -189,6 +189,49 @@ export interface TaskDetail {
   crit_port?: number;
   // conversation is a chat's thread, oldest first.
   conversation?: Said[];
+  // plan is a plan's doc, changelog and tickets.
+  plan?: PlanView;
+}
+
+// PlanView is a plan as its page shows it: what Ben asked, its plan doc and
+// tickets doc, why its last filing failed, and every ticket under it.
+export interface PlanView {
+  prompt: string;
+  doc_id?: string;
+  tickets_doc_id?: string;
+  filing_error?: string;
+  filing?: boolean;
+  changes: PlanChange[];
+  tickets: PlanTicket[];
+}
+
+export interface PlanChange {
+  at: string;
+  note: string;
+}
+
+// PlanTicket is a ticket under a plan: id is its name in the plan, for one
+// the plan filed. task_id and the fields after it are its task's, once
+// ingest has made one.
+export interface PlanTicket {
+  id?: string;
+  identifier: string;
+  title: string;
+  url?: string;
+  repo?: string;
+  hold?: boolean;
+  blocked_by: string[];
+  blocks: string[];
+  task_id?: string;
+  stage?: string;
+  pr_url?: string;
+  pr_number?: number;
+  pr_state?: string;
+  landed_sha?: string;
+  closed?: boolean;
+  // finished is the ticket's Linear state type, completed or canceled, once
+  // Linear has it finished.
+  finished?: string;
 }
 
 // Said is one entry of a chat's thread: a message Ben sent, queued until the
@@ -630,6 +673,20 @@ export function listRepos(signal?: AbortSignal): Promise<ChatRepo[]> {
 
 export function createQuickTask(q: QuickTask): Promise<Row> {
   return call<Row>("/api/tasks", { method: "POST", body: JSON.stringify({ kind: "task", ...q }) });
+}
+
+// NewPlan is a plan Ben starts: its ticket is filed in Backlog under parent
+// (a tracked parent's or project's ID) and tracked; text is the prompt; repo
+// is empty for a scratch directory.
+export interface NewPlan {
+  title: string;
+  text: string;
+  parent: string;
+  repo: string;
+}
+
+export function createPlan(p: NewPlan): Promise<Row> {
+  return call<Row>("/api/tasks", { method: "POST", body: JSON.stringify({ kind: "plan", ...p }) });
 }
 
 // say queues Ben's text for a chat's agent.

@@ -41,7 +41,7 @@ export function Close({ row, detail, shown, yieldD, onClosing, onConfirming }: P
   // closes once the check finds nothing unpushed.
   const [confirmed, setConfirmed] = useState(false);
   const chat = row.kind === "chat";
-  const noun = chat ? "chat" : "task";
+  const noun = chat || row.kind === "plan" ? row.kind : "task";
   const removes = chat || (detail?.close_removes ?? false);
   const why = closeBlocked(row, detail?.close_blocked);
   const unpushed = {
@@ -161,7 +161,7 @@ export function Close({ row, detail, shown, yieldD, onClosing, onConfirming }: P
   }
   if (!shown) return null;
   return (
-    <BarRow button={<Action keyLabel="d" label={chat ? "Close chat" : "Close task"} onClick={open} onPointerEnter={warm} onFocus={warm} />}>
+    <BarRow button={<Action keyLabel="d" label={`Close ${noun}`} onClick={open} onPointerEnter={warm} onFocus={warm} />}>
       {why ? `Can't close yet: ${why}` : `End this ${noun} by hand; you confirm next`}
     </BarRow>
   );

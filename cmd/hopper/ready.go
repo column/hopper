@@ -10,7 +10,7 @@ import (
 )
 
 var readyCmd = &cobra.Command{
-	Use:   `ready <coding|review|ben|merge|close> [--summary "..."] [-o "Label=>action"]...`,
+	Use:   `ready <coding|review|ben|merge|close|slicing|filing> [--summary "..."] [-o "Label=>action"]...`,
 	Short: "Tell hopper your task is ready for a stage, with the card Ben sees",
 	Long: `Tell hopper your task is ready for a stage. Each call replaces the card
 your last one raised.
@@ -26,7 +26,15 @@ ben, at most 4, each "Label=>action": the label is what Ben clicks (at most 40
 characters), the action a lowercase word. land and pr let you land on main or
 open the PR on this diff; comments sends his draft comments; any other action
 comes back to you as his choice. With no options Ben gets Approve and Send
-comments. His choice, or his words, arrive as your next message.`,
+comments. His choice, or his words, arrive as your next message.
+
+A plan has two stages of its own, each a card Ben approves:
+
+  slicing  --doc <doc-id>: the plan doc (hopper show it first); approving
+           moves the plan to slicing
+  filing   -f <tickets.yaml>: the tickets, checked as hopper plan file
+           checks them, under the plan's own ticket; approving files them
+           and moves the plan to implementing`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		summary, _ := cmd.Flags().GetString("summary")
@@ -44,6 +52,16 @@ comments. His choice, or his words, arrive as your next message.`,
 			return err
 		}
 		params := map[string]any{"session_id": sessionID, "stage": args[0], "summary": summary, "options": options}
+		if docID, _ := cmd.Flags().GetString("doc"); docID != "" {
+			params["doc_id"] = docID
+		}
+		if path, _ := cmd.Flags().GetString("file"); path != "" {
+			data, err := readFileOrStdin(path)
+			if err != nil {
+				return fmt.Errorf("read the tickets file: %w", err)
+			}
+			params["tickets"] = string(data)
+		}
 		var out struct {
 			RequestID string `json:"request_id"`
 		}
@@ -76,5 +94,7 @@ func parseOptions(raw []string) ([]request.Option, error) {
 func init() {
 	readyCmd.Flags().String("summary", "", "What Ben sees on the card (at most 400 characters)")
 	readyCmd.Flags().StringArrayP("option", "o", nil, `An option Ben can pick, "Label=>action" (repeat, at most 4)`)
+	readyCmd.Flags().String("doc", "", "slicing: the plan doc's ID, from hopper show")
+	readyCmd.Flags().StringP("file", "f", "", "filing: the tickets file (YAML; - reads standard input)")
 	rootCmd.AddCommand(readyCmd)
 }

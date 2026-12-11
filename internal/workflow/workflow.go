@@ -116,6 +116,7 @@ type Service struct {
 	outboxWake chan struct{}
 	ingestWake chan struct{}
 	spareWake  chan struct{}
+	planWake   chan struct{}
 
 	// ingestMu keeps an untrack from landing while a look at the parent is
 	// being applied.
@@ -155,6 +156,11 @@ type Service struct {
 	// closing counts each task's closes by hand under way, which start no
 	// reviewer for it.
 	closing map[string]int
+	// filing holds the plans whose tickets are being filed now.
+	filing map[string]bool
+	// planRead is when each implementing plan's tickets were last read from
+	// Linear.
+	planRead map[string]time.Time
 }
 
 func New(d Deps) *Service {
@@ -196,6 +202,9 @@ func New(d Deps) *Service {
 		lastStart:       map[string]time.Time{},
 		spareWake:       make(chan struct{}, 1),
 		spareRetry:      map[string]spareRetry{},
+		planWake:        make(chan struct{}, 1),
+		filing:          map[string]bool{},
+		planRead:        map[string]time.Time{},
 	}
 	if s.cfg.Concurrency == 0 {
 		s.cfg = config.Default()
@@ -361,6 +370,15 @@ func (s *Service) Answer(
 		}
 		s.WakeStarts()
 		return answered, 0, nil
+	}
+	if rv, ok := shape.(*request.Review); ok && rv.Stage.ForPlan() {
+		if o, picked := rv.Chosen(a); picked && o.Action == request.DoApprove {
+			answered, err := s.answerPlanApproval(ctx, id, *rv, a)
+			if err != nil {
+				return nil, 0, err
+			}
+			return answered, 0, nil
+		}
 	}
 	if rv, ok := shape.(*request.Review); ok && rv.SendsComments(a) {
 		return s.answerWithComments(ctx, req, a)
@@ -627,9 +645,9 @@ func (s *Service) taskView(ctx context.Context, t store.Task, q *startQueue) (Ta
 	}
 	if t.Stage == store.StageQueued {
 		in.OverCap = q.overCap(t.ID)
-		if gaveUp(t) {
-			in.StartFailed = t.StartError
-		}
+	}
+	if (t.Stage == store.StageQueued || t.Kind == store.TaskKindPlan) && gaveUp(t) {
+		in.StartFailed = t.StartError
 	}
 	if p, ok := s.githubProblem(t.ID); ok && t.Stage == store.StagePR {
 		// What the last good look left waiting is out of date.

@@ -77,14 +77,23 @@ const (
 	StageBen    ReadyStage = "ben"
 	StageMerge  ReadyStage = "merge"
 	StageClose  ReadyStage = "close"
+	// A plan is ready for slicing once its plan doc is, and for filing once
+	// its tickets are.
+	StageSlicing ReadyStage = "slicing"
+	StageFiling  ReadyStage = "filing"
 )
 
 func (st ReadyStage) validate() error {
 	switch st {
-	case StageCoding, StageReview, StageBen, StageMerge, StageClose:
+	case StageCoding, StageReview, StageBen, StageMerge, StageClose, StageSlicing, StageFiling:
 		return nil
 	}
-	return validate.Errorf("unknown stage %q; use coding, review, ben, merge or close", st)
+	return validate.Errorf("unknown stage %q; use coding, review, ben, merge or close, or slicing or filing for a plan", st)
+}
+
+// ForPlan reports whether the stage is a plan's.
+func (st ReadyStage) ForPlan() bool {
+	return st == StageSlicing || st == StageFiling
 }
 
 // OptionAction is what choosing an option does. land and pr approve that step
@@ -98,6 +107,8 @@ const (
 	DoComments OptionAction = "comments"
 	DoMerge    OptionAction = "merge"
 	DoClose    OptionAction = "close"
+	// DoApprove moves a plan on to the stage its card is for.
+	DoApprove OptionAction = "approve"
 	// DoAny is the approval a free-text answer gives: Ben's words say which step.
 	DoAny OptionAction = "any"
 )

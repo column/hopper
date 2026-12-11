@@ -544,6 +544,13 @@ func (s *Server) answer(op string, vars map[string]any) (any, error) {
 		return map[string]any{"issueCreate": map[string]any{"success": true, "issue": map[string]any{
 			"id": i.ID, "identifier": i.Identifier, "title": i.Title, "url": "https://linear.app/fake/issue/" + i.Identifier,
 		}}}, nil
+	case "UpdateIssueText":
+		i := s.issueByID(str("id"))
+		if i == nil || str("title") == "" {
+			return nil, fmt.Errorf("fakelinear: cannot update the text of %q", str("id"))
+		}
+		i.Title, i.Description = str("title"), str("description")
+		return map[string]any{"issueUpdate": map[string]any{"success": true}}, nil
 	case "MoveIssue":
 		i := s.issue(str("id"))
 		to, ok := strings.CutPrefix(str("stateId"), "state-")

@@ -34,6 +34,16 @@ test("the stages before a PR", () => {
   assert.equal(stageChip(row({ kind: "chat", stage: "" }), now), null);
 });
 
+test("a plan's chip is its stage", () => {
+  const plan = (stage, over = {}) => row({ kind: "plan", stage, ...over });
+  assert.deepEqual(
+    ["shaping", "slicing", "filing", "implementing"].map((s) => label(plan(s))),
+    ["Shaping", "Slicing", "Filing", "Implementing"],
+  );
+  assert.deepEqual(stageChip(plan("done"), now), { label: "Done", tone: "good" });
+  assert.equal(label(plan("implementing", { closed_at: "2026-12-09T11:00:00Z" })), "Closed");
+});
+
 test("an open PR says what it waits on, the most pressing first", () => {
   const chip = stageChip(row({ pr: pr() }), now);
   assert.deepEqual(chip, { label: "PR #40242 · CI running", tone: "plain", href: "https://github.com/column/column/pull/40242" });

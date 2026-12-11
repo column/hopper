@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -60,15 +61,16 @@ type closeOptions struct {
 	comment string
 }
 
-// CloseTask closes a task by hand: what the close card does, for a task with
-// no open PR. The PR's own close card is how a task with one ends.
+// CloseTask closes a task or a plan by hand: what the close card does, for
+// a task with no open PR. The PR's own close card is how a task with one
+// ends. Closing a plan leaves the tickets it filed to their tasks.
 func (s *Service) CloseTask(ctx context.Context, taskID string, o CloseOptions) (*store.Task, error) {
 	t, err := s.store.GetTask(ctx, taskID)
 	if err != nil {
 		return nil, err
 	}
-	if t.Kind != store.TaskKindTask {
-		return nil, validate.Errorf("%s is a %s; only tasks are closed this way", taskID, t.Kind)
+	if t.Kind != store.TaskKindTask && t.Kind != store.TaskKindPlan {
+		return nil, validate.Errorf("%s is a %s; only tasks and plans are closed this way", taskID, t.Kind)
 	}
 	if why, err := s.CloseBlocked(ctx, *t); err != nil {
 		return nil, err
@@ -134,8 +136,15 @@ func (s *Service) CloseBlocked(ctx context.Context, t store.Task) (string, error
 		if p != nil && p.State == store.PROpen {
 			return fmt.Sprintf("%s has PR #%d open; merge it from its card, or close the PR on GitHub first", t.ID, p.Number), nil
 		}
+	case store.TaskKindPlan:
+		if t.Stage == store.StageClosed {
+			return fmt.Sprintf("%s is already closed", t.ID), nil
+		}
+		if s.isFiling(t.ID) {
+			return fmt.Sprintf("hopper is filing %s's tickets now; close it once filing ends", t.ID), nil
+		}
 	default:
-		return fmt.Sprintf("%s is a %s; only tasks and chats are closed by hand", t.ID, t.Kind), nil
+		return fmt.Sprintf("%s is a %s; only tasks, plans and chats are closed by hand", t.ID, t.Kind), nil
 	}
 	running, err := s.store.ListRequests(ctx, store.RequestFilter{TaskID: t.ID, Type: store.RequestRun, IncludeClosed: true, Unfinished: true})
 	if err != nil {
@@ -154,7 +163,13 @@ func (s *Service) ClosePlan(t store.Task) (ticketState string, removesWorktree b
 		ticketState = s.config().Linear.CloseState
 	}
 	_, own := s.closeWorktree(t)
-	return ticketState, own
+	return ticketState, own || s.ownPlanScratch(t)
+}
+
+// ownPlanScratch reports whether t is a plan working in the scratch
+// directory hopper made for it.
+func (s *Service) ownPlanScratch(t store.Task) bool {
+	return t.Kind == store.TaskKindPlan && t.Repo == "" && t.Worktree != "" && filepath.Clean(t.Worktree) == s.planScratch(t)
 }
 
 // Unpushed says what work closing the task by hand would delete with its
@@ -343,8 +358,15 @@ func (s *Service) ownWorktree(t store.Task) (string, worktree.Worktree, bool) {
 }
 
 // removeWorktree removes the worktree and local branch hopper made for the
-// task, and leaves any other directory alone.
+// task, or the scratch directory it made for a plan without a repo, and
+// leaves any other directory alone.
 func (s *Service) removeWorktree(ctx context.Context, t store.Task) error {
+	if s.ownPlanScratch(t) {
+		if err := os.RemoveAll(t.Worktree); err != nil {
+			return fmt.Errorf("remove the plan's directory: %w", err)
+		}
+		return nil
+	}
 	repo, wt, ok := s.ownWorktree(t)
 	if !ok {
 		if t.Worktree != "" {

@@ -9,7 +9,7 @@ export interface ReviewLike {
 }
 
 // ReadyOption is one of the choices an agent's hopper ready card offers Ben.
-// The daemon acts on land, pr, merge and close; comments sends his draft
+// The daemon acts on land, pr, merge, close and a plan's approve; comments sends his draft
 // comments; any other action goes back to the agent as his choice.
 export interface ReadyOption {
   label: string;
@@ -41,6 +41,10 @@ function optionDoes(action: string, r: ReviewLike, drafts: number): string {
       return `Approve the diff: the coder commits, pushes and opens the pull request${unsent}`;
     case "comments":
       return commentsChoice(r, drafts).does;
+    case "approve":
+      return r.stage === "filing"
+        ? `Approve the tickets: hopper files them in Linear, blockers first, and they start${unsent}`
+        : `Approve the plan: the agent slices it into tickets${unsent}`;
     case "merge":
       return "Merge the pull request";
     case "close":
@@ -63,6 +67,10 @@ export function stageTitle(stage?: string): string | null {
       return "Ready to close";
     case "coding":
       return "Back to coding";
+    case "slicing":
+      return "Plan ready";
+    case "filing":
+      return "Tickets ready to file";
     default:
       return null;
   }

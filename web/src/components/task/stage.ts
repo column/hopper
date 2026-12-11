@@ -17,9 +17,10 @@ const minute = 60_000;
 const openingGrace = 10 * minute;
 
 // stageChip is the task's chip, from what hopper already holds: the stage,
-// the stored PR and the PR waits. A chat has none.
+// the stored PR and the PR waits. A chat has none; a plan's is its stage.
 export function stageChip(row: Row, now: number): Chip | null {
   if (row.kind === "chat") return null;
+  if (row.kind === "plan") return planChip(row);
   const pr = row.pr;
   if (pr?.state === "merged") return { label: `Merged #${pr.number}`, tone: "good", href: pr.url };
   if (row.landed_sha) return { label: row.deployed_at ? "Deployed" : `Landed ${row.landed_sha.slice(0, 7)}`, tone: "good" };
@@ -38,6 +39,19 @@ export function stageChip(row: Row, now: number): Chip | null {
       return { label: "Landing", tone: "plain" };
   }
   return null;
+}
+
+const planStages: Record<string, Chip> = {
+  shaping: { label: "Shaping", tone: "plain" },
+  slicing: { label: "Slicing", tone: "plain" },
+  filing: { label: "Filing", tone: "plain" },
+  implementing: { label: "Implementing", tone: "plain" },
+  done: { label: "Done", tone: "good" },
+};
+
+function planChip(row: Row): Chip | null {
+  if (row.closed_at || row.stage === "closed") return { label: "Closed", tone: "plain" };
+  return planStages[row.stage ?? ""] ?? null;
 }
 
 // reviewParty is whose move it is in the review: the agents', the coder's

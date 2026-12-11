@@ -1,4 +1,4 @@
-import { MessageCircle } from "lucide-react";
+import { ListTree, MessageCircle } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
@@ -74,6 +74,7 @@ export function QueueList({ tasks, selectedId, sent, now, onSelect }: Props) {
           <div className="flex items-start gap-3">
             <span className="flex min-w-0 flex-1 items-start gap-1.5">
               {task.kind === "chat" && <MessageCircle aria-label="Chat" className="mt-[3px] size-3.5 shrink-0 text-muted-foreground" />}
+              {task.kind === "plan" && <ListTree aria-label="Plan" className="mt-[3px] size-3.5 shrink-0 text-muted-foreground" />}
               <span className="line-clamp-2 break-words">{task.title}</span>
             </span>
             <span className="shrink-0 pt-px text-meta text-muted-foreground tabular-nums">{age(card?.created_at ?? task.since, now)}</span>

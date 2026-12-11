@@ -16,6 +16,10 @@ type TaskKind string
 const (
 	TaskKindTask TaskKind = "task"
 	TaskKindChat TaskKind = "chat"
+	// TaskKindPlan is a plan: its agent shapes the work with Ben, slices it
+	// into tickets that hopper files under the plan's own ticket, and the
+	// plan follows them until every one has landed or been dropped.
+	TaskKindPlan TaskKind = "plan"
 )
 
 type Stage string
@@ -28,6 +32,13 @@ const (
 	StageLanding Stage = "landing"
 	StageLanded  Stage = "landed"
 	StageClosed  Stage = "closed"
+
+	// A plan's stages, in order; a plan closed by hand is StageClosed.
+	StageShaping      Stage = "shaping"
+	StageSlicing      Stage = "slicing"
+	StageFiling       Stage = "filing"
+	StageImplementing Stage = "implementing"
+	StageDone         Stage = "done"
 )
 
 type Task struct {
@@ -87,27 +98,15 @@ func (e *TicketTakenError) Is(target error) bool {
 }
 
 func (s *Store) CreateTask(ctx context.Context, t Task, waits ...Wait) (*Task, error) {
-	if t.Kind == "" {
-		t.Kind = TaskKindTask
-	}
-	if t.Kind != TaskKindTask && t.Kind != TaskKindChat {
-		return nil, fmt.Errorf("create task: unknown kind %q", t.Kind)
-	}
-	if t.Kind == TaskKindTask && t.Stage == "" {
-		t.Stage = StageQueued
-	}
-	now := s.now()
-	t.ID = ids.New(ids.Task)
-	t.CreatedAt = now
-	normalizeTimes(&t)
-
+	var created *Task
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		if err := insertTask(ctx, tx, now, &t); err != nil {
+		var err error
+		if created, err = s.createTaskTx(ctx, tx, t); err != nil {
 			return err
 		}
 		for _, w := range waits {
-			w.TaskID = t.ID
-			if err := insertWait(ctx, tx, now, &w); err != nil {
+			w.TaskID = created.ID
+			if err := insertWait(ctx, tx, s.now(), &w); err != nil {
 				return err
 			}
 		}
@@ -127,6 +126,30 @@ func (s *Store) CreateTask(ctx context.Context, t Task, waits ...Wait) (*Task, e
 		}
 	}
 	if err != nil {
+		return nil, err
+	}
+	return created, nil
+}
+
+// createTaskTx gives t its ID, creation time and the stage its kind starts
+// in, and inserts it.
+func (s *Store) createTaskTx(ctx context.Context, tx *sql.Tx, t Task) (*Task, error) {
+	if t.Kind == "" {
+		t.Kind = TaskKindTask
+	}
+	switch {
+	case t.Kind != TaskKindTask && t.Kind != TaskKindChat && t.Kind != TaskKindPlan:
+		return nil, fmt.Errorf("create task: unknown kind %q", t.Kind)
+	case t.Kind == TaskKindTask && t.Stage == "":
+		t.Stage = StageQueued
+	case t.Kind == TaskKindPlan && t.Stage == "":
+		t.Stage = StageShaping
+	}
+	now := s.now()
+	t.ID = ids.New(ids.Task)
+	t.CreatedAt = now
+	normalizeTimes(&t)
+	if err := insertTask(ctx, tx, now, &t); err != nil {
 		return nil, err
 	}
 	return &t, nil

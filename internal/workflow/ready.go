@@ -23,6 +23,10 @@ type ReadyCall struct {
 	Stage     request.ReadyStage
 	Summary   string
 	Options   []request.Option
+	// DocID is the plan doc a plan's slicing card shows, and Tickets the
+	// tickets file (YAML) its filing card files.
+	DocID   string
+	Tickets string
 }
 
 // ReadyFor moves the coder's task to the stage it says it is ready for, and
@@ -32,6 +36,9 @@ type ReadyCall struct {
 // diff; merge and close raise the cards that merge the PR and close the task,
 // which only Ben answers.
 func (s *Service) ReadyFor(ctx context.Context, c ReadyCall) (string, error) {
+	if c.Stage.ForPlan() {
+		return s.readyPlan(ctx, c)
+	}
 	c.Summary = strings.TrimSpace(c.Summary)
 	t, sess, err := s.readyTask(ctx, c)
 	if err != nil {
@@ -167,6 +174,9 @@ func (s *Service) readyTask(ctx context.Context, c ReadyCall) (*store.Task, *sto
 	t, err := s.store.GetTask(ctx, sess.TaskID)
 	if err != nil {
 		return nil, nil, err
+	}
+	if t.Kind == store.TaskKindPlan {
+		return nil, nil, validate.Errorf("%s is a plan; its stages are hopper ready slicing and hopper ready filing", t.ID)
 	}
 	if t.Kind != store.TaskKindTask {
 		return nil, nil, validate.Errorf("%s is a %s; hopper ready is for tasks", t.ID, t.Kind)

@@ -33,7 +33,7 @@ type Wait struct {
 }
 
 type Input struct {
-	// Kind is "task" or "chat"; Stage is empty for a chat.
+	// Kind is "task", "chat" or "plan"; Stage is empty for a chat.
 	Kind  string
 	Stage string
 	// OverCap is set on a queued task when the tasks in coding or review,
@@ -63,6 +63,7 @@ type Verdict struct {
 
 const (
 	kindChat    = "chat"
+	kindPlan    = "plan"
 	stageQueued = "queued"
 
 	ReasonInLine   = "In line to start"
@@ -103,10 +104,42 @@ func Reduce(in Input) Verdict {
 	if in.Kind == kindChat {
 		return Verdict{NeedsYou, chatIdle(len(in.BriefTodo)), lastEvent(in.CreatedAt, in.Sessions)}
 	}
+	if in.Kind == kindPlan {
+		return planIdle(in)
+	}
 	if len(in.Sessions) == 0 {
 		return Verdict{NeedsYou, "no session is running", in.CreatedAt}
 	}
 	return Verdict{NeedsYou, "idle, nothing asked", lastEvent(in.CreatedAt, in.Sessions)}
+}
+
+// Reasons for a plan with nothing asked and its agent idle.
+const (
+	ReasonFiling       = "Filing the tickets"
+	ReasonImplementing = "Implementing: its tickets are being worked"
+	ReasonPlanDone     = "Done: every ticket landed or was dropped"
+)
+
+// planIdle is where a plan stands while its agent is idle: starting, filing
+// and implementing are hopper's and the tickets' moves; a done plan is Ben's
+// to close, and one idle while it is shaped needs him.
+func planIdle(in Input) Verdict {
+	switch {
+	case in.StartFailed != "":
+		return Verdict{NeedsYou, "Not started: " + in.StartFailed, in.CreatedAt}
+	case len(in.Sessions) == 0:
+		return Verdict{Working, ReasonStarting, in.CreatedAt}
+	}
+	since := lastEvent(in.CreatedAt, in.Sessions)
+	switch in.Stage {
+	case "filing":
+		return Verdict{Working, ReasonFiling, since}
+	case "implementing":
+		return Verdict{Later, ReasonImplementing, since}
+	case "done":
+		return Verdict{NeedsYou, ReasonPlanDone, since}
+	}
+	return Verdict{NeedsYou, "idle, nothing asked", since}
 }
 
 func countMore(first string, n int) string {

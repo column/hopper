@@ -39,6 +39,9 @@ const (
 	// ActionNoPR asks, when the coder went idle with no PR on its branch,
 	// whether to send it to open one again.
 	ActionNoPR Action = "no_pr"
+	// ActionPlanFiling asks, when filing a plan's tickets failed, whether to
+	// file them again or send the plan back to slicing.
+	ActionPlanFiling Action = "plan_filing"
 )
 
 type Question struct {
@@ -68,7 +71,7 @@ func (q *Question) Validate() error {
 	}
 	switch q.Action {
 	case "", ActionStartFailed, ActionLoopCap, ActionReviewerSilent, ActionCIFailed, ActionPRComments, ActionConflict, ActionNoPR,
-		ActionLinearComment:
+		ActionLinearComment, ActionPlanFiling:
 		return nil
 	default:
 		return validate.Errorf("unknown question action %q", q.Action)

@@ -4,6 +4,7 @@ import { useClaimed, useFallbackKeys } from "~/lib/keys";
 interface Props {
   onNewChat: () => void;
   onNewTask: () => void;
+  onNewPlan: () => void;
   onNewParent: () => void;
   onLater: () => void;
   onSettings: () => void;
@@ -11,13 +12,14 @@ interface Props {
   later: number;
 }
 
-// QueueActions opens the new-chat or quick-task form, the parents, the Later
-// pane or the settings. Its c, n, p, l and , are fallbacks: a card or pane
-// that uses the same key keeps it.
-export function QueueActions({ onNewChat, onNewTask, onNewParent, onLater, onSettings, later }: Props) {
+// QueueActions opens the new-chat, quick-task or new-plan form, the parents,
+// the Later pane or the settings. Its c, n, m, p, l and , are fallbacks: a
+// card or pane that uses the same key keeps it.
+export function QueueActions({ onNewChat, onNewTask, onNewPlan, onNewParent, onLater, onSettings, later }: Props) {
   // A key the active card answers is the card's, so its hint goes.
   const cardC = useClaimed("c");
   const cardN = useClaimed("n");
+  const cardM = useClaimed("m");
   const cardP = useClaimed("p");
   const cardL = useClaimed("l");
   const cardComma = useClaimed(",");
@@ -29,6 +31,10 @@ export function QueueActions({ onNewChat, onNewTask, onNewParent, onLater, onSet
     }
     if (e.key === "n") {
       onNewTask();
+      return true;
+    }
+    if (e.key === "m") {
+      onNewPlan();
       return true;
     }
     if (e.key === "p") {
@@ -51,6 +57,7 @@ export function QueueActions({ onNewChat, onNewTask, onNewParent, onLater, onSet
       <div className="flex flex-wrap items-center gap-2">
         <Action keyLabel={cardC ? undefined : "c"} label="New chat" onClick={onNewChat} />
         <Action keyLabel={cardN ? undefined : "n"} label="New task" onClick={onNewTask} />
+        <Action keyLabel={cardM ? undefined : "m"} label="New plan" onClick={onNewPlan} />
         <Action keyLabel={cardP ? undefined : "p"} label="Parents" onClick={onNewParent} />
         <Action keyLabel={cardL ? undefined : "l"} label={later > 0 ? `Later · ${later}` : "Later"} onClick={onLater} />
         <Action keyLabel={cardComma ? undefined : ","} label="Settings" onClick={onSettings} />

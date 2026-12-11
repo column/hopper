@@ -70,6 +70,8 @@ type TaskDetail struct {
 	// Conversation is a chat's messages from Ben and its agent's replies,
 	// oldest first; empty for a task.
 	Conversation []workflow.Said `json:"conversation,omitempty"`
+	// Plan is a plan's doc, changelog and tickets; nil for a task or chat.
+	Plan *workflow.PlanView `json:"plan,omitempty"`
 }
 
 var stateOrder = map[task.State]int{task.NeedsYou: 0, task.Working: 1, task.Later: 2}
@@ -187,6 +189,12 @@ func (srv *Server) taskDetail(ctx context.Context, r *http.Request) (any, error)
 			return nil, err
 		}
 	}
+	var planView *workflow.PlanView
+	if t.Kind == store.TaskKindPlan {
+		if planView, err = srv.flow.PlanView(ctx, *t); err != nil {
+			return nil, err
+		}
+	}
 	closeState, closeRemoves := srv.flow.ClosePlan(*t)
 	closeBlocked, err := srv.flow.CloseBlocked(ctx, *t)
 	if err != nil {
@@ -195,7 +203,7 @@ func (srv *Server) taskDetail(ctx context.Context, r *http.Request) (any, error)
 	return TaskDetail{
 		Seq: seq, Task: row, Brief: b, Todos: todos, Sessions: sessions, Links: links, Notes: notes, Docs: docs, Threads: threads, PR: p, Waits: waits,
 		CloseState: closeState, CloseRemoves: closeRemoves, CloseBlocked: closeBlocked, Agents: agents, Harnesses: srv.flow.Harnesses(),
-		CritPort: srv.flow.CritPort(t.ID), HadReviewer: hadReviewer, Conversation: conversation,
+		CritPort: srv.flow.CritPort(t.ID), HadReviewer: hadReviewer, Conversation: conversation, Plan: planView,
 	}, nil
 }
 
@@ -212,7 +220,7 @@ func rowOf(v workflow.TaskView) Row {
 	if slices.ContainsFunc(v.Requests, answerable) {
 		actions = append(actions, ActionAnswer)
 	}
-	if v.Kind == store.TaskKindTask && v.Stage != store.StageClosed && !v.PROpen {
+	if (v.Kind == store.TaskKindTask || v.Kind == store.TaskKindPlan) && v.Stage != store.StageClosed && !v.PROpen {
 		actions = append(actions, ActionClose)
 	}
 	return Row{TaskView: v, Actions: actions}

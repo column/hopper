@@ -255,6 +255,9 @@ func (p *planFiler) fileInBacklog(ctx context.Context) error {
 			p.ids[t.ID] = c.ID
 			p.finished[t.ID] = c.StateType == "completed" || c.StateType == "canceled"
 			p.waiting[t.ID] = c.StateType == "backlog" || c.StateType == "triage"
+			if err := p.revise(ctx, c, ft.Title, p.spec.Body(t)); err != nil {
+				return err
+			}
 			continue
 		}
 		created, err := p.s.createIssue(ctx, linear.NewIssue{
@@ -268,6 +271,24 @@ func (p *planFiler) fileInBacklog(ctx context.Context) error {
 		p.waiting[t.ID] = true
 		slog.Info("filed a plan ticket", "parent", p.parent, "ticket", created.Identifier, "plan_id", t.ID)
 	}
+	return nil
+}
+
+// revise gives a ticket still waiting in Backlog the title and description
+// of the plan being filed, so an earlier attempt's text never reaches Todo.
+// A ticket already released is the work's now, and is left as it is.
+func (p *planFiler) revise(ctx context.Context, c linear.Child, title, body string) error {
+	if c.StateType != "backlog" && c.StateType != "triage" {
+		return nil
+	}
+	if c.Title == title && strings.TrimSpace(c.Description) == strings.TrimSpace(body) {
+		return nil
+	}
+	err := p.withTimeout(ctx, func(ctx context.Context) error { return p.s.linear.UpdateText(ctx, c.ID, title, body) })
+	if err != nil {
+		return fmt.Errorf("update %s to the plan's text: %w", c.Identifier, linearErr(err))
+	}
+	slog.Info("revised a plan ticket", "parent", p.parent, "ticket", c.Identifier)
 	return nil
 }
 
