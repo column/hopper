@@ -184,7 +184,7 @@ function Watching({ request, term, onAnswer }: { request: Request; term: Termina
   const run = useRun(request.id);
   if (run.data && finished(run.data.steps)) return null;
   return (
-    <section className="border-b px-6 pt-5 pb-6">
+    <section className="border-t px-6 pt-5 pb-6">
       <p className="mb-2 flex items-center gap-2 text-meta text-muted-foreground">
         <TypeIcon type="run" className="size-3.5" />
         Run · approved
@@ -242,8 +242,9 @@ function BriefAndWork({ row, now, cards, loaded }: { row: Row; now: number; card
   );
 }
 
-// ActionColumn is what the task asks of Ben: its open cards, with the active
-// card's actions pinned at the bottom, each saying what it does.
+// ActionColumn is the task: its header and brief, then at the bottom what it
+// asks of Ben, its open cards over the bar where the active card's actions are
+// pinned, each saying what it does.
 function ActionColumn({ row, detail, error, now, cards, activeId, notice, term, onActivate, onAnswer, onDecided, watched, onApproved, onClosing }: Props) {
   const [bar, setBar] = useState<HTMLElement | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -270,79 +271,84 @@ function ActionColumn({ row, detail, error, now, cards, activeId, notice, term, 
     <BarTarget.Provider value={bar}>
       <div className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto">
         <Header row={row} now={now} error={error} />
-        {watching && <Watching key={watching.id} request={watching} term={term} onAnswer={onAnswer} />}
-        {cards.map((r) => (
-          <section
-            key={r.id}
-            ref={(el) => {
-              if (el) sections.current.set(r.id, el);
-              else sections.current.delete(r.id);
-            }}
-            aria-current={(cards.length > 1 && r === active) || undefined}
-            onClick={() => onActivate(r.id)}
-            className={cn(
-              "border-b px-6 pt-5 pb-6",
-              cards.length > 1 && r === active && "shadow-[inset_2px_0_0_var(--color-blue-500)]",
-              r === active && r.type === "question" && "hidden",
-            )}
-          >
-            <p className="mb-2 flex items-center gap-2 text-meta text-muted-foreground">
-              <TypeIcon type={r.type} className="size-3.5" />
-              {cardLabels[r.type] ?? r.type} · {age(r.created_at, now)}
-            </p>
-            <RequestCard
-              request={r}
-              active={r === active}
-              pr={row.pr}
-              onAnswer={onAnswer}
-              onExecuting={term.onExecuting}
-              onOpen={term.showOutput}
-              onDecided={() => onDecided(r)}
-              onApproved={() => onApproved(r)}
-            />
-          </section>
-        ))}
         {loaded && <BriefAndWork row={row} now={now} cards={cards} loaded={loaded} />}
-        {acting && (
-          <div className="sticky bottom-0 mt-auto shrink-0 border-t bg-gray-50 dark:bg-[color-mix(in_srgb,white_3%,var(--color-background))]">
-            <Grow className="px-6 py-3.5">
-            {notice && <ErrorText className="mt-0 mb-2">Not sent: {notice}</ErrorText>}
-            {cards.length > 1 && !confirming && !planning && <p className="mb-2 text-meta text-muted-foreground">Answering {cards.indexOf(active) + 1} of {cards.length}; [ and ] switch cards</p>}
-            {need && <TaskBastion need={need} />}
-            {active?.type === "question" && !confirming && !planning && (
-              <p className="mb-2 flex items-center gap-2 text-meta text-muted-foreground">
-                <TypeIcon type="question" className="size-3.5" />
-                {cardLabels.question} · {age(active.created_at, now)}
-              </p>
-            )}
-            {cards.length === 0 && !need && row.state === "needs you" && <p className={cn("text-note", closeShown && "mb-2.5")}>Needs you: {row.reason}</p>}
-            {row.kind === "chat" && (
-              <div className={cn("empty:hidden", !promoting && closeShown && "mb-2.5")}>
-                <ChatActions key={row.id} row={row} shown={cards.length === 0 && !need && !confirming} onPromoting={setPromoting} />
-              </div>
-            )}
-            {closes && !promoting && !planning && (
-              <div className={cn(cards.length > 0 && "empty:hidden mb-2.5")}>
-                <Close
-                  key={row.id}
-                  row={row}
-                  detail={detail?.task.id === row.id ? detail : null}
-                  shown={closeShown}
-                  yieldD={active?.type === "run"}
-                  onClosing={onClosing}
-                  onConfirming={setConfirming}
+        {/* The open cards sit on the action bar, so what a card says stays beside its actions. */}
+        <div className="sticky bottom-0 mt-auto flex shrink-0 flex-col bg-background">
+          <div className="no-scrollbar max-h-[50vh] overflow-y-auto empty:hidden">
+            {watching && <Watching key={watching.id} request={watching} term={term} onAnswer={onAnswer} />}
+            {cards.map((r) => (
+              <section
+                key={r.id}
+                ref={(el) => {
+                  if (el) sections.current.set(r.id, el);
+                  else sections.current.delete(r.id);
+                }}
+                aria-current={(cards.length > 1 && r === active) || undefined}
+                onClick={() => onActivate(r.id)}
+                className={cn(
+                  "border-t px-6 pt-5 pb-6",
+                  cards.length > 1 && r === active && "shadow-[inset_2px_0_0_var(--color-blue-500)]",
+                  r === active && r.type === "question" && "hidden",
+                )}
+              >
+                <p className="mb-2 flex items-center gap-2 text-meta text-muted-foreground">
+                  <TypeIcon type={r.type} className="size-3.5" />
+                  {cardLabels[r.type] ?? r.type} · {age(r.created_at, now)}
+                </p>
+                <RequestCard
+                  request={r}
+                  active={r === active}
+                  pr={row.pr}
+                  onAnswer={onAnswer}
+                  onExecuting={term.onExecuting}
+                  onOpen={term.showOutput}
+                  onDecided={() => onDecided(r)}
+                  onApproved={() => onApproved(r)}
                 />
-              </div>
-            )}
-            <div ref={setBar} className={cn((confirming || planning) && "hidden")} />
-            {row.kind === "task" && (
-              <div className={cn("empty:hidden", !planning && "mt-2.5")}>
-                <MakePlan key={row.id} row={row} shown={!need && !confirming} onOpen={setPlanning} />
-              </div>
-            )}
-            </Grow>
+              </section>
+            ))}
           </div>
-        )}
+          {acting && (
+            <div className="shrink-0 border-t bg-gray-50 dark:bg-[color-mix(in_srgb,white_3%,var(--color-background))]">
+              <Grow className="px-6 py-3.5">
+              {notice && <ErrorText className="mt-0 mb-2">Not sent: {notice}</ErrorText>}
+              {cards.length > 1 && !confirming && !planning && <p className="mb-2 text-meta text-muted-foreground">Answering {cards.indexOf(active) + 1} of {cards.length}; [ and ] switch cards</p>}
+              {need && <TaskBastion need={need} />}
+              {active?.type === "question" && !confirming && !planning && (
+                <p className="mb-2 flex items-center gap-2 text-meta text-muted-foreground">
+                  <TypeIcon type="question" className="size-3.5" />
+                  {cardLabels.question} · {age(active.created_at, now)}
+                </p>
+              )}
+              {cards.length === 0 && !need && row.state === "needs you" && <p className={cn("text-note", closeShown && "mb-2.5")}>Needs you: {row.reason}</p>}
+              {row.kind === "chat" && (
+                <div className={cn("empty:hidden", !promoting && closeShown && "mb-2.5")}>
+                  <ChatActions key={row.id} row={row} shown={cards.length === 0 && !need && !confirming} onPromoting={setPromoting} />
+                </div>
+              )}
+              {closes && !promoting && !planning && (
+                <div className={cn(cards.length > 0 && "empty:hidden mb-2.5")}>
+                  <Close
+                    key={row.id}
+                    row={row}
+                    detail={detail?.task.id === row.id ? detail : null}
+                    shown={closeShown}
+                    yieldD={active?.type === "run"}
+                    onClosing={onClosing}
+                    onConfirming={setConfirming}
+                  />
+                </div>
+              )}
+              <div ref={setBar} className={cn((confirming || planning) && "hidden")} />
+              {row.kind === "task" && (
+                <div className={cn("empty:hidden", !planning && "mt-2.5")}>
+                  <MakePlan key={row.id} row={row} shown={!need && !confirming} onOpen={setPlanning} />
+                </div>
+              )}
+              </Grow>
+            </div>
+          )}
+        </div>
       </div>
     </BarTarget.Provider>
   );
