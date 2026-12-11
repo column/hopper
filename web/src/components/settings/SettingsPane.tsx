@@ -82,7 +82,7 @@ function Section({ title, sub, children }: { title: string; sub?: boolean; child
   return (
     <section className={cn("max-w-3xl", sub ? "mt-5" : "mt-7")}>
       <h3 className={sub ? "text-note text-muted-foreground" : "text-body font-medium"}>{title}</h3>
-      <div className="mt-2 divide-y rounded-md border">{children}</div>
+      <div className="mt-2 divide-y rounded-md border bg-gray-50/70 dark:bg-white/[0.035]">{children}</div>
     </section>
   );
 }
