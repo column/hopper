@@ -128,11 +128,13 @@ export interface QuickTask {
   repo: string;
 }
 
-// Promotion makes a chat a ticket under a parent issue or a project.
+// Promotion makes a chat a ticket under a parent issue or a project; with
+// plan, it becomes a plan rather than a task.
 export interface Promotion {
   title: string;
   parent?: string;
   project?: string;
+  plan?: boolean;
 }
 
 export interface Brief {
@@ -687,6 +689,12 @@ export interface NewPlan {
 
 export function createPlan(p: NewPlan): Promise<Row> {
   return call<Row>("/api/tasks", { method: "POST", body: JSON.stringify({ kind: "plan", ...p }) });
+}
+
+// makePlan makes a queued or coding task a plan on its ticket; note is what
+// Ben wants from it, beside the ticket.
+export function makePlan(taskId: string, note: string): Promise<Row> {
+  return call<Row>(`/api/tasks/${encodeURIComponent(taskId)}/actions/plan`, { method: "POST", body: JSON.stringify({ note }) });
 }
 
 // say queues Ben's text for a chat's agent.

@@ -57,6 +57,7 @@ func (srv *Server) createTask(ctx context.Context, r *http.Request) (any, error)
 const (
 	actionPromote = "promote"
 	actionSay     = "say"
+	actionPlan    = "plan"
 )
 
 func (srv *Server) taskAction(ctx context.Context, r *http.Request) (any, error) {
@@ -72,6 +73,8 @@ func (srv *Server) taskAction(ctx context.Context, r *http.Request) (any, error)
 		t, err = srv.promote(ctx, r)
 	case actionSay:
 		t, err = srv.say(ctx, r)
+	case actionPlan:
+		t, err = srv.makePlan(ctx, r)
 	default:
 		return nil, &api.Error{Code: api.CodeNotFound, Message: "no task action " + name}
 	}
@@ -87,13 +90,24 @@ func (srv *Server) promote(ctx context.Context, r *http.Request) (*store.Task, e
 		Parent  string `json:"parent"`
 		Project string `json:"project"`
 		Repo    string `json:"repo"`
+		Plan    bool   `json:"plan"`
 	}
 	if err := decodeBody(r, &body); err != nil {
 		return nil, err
 	}
 	return srv.flow.Promote(ctx, workflow.Promotion{
-		TaskID: r.PathValue("id"), Title: body.Title, Parent: body.Parent, Project: body.Project, Repo: body.Repo,
+		TaskID: r.PathValue("id"), Title: body.Title, Parent: body.Parent, Project: body.Project, Repo: body.Repo, Plan: body.Plan,
 	})
+}
+
+func (srv *Server) makePlan(ctx context.Context, r *http.Request) (*store.Task, error) {
+	var body struct {
+		Note string `json:"note"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		return nil, err
+	}
+	return srv.flow.MakePlan(ctx, r.PathValue("id"), body.Note)
 }
 
 func (srv *Server) say(ctx context.Context, r *http.Request) (*store.Task, error) {

@@ -141,6 +141,32 @@ you pass --discard, which deletes that work with the worktree, or
 	},
 }
 
+var taskPlanCmd = &cobra.Command{
+	Use:   "plan <task-id>",
+	Short: "Make a queued or coding task a plan",
+	Long: `Make a queued or coding task a plan, in shaping.
+
+The task's ticket becomes the plan's own: hopper tracks it as a parent, so the
+tickets the plan files under it become tasks. A queued task starts as a plan,
+with the plan skill. A coding task keeps its worktree and session: when its
+turn ends, its agent is told to stop coding and start the plan doc from what it
+has learned. --note adds what you want from the plan.`,
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		note, _ := cmd.Flags().GetString("note")
+		c, err := daemonClient()
+		if err != nil {
+			return err
+		}
+		var t store.Task
+		if err := c.Call(cmd.Context(), "task.plan", map[string]string{"task_id": args[0], "note": note}, &t); err != nil {
+			return err
+		}
+		fmt.Printf("%s is now a plan on %s, in %s: %s\n", t.ID, t.Ticket, t.Stage, t.Title)
+		return nil
+	},
+}
+
 var taskSetCmd = &cobra.Command{
 	Use:   "set <setting> on|off [<task-id>]",
 	Short: "Turn one of a task's settings on or off",
@@ -231,6 +257,7 @@ func init() {
 	taskCloseCmd.Flags().Bool("discard", false, "Remove the worktree and local branch even with unpushed work in them")
 	taskCloseCmd.MarkFlagsMutuallyExclusive("keep-worktree", "discard")
 	taskCloseCmd.Flags().Bool("no-linear", false, "Leave the ticket where it is in Linear")
-	taskCmd.AddCommand(taskNewCmd, taskLsCmd, taskCloseCmd, taskSetCmd)
+	taskPlanCmd.Flags().String("note", "", "What you want from the plan, beside the ticket")
+	taskCmd.AddCommand(taskNewCmd, taskLsCmd, taskCloseCmd, taskPlanCmd, taskSetCmd)
 	rootCmd.AddCommand(taskCmd)
 }

@@ -1,7 +1,7 @@
 // Run with `npm test`, which compiles plan.ts first.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ticketCounts, ticketStatus } from "../../../.test-out/components/task/plan.js";
+import { plannable, ticketCounts, ticketStatus } from "../../../.test-out/components/task/plan.js";
 
 const ticket = (over = {}) => ({ identifier: "ENG-8", title: "Schema", blocked_by: [], blocks: [], ...over });
 const label = (t) => ticketStatus(t).label;
@@ -32,4 +32,15 @@ test("the count is of the tickets landed or dropped", () => {
     ticketCounts([ticket({ task_id: "a", stage: "landed", landed_sha: "x" }), ticket({ task_id: "b", stage: "closed", closed: true }), ticket({ finished: "completed" }), ticket()]),
     "3 of 4 landed or dropped",
   );
+});
+
+test("only a queued or coding task with a ticket can be made a plan", () => {
+  const task = (over = {}) => ({ kind: "task", stage: "queued", ticket: "ENG-5", ...over });
+  assert.ok(plannable(task()));
+  assert.ok(plannable(task({ stage: "coding" })));
+  assert.ok(!plannable(task({ stage: "review" })));
+  assert.ok(!plannable(task({ ticket: "" })));
+  assert.ok(!plannable(task({ kind: "chat" })));
+  assert.ok(!plannable(task({ kind: "plan", stage: "shaping" })));
+  assert.ok(!plannable(task({ closed_at: "2026-12-11T00:00:00Z" })));
 });

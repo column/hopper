@@ -613,7 +613,8 @@ func (s *Service) createIssue(ctx context.Context, n linear.NewIssue) (linear.Cr
 
 // Promotion makes a chat a ticket, named by the chat's task or by a session
 // of it, under a parent issue or a project (a tracked one's title, or any
-// one's URL or slug ID). Repo, when given, must be the chat's.
+// one's URL or slug ID). Repo, when given, must be the chat's. Plan makes the
+// chat a plan rather than a task.
 type Promotion struct {
 	TaskID    string
 	SessionID string
@@ -621,11 +622,13 @@ type Promotion struct {
 	Parent    string
 	Project   string
 	Repo      string
+	Plan      bool
 }
 
 // Promote files the chat's issue In Progress, checks out its branch in the
 // chat's worktree, and makes the chat a task in coding with the ticket, with
-// a message telling the agent so.
+// a message telling the agent so. A promotion to a plan makes it a plan in
+// shaping instead, with its ticket tracked as a parent.
 func (s *Service) Promote(ctx context.Context, p Promotion) (*store.Task, error) {
 	p.Title = strings.TrimSpace(p.Title)
 	if err := validate.Text("title", p.Title, maxTitleLength); err != nil {
@@ -662,14 +665,21 @@ func (s *Service) Promote(ctx context.Context, p Promotion) (*store.Task, error)
 	if err := worktree.CheckoutNewBranch(ctx, chat.Worktree, branch); err != nil {
 		return nil, fmt.Errorf("%s was filed in Linear, but branch %s was not checked out in %s: %w", issue.Identifier, branch, chat.Worktree, err)
 	}
-	promoted, err := s.makeTask(ctx, chat.ID, issue.Identifier, p.Title, branch, parentID)
+	if p.Plan {
+		if err := s.trackIssue(ctx, issue); err != nil {
+			return nil, fmt.Errorf("%s was filed in Linear and branch %s checked out, but the chat is still a chat: %w", issue.Identifier, branch, err)
+		}
+	}
+	promoted, err := s.makeTask(ctx, chat.ID, promotedTicket{ticket: issue.Identifier, title: p.Title, branch: branch, parentID: parentID, plan: p.Plan})
 	if err != nil {
 		return nil, fmt.Errorf("%s was filed in Linear and branch %s checked out, but the chat is still a chat: %w", issue.Identifier, branch, err)
 	}
-	if _, err := s.store.SetAgentsIfAbsent(ctx, agentsFor(chat.ID, s.config().Agents)); err != nil {
-		slog.Warn("record a promoted chat's reviewer", "task", chat.ID, "err", err)
+	if !p.Plan {
+		if _, err := s.store.SetAgentsIfAbsent(ctx, agentsFor(chat.ID, s.config().Agents)); err != nil {
+			slog.Warn("record a promoted chat's reviewer", "task", chat.ID, "err", err)
+		}
 	}
-	slog.Info("promoted a chat", "task", chat.ID, "ticket", issue.Identifier, "branch", branch)
+	slog.Info("promoted a chat", "task", chat.ID, "ticket", issue.Identifier, "branch", branch, "plan", p.Plan)
 	s.wakeOutbox()
 	return promoted, nil
 }
@@ -738,9 +748,17 @@ func (s *Service) promotionTarget(ctx context.Context, p Promotion) (linear.NewI
 	return linear.NewIssue{Project: project.ID}, "", nil
 }
 
-// makeTask turns the chat into a task in coding on its ticket and branch,
-// and queues the message that tells its agent, in one transaction.
-func (s *Service) makeTask(ctx context.Context, id, ticket, title, branch, parentID string) (*store.Task, error) {
+// promotedTicket is what a promoted chat becomes: a task in coding, or a
+// plan in shaping, on its ticket and branch.
+type promotedTicket struct {
+	ticket, title, branch, parentID string
+	plan                            bool
+}
+
+// makeTask turns the chat into a task in coding on its ticket and branch, or
+// a plan in shaping, and queues the message that tells its agent, in one
+// transaction.
+func (s *Service) makeTask(ctx context.Context, id string, p promotedTicket) (*store.Task, error) {
 	var promoted *store.Task
 	err := s.store.InTx(ctx, func(tx store.Tx) error {
 		var err error
@@ -749,7 +767,10 @@ func (s *Service) makeTask(ctx context.Context, id, ticket, title, branch, paren
 				return errNotChat
 			}
 			t.Kind, t.Stage = store.TaskKindTask, store.StageCoding
-			t.Ticket, t.Title, t.Branch, t.ParentID = ticket, title, branch, parentID
+			if p.plan {
+				t.Kind, t.Stage = store.TaskKindPlan, store.StageShaping
+			}
+			t.Ticket, t.Title, t.Branch, t.ParentID = p.ticket, p.title, p.branch, p.parentID
 			return nil
 		})
 		if err != nil {
@@ -758,7 +779,20 @@ func (s *Service) makeTask(ctx context.Context, id, ticket, title, branch, paren
 		if err := tx.DeleteChat(ctx, id); err != nil {
 			return err
 		}
-		if err := s.Queue(ctx, tx, store.Message{TaskID: id, Role: store.SessionRoleMain, Kind: MessagePromoted, Body: chatPromoted(ticket)}); err != nil {
+		if p.plan {
+			if err := tx.CreatePlan(ctx, id, chatPlanPrompt, "Made a plan from the chat"); err != nil {
+				return err
+			}
+			if err := s.Queue(ctx, tx, store.Message{
+				TaskID: id, Role: store.SessionRoleMain, Kind: MessageMadePlan,
+				Body: chatMadePlan(s.ticketFor(ctx, *promoted), promoted.Worktree),
+			}); err != nil {
+				return err
+			}
+			promoted, err = tx.GetTask(ctx, id)
+			return err
+		}
+		if err := s.Queue(ctx, tx, store.Message{TaskID: id, Role: store.SessionRoleMain, Kind: MessagePromoted, Body: chatPromoted(p.ticket)}); err != nil {
 			return err
 		}
 		if err := s.adoptLinkedPR(ctx, tx, id); err != nil {

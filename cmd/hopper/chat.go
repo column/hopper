@@ -81,13 +81,17 @@ The daemon files an issue In Progress under --parent (a ticket) or --project (a
 tracked project's title, or a project URL or slug ID), assigned to the Linear
 key's user. It checks out a branch for the ticket in this worktree, keeping what
 the chat changed, and the chat becomes a task in coding. --repo, if given, must
-be the chat's repo.`,
+be the chat's repo.
+
+With --plan the chat becomes a plan in shaping instead: hopper tracks its ticket
+as a parent, and the agent carries on with the plan skill.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		title, _ := cmd.Flags().GetString("title")
 		parent, _ := cmd.Flags().GetString("parent")
 		project, _ := cmd.Flags().GetString("project")
 		repo, _ := cmd.Flags().GetString("repo")
+		asPlan, _ := cmd.Flags().GetBool("plan")
 		if (parent == "") == (project == "") {
 			return errors.New("give --parent or --project, not both")
 		}
@@ -99,7 +103,7 @@ be the chat's repo.`,
 		if err != nil {
 			return err
 		}
-		params := map[string]string{"session_id": sessionID, "title": title, "parent": parent, "project": project, "repo": repo}
+		params := map[string]any{"session_id": sessionID, "title": title, "parent": parent, "project": project, "repo": repo, "plan": asPlan}
 		ctx, cancel := context.WithTimeout(cmd.Context(), api.PromoteTimeout)
 		defer cancel()
 		var t store.Task
@@ -107,6 +111,10 @@ be the chat's repo.`,
 			return err
 		}
 		fmt.Printf("This chat is now %s: %s\n", t.Ticket, t.Title)
+		if asPlan {
+			fmt.Printf("It is a plan, in shaping, on branch %s. Carry on with the plan skill; hopper's next message says how.\n", t.Branch)
+			return nil
+		}
 		fmt.Printf("Branch %s is checked out here. Carry on with the code skill.\n", t.Branch)
 		return nil
 	},
@@ -118,6 +126,7 @@ func init() {
 	chatPromoteCmd.Flags().String("parent", "", "Parent ticket, such as ENG-123")
 	chatPromoteCmd.Flags().String("project", "", "Project: a tracked one's title, or a URL or slug ID")
 	chatPromoteCmd.Flags().String("repo", "", "The chat's repo (optional)")
+	chatPromoteCmd.Flags().Bool("plan", false, "Make the chat a plan rather than a task")
 	_ = chatPromoteCmd.MarkFlagRequired("title")
 	chatCloseCmd.Flags().Bool("keep-worktree", false, "Leave the worktree on disk")
 	chatCloseCmd.Flags().Bool("discard", false, "Remove the worktree even with unpushed work in it")

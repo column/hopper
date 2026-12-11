@@ -31,6 +31,7 @@ func (srv *Server) registerMethods() map[string]Handler {
 		"task.new":        srv.taskNew,
 		"task.list":       srv.taskList,
 		"task.promote":    srv.taskPromote,
+		"task.plan":       srv.taskPlan,
 		"task.say":        srv.taskSay,
 		"chat.new":        srv.chatNew,
 		"chat.close":      srv.chatClose,

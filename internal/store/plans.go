@@ -70,25 +70,34 @@ func (s *Store) CreatePlanTask(ctx context.Context, t Task, prompt string) (*Tas
 		if err != nil {
 			return err
 		}
-		now := s.now()
-		p := Plan{TaskID: created.ID, Prompt: prompt, CreatedAt: storedTime(now), UpdatedAt: storedTime(now)}
-		filed, err := json.Marshal(nonNilTickets(p.Filed))
-		if err != nil {
-			return fmt.Errorf("encode filed tickets: %w", err)
-		}
-		_, err = tx.ExecContext(ctx, `
-INSERT INTO plan (`+planColumns+`)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, p.TaskID, p.Prompt, p.DocID, p.Tickets, p.TicketsDocID, string(filed), p.FilingError,
-			formatTime(p.CreatedAt), formatTime(p.UpdatedAt))
-		if err != nil {
-			return fmt.Errorf("insert plan: %w", err)
-		}
-		return appendPlanEvent(ctx, tx, now, EventPlanCreated, &p, "Plan started")
+		return createPlan(ctx, tx, s.now(), created.ID, prompt, "Plan started")
 	})
 	if err != nil {
 		return nil, err
 	}
 	return created, nil
+}
+
+// CreatePlan adds the plan row of a task that became a plan; note is the
+// first line of its changelog.
+func (tx Tx) CreatePlan(ctx context.Context, taskID, prompt, note string) error {
+	return createPlan(ctx, tx.tx, tx.now, taskID, prompt, note)
+}
+
+func createPlan(ctx context.Context, tx *sql.Tx, now time.Time, taskID, prompt, note string) error {
+	p := Plan{TaskID: taskID, Prompt: prompt, CreatedAt: storedTime(now), UpdatedAt: storedTime(now)}
+	filed, err := json.Marshal(nonNilTickets(p.Filed))
+	if err != nil {
+		return fmt.Errorf("encode filed tickets: %w", err)
+	}
+	_, err = tx.ExecContext(ctx, `
+INSERT INTO plan (`+planColumns+`)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, p.TaskID, p.Prompt, p.DocID, p.Tickets, p.TicketsDocID, string(filed), p.FilingError,
+		formatTime(p.CreatedAt), formatTime(p.UpdatedAt))
+	if err != nil {
+		return fmt.Errorf("insert plan: %w", err)
+	}
+	return appendPlanEvent(ctx, tx, now, EventPlanCreated, &p, note)
 }
 
 func (s *Store) GetPlan(ctx context.Context, taskID string) (*Plan, error) {

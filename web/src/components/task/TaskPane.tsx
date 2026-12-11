@@ -25,6 +25,7 @@ import { Brief } from "./Brief";
 import { CI } from "./CI";
 import { Links } from "./Links";
 import { Notes } from "./Notes";
+import { MakePlan } from "./MakePlan";
 import { Plan } from "./Plan";
 import { Close } from "./Close";
 import { StageChip } from "./StageChip";
@@ -245,6 +246,7 @@ function ActionColumn({ row, detail, error, now, cards, activeId, notice, term, 
   const [bar, setBar] = useState<HTMLElement | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [promoting, setPromoting] = useState(false);
+  const [planning, setPlanning] = useState(false);
   const active = cards.find((r) => r.id === activeId) ?? cards[0];
   // [ and ] move between the task's cards, so one sitting below is reachable;
   // { and } are the terminal tabs'.
@@ -261,7 +263,7 @@ function ActionColumn({ row, detail, error, now, cards, activeId, notice, term, 
   const closeShown = closes && cards.length === 0 && !need;
   const loaded = detail?.task.id === row.id ? detail : null;
   const watching = watched?.task_id === row.id && !cards.some((c) => c.id === watched.id) ? watched : null;
-  const acting = cards.length > 0 || row.state === "needs you" || closeShown || need !== null || notice !== null || promoting;
+  const acting = cards.length > 0 || row.state === "needs you" || closeShown || need !== null || notice !== null || promoting || planning;
   return (
     <BarTarget.Provider value={bar}>
       <div className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto">
@@ -303,9 +305,9 @@ function ActionColumn({ row, detail, error, now, cards, activeId, notice, term, 
           <div className="sticky bottom-0 mt-auto shrink-0 border-t bg-gray-50 dark:bg-[color-mix(in_srgb,white_3%,var(--color-background))]">
             <Grow className="px-6 py-3.5">
             {notice && <ErrorText className="mt-0 mb-2">Not sent: {notice}</ErrorText>}
-            {cards.length > 1 && !confirming && <p className="mb-2 text-meta text-muted-foreground">Answering {cards.indexOf(active) + 1} of {cards.length}; [ and ] switch cards</p>}
+            {cards.length > 1 && !confirming && !planning && <p className="mb-2 text-meta text-muted-foreground">Answering {cards.indexOf(active) + 1} of {cards.length}; [ and ] switch cards</p>}
             {need && <TaskBastion need={need} />}
-            {active?.type === "question" && !confirming && (
+            {active?.type === "question" && !confirming && !planning && (
               <p className="mb-2 flex items-center gap-2 text-meta text-muted-foreground">
                 <TypeIcon type="question" className="size-3.5" />
                 {cardLabels.question} · {age(active.created_at, now)}
@@ -317,7 +319,7 @@ function ActionColumn({ row, detail, error, now, cards, activeId, notice, term, 
                 <ChatActions key={row.id} row={row} shown={cards.length === 0 && !need && !confirming} onPromoting={setPromoting} />
               </div>
             )}
-            {closes && !promoting && (
+            {closes && !promoting && !planning && (
               <div className={cn(cards.length > 0 && "empty:hidden mb-2.5")}>
                 <Close
                   key={row.id}
@@ -330,7 +332,12 @@ function ActionColumn({ row, detail, error, now, cards, activeId, notice, term, 
                 />
               </div>
             )}
-            <div ref={setBar} className={cn(confirming && "hidden")} />
+            <div ref={setBar} className={cn((confirming || planning) && "hidden")} />
+            {row.kind === "task" && (
+              <div className={cn("empty:hidden", !planning && "mt-2.5")}>
+                <MakePlan key={row.id} row={row} shown={!need && !confirming} onOpen={setPlanning} />
+              </div>
+            )}
             </Grow>
           </div>
         )}

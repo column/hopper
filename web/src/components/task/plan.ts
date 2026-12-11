@@ -34,3 +34,9 @@ export function ticketCounts(tickets: PlanTicket[]): string {
   const settled = tickets.filter((t) => ticketStatus(t).tone === "good" || ticketStatus(t).label === "Dropped").length;
   return `${settled} of ${tickets.length} landed or dropped`;
 }
+
+// plannable says whether a task can be made a plan: a queued or coding task
+// with a ticket, which becomes the plan's own.
+export function plannable(row: { kind: string; stage?: string; ticket?: string; closed_at?: string }): boolean {
+  return row.kind === "task" && !row.closed_at && !!row.ticket && (row.stage === "queued" || row.stage === "coding");
+}

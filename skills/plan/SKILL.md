@@ -18,6 +18,8 @@ A plan task (hopper's first message says so) has its own ticket, already tracked
 - **Filing** is step 6, and hopper does it when Ben approves the tickets: don't run `hopper plan file` without `--dry-run` yourself. If filing fails and Ben sends the plan back, the error is in your next message: fix the file and run `hopper ready filing` again.
 - **Implementing:** the tickets are tasks now. The plan is done once each has landed or been dropped.
 
+A plan made from a task or a chat starts in shaping with what that work already found: start the plan doc from it rather than from nothing. A chat that turns into planning becomes a plan with `hopper chat promote --plan` when Ben asks.
+
 ## Size it as you go
 
 There is one flow, at whatever depth the work needs. Start with the least process that could work: one plan doc and one review. Add a step only when you find a reason for it, and tell Ben the reason when you add it:

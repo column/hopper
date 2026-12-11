@@ -42,6 +42,7 @@ func (srv *Server) taskPromote(ctx context.Context, params json.RawMessage) (any
 		Parent    string `json:"parent"`
 		Project   string `json:"project"`
 		Repo      string `json:"repo"`
+		Plan      bool   `json:"plan"`
 	}
 	if err := decode(params, &p); err != nil {
 		return nil, err
@@ -50,7 +51,7 @@ func (srv *Server) taskPromote(ctx context.Context, params json.RawMessage) (any
 		return nil, invalidf("give task_id or session_id")
 	}
 	return srv.flow.Promote(ctx, workflow.Promotion{
-		TaskID: p.TaskID, SessionID: p.SessionID, Title: p.Title, Parent: p.Parent, Project: p.Project, Repo: p.Repo,
+		TaskID: p.TaskID, SessionID: p.SessionID, Title: p.Title, Parent: p.Parent, Project: p.Project, Repo: p.Repo, Plan: p.Plan,
 	})
 }
 

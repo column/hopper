@@ -40,3 +40,17 @@ func (srv *Server) planCreate(ctx context.Context, params json.RawMessage) (any,
 	}
 	return srv.flow.CreatePlan(ctx, workflow.NewPlan{Title: p.Title, Prompt: p.Prompt, Under: p.Under, Repo: p.Repo})
 }
+
+func (srv *Server) taskPlan(ctx context.Context, params json.RawMessage) (any, error) {
+	var p struct {
+		TaskID string `json:"task_id"`
+		Note   string `json:"note"`
+	}
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	if err := required("task_id", p.TaskID); err != nil {
+		return nil, err
+	}
+	return srv.flow.MakePlan(ctx, p.TaskID, p.Note)
+}
