@@ -20,6 +20,7 @@ var briefChanges = []store.EventType{
 	store.EventWaitEnded,
 	store.EventDocAdded,
 	store.EventLinkSet,
+	store.EventClipSet,
 	store.EventNoteCreated,
 	store.EventCommentCreated,
 	store.EventCommentPosted,

@@ -1,12 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, Eye, X } from "lucide-react";
 import { useState } from "react";
-import { type Doc, removeLink, setDocHidden } from "~/api/client";
+import { type Doc, removeClip, removeLink, setDocHidden } from "~/api/client";
 import { keys } from "~/api/queries";
 
 export const isHidden = (d: Doc) => !!d.hidden_at;
 
-// useTaskEdit hides or shows a task's docs and removes its links, then reads
+// useTaskEdit hides or shows a task's docs and removes its links and clips, then reads
 // the task again. A failure is kept for the caller to show.
 export function useTaskEdit(taskId: string) {
   const client = useQueryClient();
@@ -25,6 +25,7 @@ export function useTaskEdit(taskId: string) {
     hide: (id: string) => run(() => setDocHidden(id, true)),
     show: (id: string) => run(() => setDocHidden(id, false)),
     unlink: (url: string) => run(() => removeLink(taskId, url)),
+    unclip: (label: string) => run(() => removeClip(taskId, label)),
   };
 }
 

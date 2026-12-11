@@ -47,6 +47,7 @@ type TaskDetail struct {
 	Todos    []store.Todo      `json:"todos"`
 	Sessions []store.Session   `json:"sessions"`
 	Links    []task.Link       `json:"links"`
+	Clips    []task.Clip       `json:"clips"`
 	Notes    []store.Note      `json:"notes"`
 	Docs     []store.Doc       `json:"docs"`
 	Threads  []workflow.Thread `json:"threads"`
@@ -149,6 +150,10 @@ func (srv *Server) taskDetail(ctx context.Context, r *http.Request) (any, error)
 	if err != nil {
 		return nil, err
 	}
+	clips, err := srv.flow.Clips(ctx, t.ID)
+	if err != nil {
+		return nil, err
+	}
 	notes, err := srv.store.ListNotes(ctx, store.NoteFilter{TaskID: t.ID})
 	if err != nil {
 		return nil, err
@@ -201,7 +206,7 @@ func (srv *Server) taskDetail(ctx context.Context, r *http.Request) (any, error)
 		return nil, err
 	}
 	return TaskDetail{
-		Seq: seq, Task: row, Brief: b, Todos: todos, Sessions: sessions, Links: links, Notes: notes, Docs: docs, Threads: threads, PR: p, Waits: waits,
+		Seq: seq, Task: row, Brief: b, Todos: todos, Sessions: sessions, Links: links, Clips: clips, Notes: notes, Docs: docs, Threads: threads, PR: p, Waits: waits,
 		CloseState: closeState, CloseRemoves: closeRemoves, CloseBlocked: closeBlocked, Agents: agents, Harnesses: srv.flow.Harnesses(),
 		CritPort: srv.flow.CritPort(t.ID), HadReviewer: hadReviewer, Conversation: conversation, Plan: planView,
 	}, nil
@@ -347,6 +352,20 @@ func (srv *Server) setDocHidden(ctx context.Context, r *http.Request) (any, erro
 		return nil, &api.Error{Code: api.CodeInvalidParams, Message: "invalid request body: missing hidden"}
 	}
 	return srv.flow.SetDocHidden(ctx, r.PathValue("id"), *body.Hidden)
+}
+
+// removeClip is Ben removing a clip an agent left on the task.
+func (srv *Server) removeClip(ctx context.Context, r *http.Request) (any, error) {
+	var body struct {
+		Label string `json:"label"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		return nil, err
+	}
+	if body.Label == "" {
+		return nil, &api.Error{Code: api.CodeInvalidParams, Message: "invalid request body: missing label"}
+	}
+	return struct{}{}, srv.flow.RemoveTaskClip(ctx, r.PathValue("id"), body.Label)
 }
 
 // removeLink is Ben removing a link an agent added to the task.

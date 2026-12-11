@@ -180,6 +180,7 @@ export interface TaskDetail {
   todos?: Todo[];
   sessions: Session[];
   links?: TaskLink[];
+  clips?: Clip[];
   notes?: Note[];
   docs: Doc[];
   // Where closing moves the ticket, if anywhere, and whether it removes the
@@ -287,6 +288,13 @@ export interface TaskLink {
   text: string;
   source: "agent" | "pr";
   box_port?: number;
+}
+
+// Clip is text an agent left on its task for Ben to copy to his laptop, such
+// as a Slack message. The label is unique on the task.
+export interface Clip {
+  label: string;
+  text: string;
 }
 
 // Note is something from outside hopper on a task, such as a Linear comment.
@@ -806,6 +814,10 @@ export function setDocHidden(id: string, hidden: boolean): Promise<Doc> {
 
 export function removeLink(taskId: string, url: string): Promise<unknown> {
   return call(`/api/tasks/${encodeURIComponent(taskId)}/links/remove`, { method: "POST", body: JSON.stringify({ url }) });
+}
+
+export function removeClip(taskId: string, label: string): Promise<unknown> {
+  return call(`/api/tasks/${encodeURIComponent(taskId)}/clips/remove`, { method: "POST", body: JSON.stringify({ label }) });
 }
 
 export function draftComment(d: { doc_id?: string; thread_id?: string; anchor?: Anchor; quote?: string; body: string }): Promise<Comment> {

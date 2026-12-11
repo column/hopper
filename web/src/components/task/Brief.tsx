@@ -3,12 +3,13 @@ import { Check, Circle, CircleDot, Minus } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
 import { Input } from "@/components/ui/input";
-import { addTodo, type Brief as BriefShape, type Todo } from "~/api/client";
+import { addTodo, type Brief as BriefShape, type Clip, type Todo } from "~/api/client";
 import { keys } from "~/api/queries";
 import { ErrorText } from "~/components/requests/common";
 import { cn } from "@/lib/utils";
 import { BlockView } from "~/review/Blocks";
 import { splitBlocks } from "~/review/markdown";
+import { Clips } from "./Clips";
 
 const ITEM = "flex gap-2 [overflow-wrap:anywhere]";
 const ICON = "mt-[3px] size-3.5 shrink-0";
@@ -180,19 +181,20 @@ interface Props {
   taskId: string;
   brief: BriefShape | null;
   todos: Todo[];
+  clips: Clip[];
   // open is whether the task takes new todos: it is not closed.
   open: boolean;
   shown: Set<string>;
 }
 
-// Brief is the task's goal and its todos, each not started, in progress or
-// done. shown holds text a card already shows; the brief leaves out a status
+// Brief is the task's goal, the text its agents left for Ben to copy, and its
+// todos, each not started, in progress or done. shown holds text a card already shows; the brief leaves out a status
 // that is a card's summary.
-export function Brief({ taskId, brief, todos, open, shown }: Props) {
+export function Brief({ taskId, brief, todos, clips, open, shown }: Props) {
   const legacy =
     todos.length === 0 &&
     ((brief?.todo?.length ?? 0) > 0 || (brief?.done?.length ?? 0) > 0);
-  if (!brief?.goal && !brief?.status && todos.length === 0 && !legacy && !open)
+  if (!brief?.goal && !brief?.status && todos.length === 0 && clips.length === 0 && !legacy && !open)
     return null;
   return (
     <div>
@@ -205,6 +207,7 @@ export function Brief({ taskId, brief, todos, open, shown }: Props) {
       {brief && !shown.has(brief.status) && (
         <Text title="Status">{brief.status}</Text>
       )}
+      <Clips taskId={taskId} clips={clips} />
       <div className="mt-4 first:mt-0">
         <h3 className="mb-1.5 text-meta text-muted-foreground">Todos</h3>
         {legacy ? (
