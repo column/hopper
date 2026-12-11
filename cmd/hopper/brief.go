@@ -19,7 +19,7 @@ var briefSetCmd = &cobra.Command{
 	Use:   "set",
 	Short: "Rewrite this session's task brief (run every turn)",
 	Long: "Rewrite the whole brief of this session's task. " + brief.HowToWrite + " Limits: " + brief.Limits() +
-		". Pass a multi-line value in one quoted argument. Repeat --todo and --done once per item. " +
+		". Pass a multi-line value in one quoted argument. " +
 		"In a chat, --title names it: a few words for what it is about, changed whenever the topic moves.",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
@@ -30,8 +30,6 @@ var briefSetCmd = &cobra.Command{
 		title, _ := flags.GetString("title")
 		goal, _ := flags.GetString("goal")
 		status, _ := flags.GetString("status")
-		todo, _ := flags.GetStringArray("todo")
-		done, _ := flags.GetStringArray("done")
 		sessionID, err := agentSession("brief set")
 		if err != nil {
 			return err
@@ -42,7 +40,6 @@ var briefSetCmd = &cobra.Command{
 		}
 		params := map[string]any{
 			"session_id": sessionID, "title": title, "goal": goal, "status": status,
-			"todo": todo, "done": done,
 		}
 		var b store.Brief
 		if err := c.Call(cmd.Context(), "brief.set", params, &b); err != nil {
@@ -81,16 +78,19 @@ var briefShowCmd = &cobra.Command{
 	},
 }
 
-// oldBriefFlags refuses the flags the brief had before --todo and --done. A
-// session started before an upgrade still has the old skill text, and an
-// unknown-flag error alone does not say what to use instead.
+// oldBriefFlags refuses the flags the brief had before todos were their own
+// records. A session started before an upgrade still has the old skill text,
+// and an unknown-flag error alone does not say what to use instead.
 func oldBriefFlags(cmd *cobra.Command) error {
+	const todos = "todos are their own records now: `hopper todo add \"<step>\"`, `hopper todo start <id>`, `hopper todo done <id>`, and `hopper todo ls` to see them"
 	for _, old := range []struct{ name, instead string }{
-		{"next", "--next is now --todo: repeat --todo once per step still to do, most immediate first"},
-		{"decided", "--decided is gone: put what is finished in --done, and drop the rest"},
+		{"next", "--next is gone: " + todos},
+		{"decided", "--decided is gone: " + todos},
+		{"todo", "--todo is gone: " + todos},
+		{"done", "--done is gone: " + todos},
 	} {
 		if cmd.Flags().Changed(old.name) {
-			return fmt.Errorf("hopper brief set: %s. The flags are --goal, --status, --todo and --done; nothing was written", old.instead)
+			return fmt.Errorf("hopper brief set: %s. The flags are --goal and an optional --status; nothing was written", old.instead)
 		}
 	}
 	return nil
@@ -107,7 +107,10 @@ func briefText(b *store.Brief) string {
 	if b.Stale {
 		out.WriteString(" (STALE: a turn ended without rewriting it)")
 	}
-	fmt.Fprintf(&out, "\n\nGoal:%s\n\nStatus:%s\n", fieldText(b.Goal), fieldText(b.Status))
+	fmt.Fprintf(&out, "\n\nGoal:%s\n", fieldText(b.Goal))
+	if b.Status != "" {
+		fmt.Fprintf(&out, "\nStatus:%s\n", fieldText(b.Status))
+	}
 	for _, list := range []struct {
 		name  string
 		items []string
@@ -135,11 +138,9 @@ func fieldText(s string) string {
 func init() {
 	f := briefSetCmd.Flags()
 	f.String("title", "", "A chat's title: what it is about, in a few words (a task takes its title from its ticket)")
-	f.String("goal", "", fmt.Sprintf("What the ticket changes and why, for a reader new to it, in - bullets (at most %d characters)", brief.GoalLimit))
-	f.String("status", "", fmt.Sprintf("Where things stand and what is next, in - bullets (at most %d characters)", brief.StatusLimit))
-	f.StringArray("todo", nil, fmt.Sprintf("A step still to do, most immediate first (repeat, up to %d, at most %d characters each)", brief.MaxTodo, brief.ItemLimit))
-	f.StringArray("done", nil, fmt.Sprintf("Something finished (repeat, up to %d, at most %d characters each)", brief.MaxDone, brief.ItemLimit))
-	for _, old := range []string{"next", "decided"} {
+	f.String("goal", "", fmt.Sprintf("What this changes and why, in one to three sentences for a reader new to it (at most %d characters)", brief.GoalLimit))
+	f.String("status", "", fmt.Sprintf("Optional: a note the todos don't carry (at most %d characters)", brief.StatusLimit))
+	for _, old := range []string{"next", "decided", "todo", "done"} {
 		f.StringArray(old, nil, "")
 		cobra.CheckErr(f.MarkHidden(old))
 	}

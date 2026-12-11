@@ -448,7 +448,8 @@ func TestRequestAndBriefMethods(t *testing.T) {
 	seven := []string{"1", "2", "3", "4", "5", "6", "7"}
 	invalid("request.ask", map[string]any{"session_id": sessionID, "text": "q?", "options": seven}, "7 options; the limit is 6")
 	invalid("request.ask", map[string]any{"session_id": sessionID, "text": strings.Repeat("x", 500), "options": []string{"a", "b"}}, "question is 500 characters; the limit is 400")
-	invalid("brief.set", map[string]any{"session_id": sessionID, "goal": "g"}, "status is required")
+	invalid("brief.set", map[string]any{"session_id": sessionID, "status": "s"}, "goal is required")
+	invalid("brief.set", map[string]any{"session_id": sessionID, "goal": "g", "todo": []string{"n"}}, "--todo and --done are gone")
 
 	var asked store.Request
 	params := map[string]any{"session_id": sessionID, "text": "Tabs or spaces?", "options": []string{"Tabs", "Spaces"}}
@@ -479,11 +480,29 @@ func TestRequestAndBriefMethods(t *testing.T) {
 	}
 	invalid("request.answer", map[string]any{"request_id": asked.ID, "option": 1}, "already answered")
 
-	if err := c.Call(ctx, "brief.set", map[string]any{"session_id": sessionID, "goal": "g", "status": "s", "todo": []string{"n"}}, nil); err != nil {
+	if err := c.Call(ctx, "brief.set", map[string]any{"session_id": sessionID, "goal": "g"}, nil); err != nil {
 		t.Fatalf("brief.set: %v", err)
 	}
+	var first, done store.Todo
+	if err := c.Call(ctx, "todo.add", map[string]any{"session_id": sessionID, "text": "Ship it"}, &first); err != nil || first.State != store.TodoNotStarted {
+		t.Fatalf("todo.add = %+v, %v", first, err)
+	}
+	if err := c.Call(ctx, "todo.add", map[string]any{"session_id": sessionID, "text": "Wrote it", "state": "done"}, &done); err != nil || done.State != store.TodoDone {
+		t.Fatalf("todo.add done = %+v, %v", done, err)
+	}
+	if err := c.Call(ctx, "todo.start", map[string]any{"session_id": sessionID, "id": first.ID}, nil); err != nil {
+		t.Fatalf("todo.start: %v", err)
+	}
+	invalid("todo.done", map[string]any{"session_id": sessionID, "id": done.ID}, "already done")
+	invalid("todo.drop", map[string]any{"session_id": sessionID, "id": first.ID}, "reason is required")
+	invalid("todo.add", map[string]any{"session_id": sessionID, "text": "two\nlines"}, "todo is one line")
+	var todos []store.Todo
+	if err := c.Call(ctx, "todo.list", map[string]any{"session_id": sessionID}, &todos); err != nil || len(todos) != 2 || todos[0].State != store.TodoInProgress {
+		t.Errorf("todo.list = %+v, %v", todos, err)
+	}
 	var b store.Brief
-	if err := c.Call(ctx, "brief.get", map[string]string{"session_id": sessionID}, &b); err != nil || b.Goal != "g" || b.TaskID != created.Task.ID {
+	if err := c.Call(ctx, "brief.get", map[string]string{"session_id": sessionID}, &b); err != nil || b.Goal != "g" || b.TaskID != created.Task.ID ||
+		!slices.Equal(b.Todo, []string{"Ship it"}) || !slices.Equal(b.Done, []string{"Wrote it"}) {
 		t.Errorf("brief.get = %+v, %v", b, err)
 	}
 

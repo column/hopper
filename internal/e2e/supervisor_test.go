@@ -190,7 +190,10 @@ func TestSwitchCoder(t *testing.T) {
 		t.Fatalf("a fresh session's HOPPER_HOME = %q, want %q", fresh.home, d.home)
 	}
 	if _, err := d.runAs([]string{"HOPPER_SESSION=" + first}, "brief", "set",
-		"--goal", "Teach hopper to switch harness", "--status", "Half done", "--todo", "Finish the switch"); err != nil {
+		"--goal", "Teach hopper to switch harness", "--status", "Half done"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.runAs([]string{"HOPPER_SESSION=" + first}, "todo", "add", "Finish the switch"); err != nil {
 		t.Fatal(err)
 	}
 

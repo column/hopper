@@ -39,7 +39,7 @@ func runAgent() []fakeagent.Rule {
 	return []fakeagent.Rule{
 		{When: "run ", Steps: []fakeagent.Step{{Hopper: []string{"run", "-f", "{{rest}}"}}}},
 		{When: "Do not end your turn yet: rewrite the task brief", Steps: []fakeagent.Step{{Hopper: []string{
-			"brief", "set", "--goal", "Prove runs end to end", "--status", "Raised a run", "--todo", "Read its result",
+			"brief", "set", "--goal", "Prove runs end to end", "--status", "Raised a run",
 		}}}},
 	}
 }

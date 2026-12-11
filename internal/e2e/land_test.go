@@ -47,7 +47,8 @@ sha=$(sh %q "ENG-2: Rename x" | sed -n 's/^landed //p')
 hopper landed "$sha"
 git checkout -q --detach origin/main
 sh %q
-hopper brief set --goal "Rename x" --status "Landed and deployed" --done "Renamed x to y"
+hopper brief set --goal "Rename x" --status "Landed and deployed"
+hopper todo add "Renamed x to y" --done
 hopper deployed`, land, deploy)}},
 	}}
 }

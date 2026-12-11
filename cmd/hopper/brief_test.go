@@ -8,8 +8,10 @@ import (
 func TestBriefSetRefusesTheOldFlags(t *testing.T) {
 	t.Setenv("HOPPER_SESSION", "")
 	for _, tt := range []struct{ flag, want string }{
-		{"--next", "--next is now --todo"},
-		{"--decided", "--decided is gone: put what is finished in --done"},
+		{"--next", "--next is gone: todos are their own records now"},
+		{"--decided", "--decided is gone"},
+		{"--todo", "--todo is gone: todos are their own records now: `hopper todo add"},
+		{"--done", "--done is gone"},
 	} {
 		t.Run(tt.flag, func(t *testing.T) {
 			name := strings.TrimPrefix(tt.flag, "--")

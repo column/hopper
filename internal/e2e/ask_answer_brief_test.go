@@ -21,7 +21,7 @@ func TestAskAnswerBrief(t *testing.T) {
 	d := startDaemon(t,
 		fakeagent.Rule{When: "ask ", Steps: []fakeagent.Step{{Hopper: []string{"ask", "{{rest}}", "-o", "Tabs", "-o", "Spaces"}}}},
 		fakeagent.Rule{When: "Do not end your turn yet: rewrite the task brief", Times: 1, Steps: []fakeagent.Step{{Hopper: []string{
-			"brief", "set", "--goal", goal, "--status", status, "--todo", "Apply his answer",
+			"brief", "set", "--goal", goal, "--status", status,
 		}}}},
 	)
 

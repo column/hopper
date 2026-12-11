@@ -369,8 +369,11 @@ func TestPromoteFilesInProgressAndBranchesInPlace(t *testing.T) {
 		t.Fatal(err)
 	}
 	sess := r.liveSession(chat.ID)
-	written := brief.Fields{Goal: "- Speed up the e2e job\n- It holds every merge", Status: "- Found the slow step", Todo: []string{"Cache the build"}}
+	written := brief.Fields{Goal: "Speed up the e2e job. It holds every merge.", Status: "Found the slow step"}
 	if _, err := r.flow.SetBrief(r.ctx, sess.ID, written); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.flow.AddTodo(r.ctx, sess.ID, "Cache the build", ""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -414,7 +417,7 @@ func TestPromoteFilesInProgressAndBranchesInPlace(t *testing.T) {
 		t.Errorf("pending = %+v, %v", pending, err)
 	}
 	if b, err := r.store.GetBrief(r.ctx, chat.ID); err != nil || b.Goal != written.Goal || b.Status != written.Status ||
-		!slices.Equal(b.Todo, written.Todo) {
+		!slices.Equal(b.Todo, []string{"Cache the build"}) {
 		t.Errorf("the promoted task's brief = %+v, %v; want the chat's", b, err)
 	}
 	if a, err := r.store.GetAgent(r.ctx, chat.ID, store.SessionRoleReview); err != nil || a.Harness != "codex" {

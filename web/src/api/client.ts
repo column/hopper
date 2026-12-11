@@ -127,6 +127,17 @@ export interface Brief {
   updated_at?: string;
 }
 
+// Todo is one product-level step of a task's work.
+export interface Todo {
+  id: string;
+  task_id: string;
+  text: string;
+  state: "not_started" | "in_progress" | "done" | "dropped";
+  by: "agent" | "ben";
+  note?: string;
+  created_at: string;
+}
+
 export interface Session {
   id: string;
   task_id: string;
@@ -141,6 +152,7 @@ export interface TaskDetail {
   seq: number;
   task: Row;
   brief: Brief | null;
+  todos?: Todo[];
   sessions: Session[];
   links?: TaskLink[];
   notes?: Note[];
@@ -586,6 +598,11 @@ export function listParents(signal?: AbortSignal): Promise<Parent[]> {
 // its URL or slug ID.
 export function trackParent(ref: string): Promise<Parent> {
   return call<Parent>("/api/parents", { method: "POST", body: JSON.stringify({ ref }) });
+}
+
+// addTodo adds a todo Ben wrote to a task, and tells its agent.
+export function addTodo(taskId: string, text: string): Promise<Todo> {
+  return call<Todo>(`/api/tasks/${encodeURIComponent(taskId)}/actions/todo`, { method: "POST", body: JSON.stringify({ text }) });
 }
 
 // untrackParent stops ingest for a parent; its tasks stay as they are.

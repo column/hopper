@@ -47,24 +47,17 @@ func briefMissing(current brief.Fields, chat bool) string {
 		}
 		cmd.WriteString(" --" + name + " " + shellQuote(value))
 	}
-	flags := func(name string, values []string, placeholder string) {
-		if len(values) == 0 {
-			values = []string{placeholder}
-		}
-		for _, v := range values {
-			flag(name, v, placeholder)
-		}
-	}
 	if chat {
 		flag("title", current.Title, "<what this chat is about, in a few words>")
 	}
-	flag("goal", current.Goal, "- <what the ticket changes>\n- <why>")
-	flag("status", current.Status, "- <where things stand>\n- <what is next>")
-	flags("todo", current.Todo, "<a step still to do>")
-	flags("done", current.Done, "<something finished>")
+	flag("goal", current.Goal, "<one to three sentences: what this changes and why>")
+	if current.Status != "" {
+		flag("status", current.Status, "")
+	}
 
 	return "Do not end your turn yet: rewrite the task brief for where things stand now, for Ben coming to it cold. " +
-		"Edit this and run it:\n\n" + cmd.String()
+		"Edit this and run it:\n\n" + cmd.String() + "\n\n" +
+		"Then bring the todos up to date (`hopper todo ls`, `hopper todo add/start/done`): they are where things stand."
 }
 
 func shellQuote(s string) string {
@@ -237,4 +230,11 @@ func grantDecided(
 func shorter(asked run.Grant, left time.Duration) bool {
 	want, err := asked.Length()
 	return err == nil && left < want-time.Minute
+}
+
+// bensTodo tells the agent of a todo Ben added on the page.
+func bensTodo(t store.Todo) string {
+	return "Ben added a todo (" + t.ID + "): " + t.Text + "\n\n" +
+		"Do it as part of this task, then `hopper todo done " + t.ID + "`; if it can't or shouldn't be done, " +
+		"`hopper todo drop " + t.ID + " --reason \"...\"` and say why."
 }

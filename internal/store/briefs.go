@@ -144,6 +144,15 @@ WHERE task_id = ?`, taskID).Scan(
 		&b.StopBlockedSession, &b.StopBlockedTurn, &updatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
+		// A task whose agent added todos before writing a goal has a brief
+		// of just its todos.
+		open, finished, ok, listErr := briefLists(ctx, q, taskID)
+		if listErr != nil {
+			return nil, listErr
+		}
+		if ok {
+			return &Brief{TaskID: taskID, Todo: open, Done: finished}, nil
+		}
 		return nil, fmt.Errorf("brief for task %s: %w", taskID, ErrNotFound)
 	}
 	if err != nil {
@@ -159,6 +168,13 @@ WHERE task_id = ?`, taskID).Scan(
 	}
 	if b.UpdatedAt, err = parseTime(updatedAt); err != nil {
 		return nil, fmt.Errorf("brief for task %s updated_at: %w", taskID, err)
+	}
+	open, finished, ok, err := briefLists(ctx, q, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if ok {
+		b.Todo, b.Done = open, finished
 	}
 	return &b, nil
 }

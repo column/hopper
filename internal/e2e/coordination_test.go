@@ -24,7 +24,7 @@ func TestCoordination(t *testing.T) {
 	origin := gitorigin.New(t)
 	d := startDaemonWith(t, setup{
 		rules: []fakeagent.Rule{{When: "Do not end your turn yet: rewrite the task brief", Steps: []fakeagent.Step{{Hopper: []string{
-			"brief", "set", "--goal", "Coordinate", "--status", "Working", "--todo", "Carry on",
+			"brief", "set", "--goal", "Coordinate", "--status", "Working",
 		}}}}},
 		config: fmt.Sprintf("worktrees_dir: %s\ndefault_repo: hopper\nrepos:\n  hopper: {path: %s}\nlinear: {poll: 250ms}\n",
 			filepath.Join(t.TempDir(), "worktrees"), origin.Clone),

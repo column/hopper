@@ -26,6 +26,6 @@ A turn that ends without rewriting the brief is held once with a reminder to rew
 
 ## A good end of turn
 
-1. `hopper brief set`.
+1. `hopper brief set`, and the todos up to date (`hopper todo`).
 2. `hopper ask`, `hopper run -f`, `hopper ready`, or `hopper review` for a doc, if you need Ben.
 3. End your turn.

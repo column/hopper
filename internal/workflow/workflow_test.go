@@ -115,10 +115,24 @@ func (h *harness) open() []store.Request {
 	return open
 }
 
+// setBrief writes the brief's goal and status, and adds f's Todo and Done
+// lists as todos, the way an agent keeps them.
 func (h *harness) setBrief(f brief.Fields) {
 	h.t.Helper()
+	todo, done := f.Todo, f.Done
+	f.Todo, f.Done = nil, nil
 	if _, err := h.flow.SetBrief(h.ctx, h.sess.ID, f); err != nil {
 		h.t.Fatalf("set brief: %v", err)
+	}
+	for _, text := range done {
+		if _, err := h.flow.AddTodo(h.ctx, h.sess.ID, text, store.TodoDone); err != nil {
+			h.t.Fatalf("add todo: %v", err)
+		}
+	}
+	for _, text := range todo {
+		if _, err := h.flow.AddTodo(h.ctx, h.sess.ID, text, ""); err != nil {
+			h.t.Fatalf("add todo: %v", err)
+		}
 	}
 }
 
@@ -128,7 +142,7 @@ func TestTurnEndIsBlockedOnceWithoutABriefThenMarkedStale(t *testing.T) {
 	h.startTurn(h.sess.ID)
 
 	block := h.beforeTurnEnd()
-	if !strings.Contains(block, "hopper brief set --goal '- <what the ticket changes>\n- <why>' --status '- <where things stand>\n- <what is next>'") {
+	if !strings.Contains(block, "hopper brief set --goal '<one to three sentences: what this changes and why>'\n\nThen bring the todos up to date") {
 		t.Errorf("first miss should block with the command; got %q", block)
 	}
 	if block := h.beforeTurnEnd(); block != "" {
@@ -152,7 +166,7 @@ func TestTurnEndIsBlockedOnceWithoutABriefThenMarkedStale(t *testing.T) {
 		t.Fatalf("ask: %v", err)
 	}
 	block = h.beforeTurnEnd()
-	want := `hopper brief set --goal 'the goal' --status 'it'\''s going' --todo 'c' --done 'a' --done 'b'`
+	want := `hopper brief set --goal 'the goal' --status 'it'\''s going'` + "\n"
 	if !strings.Contains(block, want) {
 		t.Errorf("block should carry the current brief as\n%s\ngot\n%s", want, block)
 	}

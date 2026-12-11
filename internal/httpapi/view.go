@@ -41,6 +41,7 @@ type TaskDetail struct {
 	Seq      int64             `json:"seq"`
 	Task     Row               `json:"task"`
 	Brief    *store.Brief      `json:"brief"`
+	Todos    []store.Todo      `json:"todos"`
 	Sessions []store.Session   `json:"sessions"`
 	Links    []task.Link       `json:"links"`
 	Notes    []store.Note      `json:"notes"`
@@ -169,6 +170,10 @@ func (srv *Server) taskDetail(ctx context.Context, r *http.Request) (any, error)
 	if err != nil {
 		return nil, err
 	}
+	todos, err := srv.flow.ListTodos(ctx, t.ID)
+	if err != nil {
+		return nil, err
+	}
 	var conversation []workflow.Said
 	if t.Kind == store.TaskKindChat {
 		if conversation, err = srv.flow.Conversation(ctx, t.ID); err != nil {
@@ -181,7 +186,7 @@ func (srv *Server) taskDetail(ctx context.Context, r *http.Request) (any, error)
 		return nil, err
 	}
 	return TaskDetail{
-		Seq: seq, Task: row, Brief: b, Sessions: sessions, Links: links, Notes: notes, Docs: docs, Threads: threads, PR: p, Waits: waits,
+		Seq: seq, Task: row, Brief: b, Todos: todos, Sessions: sessions, Links: links, Notes: notes, Docs: docs, Threads: threads, PR: p, Waits: waits,
 		CloseState: closeState, CloseRemoves: closeRemoves, CloseBlocked: closeBlocked, Agents: agents, Harnesses: srv.flow.Harnesses(),
 		CritPort: srv.flow.CritPort(t.ID), HadReviewer: hadReviewer, Conversation: conversation,
 	}, nil

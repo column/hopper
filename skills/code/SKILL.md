@@ -20,7 +20,7 @@ Complete each step sequentially.
 - hopper owns the issue's state: don't change it in Linear
 - If there are no instructions, check if any were provided in chat
 - If you can't find any instructions for the issue, ask Ben (`hopper ask`)
-- Set the brief's goal, status and next steps: `hopper brief set --goal ... --status ... --todo ...` (see the `hopper` skill)
+- Set the brief's goal (`hopper brief set --goal ...`) and add the work's product-level steps as todos (`hopper todo add`, see the `hopper` skill)
 
 ### 2. Make a plan
 - If the issue already has a detailed plan, skip to step 4 (Code)
@@ -97,7 +97,7 @@ Rewrite the brief, then end your turn.
 
 ## Keep the brief current
 
-Before ending every turn, rewrite the brief (`hopper brief set`, see the `hopper` skill): what's done, what's next, decisions and why. hopper holds the end of a turn that didn't rewrite it. Commands only Ben's laptop can run go in a run (`hopper run -f`); a local app you're working on gets attached (`hopper link`).
+Before ending every turn, rewrite the brief (`hopper brief set`, see the `hopper` skill) and bring the todos up to date: start the one you are on, mark finished ones done. hopper holds the end of a turn that didn't rewrite it. Commands only Ben's laptop can run go in a run (`hopper run -f`); a local app you're working on gets attached (`hopper link`).
 
 ## Review-loop follow-ups
 

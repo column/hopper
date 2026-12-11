@@ -1,11 +1,13 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 
 	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/store"
@@ -66,14 +68,14 @@ func (s *Service) raiseReview(ctx context.Context, sess *store.Session) (bool, e
 	return true, nil
 }
 
-// briefReview is a review card made from the task's brief: its status, and
-// its first next step.
+// briefReview is a review card made from the task's brief: its status, or
+// else what its todos say, and its first open todo.
 func (s *Service) briefReview(ctx context.Context, taskID string) (request.Review, error) {
 	current, err := s.briefOrEmpty(ctx, taskID)
 	if err != nil {
 		return request.Review{}, err
 	}
-	review := request.Review{Summary: request.SummaryWithin(current.Status)}
+	review := request.Review{Summary: request.SummaryWithin(cmp.Or(strings.TrimSpace(current.Status), todoSummary(current)))}
 	if review.Summary == "" {
 		review.Summary = noBriefSummary
 	}

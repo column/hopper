@@ -15,7 +15,7 @@ import (
 // beforePRRules add the coder's answers to Ben's card to the review loop's:
 // opening the PR is a brief, and a redirect adds a file.
 func beforePRRules() []fakeagent.Rule {
-	brief := fakeagent.Step{Hopper: []string{"brief", "set", "--goal", "Rename x", "--status", "Renamed x to y", "--todo", "Open the PR"}}
+	brief := fakeagent.Step{Hopper: []string{"brief", "set", "--goal", "Rename x", "--status", "Renamed x to y"}}
 	rules := []fakeagent.Rule{
 		{When: "Use the `pr` skill for e2e", Steps: []fakeagent.Step{brief}},
 		{When: "Ben reviewed the diff and sent comments", Steps: []fakeagent.Step{

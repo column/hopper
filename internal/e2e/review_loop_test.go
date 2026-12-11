@@ -17,7 +17,7 @@ import (
 // outside the worktree and sends it, then does what reviewed does on each
 // re-review.
 func reviewLoopRules(reviewed fakeagent.Rule) []fakeagent.Rule {
-	brief := fakeagent.Step{Hopper: []string{"brief", "set", "--goal", "Rename x", "--status", "Renamed x to y", "--todo", "Open the PR"}}
+	brief := fakeagent.Step{Hopper: []string{"brief", "set", "--goal", "Rename x", "--status", "Renamed x to y"}}
 	reviewed.When, reviewed.Has = "Use the `review-loop` skill for ", "You are the reviewer agent"
 	return []fakeagent.Rule{
 		{When: "Use the `code` skill", Steps: []fakeagent.Step{

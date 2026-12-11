@@ -14,7 +14,7 @@ import (
 // comments one thread per turn: the second reply only comes once hopper
 // blocks the turn for it.
 func reviewRoundsRules() []fakeagent.Rule {
-	brief := fakeagent.Step{Hopper: []string{"brief", "set", "--goal", "Rename x", "--status", "Renamed x to y", "--todo", "Open the PR"}}
+	brief := fakeagent.Step{Hopper: []string{"brief", "set", "--goal", "Rename x", "--status", "Renamed x to y"}}
 	rules := []fakeagent.Rule{
 		{When: "Use the `code` skill", Steps: []fakeagent.Step{
 			{Write: &fakeagent.Write{Path: "feature.txt", Text: "x\n"}},

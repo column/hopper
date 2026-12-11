@@ -386,7 +386,7 @@ func (s *Service) prCards(
 				return nil, err
 			}
 			card := request.Merge{PR: link, CI: string(now.CI), Approvals: now.Approvals(), Head: now.HeadSHA, Key: st.Key,
-				Summary: request.MergeSummaryWithin(cmp.Or(strings.TrimSpace(b.Status), now.Title))}
+				Summary: request.MergeSummaryWithin(cmp.Or(strings.TrimSpace(b.Status), todoSummary(b), now.Title))}
 			if !settings.BeforeMerge {
 				if reviewersOutstanding(prev, now, steps) {
 					slog.Info("ask before merging is off; waiting on reviewers before merging", "task", t.ID, "pr", now.Number)
