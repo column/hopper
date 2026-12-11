@@ -6,6 +6,7 @@ import { type Answer, type ApiError, type Request, type Row, type TailnetView } 
 import { useLive } from "~/api/live";
 import { useAnswer, useTask, useView } from "~/api/queries";
 import { Header } from "~/components/layout/Header";
+import { Mark } from "~/components/layout/Mark";
 import { ParentForm } from "~/chat/ParentForm";
 import { QueueActions } from "~/chat/QueueActions";
 import { QuickTaskForm } from "~/chat/QuickTaskForm";
@@ -144,7 +145,8 @@ export function QueuePage({ review = false }: { review?: boolean }) {
         defaultLayout={layout.defaultLayout}
         onLayoutChanged={layout.onLayoutChanged}
       >
-        <ResizablePanel id="queue" defaultSize="22%" minSize="264px" className={PANE}>
+        <ResizablePanel id="queue" defaultSize="22%" minSize="264px" className={`${PANE} relative isolate`}>
+          <Mark width={160} className="pointer-events-none absolute bottom-5 left-5 -z-10 opacity-[0.12] dark:opacity-[0.18]" />
           {view.error && <ErrorText className="m-3">{describe(view.error, tailnet)}</ErrorText>}
           <QueueActions
             onChat={(r: Row) => pick(r.id)}

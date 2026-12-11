@@ -21,12 +21,6 @@ body,
   height: 100%;
 }
 
-/* The header's ASCII hopper is drawn in pixels, outside the type scale. */
-.logo {
-  font-size: 10px;
-  line-height: 9px;
-}
-
 /* A character that is not plain ASCII in a run's command or target, and the
    code point of one that does not print. */
 .unusual-char {
