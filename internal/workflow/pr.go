@@ -180,6 +180,13 @@ func (s *Service) prStored(ctx context.Context, taskID string, now pr.Status) (p
 		return pr.Stored{}, err
 	}
 	st := pr.Stored{Asked: map[string]bool{}, Open: map[pr.StepKind]bool{}}
+	t, err := s.store.GetTask(ctx, taskID)
+	if err != nil {
+		return pr.Stored{}, err
+	}
+	if key := heldCloseKey(*t); key != "" {
+		st.Asked[key] = true
+	}
 	for _, r := range reqs {
 		kind, key, card := prCardOf(r)
 		if card == nil {
@@ -405,7 +412,11 @@ func (s *Service) prCards(
 			}
 			card := request.Close{PR: link, Ticket: t.Ticket, MergedAt: now.MergedAt, Key: st.Key,
 				Comment: closeComment(now, b), CloseState: s.config().Linear.CloseState}
-			cards = append(cards, raiseCard(t.ID, store.RequestClose, &card))
+			step, err := s.closeAfterRetro(ctx, t, &card)
+			if err != nil {
+				return nil, err
+			}
+			cards = append(cards, step.step())
 		case pr.AskCIFailed:
 			key, notes := st.Key, checkNotes(now)
 			cards = append(cards, func(ctx context.Context, tx store.Tx) error {

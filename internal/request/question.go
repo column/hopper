@@ -45,6 +45,12 @@ const (
 	// ActionPlanPause asks whether to pause a plan's child, as its planner
 	// proposed.
 	ActionPlanPause Action = "plan_pause"
+	// ActionRetroFollowUps asks whether to file the follow-ups a task's
+	// retro found, the question's notes, under the task's parent.
+	ActionRetroFollowUps Action = "retro_follow_ups"
+	// ActionRetroHopper asks whether to file what a task's retro found about
+	// hopper, the question's notes, in the hopper project.
+	ActionRetroHopper Action = "retro_hopper"
 )
 
 type Question struct {
@@ -74,7 +80,7 @@ func (q *Question) Validate() error {
 	}
 	switch q.Action {
 	case "", ActionStartFailed, ActionLoopCap, ActionReviewerSilent, ActionCIFailed, ActionPRComments, ActionConflict, ActionNoPR,
-		ActionLinearComment, ActionPlanFiling, ActionPlanPause:
+		ActionLinearComment, ActionPlanFiling, ActionPlanPause, ActionRetroFollowUps, ActionRetroHopper:
 		return nil
 	default:
 		return validate.Errorf("unknown question action %q", q.Action)

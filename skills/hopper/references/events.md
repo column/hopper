@@ -10,6 +10,7 @@ hopper tells you what happened. What to do next is your call; these are the usua
 | `` Use the `review-loop` skill for … You are the reviewer agent. `` | The `review-loop` skill: re-read the diff (the coder's note follows) and give a verdict. |
 | `` Use the `pr` skill for `` | The `pr` skill: Ben approved the diff, the branch has no open pull request, CI failed, the PR has merge conflicts, or Ben sent you comments on it. |
 | `` Use the `land` skill for `` | The `land` skill, with the land and deploy commands that follow. |
+| `` Use the `retro` skill for `` | The `retro` skill: the work landed or merged; a short look back before Ben's close card. |
 | `Ben sent you … from Linear` · `There is a new comment on` | Read it (`hopper ticket`) and weigh it by who wrote it. |
 | `Ben reviewed your work` · `Ben commented on your review` · `Ben commented on your docs` | Make the changes he asks for and reply to each thread. |
 | `Ben reviewed the diff and sent comments` | Do what he asks. Usually that's changes, then end your turn and hopper reviews again. If he asks for something else, like a commit, push or merge, do that. |

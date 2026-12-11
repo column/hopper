@@ -74,6 +74,7 @@ func (s *Service) readyFor(ctx context.Context, c ReadyCall) (string, error) {
 	var diff *diffSnapshot
 	var card request.Shape
 	var cardType store.RequestType
+	var closeCard closeStep
 	switch c.Stage {
 	case request.StageReview:
 		changed, err := git.HasChanges(ctx, t.Worktree)
@@ -93,8 +94,11 @@ func (s *Service) readyFor(ctx context.Context, c ReadyCall) (string, error) {
 			return "", err
 		}
 	case request.StageClose:
-		cardType = store.RequestClose
-		if card, err = s.readyCloseCard(ctx, *t, c.Summary); err != nil {
+		closing, err := s.readyCloseCard(ctx, *t, c.Summary)
+		if err != nil {
+			return "", err
+		}
+		if closeCard, err = s.closeAfterRetro(ctx, *t, closing); err != nil {
 			return "", err
 		}
 	}
@@ -170,8 +174,12 @@ func (s *Service) readyFor(ctx context.Context, c ReadyCall) (string, error) {
 			if id, err = raiseBenCard(ctx, tx, t.ID, sess.ID, review, diff); err != nil {
 				return err
 			}
-		case request.StageMerge, request.StageClose:
+		case request.StageMerge:
 			if id, err = createCard(ctx, tx, t.ID, cardType, card); err != nil {
+				return err
+			}
+		case request.StageClose:
+			if id, err = closeCard(ctx, tx); err != nil {
 				return err
 			}
 		}
@@ -284,7 +292,7 @@ func (s *Service) readyMergeCard(ctx context.Context, t store.Task, summary stri
 // readyCloseCard is the close card for work that merged or landed, with the
 // coder's summary on the ticket's comment. A task with no work is Ben's to
 // close by hand.
-func (s *Service) readyCloseCard(ctx context.Context, t store.Task, summary string) (request.Shape, error) {
+func (s *Service) readyCloseCard(ctx context.Context, t store.Task, summary string) (*request.Close, error) {
 	if repo, ok := s.landRepo(t); ok && t.Stage == store.StageLanded {
 		if repo.DeployCommand != "" && t.DeployedAt.IsZero() {
 			return nil, validate.Errorf("%s landed and is not deployed; deploy it and run hopper deployed", t.ID)

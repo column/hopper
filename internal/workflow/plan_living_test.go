@@ -426,8 +426,14 @@ func TestTheRetroWaitsOnBensDecisionsAndANewTicketCallsItOff(t *testing.T) {
 	if _, err := l.flow.Suggest(l.ctx, Suggestion{SessionID: sess.ID, What: "Cache the widgets", Why: "Reads are slow"}); err != nil {
 		t.Fatal(err)
 	}
-	l.setStage(schema.ID, store.StageLanded)
-	l.setStage(api.ID, store.StageLanded)
+	for _, c := range []*store.Task{schema, api} {
+		if _, err := l.store.UpdateTask(l.ctx, c.ID, func(t *store.Task) error {
+			t.Stage, t.Retro = store.StageLanded, store.RetroDone
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	l.pollPlans()
 	if retro := l.pending(l.plan.ID, MessagePlanRetro); len(retro) != 0 {
 		t.Fatalf("asked for the retro with a suggestion undecided: %+v", retro)

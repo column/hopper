@@ -392,6 +392,13 @@ func (s *Service) Answer(
 		}
 		return answered, 0, nil
 	}
+	if ok && isRetroAction(q.Action) {
+		answered, err := s.answerRetro(ctx, *req, a)
+		if err != nil {
+			return nil, 0, err
+		}
+		return answered, 0, nil
+	}
 	handled := ok && q.Action != ""
 	if e, ok := shape.(*request.Error); ok {
 		handled = true

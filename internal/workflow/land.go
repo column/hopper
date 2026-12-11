@@ -257,7 +257,7 @@ func (s *Service) landingTask(ctx context.Context, sessionID, verb string) (*sto
 }
 
 // landedCloseCard is the close card for work landed as sha, read before the
-// transaction that raises it.
+// transaction that raises it, or holds it for the retro.
 func (s *Service) landedCloseCard(ctx context.Context, t store.Task, repo config.Repo, sha string, deployed bool) (checkpointStep, error) {
 	b, err := s.briefOrEmpty(ctx, t.ID)
 	if err != nil {
@@ -269,7 +269,11 @@ func (s *Service) landedCloseCard(ctx context.Context, t store.Task, repo config
 	}
 	card := request.Close{Landed: &landed, Ticket: t.Ticket, Key: "close:landed:" + sha,
 		Comment: landedComment(landed, b), CloseState: s.config().Linear.CloseState}
-	return raiseCard(t.ID, store.RequestClose, &card), nil
+	step, err := s.closeAfterRetro(ctx, t, &card)
+	if err != nil {
+		return nil, err
+	}
+	return step.step(), nil
 }
 
 func landedComment(l request.Landed, b *store.Brief) string {

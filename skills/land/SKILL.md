@@ -40,7 +40,7 @@ git rebase origin/main
 hopper landed <commit>
 ```
 - hopper checks that origin's main has the commit and moves the task to stage landed.
-- **With no deploy command**, this ends the work and raises Ben's close card, whose comment for the ticket comes from your brief: rewrite the brief first (step 6), then run it, and end your turn.
+- **With no deploy command**, this ends the work: rewrite the brief first (step 6), then run it, and end your turn. hopper then asks you for a retro, and raises Ben's close card after it, with a comment for the ticket from your brief.
 
 ### 5. Deploy
 - Deploy from exactly origin's main, never your branch, so you don't roll back what landed after you:
@@ -49,7 +49,7 @@ hopper landed <commit>
   git checkout --detach origin/main
   ```
 - Run the deploy command from the worktree's root. It may restart hopper's daemon; your session keeps running.
-- **If it succeeds:** rewrite the brief (step 6), then run `hopper deployed`, which ends the work and raises Ben's close card.
+- **If it succeeds:** rewrite the brief (step 6), then run `hopper deployed`, which ends the work. hopper then asks you for a retro, and raises Ben's close card after it.
 - **If it fails because of your change:** fix forward as in step 3, run `hopper landed <commit>` with the fix's commit, and deploy again.
 - **If it fails for anything else:** ask Ben with `hopper ask`, with what it printed, and end your turn.
 

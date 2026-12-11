@@ -74,7 +74,20 @@ type Task struct {
 	// nothing and started by nothing until it is resumed.
 	PausedAt    time.Time `json:"paused_at,omitzero"`
 	PauseReason string    `json:"pause_reason,omitempty"`
+	// Retro is where the task's retro stands. HeldClose is the close card
+	// held back while it runs, as its JSON payload.
+	Retro     RetroState `json:"retro,omitempty"`
+	HeldClose string     `json:"held_close,omitempty"`
 }
+
+// RetroState is where a task's retro stands: none asked yet, asked of the
+// coder, or over.
+type RetroState string
+
+const (
+	RetroAsked RetroState = "asked"
+	RetroDone  RetroState = "done"
+)
 
 // Paused reports whether the task is paused.
 func (t Task) Paused() bool { return !t.PausedAt.IsZero() }
@@ -85,7 +98,7 @@ type TaskFilter struct {
 
 const taskColumns = `id, kind, ticket, title, repo, parent_id, branch, worktree, stage, autonomy,
 pr_url, snooze_until, snooze_reason, created_at, closed_at, start_error, start_attempts, landed_sha, deployed_at, approval_action, approval_patch,
-paused_at, pause_reason`
+paused_at, pause_reason, retro, held_close`
 
 // CreateTask creates the task and the waits it starts with, which may leave
 // TaskID empty.
@@ -167,7 +180,7 @@ func (s *Store) createTaskTx(ctx context.Context, tx *sql.Tx, t Task) (*Task, er
 func insertTask(ctx context.Context, tx *sql.Tx, now time.Time, t *Task) error {
 	_, err := tx.ExecContext(ctx, `
 INSERT INTO task (`+taskColumns+`)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, taskValues(t)...)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, taskValues(t)...)
 	if err != nil {
 		return fmt.Errorf("insert task: %w", err)
 	}
@@ -329,7 +342,9 @@ SET
     approval_action = ?,
     approval_patch = ?,
     paused_at = ?,
-    pause_reason = ?
+    pause_reason = ?,
+    retro = ?,
+    held_close = ?
 WHERE id = ?`, append(values[1:], id)...)
 	if err != nil {
 		return nil, fmt.Errorf("update task %s: %w", id, err)
@@ -373,7 +388,7 @@ func scanTask(row rowScanner) (*Task, error) {
 		&t.ID, &t.Kind, &t.Ticket, &t.Title, &t.Repo, &t.ParentID, &t.Branch, &t.Worktree, &t.Stage, &t.Autonomy,
 		&t.PRURL, &snoozeUntil, &t.SnoozeReason, &createdAt, &closedAt, &t.StartError, &t.StartAttempts,
 		&t.LandedSHA, &deployedAt, &t.ApprovalAction, &t.ApprovalPatch,
-		&pausedAt, &t.PauseReason,
+		&pausedAt, &t.PauseReason, &t.Retro, &t.HeldClose,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, err
@@ -413,7 +428,7 @@ func taskValues(t *Task) []any {
 		t.PRURL, formatTime(t.SnoozeUntil), t.SnoozeReason, formatTime(t.CreatedAt), formatTime(t.ClosedAt),
 		t.StartError, t.StartAttempts, t.LandedSHA, formatTime(t.DeployedAt),
 		t.ApprovalAction, t.ApprovalPatch,
-		formatTime(t.PausedAt), t.PauseReason,
+		formatTime(t.PausedAt), t.PauseReason, t.Retro, t.HeldClose,
 	}
 }
 

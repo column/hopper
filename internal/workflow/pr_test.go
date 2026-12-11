@@ -229,6 +229,7 @@ func TestThePRIsFollowedFromCIToMerge(t *testing.T) {
 	if got := r.waits(); got != nil {
 		t.Errorf("waits once merged = %v", got)
 	}
+	takeRetro(t, r.store, r.flow, r.task.ID, nil)
 	c := payloadOf[request.Close](t, r.only(store.RequestClose))
 	wantComment := "Merged in https://github.com/column/hopper/pull/7.\n\nFixed the thing.\n\nDone:\n- Fixed it\n- Tested it"
 	if c.Ticket != "ENG-1" || c.Comment != wantComment || c.CloseState != "Validation" || c.MergedAt.IsZero() {
@@ -389,6 +390,7 @@ func TestKeepOpenNeedsAReasonAndDoesNothing(t *testing.T) {
 	r := newPRRig(t, "reviewers: skip")
 	r.apply(openPR(func(s *pr.Status) { s.CI = pr.CIFailing }))
 	r.apply(openPR(func(s *pr.Status) { s.State = pr.Merged }))
+	takeRetro(t, r.store, r.flow, r.task.ID, nil)
 	open := r.open()
 	if len(open) != 1 || open[0].Type != store.RequestClose {
 		t.Fatalf("open = %+v, want the ci_failed question cancelled and the close card", open)
@@ -409,6 +411,7 @@ func TestCloseStopsRemovesPostsAndMoves(t *testing.T) {
 	t.Parallel()
 	r := newPRRig(t, "reviewers: skip")
 	r.apply(openPR(func(s *pr.Status) { s.State = pr.Merged }))
+	takeRetro(t, r.store, r.flow, r.task.ID, nil)
 	card := r.only(store.RequestClose)
 	worktree := r.task.Worktree
 	if _, err := os.Stat(worktree); err != nil {
@@ -453,6 +456,7 @@ func TestACloseThatFailsPartWayCanBeTriedAgain(t *testing.T) {
 	t.Parallel()
 	r := newPRRig(t, "reviewers: skip")
 	r.apply(openPR(func(s *pr.Status) { s.State = pr.Merged }))
+	takeRetro(t, r.store, r.flow, r.task.ID, nil)
 	card := r.only(store.RequestClose)
 	r.linear.RateLimit(1)
 	if err := r.answer(card.ID, request.Answer{Option: request.OptionClose}); err == nil {

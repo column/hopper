@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -208,10 +209,26 @@ func TestReadyMergeAndCloseRaiseBensCards(t *testing.T) {
 	if h.request(id).State != store.RequestCancelled {
 		t.Errorf("the merge card is still open")
 	}
-	c := payloadOf[request.Close](t, *h.request(closeID))
+	c := payloadOf[request.Close](t, h.closeAfterRetro(closeID))
 	if c.PR.Number != 7 || c.Comment != "Merged in https://github.com/column/hopper/pull/7.\n\nShipped the rename." {
 		t.Errorf("close card = %+v", c)
 	}
+}
+
+// closeAfterRetro checks that ready close held its card, id empty, for the
+// retro, plays the retro, and returns the close card it then raised.
+func (h *harness) closeAfterRetro(id string) store.Request {
+	h.t.Helper()
+	if id != "" {
+		h.t.Fatalf("ready close raised %s before the retro", id)
+	}
+	takeRetro(h.t, h.store, h.flow, h.task.ID, nil)
+	open := h.open()
+	i := slices.IndexFunc(open, func(r store.Request) bool { return r.Type == store.RequestClose })
+	if i < 0 {
+		h.t.Fatalf("open after the retro = %+v, want the close card", open)
+	}
+	return open[i]
 }
 
 func TestReadyCloseAfterLanding(t *testing.T) {
@@ -238,7 +255,7 @@ func TestReadyCloseAfterLanding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := payloadOf[request.Close](t, *h.request(id))
+	c := payloadOf[request.Close](t, h.closeAfterRetro(id))
 	if c.Landed == nil || c.Landed.SHA != sha || !c.Landed.Deployed ||
 		c.Comment != "Landed on main in https://github.com/column/hopper/commit/"+sha+".\n\nLanded the rename." {
 		t.Errorf("close card = %+v", c)

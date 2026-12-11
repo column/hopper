@@ -166,6 +166,7 @@ func TestLandedThenDeployedRaisesTheCloseCard(t *testing.T) {
 	if deployed.Stage != store.StageLanded || deployed.DeployedAt.IsZero() {
 		t.Errorf("task = %s deployed at %v", deployed.Stage, deployed.DeployedAt)
 	}
+	takeRetro(t, h.store, h.flow, h.task.ID, nil)
 	open := h.open()
 	if len(open) != 1 || open[0].Type != store.RequestClose {
 		t.Fatalf("open = %+v, want the close card", open)
@@ -203,6 +204,7 @@ func TestLandedWithoutADeployCommandRaisesTheCloseCard(t *testing.T) {
 	if _, err := h.flow.Landed(h.ctx, h.sess.ID, sha); err != nil {
 		t.Fatalf("landed: %v", err)
 	}
+	takeRetro(t, h.store, h.flow, h.task.ID, nil)
 	open := h.open()
 	if len(open) != 1 || open[0].Type != store.RequestClose {
 		t.Fatalf("open = %+v, want the close card", open)
@@ -275,6 +277,7 @@ func TestBensWordsLetTheCoderOfAPRRepoLandTheDiffHeSaw(t *testing.T) {
 	if landed.Stage != store.StageLanded || landed.LandedSHA != sha {
 		t.Errorf("task = %s %q, want landed as %s", landed.Stage, landed.LandedSHA, sha)
 	}
+	takeRetro(t, h.store, h.flow, h.task.ID, nil)
 	if open := h.open(); len(open) != 1 || open[0].Type != store.RequestClose {
 		t.Errorf("open = %+v, want the close card", open)
 	}

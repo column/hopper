@@ -231,7 +231,11 @@ func (s *Service) followPlan(ctx context.Context, t store.Task) error {
 	if err != nil {
 		return err
 	}
-	allEnded := len(open) == 0 && (read || s.linear == nil) && undecided(p, cards) == ""
+	retroRunning, err := s.childRetroRunning(ctx, t)
+	if err != nil {
+		return err
+	}
+	allEnded := len(open) == 0 && retroRunning == "" && (read || s.linear == nil) && undecided(p, cards) == ""
 	if len(news) == 0 && (!allEnded || p.RetroAsked) {
 		return nil
 	}
@@ -287,6 +291,11 @@ func (s *Service) PlanRetro(ctx context.Context, sessionID, docID string) (*stor
 	if err != nil {
 		return nil, err
 	}
+	if child, err := s.childRetroRunning(ctx, *t); err != nil {
+		return nil, err
+	} else if child != "" {
+		return nil, validate.Errorf("%s has its retro running or still to come, which can suggest more; hopper asks for the plan's retro once it ends", child)
+	}
 	var done *store.Task
 	err = s.store.InTx(ctx, func(tx store.Tx) error {
 		cur, err := tx.GetTask(ctx, t.ID)
@@ -324,6 +333,51 @@ func (s *Service) PlanRetro(ctx context.Context, sessionID, docID string) (*stor
 	}
 	slog.Info("plan done", "task", t.ID, "ticket", t.Ticket, "retro", item.DocID)
 	return done, nil
+}
+
+// childRetroRunning names a child of the plan whose own retro is running or
+// still to come, which may suggest changes, or is empty when none is. A
+// child landed or merged counts as ended for its news, but the plan is not
+// done before its retro is.
+func (s *Service) childRetroRunning(ctx context.Context, t store.Task) (string, error) {
+	children, err := s.planChildren(ctx, t)
+	if err != nil {
+		return "", err
+	}
+	for _, c := range children {
+		expected, err := s.retroExpected(ctx, c.task)
+		if err != nil {
+			return "", err
+		}
+		if expected {
+			return cmp.Or(c.task.Ticket, c.task.ID), nil
+		}
+	}
+	return "", nil
+}
+
+// retroExpected reports whether the open task's retro is running, or is
+// still to be asked: its coder is live and no close card has been raised,
+// as between landing and the deploy, or a merge and the next look at the PR.
+func (s *Service) retroExpected(ctx context.Context, t store.Task) (bool, error) {
+	if t.Stage == store.StageClosed || t.Retro == store.RetroDone {
+		return false, nil
+	}
+	if t.Retro == store.RetroAsked {
+		return true, nil
+	}
+	sessions, err := s.store.ListSessions(ctx, store.SessionFilter{TaskID: t.ID})
+	if err != nil {
+		return false, err
+	}
+	if !slices.ContainsFunc(sessions, func(sess store.Session) bool { return sess.Role == store.SessionRoleMain }) {
+		return false, nil
+	}
+	closes, err := s.store.ListRequests(ctx, store.RequestFilter{TaskID: t.ID, Type: store.RequestClose, IncludeClosed: true})
+	if err != nil {
+		return false, err
+	}
+	return len(closes) == 0, nil
 }
 
 // undecided names what the plan still waits on Ben for, a revision on his
