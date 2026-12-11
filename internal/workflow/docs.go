@@ -58,6 +58,26 @@ func (s *Service) snapshotDiff(ctx context.Context, taskID string) (*diffSnapsho
 	if err != nil {
 		return nil, err
 	}
+	if len(diff) == 0 && pushedUnapproved(*t) {
+		c, err := git.CommitChange(ctx, t.Worktree, t.LandedSHA)
+		if err != nil {
+			return nil, err
+		}
+		return s.snapshotChange(ctx, *t, c)
+	}
+	return s.snapshot(ctx, *t, diff)
+}
+
+// snapshotChange snapshots the diff of change c, in the task's worktree.
+func (s *Service) snapshotChange(ctx context.Context, t store.Task, c git.Change) (*diffSnapshot, error) {
+	diff, err := c.Diff(ctx, t.Worktree)
+	if err != nil {
+		return nil, err
+	}
+	return s.snapshot(ctx, t, diff)
+}
+
+func (s *Service) snapshot(ctx context.Context, t store.Task, diff []byte) (*diffSnapshot, error) {
 	if len(diff) == 0 {
 		return nil, nil
 	}
@@ -69,7 +89,7 @@ func (s *Service) snapshotDiff(ctx context.Context, taskID string) (*diffSnapsho
 		return &diffSnapshot{patch: patch}, nil
 	}
 	diff, title := trimDiff(diff, maxDiffBytes)
-	dir := filepath.Join(s.docsDir, taskID)
+	dir := filepath.Join(s.docsDir, t.ID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("make %s: %w", dir, err)
 	}

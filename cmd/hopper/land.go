@@ -1,11 +1,13 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/spf13/cobra"
 
 	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/workflow"
 )
 
 var landedCmd = &cobra.Command{
@@ -45,23 +47,58 @@ the task.`,
 	},
 }
 
+var landCmd = &cobra.Command{
+	Use:   "land",
+	Short: "Check your task's work before you land it on main",
+}
+
+var landCheckCmd = &cobra.Command{
+	Use:   "check",
+	Short: "Check that your rebased work is still the change that was approved",
+	Long: `For a repo that lands on main: run it after rebasing onto origin's main and
+before the land command. hopper compares the change your committed HEAD
+carries with the one approved. When it is the same work, it says to land
+it. When the rebase changed the work, it exits non-zero and sends what
+changed to the reviewer agent (or to Ben with the agent review off): do not
+land or deploy, and end your turn. hopper sends you the land skill again
+once the change is approved.`,
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		var check workflow.LandCheck
+		if err := callAgent(cmd, "land check", "task.land_check", map[string]any{}, &check); err != nil {
+			return err
+		}
+		if !check.Approved {
+			return errors.New(check.Message)
+		}
+		fmt.Println(check.Message)
+		return nil
+	},
+}
+
 func callLand(cmd *cobra.Command, command, method string, params map[string]any) (*store.Task, error) {
-	sessionID, err := agentSession(command)
-	if err != nil {
-		return nil, err
-	}
-	c, err := daemonClient()
-	if err != nil {
-		return nil, err
-	}
-	params["session_id"] = sessionID
 	var t store.Task
-	if err := c.Call(cmd.Context(), method, params, &t); err != nil {
+	if err := callAgent(cmd, command, method, params, &t); err != nil {
 		return nil, err
 	}
 	return &t, nil
 }
 
+// callAgent calls method as the session the command runs in.
+func callAgent(cmd *cobra.Command, command, method string, params map[string]any, result any) error {
+	sessionID, err := agentSession(command)
+	if err != nil {
+		return err
+	}
+	c, err := daemonClient()
+	if err != nil {
+		return err
+	}
+	params["session_id"] = sessionID
+	return c.Call(cmd.Context(), method, params, result)
+}
+
 func init() {
-	rootCmd.AddCommand(landedCmd, deployedCmd)
+	landCmd.AddCommand(landCheckCmd)
+	rootCmd.AddCommand(landedCmd, deployedCmd, landCmd)
 }

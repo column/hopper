@@ -11,7 +11,7 @@ Land the approved work for the Linear issue named in hopper's message, then depl
 - **Input:** Linear Issue ID, and the land and deploy commands in hopper's message (`Land command: ...`, then `Deploy command: ...` or `No deploy command.`)
 - **Goal:** The work on origin's main as one commit, deployed, and hopper told
 
-Ben approved this diff, on his card or in his own words. hopper accepts the land only for the diff he saw: if you change the code after his approval, put it in front of him again first. **Do not open a pull request or push your branch**: the land command is the only way onto main.
+This diff was approved, by Ben on his card or in his own words, or by the reviewer agent. hopper accepts the land only for the change that was approved: if you change the code after the approval, put it in front of Ben again first. **Do not open a pull request or push your branch**: the land command is the only way onto main, and only after `hopper land check` says to land.
 
 ## Steps
 Complete each step sequentially.
@@ -28,32 +28,42 @@ git rebase origin/main
 ```
 - Resolve any conflicts, and re-run the tests if the rebase brought in changes.
 
-### 3. Land
+### 3. Check the rebased change
+```
+hopper land check
+```
+- hopper compares the change your committed HEAD now carries with the one that was approved. A rebase that replayed your work cleanly, even if it moved the lines around it, passes: go on to step 4.
+- **If it refuses because the rebase changed your work** (a resolved conflict, usually), hopper has sent what changed to the reviewer agent, or to Ben. **Do not run the land command, push or deploy.** Rewrite the brief to say the rebase is being reviewed, and end your turn. hopper sends you this skill again once the change is approved, or the reviewer's feedback through the review loop.
+- If it refuses for anything else (uncommitted files, nothing to land), fix that and run it again.
+
+### 4. Land
 - Run the land command from the worktree's root, exactly as given. Check how it quotes the title first: a `"`, `` ` `` or `$` needs escaping, and make wants `$` written as `$$`.
 - It lists the files the commit changes, which should be only your ticket's, and prints the commit it landed (`landed <commit>`).
-- **If it refuses** (uncommitted files, HEAD not on top of origin/main, a push rejected because main moved): fix that and go back to step 2.
-- **If something you landed breaks:** it is on main already, so fix forward: commit the fix, then steps 2 and 3 again. The fix's commit is the one you report.
+- **If it refuses** (uncommitted files, HEAD not on top of origin/main, a push rejected because main moved): fix that and go back to step 2. A rebase onto a main that moved needs `hopper land check` again.
+- **If something you landed breaks:** it is on main already, so fix forward: commit the fix, then steps 2 to 4 again. The fix's commit is the one you report.
 - **If you're stuck after two tries:** ask Ben with `hopper ask`, with what you ran and what it printed, and end your turn.
 
-### 4. Tell hopper it landed
+### 5. Tell hopper it landed
 ```
 hopper landed <commit>
 ```
 - hopper checks that origin's main has the commit and moves the task to stage landed.
-- **With no deploy command**, this ends the work: rewrite the brief first (step 6), then run it, and end your turn. hopper then asks you for a retro, and raises Ben's close card after it, with a comment for the ticket from your brief.
+- **If it refuses and says not to deploy** (the commit is not the approved change, or its rebase is still in review), the reviewer agent has it. It is on main already, but **do not deploy it**, and don't ask Ben to record it: end your turn. hopper tells you what to do once it is approved.
+- **With no deploy command**, this ends the work: rewrite the brief first (step 7), then run it, and end your turn. hopper then asks you for a retro, and raises Ben's close card after it, with a comment for the ticket from your brief.
 
-### 5. Deploy
+### 6. Deploy
+- Deploy only after `hopper landed` accepted the commit. Never deploy work hopper refused.
 - Deploy from exactly origin's main, never your branch, so you don't roll back what landed after you:
   ```
   git fetch origin
   git checkout --detach origin/main
   ```
 - Run the deploy command from the worktree's root. It may restart hopper's daemon; your session keeps running.
-- **If it succeeds:** rewrite the brief (step 6), then run `hopper deployed`, which ends the work. hopper then asks you for a retro, and raises Ben's close card after it.
-- **If it fails because of your change:** fix forward as in step 3, run `hopper landed <commit>` with the fix's commit, and deploy again.
+- **If it succeeds:** rewrite the brief (step 7), then run `hopper deployed`, which ends the work. hopper then asks you for a retro, and raises Ben's close card after it.
+- **If it fails because of your change:** fix forward as in step 4, run `hopper landed <commit>` with the fix's commit, and deploy again.
 - **If it fails for anything else:** ask Ben with `hopper ask`, with what it printed, and end your turn.
 
-### 6. All done
+### 7. All done
 Before the step that ends the work, rewrite the brief (`hopper brief set`). hopper's page shows the landed commit and the deploy by itself, and the close card's comment for the ticket starts with them, so the status says only what they don't: what shipped, and anything Ben should know before he closes the task. Then end your turn. Closing the task from Ben's card moves the ticket; don't do anything else.
 
 ## Response style

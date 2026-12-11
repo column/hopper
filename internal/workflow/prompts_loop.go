@@ -115,6 +115,78 @@ func landMessage(tk Ticket, repo config.Repo) string {
 	return b.String()
 }
 
+// landPushedMessage sends the coder back to the land skill once the change
+// it landed without approval is approved.
+func landPushedMessage(tk Ticket, repo config.Repo, sha string) string {
+	head, commands, _ := strings.Cut(landMessage(tk, repo), "\n\n")
+	return fmt.Sprintf("%s\n\nThe change is approved, and it is on main already as %s. If you have changed nothing since, "+
+		"go straight to step 5: run `hopper landed %s`, then deploy. If you made a fix, land it as the skill says "+
+		"and give `hopper landed` the fix's commit.\n\n%s", head, sha, sha, commands)
+}
+
+// rebaseReviewMaxDiff bounds the range-diff a rebase review's message
+// carries; a longer one is left to the command that prints it.
+const rebaseReviewMaxDiff = 12000
+
+// rebaseReviewMessage sends the reviewer what rebasing the approved change
+// onto main changed in it.
+func rebaseReviewMessage(tk Ticket, r rebase) string {
+	var b strings.Builder
+	b.WriteString(useSkill("review", tk))
+	b.WriteString(" This is a rebase review: the change was approved, then rebasing it onto origin's main changed its diff")
+	if r.landed != "" {
+		fmt.Fprintf(&b, ", and the coder landed it on main as %s before it was approved again", r.landed)
+	}
+	b.WriteString(". Review only what the rebase changed, such as how conflicts were resolved and whether the result " +
+		"still does what was approved, not the whole change again. Do not edit files, create commits, or otherwise change the worktree.\n\n")
+	if !r.found {
+		fmt.Fprintf(&b, "hopper could not find the approved change in the worktree's reflog to compare with, "+
+			"so review the whole rebased change: `git diff %s %s`.", r.now.Base, r.now.Tip)
+		return b.String()
+	}
+	fmt.Fprintf(&b, "What the rebase changed, from `git range-diff --creation-factor=100 %s..%s %s..%s`:",
+		r.was.Base, r.was.Tip, r.now.Base, r.now.Tip)
+	if len(r.rangeDiff) > rebaseReviewMaxDiff {
+		b.WriteString(" it is too long to show here, so run that command in the worktree.")
+		return b.String()
+	}
+	fmt.Fprintf(&b, "\n\n```\n%s\n```", strings.TrimRight(string(r.rangeDiff), "\n"))
+	return b.String()
+}
+
+// rebaseRefused tells the coder its rebased change went to be approved
+// again, by the reviewer agent or by Ben.
+func rebaseRefused(toReviewer bool, landed string) string {
+	to := "Ben"
+	if toReviewer {
+		to = "the reviewer agent"
+	}
+	if landed != "" {
+		return fmt.Sprintf("%s is not the change that was approved: rebasing it changed the diff. hopper sent what changed to %s. "+
+			"It is on main already, but do not deploy it: end your turn. hopper tells you what to do once the change is approved.", landed, to)
+	}
+	return fmt.Sprintf("The rebase changed the approved diff, so it has to be approved again. hopper sent what changed to %s. "+
+		"Do not run the land command or deploy: end your turn. hopper sends you the `land` skill again once the change is approved.", to)
+}
+
+func landedInReview(sha string) string {
+	return fmt.Sprintf("%s landed while the reviewer agent is still checking the rebase. It is on main already, but do not deploy it: "+
+		"end your turn. hopper tells you what to do once the change is approved.", sha)
+}
+
+func rebaseMoved() string {
+	return "The change in the worktree is not the one this round sent you: it changed since. " +
+		"Review it as it is now, what changed against the approved change, and give your verdict again."
+}
+
+func rebaseApproved(summary string) string {
+	return "The reviewer agent approved the rebased change: " + summary
+}
+
+func rebaseSummary() string {
+	return "Rebasing the approved change onto main changed its diff; approve it again to land it."
+}
+
 func openPRAgainMessage(tk Ticket) string {
 	return useSkill("pr", tk) + " The branch has no open pull request."
 }

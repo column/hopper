@@ -127,12 +127,8 @@ func OnOriginHead(ctx context.Context, dir, rev string) (string, error) {
 // default branch: a changed or untracked file, or a commit origin/HEAD does
 // not have.
 func HasChanges(ctx context.Context, dir string) (bool, error) {
-	status, err := Output(ctx, dir, "status", "--porcelain", "--untracked-files=all")
-	if err != nil {
-		return false, err
-	}
-	if status != "" {
-		return true, nil
+	if dirty, err := Uncommitted(ctx, dir); err != nil || dirty {
+		return dirty, err
 	}
 	base, err := OriginHead(ctx, dir)
 	if err != nil {

@@ -39,6 +39,7 @@ func (srv *Server) registerMethods() map[string]Handler {
 		"task.agent":       srv.taskAgent,
 		"task.restart":     srv.taskRestart,
 		"task.landed":      srv.taskLanded,
+		"task.land_check":  srv.taskLandCheck,
 		"task.deployed":    srv.taskDeployed,
 		"task.ready":       srv.taskReady,
 		"task.set":         srv.taskSet,

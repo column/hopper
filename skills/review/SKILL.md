@@ -34,6 +34,8 @@ Code on the worktree will be unstaged — this is expected and normal. Do not me
 - If both diffs are empty, the coding agent likely hasn't started yet — report this rather than reviewing unchanged code.
 - Read any new or heavily modified files in full to understand the broader context
 
+**A rebase review** is different: hopper's message says the approved change was rebased onto main and its diff changed, and gives the range-diff between the two. Review only what that range-diff shows, mostly how conflicts were resolved and whether the result still does what was approved. Don't review the rest of the change again; it was approved.
+
 ### 3. Review the code
 Evaluate the changes against these criteria:
 

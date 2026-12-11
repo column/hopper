@@ -91,8 +91,12 @@ func (s *Service) land(taskID string, repo config.Repo, chose string) checkpoint
 			if err != nil {
 				return err
 			}
+			body := landMessage(s.ticketFor(ctx, *t), repo)
+			if pushedUnapproved(*t) {
+				body = landPushedMessage(s.ticketFor(ctx, *t), repo, t.LandedSHA)
+			}
 			return s.Queue(ctx, tx, store.Message{
-				TaskID: taskID, Role: store.SessionRoleMain, Kind: MessageLand, Body: withChoice(landMessage(s.ticketFor(ctx, *t), repo), chose),
+				TaskID: taskID, Role: store.SessionRoleMain, Kind: MessageLand, Body: withChoice(body, chose),
 			})
 		})
 	}
@@ -127,8 +131,17 @@ func (s *Service) Landed(ctx context.Context, sessionID, rev string) (*store.Tas
 	if err != nil {
 		return nil, fmt.Errorf("check %s is on origin: %w", rev, err)
 	}
+	if t.Stage == store.StageReview {
+		held, err := s.holdLanded(ctx, *t, sha)
+		if err != nil {
+			return nil, err
+		}
+		if held {
+			return nil, validate.Errorf("%s", landedInReview(sha))
+		}
+	}
 	if !relandable(*t, repo) {
-		if err := s.checkApproval(ctx, *t, request.DoLand, sha); err != nil {
+		if t, err = s.approvedToLand(ctx, *t, sha); err != nil {
 			return nil, err
 		}
 	}
@@ -169,6 +182,28 @@ func (s *Service) Landed(ctx context.Context, sessionID, rev string) (*store.Tas
 // no approval of its own.
 func relandable(t store.Task, repo config.Repo) bool {
 	return t.Stage == store.StageLanded && repo.DeployCommand != "" && t.DeployedAt.IsZero()
+}
+
+// approvedToLand refuses commit unless it is the change approved, and returns
+// the task as it is after the check. A commit of a task in stage landing that
+// is not goes back to the reviewer as a rebase review: it is on main already,
+// but not deployed or recorded until it is approved again.
+func (s *Service) approvedToLand(ctx context.Context, t store.Task, commit string) (*store.Task, error) {
+	if t.Stage != store.StageLanding {
+		return &t, s.checkApproval(ctx, t, request.DoLand, commit)
+	}
+	c, err := git.CommitChange(ctx, t.Worktree, commit)
+	if err != nil {
+		return nil, fmt.Errorf("read the change %s carries: %w", commit, err)
+	}
+	check, err := s.checkLanding(ctx, t, c, commit)
+	if err != nil {
+		return nil, err
+	}
+	if !check.Approved {
+		return nil, validate.Errorf("%s", check.Message)
+	}
+	return s.store.GetTask(ctx, t.ID)
 }
 
 // checkApproval refuses commit unless Ben's answer on the diff approved want, by

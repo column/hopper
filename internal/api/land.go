@@ -34,3 +34,16 @@ func (srv *Server) taskDeployed(ctx context.Context, params json.RawMessage) (an
 	}
 	return srv.flow.Deployed(ctx, p.SessionID)
 }
+
+func (srv *Server) taskLandCheck(ctx context.Context, params json.RawMessage) (any, error) {
+	var p struct {
+		SessionID string `json:"session_id"`
+	}
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	if err := required("session_id", p.SessionID); err != nil {
+		return nil, err
+	}
+	return srv.flow.LandCheck(ctx, p.SessionID)
+}

@@ -56,7 +56,7 @@ the review card hopper raises for him. End your turn after approving.`,
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Approved round %d; Ben has the review. End your turn now.\n", l.Round-1)
+		fmt.Printf("Approved round %d. End your turn now.\n", l.Round-1)
 		return nil
 	},
 }

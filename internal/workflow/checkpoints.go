@@ -72,6 +72,32 @@ func (s *Service) toBen(
 	review request.Review,
 	diff *diffSnapshot,
 ) error {
+	return s.benReview(ctx, tx, taskID, l, coder, review, diff, false)
+}
+
+// askBen is toBen that raises Ben's card whatever the before_pr setting.
+func (s *Service) askBen(
+	ctx context.Context,
+	tx store.Tx,
+	taskID string,
+	l *store.Loop,
+	coder string,
+	review request.Review,
+	diff *diffSnapshot,
+) error {
+	return s.benReview(ctx, tx, taskID, l, coder, review, diff, true)
+}
+
+func (s *Service) benReview(
+	ctx context.Context,
+	tx store.Tx,
+	taskID string,
+	l *store.Loop,
+	coder string,
+	review request.Review,
+	diff *diffSnapshot,
+	always bool,
+) error {
 	l.Phase = store.LoopPhaseBen
 	l.WaitingOn = store.WaitingOnBen
 	if err := tx.SaveLoop(ctx, l); err != nil {
@@ -91,6 +117,17 @@ func (s *Service) toBen(
 	_, review.Lands = s.landRepo(*t)
 	review.Stage = request.StageBen
 	review.Options = s.defaultOptions(*t, request.StageBen)
+	if !always {
+		// A rebase that changed approved work is never approved unseen.
+		events, err := tx.CurrentLoopEvents(ctx, taskID)
+		if err != nil {
+			return err
+		}
+		_, always = lastRebaseRound(events)
+	}
+	if always {
+		return raiseBeforePR(ctx, tx, taskID, coder, review, diff)
+	}
 	return s.checkpoint(ctx, tx, taskID, request.CheckpointBeforePR, func(ctx context.Context, tx store.Tx) error {
 		return raiseBeforePR(ctx, tx, taskID, coder, review, diff)
 	}, s.autoApprove(taskID, diff))

@@ -36,6 +36,9 @@ const (
 	LoopApprove  LoopEventType = "approve"
 	LoopReady    LoopEventType = "ready"
 	LoopRereview LoopEventType = "rereview"
+	// LoopRebase opens a loop that reviews what rebasing approved work onto
+	// main changed in it.
+	LoopRebase LoopEventType = "rebase"
 	// LoopReset marks where a reset loop ended. The events before it are
 	// history; the loop that follows starts again from round one.
 	LoopReset LoopEventType = "reset"
@@ -159,7 +162,7 @@ WHERE
 // loop.<type>.
 func (tx Tx) AddLoopEvent(ctx context.Context, e LoopEvent) (*LoopEvent, error) {
 	switch e.Type {
-	case LoopFeedback, LoopApprove, LoopReady, LoopRereview:
+	case LoopFeedback, LoopApprove, LoopReady, LoopRereview, LoopRebase:
 	default:
 		return nil, fmt.Errorf("add loop event for %s: unknown type %q", e.TaskID, e.Type)
 	}
@@ -184,17 +187,23 @@ func (s *Store) ListLoopEvents(ctx context.Context, taskID string) ([]LoopEvent,
 
 // CurrentLoopEvents returns the events of the task's current loop, oldest
 // first: those after the last reset.
+func (s *Store) CurrentLoopEvents(ctx context.Context, taskID string) ([]LoopEvent, error) {
+	events, err := listLoopEvents(ctx, s.db, taskID)
+	return afterReset(events), err
+}
+
 func (tx Tx) CurrentLoopEvents(ctx context.Context, taskID string) ([]LoopEvent, error) {
 	events, err := listLoopEvents(ctx, tx.tx, taskID)
-	if err != nil {
-		return nil, err
-	}
+	return afterReset(events), err
+}
+
+func afterReset(events []LoopEvent) []LoopEvent {
 	for i, e := range slices.Backward(events) {
 		if e.Type == LoopReset {
-			return events[i+1:], nil
+			return events[i+1:]
 		}
 	}
-	return events, nil
+	return events
 }
 
 type verdictBlock struct {

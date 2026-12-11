@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strconv"
 
 	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/store"
@@ -115,7 +116,7 @@ func (s *Service) Feedback(ctx context.Context, sessionID, body string) (*store.
 }
 
 // Approve records the reviewer's approval and hands the work to Ben with
-// the reviewer's summary.
+// the reviewer's summary, or for a rebase review sends the coder to land it.
 func (s *Service) Approve(ctx context.Context, sessionID, summary string) (*store.Loop, error) {
 	if err := validate.Text("summary", summary, ApprovalLimit); err != nil {
 		return nil, err
@@ -134,10 +135,20 @@ func (s *Service) Approve(ctx context.Context, sessionID, summary string) (*stor
 	}
 	diff := s.takeDiff(ctx, sess.TaskID)
 	var saved *store.Loop
+	rebased, moved := false, false
 	err = s.store.InTx(ctx, func(tx store.Tx) error {
 		l, err := reviewersMove(ctx, tx, sess.TaskID)
 		if err != nil {
 			return err
+		}
+		events, err := tx.CurrentLoopEvents(ctx, sess.TaskID)
+		if err != nil {
+			return err
+		}
+		var round rebaseRound
+		round, rebased = lastRebaseRound(events)
+		if moved = rebased && diff != nil && diff.patch != round.Patch; moved {
+			return addRebaseRound(ctx, tx, sess.TaskID, l.Round, rebaseRound{Patch: diff.patch, Change: "the worktree at the verdict, changed since the round was sent"})
 		}
 		if _, err := tx.AddLoopEvent(ctx, store.LoopEvent{
 			TaskID: sess.TaskID, Round: l.Round, Type: store.LoopApprove, Body: summary, SessionID: sess.ID,
@@ -146,11 +157,22 @@ func (s *Service) Approve(ctx context.Context, sessionID, summary string) (*stor
 		}
 		l.Round++
 		saved = l
+		if rebased {
+			return s.approveRebase(ctx, tx, l, coder, summary, round.Patch, diff)
+		}
 		return s.toBen(ctx, tx, sess.TaskID, l, coder, request.Review{Summary: summary, Next: next}, diff)
 	})
 	diff.settle(err)
 	if err != nil {
 		return nil, err
+	}
+	if moved {
+		slog.Warn("the rebased change moved during its review; the verdict waits for a look at it", "task", sess.TaskID)
+		return nil, validate.Errorf("%s", rebaseMoved())
+	}
+	if rebased {
+		slog.Info("the reviewer approved the rebased change", "task", sess.TaskID, "round", saved.Round-1)
+		return saved, nil
 	}
 	slog.Info("the reviewer approved; sent to Ben", "task", sess.TaskID, "round", saved.Round-1)
 	return saved, nil
@@ -166,6 +188,10 @@ func (s *Service) Ready(ctx context.Context, sessionID, note string) (*store.Loo
 	if err != nil {
 		return nil, err
 	}
+	candidate, err := s.noteRebaseCandidate(ctx, sess.TaskID)
+	if err != nil {
+		return nil, err
+	}
 	var current *store.Loop
 	err = s.store.InTx(ctx, func(tx store.Tx) error {
 		l, err := agentLoop(ctx, tx, sess.TaskID)
@@ -176,10 +202,15 @@ func (s *Service) Ready(ctx context.Context, sessionID, note string) (*store.Loo
 			return validate.Errorf("the reviewer has round %d; there is no feedback to answer. End your turn", l.Round)
 		}
 		current = l
-		_, err = tx.AddLoopEvent(ctx, store.LoopEvent{
+		if _, err := tx.AddLoopEvent(ctx, store.LoopEvent{
 			TaskID: sess.TaskID, Round: l.Round - 1, Type: store.LoopReady, Body: note, SessionID: sess.ID,
-		})
-		return err
+		}); err != nil {
+			return err
+		}
+		if candidate == "" {
+			return nil
+		}
+		return addRebaseRound(ctx, tx, sess.TaskID, l.Round, rebaseRound{Patch: candidate, Change: "the coder's answer to round " + strconv.Itoa(l.Round-1)})
 	})
 	if err != nil {
 		return nil, err

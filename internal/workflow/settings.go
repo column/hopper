@@ -197,6 +197,12 @@ func (s *Service) reviewInsteadOfBen(ctx context.Context, tx store.Tx, taskID st
 // review: the old loop's questions to Ben are moot, and the reviewer is sent
 // its kickoff.
 func (s *Service) startAgentReview(ctx context.Context, tx store.Tx, taskID string, tk Ticket) error {
+	return s.startAgentReviewWith(ctx, tx, taskID, MessageReviewKickoff, reviewerKickoff(tk))
+}
+
+// startAgentReviewWith is startAgentReview with the reviewer sent body, of
+// kind, in place of the kickoff.
+func (s *Service) startAgentReviewWith(ctx context.Context, tx store.Tx, taskID string, kind store.MessageKind, body string) error {
 	if err := cancelLoopQuestions(ctx, tx, taskID); err != nil {
 		return err
 	}
@@ -207,7 +213,7 @@ func (s *Service) startAgentReview(ctx context.Context, tx store.Tx, taskID stri
 		return err
 	}
 	return s.Queue(ctx, tx, store.Message{
-		TaskID: taskID, Role: store.SessionRoleReview, Kind: MessageReviewKickoff, Body: reviewerKickoff(tk),
+		TaskID: taskID, Role: store.SessionRoleReview, Kind: kind, Body: body,
 	})
 }
 
