@@ -166,6 +166,19 @@ func (s Status) Approvals() []string {
 	return out
 }
 
+// Verdicts are the reviewers, the PR's author aside, whose last review,
+// comments aside, approves or requests changes, by login.
+func (s Status) Verdicts() []Review {
+	var out []Review
+	for author, r := range latestReviews(s.Reviews, true) {
+		if author != s.Author && (r.State == "APPROVED" || r.State == "CHANGES_REQUESTED") {
+			out = append(out, Review{Author: author, State: r.State})
+		}
+	}
+	slices.SortFunc(out, func(a, b Review) int { return strings.Compare(a.Author, b.Author) })
+	return out
+}
+
 // latestReviews is each author's last review. Without comments, a review
 // that only comments is passed over, as GitHub does when it counts approvals.
 func latestReviews(reviews []Review, withoutComments bool) map[string]Review {

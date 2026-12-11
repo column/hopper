@@ -20,32 +20,41 @@ const (
 
 const EventPRUpdated EventType = "pr.updated"
 
+// PRReview is a reviewer's last approving or change-requesting review of a
+// PR; State is GitHub's, APPROVED or CHANGES_REQUESTED.
+type PRReview struct {
+	Login string `json:"login"`
+	State string `json:"state"`
+}
+
 // PR is the last the watcher read of a task's pull request. Review is
 // GitHub's reviewDecision; Reviewers are who was asked or has reviewed;
-// Failing are the failing required checks' names.
+// Reviews are each reviewer's standing verdict; Failing are the failing
+// required checks' names.
 type PR struct {
-	TaskID     string    `json:"task_id"`
-	Number     int       `json:"number"`
-	URL        string    `json:"url"`
-	HeadSHA    string    `json:"head_sha"`
-	State      PRState   `json:"state"`
-	CI         string    `json:"ci"`
-	Mergeable  string    `json:"mergeable"`
-	Review     string    `json:"review"`
-	Reviewers  []string  `json:"reviewers"`
-	Failing    []string  `json:"failing"`
-	RebaseHead string    `json:"rebase_head,omitempty"`
-	CheckedAt  time.Time `json:"checked_at"`
+	TaskID     string     `json:"task_id"`
+	Number     int        `json:"number"`
+	URL        string     `json:"url"`
+	HeadSHA    string     `json:"head_sha"`
+	State      PRState    `json:"state"`
+	CI         string     `json:"ci"`
+	Mergeable  string     `json:"mergeable"`
+	Review     string     `json:"review"`
+	Reviewers  []string   `json:"reviewers"`
+	Reviews    []PRReview `json:"reviews"`
+	Failing    []string   `json:"failing"`
+	RebaseHead string     `json:"rebase_head,omitempty"`
+	CheckedAt  time.Time  `json:"checked_at"`
 }
 
 // same reports whether p and o differ only in when they were read.
 func (p PR) same(o PR) bool {
 	return p.Number == o.Number && p.URL == o.URL && p.HeadSHA == o.HeadSHA && p.State == o.State && p.CI == o.CI &&
-		p.Mergeable == o.Mergeable && p.Review == o.Review && slices.Equal(p.Reviewers, o.Reviewers) &&
+		p.Mergeable == o.Mergeable && p.Review == o.Review && slices.Equal(p.Reviewers, o.Reviewers) && slices.Equal(p.Reviews, o.Reviews) &&
 		slices.Equal(p.Failing, o.Failing) && p.RebaseHead == o.RebaseHead
 }
 
-const prColumns = `task_id, number, url, head_sha, state, ci, mergeable, review, reviewers, failing, rebase_head, checked_at`
+const prColumns = `task_id, number, url, head_sha, state, ci, mergeable, review, reviewers, reviews, failing, rebase_head, checked_at`
 
 func (s *Store) GetPR(ctx context.Context, taskID string) (*PR, error) {
 	return getPR(ctx, s.db, taskID)
@@ -91,6 +100,9 @@ func (tx Tx) SavePR(ctx context.Context, p PR) (bool, error) {
 	if p.Reviewers == nil {
 		p.Reviewers = []string{}
 	}
+	if p.Reviews == nil {
+		p.Reviews = []PRReview{}
+	}
 	if p.Failing == nil {
 		p.Failing = []string{}
 	}
@@ -103,13 +115,17 @@ func (tx Tx) SavePR(ctx context.Context, p PR) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("encode reviewers: %w", err)
 	}
+	reviews, err := json.Marshal(p.Reviews)
+	if err != nil {
+		return false, fmt.Errorf("encode reviews: %w", err)
+	}
 	failing, err := json.Marshal(p.Failing)
 	if err != nil {
 		return false, fmt.Errorf("encode failing checks: %w", err)
 	}
 	_, err = tx.tx.ExecContext(ctx, `
 INSERT INTO pr (`+prColumns+`)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (task_id) DO UPDATE SET
     number = excluded.number,
     url = excluded.url,
@@ -119,10 +135,11 @@ ON CONFLICT (task_id) DO UPDATE SET
     mergeable = excluded.mergeable,
     review = excluded.review,
     reviewers = excluded.reviewers,
+    reviews = excluded.reviews,
     failing = excluded.failing,
     rebase_head = excluded.rebase_head,
     checked_at = excluded.checked_at`,
-		p.TaskID, p.Number, p.URL, p.HeadSHA, p.State, p.CI, p.Mergeable, p.Review, string(reviewers), string(failing),
+		p.TaskID, p.Number, p.URL, p.HeadSHA, p.State, p.CI, p.Mergeable, p.Review, string(reviewers), string(reviews), string(failing),
 		p.RebaseHead, formatTime(p.CheckedAt))
 	if err != nil {
 		return false, fmt.Errorf("save pr of %s: %w", p.TaskID, err)
@@ -150,11 +167,11 @@ WHERE task_id = ?`, taskID)
 
 func scanPR(row rowScanner) (*PR, error) {
 	var (
-		p                             PR
-		reviewers, failing, checkedAt string
+		p                                      PR
+		reviewers, reviews, failing, checkedAt string
 	)
 	err := row.Scan(&p.TaskID, &p.Number, &p.URL, &p.HeadSHA, &p.State, &p.CI, &p.Mergeable, &p.Review,
-		&reviewers, &failing, &p.RebaseHead, &checkedAt)
+		&reviewers, &reviews, &failing, &p.RebaseHead, &checkedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
@@ -163,6 +180,9 @@ func scanPR(row rowScanner) (*PR, error) {
 	}
 	if err := json.Unmarshal([]byte(reviewers), &p.Reviewers); err != nil {
 		return nil, fmt.Errorf("pr of %s reviewers: %w", p.TaskID, err)
+	}
+	if err := json.Unmarshal([]byte(reviews), &p.Reviews); err != nil {
+		return nil, fmt.Errorf("pr of %s reviews: %w", p.TaskID, err)
 	}
 	if err := json.Unmarshal([]byte(failing), &p.Failing); err != nil {
 		return nil, fmt.Errorf("pr of %s failing: %w", p.TaskID, err)

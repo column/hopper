@@ -52,7 +52,7 @@ export interface Row {
 // PRView is the task's PR as the GitHub watcher last read it, and what the
 // task waits on in it. ci is none, pending, passing, failing or unknown
 // (hopper can't read the checks); review is
-// GitHub's reviewDecision.
+// GitHub's reviewDecision; reviews are each reviewer's standing verdict.
 export interface PRView {
   number: number;
   url: string;
@@ -61,12 +61,18 @@ export interface PRView {
   mergeable: string;
   review: string;
   reviewers: string[];
+  reviews?: PRReview[];
   failing: string[];
   checked_at: string;
   waits: ("ci" | "reviewers" | "merge")[];
   // After this the read is stale: the watcher has not read the PR for
   // several polls.
   stale_after: string;
+}
+
+export interface PRReview {
+  login: string;
+  state: "APPROVED" | "CHANGES_REQUESTED";
 }
 
 // TaskSettings say whether the agent review runs and whether Ben is asked at
@@ -92,6 +98,9 @@ export interface Loop {
 export interface View {
   seq: number;
   rows: Row[];
+  // groups are the task rows' IDs under their parent; parent is null for
+  // the tasks under none.
+  groups?: { parent: Parent | null; tasks: string[] }[];
   // laters are the tickets waiting in Backlog for their time, soonest first.
   laters?: Later[];
 }

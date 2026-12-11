@@ -41,6 +41,38 @@ export function stageChip(row: Row, now: number): Chip | null {
   return null;
 }
 
+// StatusIcon is the queue's one-glyph stand-in for the chip: what the task
+// is doing, in the chip's tone, with the chip's words for a tooltip.
+export type StatusGlyph = "chat" | "plan" | "queued" | "coding" | "review" | "pr" | "merged" | "landed" | "closed";
+
+export interface StatusIcon {
+  glyph: StatusGlyph;
+  tone: ChipTone;
+  label: string;
+}
+
+export function statusIcon(row: Row, now: number): StatusIcon {
+  const chip = stageChip(row, now);
+  const tone = chip?.tone ?? "plain";
+  const label = chip?.label ?? (row.kind === "chat" ? "Chat" : "");
+  const glyph = (g: StatusGlyph): StatusIcon => ({ glyph: g, tone, label });
+  if (row.kind === "chat") return glyph("chat");
+  if (row.kind === "plan") return glyph("plan");
+  if (row.pr?.state === "merged") return glyph("merged");
+  if (row.landed_sha) return glyph("landed");
+  if (row.closed_at || row.stage === "closed") return glyph("closed");
+  switch (row.stage) {
+    case "queued":
+      return glyph("queued");
+    case "review":
+      return glyph("review");
+    case "pr":
+    case "landing":
+      return glyph("pr");
+  }
+  return glyph("coding");
+}
+
 const planStages: Record<string, Chip> = {
   shaping: { label: "Shaping", tone: "plain" },
   slicing: { label: "Slicing", tone: "plain" },
@@ -93,13 +125,38 @@ function prSub(pr: PRView, mergeCard: boolean): [string, ChipTone] {
   // Past this point CI is passing or there is none; passing is said beside
   // whoever has to act.
   const ci = pr.ci === "passing" ? " · CI passed" : "";
-  if (pr.review === "CHANGES_REQUESTED") return ["changes requested" + ci, "bad"];
-  if (mergeCard) return ["ready to merge", "good"];
+  const approvers = reviewedBy(pr, "APPROVED");
+  if (pr.review === "CHANGES_REQUESTED") return ["changes requested" + byWhom(reviewedBy(pr, "CHANGES_REQUESTED")) + ci, "bad"];
+  if (mergeCard) return ["ready to merge" + (approvers.length ? " · approved" + byWhom(approvers) : ""), "good"];
   if (waits.has("reviewers")) return ["waiting on reviewers" + ci, "plain"];
-  if (pr.review === "APPROVED") return ["approved" + ci, "good"];
+  if (pr.review === "APPROVED" || (approvers.length && !pr.review)) return ["approved" + byWhom(approvers) + ci, "good"];
   if (pr.review === "REVIEW_REQUIRED") return ["needs a reviewer" + ci, "warn"];
   if (pr.ci === "passing") return ["CI passed", "plain"];
   return ["open", "plain"];
+}
+
+// reviewedBy is who stands on the PR with that verdict, by login.
+export function reviewedBy(pr: PRView, state: "APPROVED" | "CHANGES_REQUESTED"): string[] {
+  return (pr.reviews ?? []).filter((r) => r.state === state).map((r) => r.login);
+}
+
+// byWhom names up to two people for a chip, and counts the rest.
+function byWhom(logins: string[]): string {
+  if (logins.length === 0) return "";
+  if (logins.length <= 2) return " by " + logins.join(" and ");
+  return ` by ${logins[0]} +${logins.length - 1}`;
+}
+
+// reviewsText is who reviewed the PR, for the task's PR section: who
+// approved, who asked for changes, or that nobody has approved yet.
+export function reviewsText(pr: PRView): string[] {
+  const lines: string[] = [];
+  const approved = reviewedBy(pr, "APPROVED");
+  const changes = reviewedBy(pr, "CHANGES_REQUESTED");
+  if (approved.length) lines.push("Approved by " + approved.join(", "));
+  if (changes.length) lines.push("Changes requested by " + changes.join(", "));
+  if (lines.length === 0 && pr.state === "open") lines.push("Not approved yet");
+  return lines;
 }
 
 // statusBesideChip is the brief's status without the sentences that only say

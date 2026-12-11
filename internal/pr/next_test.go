@@ -213,6 +213,16 @@ func TestNext(t *testing.T) {
 			want: []Step{{Kind: AskReviewers, Key: "reviewers:7:first", Why: WhyFirst}},
 		},
 		{
+			name: "mergeable with no review required: no reviewers card beside the merge card", now: open(func(s *Status) { s.MergeState = "CLEAN" }), p: ask,
+			want: []Step{{Kind: AskMerge, Key: "merge:abc"}},
+		},
+		{
+			name: "approved by a code owner before anyone was picked", now: open(func(s *Status) {
+				s.ReviewDecision, s.MergeState = "APPROVED", "BEHIND"
+				s.Reviews = []Review{review("alice", "APPROVED", "", time.Minute)}
+			}), p: ask,
+		},
+		{
 			name: "mergeable, repo skips reviewers", now: open(func(s *Status) { s.MergeState = "CLEAN" }), p: skip,
 			want: []Step{{Kind: AskMerge, Key: "merge:abc"}},
 		},
@@ -266,5 +276,11 @@ func TestApprovals(t *testing.T) {
 	}}
 	if got := s.Approvals(); !slices.Equal(got, []string{"a"}) {
 		t.Errorf("Approvals = %v, want [a]", got)
+	}
+	s.Author = "c"
+	s.Reviews = append(s.Reviews, Review{Author: "c", State: "APPROVED", At: t0.Add(time.Hour)}, Review{Author: "d", State: "DISMISSED", At: t0})
+	want := []Review{{Author: "a", State: "APPROVED"}, {Author: "b", State: "CHANGES_REQUESTED"}}
+	if got := s.Verdicts(); !slices.Equal(got, want) {
+		t.Errorf("Verdicts = %v, want %v", got, want)
 	}
 }

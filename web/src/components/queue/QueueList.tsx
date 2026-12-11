@@ -1,12 +1,12 @@
-import { ListTree, MessageCircle } from "lucide-react";
+import { CircleCheck, CircleDashed, CircleDot, CircleSlash, Eye, GitMerge, GitPullRequest, ListTree, type LucideIcon, MessageCircle } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
 import type { Row, State } from "~/api/client";
 import { isDown, isUp, useKeys } from "~/lib/keys";
-import { StageChip } from "~/components/task/StageChip";
+import { type StatusGlyph, statusIcon } from "~/components/task/stage";
 import { age } from "~/lib/time";
-import { openCards, scrollToShow, stateOrder } from "./order";
+import { openCards, type Parents, queueLines, scrollToShow, stateOrder } from "./order";
 
 const groupTitles: Record<State, string> = { "needs you": "Needs you", working: "Working", waiting: "Waiting" };
 
@@ -15,12 +15,34 @@ interface Props {
   selectedId: string | null;
   sent: ReadonlySet<string>;
   now: number;
+  parents: Parents;
   onSelect: (id: string) => void;
 }
 
-// QueueList is the first column: every task and chat once, under its state;
-// a chat is marked with its icon.
-export function QueueList({ tasks, selectedId, sent, now, onSelect }: Props) {
+const glyphs: Record<StatusGlyph, LucideIcon> = {
+  chat: MessageCircle,
+  plan: ListTree,
+  queued: CircleDashed,
+  coding: CircleDot,
+  review: Eye,
+  pr: GitPullRequest,
+  merged: GitMerge,
+  landed: CircleCheck,
+  closed: CircleSlash,
+};
+
+const glyphTones = {
+  plain: "text-muted-foreground",
+  good: "text-seafoam-600 dark:text-seafoam-300",
+  warn: "text-yellow-600 dark:text-yellow-300",
+  bad: "text-red-600 dark:text-red-300",
+};
+
+// QueueList is the first column: every task and chat once, under its state,
+// one line each: an icon for where it stands, its title and how long it has
+// waited. Tasks under one parent sit together, indented under their plan or
+// the parent's name.
+export function QueueList({ tasks, selectedId, sent, now, parents, onSelect }: Props) {
   const listRef = useRef<HTMLDivElement>(null);
   const index = tasks.findIndex((t) => t.id === selectedId);
 
@@ -60,9 +82,11 @@ export function QueueList({ tasks, selectedId, sent, now, onSelect }: Props) {
       </div>
     );
   }
-  const item = (task: Row) => {
+  const item = (task: Row, nested: boolean) => {
     const card = openCards(task, sent)[0];
     const selected = task.id === selectedId;
+    const icon = statusIcon(task, now);
+    const Glyph = glyphs[icon.glyph];
     return (
       <motion.li
         key={task.id}
@@ -73,26 +97,18 @@ export function QueueList({ tasks, selectedId, sent, now, onSelect }: Props) {
         transition={rowMove}
         aria-current={selected || undefined}
         onClick={() => onSelect(task.id)}
-        className="cursor-pointer overflow-hidden px-1.5 text-body"
+        className={cn("cursor-pointer overflow-hidden px-1.5 text-body", nested && "pl-5")}
       >
         <div
+          title={icon.label || undefined}
           className={cn(
-            "my-px grid gap-1 rounded-lg px-2.5 py-2 transition-colors hover:bg-black/[0.035] dark:hover:bg-white/[0.04]",
+            "my-px flex items-center gap-2 rounded-lg px-2.5 py-1.5 transition-colors hover:bg-black/[0.035] dark:hover:bg-white/[0.04]",
             selected && "bg-background shadow-xs ring-1 ring-black/[0.06] hover:bg-background dark:bg-white/[0.07] dark:shadow-none dark:ring-white/[0.06] dark:hover:bg-white/[0.07]",
           )}
         >
-          <div className="flex items-start gap-3">
-            <span className="flex min-w-0 flex-1 items-start gap-1.5">
-              {task.kind === "chat" && <MessageCircle aria-label="Chat" className="mt-[3px] size-3.5 shrink-0 text-muted-foreground" />}
-              {task.kind === "plan" && <ListTree aria-label="Plan" className="mt-[3px] size-3.5 shrink-0 text-muted-foreground" />}
-              <span className="line-clamp-2 break-words">{task.title}</span>
-            </span>
-            <span className="shrink-0 pt-px text-meta text-muted-foreground tabular-nums">{age(card?.created_at ?? task.since, now)}</span>
-          </div>
-          <div className="flex min-w-0 items-center gap-2">
-            {task.ticket && <span className="shrink-0 text-meta text-muted-foreground tabular-nums">{task.ticket}</span>}
-            <StageChip row={task} now={now} className="min-w-0" />
-          </div>
+          <Glyph aria-label={icon.label} className={cn("size-3.5 shrink-0", glyphTones[icon.tone])} />
+          <span className="min-w-0 flex-1 truncate">{task.title}</span>
+          <span className="shrink-0 text-meta text-muted-foreground tabular-nums">{age(card?.created_at ?? task.since, now)}</span>
         </div>
       </motion.li>
     );
@@ -110,7 +126,23 @@ export function QueueList({ tasks, selectedId, sent, now, onSelect }: Props) {
               <motion.li key={`group:${state}`} layout="position" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={rowMove} className="sticky top-0 z-10">
                 <GroupTitle tone={state === "needs you" ? "urgent" : "plain"} title={groupTitles[state]} count={group.length} />
               </motion.li>,
-              ...group.map(item),
+              ...queueLines(group, parents).map((line) =>
+                line.kind === "task" ? (
+                  item(line.row, line.nested)
+                ) : (
+                  <motion.li
+                    key={`parent:${state}:${line.parent.id}`}
+                    layout="position"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={rowMove}
+                    className="truncate px-4 pt-1.5 pb-0.5 text-meta text-muted-foreground"
+                  >
+                    {line.parent.title}
+                  </motion.li>
+                ),
+              ),
             ];
           })}
         </AnimatePresence>

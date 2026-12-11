@@ -13,7 +13,7 @@ import { ParentForm } from "~/chat/ParentForm";
 import { QueueActions } from "~/chat/QueueActions";
 import { QuickTaskForm } from "~/chat/QuickTaskForm";
 import { noCardNote, noteKey } from "~/components/queue/nocard";
-import { nextNeedsYou, nextWaiting, openCards, orderTasks } from "~/components/queue/order";
+import { nextNeedsYou, nextWaiting, openCards, orderTasks, parentsOf } from "~/components/queue/order";
 import { Appear } from "~/components/action/grow";
 import { QueueList } from "~/components/queue/QueueList";
 import { ErrorText } from "~/components/requests/common";
@@ -64,7 +64,8 @@ export function QueuePage({ review = false }: { review?: boolean }) {
   // movedTo is the task the page moved to by itself, which fades in.
   const [movedTo, setMovedTo] = useState<string | null>(null);
 
-  const tasks = useMemo(() => orderTasks(view.data?.rows ?? []), [view.data]);
+  const parents = useMemo(() => parentsOf(view.data), [view.data]);
+  const tasks = useMemo(() => orderTasks(view.data?.rows ?? [], parents), [view.data, parents]);
   const laters = view.data?.laters ?? [];
   const waiting = view.data ? tasks.filter((t) => t.state === "needs you").length : null;
   useEffect(() => {
@@ -203,7 +204,7 @@ export function QueuePage({ review = false }: { review?: boolean }) {
             later={laters.length}
           />
           <QueueStatus now={now} />
-          {view.data && <QueueList tasks={tasks} selectedId={row?.id ?? null} sent={sent} now={now} onSelect={pick} />}
+          {view.data && <QueueList tasks={tasks} selectedId={row?.id ?? null} sent={sent} now={now} parents={parents} onSelect={pick} />}
         </ResizablePanel>
         <ResizableHandle className={HANDLE} />
         <ResizablePanel id="task" defaultSize="78%" minSize="480px" className={PANE}>

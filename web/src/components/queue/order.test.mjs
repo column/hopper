@@ -1,7 +1,7 @@
 // Run with `npm test`, which compiles order.ts first.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { nextNeedsYou, nextWaiting, openCards, orderTasks, scrollToShow } from "../../../.test-out/components/queue/order.js";
+import { nextNeedsYou, nextWaiting, openCards, orderTasks, parentsOf, queueLines, scrollToShow } from "../../../.test-out/components/queue/order.js";
 
 const req = (id, at) => ({ id, created_at: `2026-12-09T10:0${at}:00Z` });
 const rows = [
@@ -69,4 +69,27 @@ test("the list scrolls only as far as it takes to show the row below the title",
   assert.equal(scrollToShow({ top: 200, bottom: 240 }, box, 40), 0);
   assert.equal(scrollToShow({ top: 520, bottom: 560 }, box, 40), 68);
   assert.equal(scrollToShow({ top: 120, bottom: 160 }, box, 40), -28);
+});
+
+test("tasks under one parent sit together, under their plan or the parent's label", () => {
+  const waf = { id: "p-waf", ticket: "ENG-9", title: "WAF improvements", kind: "issue" };
+  const sec = { id: "p-sec", title: "Infra: Security", kind: "project" };
+  const view = {
+    rows: [{ id: "plan", kind: "plan", ticket: "ENG-9" }],
+    groups: [
+      { parent: sec, tasks: ["plan"] },
+      { parent: waf, tasks: ["a", "c", "w1"] },
+      { parent: null, tasks: ["b"] },
+    ],
+  };
+  const parents = parentsOf(view);
+  assert.equal(parents.get("plan"), waf);
+  const r = (id, state, kind = "task", requests = []) => ({ id, state, kind, requests });
+  const rows = [r("a", "needs you", "task", [req("r1", 1)]), r("b", "needs you", "task", [req("r2", 2)]), r("c", "needs you", "task", [req("r3", 3)]), r("plan", "working", "plan"), r("w1", "working"), r("lone", "waiting")];
+  const ordered = orderTasks(rows, parents);
+  assert.deepEqual(ordered.map((x) => x.id), ["a", "c", "b", "plan", "w1", "lone"]);
+  const lines = (state) => queueLines(ordered.filter((x) => x.state === state), parents).map((l) => (l.kind === "parent" ? `[${l.parent.title}]` : l.nested ? `  ${l.row.id}` : l.row.id));
+  assert.deepEqual(lines("needs you"), ["[WAF improvements]", "  a", "  c", "b"]);
+  assert.deepEqual(lines("working"), ["plan", "  w1"]);
+  assert.deepEqual(queueLines([r("a", "needs you")], parents).map((l) => [l.kind, l.nested]), [["task", false]]);
 });

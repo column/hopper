@@ -64,12 +64,16 @@ func (s *Service) ApplyPR(ctx context.Context, taskID string, now pr.Status) err
 		return nil
 	}
 	repo := s.prRepo(*t)
-	policy := pr.Policy{SkipReviewers: repo.Reviewers == config.ReviewersSkip, Reviewbot: repo.Reviewbot}
+	settings, err := s.Settings(ctx, t.ID)
+	if err != nil {
+		return err
+	}
+	policy := pr.Policy{SkipReviewers: repo.Reviewers == config.ReviewersSkip, Reviewbot: repo.Reviewbot, AutoMerge: !settings.BeforeMerge}
 	if err := s.countIdlePoll(ctx, t.ID, now); err != nil {
 		return err
 	}
 	// Cards made moot go first, so Next sees them closed.
-	if err := s.store.InTx(ctx, func(tx store.Tx) error { return cancelStaleCards(ctx, tx, t.ID, now) }); err != nil {
+	if err := s.store.InTx(ctx, func(tx store.Tx) error { return cancelStaleCards(ctx, tx, t.ID, now, policy) }); err != nil {
 		return err
 	}
 	if err := s.refreshReviewersCard(ctx, t.ID, now, repo); err != nil {
@@ -289,6 +293,9 @@ func storedPR(taskID string, now pr.Status) store.PR {
 	for _, c := range now.Failing {
 		p.Failing = append(p.Failing, c.Name)
 	}
+	for _, r := range now.Verdicts() {
+		p.Reviews = append(p.Reviews, store.PRReview{Login: r.Author, State: r.State})
+	}
 	p.Reviewers = slices.Clone(now.Requested)
 	for _, r := range now.Reviews {
 		if r.Author != now.Author && !slices.Contains(p.Reviewers, r.Author) {
@@ -318,9 +325,10 @@ func prWaits(now pr.Status, steps []pr.Step) map[store.WaitKind][]store.Wait {
 
 // cancelStaleCards cancels the cards a look at GitHub has made moot: a
 // no_pr question once there is a PR, every other PR card but close once the
-// PR is merged or gone, a merge card raised for a head the PR has moved on
-// from, and a ci_failed question once that head is not failing.
-func cancelStaleCards(ctx context.Context, tx store.Tx, taskID string, now pr.Status) error {
+// PR is merged or gone, a reviewers card once GitHub has the PR approved or
+// mergeable without a review, a merge card raised for a head the PR has
+// moved on from, and a ci_failed question once that head is not failing.
+func cancelStaleCards(ctx context.Context, tx store.Tx, taskID string, now pr.Status, p pr.Policy) error {
 	open, err := tx.ListRequests(ctx, store.RequestFilter{TaskID: taskID})
 	if err != nil {
 		return err
@@ -334,6 +342,8 @@ func cancelStaleCards(ctx context.Context, tx store.Tx, taskID string, now pr.St
 			stale = hasPR(now)
 		case now.Number == 0 || now.State != pr.Open:
 			stale = true
+		case kind == pr.AskReviewers:
+			stale = pr.ReviewSettled(now, p)
 		case kind == pr.AskMerge:
 			stale = card.(*request.Merge).Head != now.HeadSHA
 		case kind == pr.AskCIFailed:

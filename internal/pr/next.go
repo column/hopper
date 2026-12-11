@@ -45,10 +45,12 @@ type Step struct {
 }
 
 // Policy is the repo's settings: whether Ben picks reviewers on every PR or
-// only when GitHub requires a review, and whether reviewbot reviews it.
+// only when GitHub requires a review, and whether reviewbot reviews it; and
+// the task's: whether hopper merges without asking Ben.
 type Policy struct {
 	SkipReviewers bool
 	Reviewbot     bool
+	AutoMerge     bool
 }
 
 // Stored is what hopper has recorded about the task's PR.
@@ -165,7 +167,7 @@ func ConflictKey(head string) string { return "conflict:" + head }
 // deferral stands until someone reviews after it.
 func reviewersWhy(now Status, p Policy) (Why, string) {
 	required := now.ReviewDecision == "REVIEW_REQUIRED"
-	if p.SkipReviewers && !required {
+	if ReviewSettled(now, p) || p.SkipReviewers && !required {
 		return "", ""
 	}
 	var latest *Review
@@ -189,6 +191,20 @@ func reviewersWhy(now Status, p Policy) (Why, string) {
 		return WhyRequired, "required:" + stamp(*latest)
 	}
 	return "", ""
+}
+
+// ReviewSettled is GitHub having the PR approved, or letting it merge now
+// with no review asked of it while Ben decides the merge: there is nobody
+// left for Ben to pick, and an open reviewers card is moot. Under an
+// automatic merge an unreviewed PR still waits on Ben's pick.
+func ReviewSettled(now Status, p Policy) bool {
+	switch now.ReviewDecision {
+	case "APPROVED":
+		return true
+	case "REVIEW_REQUIRED", "CHANGES_REQUESTED":
+		return false
+	}
+	return !p.AutoMerge && CanMerge(now.MergeState)
 }
 
 func lastBy(reviews []Review, author string) *Review {

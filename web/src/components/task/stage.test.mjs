@@ -1,7 +1,7 @@
 // Run with `npm test`, which compiles stage.ts first.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { stageChip, statusBesideChip } from "../../../.test-out/components/task/stage.js";
+import { reviewsText, stageChip, statusBesideChip, statusIcon } from "../../../.test-out/components/task/stage.js";
 
 const now = Date.parse("2026-12-09T12:00:00Z");
 const pr = (over = {}) => ({
@@ -62,6 +62,20 @@ test("an open PR says what it waits on, the most pressing first", () => {
   assert.equal(label(row({ pr: pr({ ci: "passing", waits: ["merge"] }) })), "PR #40242 · merging");
 });
 
+test("the chip and the PR section say who approved", () => {
+  const ap = (login) => ({ login, state: "APPROVED" });
+  const reviews = [ap("alice"), ap("column-reviewbot")];
+  assert.equal(label(row({ pr: pr({ ci: "passing", waits: [], review: "APPROVED", reviews }) })), "PR #40242 · approved by alice and column-reviewbot · CI passed");
+  assert.equal(label(row({ pr: pr({ ci: "passing", waits: [], review: "APPROVED", reviews: [...reviews, ap("carol")] }) })), "PR #40242 · approved by alice +2 · CI passed");
+  assert.equal(label(row({ pr: pr({ ci: "passing", waits: [], reviews: [ap("alice")] }) })), "PR #40242 · approved by alice · CI passed");
+  assert.equal(label(row({ pr: pr({ ci: "passing", waits: [], reviews: [ap("alice")] }), requests: [{ type: "merge" }] })), "PR #40242 · ready to merge · approved by alice");
+  const changes = [ap("alice"), { login: "bob", state: "CHANGES_REQUESTED" }];
+  assert.equal(label(row({ pr: pr({ ci: "none", waits: [], review: "CHANGES_REQUESTED", reviews: changes }) })), "PR #40242 · changes requested by bob");
+  assert.deepEqual(reviewsText(pr({ reviews: changes })), ["Approved by alice", "Changes requested by bob"]);
+  assert.deepEqual(reviewsText(pr()), ["Not approved yet"]);
+  assert.deepEqual(reviewsText(pr({ state: "merged" })), []);
+});
+
 test("a stale read says so, and a merged or closed PR ends the line", () => {
   const stale = stageChip(row({ pr: pr({ checked_at: "2026-12-09T11:48:00Z", stale_after: "2026-12-09T11:50:00Z" }) }), now);
   assert.deepEqual([stale.label, stale.tone], ["PR #40242 · CI running · not read for 12m", "warn"]);
@@ -88,4 +102,17 @@ test("a repo that lands on main shows the landed commit, then the deploy", () =>
   assert.deepEqual(landed, { label: "Landed 0123456", tone: "good" });
   assert.equal(label(row({ stage: "landed", landed_sha: "0123456789abcdef", deployed_at: "2026-12-09T11:00:00Z" })), "Deployed");
   assert.equal(label(row({ stage: "closed", closed_at: "2026-12-09T11:30:00Z", landed_sha: "0123456789abcdef" })), "Landed 0123456");
+});
+
+test("the queue's icon stands for the chip", () => {
+  const icon = (r) => { const i = statusIcon(r, now); return [i.glyph, i.tone]; };
+  assert.deepEqual(icon(row({ kind: "chat", stage: "" })), ["chat", "plain"]);
+  assert.deepEqual(icon(row({ kind: "plan", stage: "done" })), ["plan", "good"]);
+  assert.deepEqual(icon(row({ stage: "queued" })), ["queued", "plain"]);
+  assert.deepEqual(icon(row({ stage: "coding" })), ["coding", "plain"]);
+  assert.deepEqual(icon(row({ stage: "review" })), ["review", "plain"]);
+  assert.deepEqual(icon(row({ pr: pr({ ci: "failing", waits: [] }) })), ["pr", "bad"]);
+  assert.deepEqual(icon(row({ stage: "closed", pr: pr({ state: "merged" }) })), ["merged", "good"]);
+  assert.deepEqual(icon(row({ stage: "landing", landed_sha: "abcdef1234" })), ["landed", "good"]);
+  assert.equal(statusIcon(row({ pr: pr({ ci: "passing", waits: [], review: "APPROVED", reviews: [{ login: "alice", state: "APPROVED" }] }) }), now).label, "PR #40242 · approved by alice · CI passed");
 });

@@ -296,6 +296,39 @@ func TestReviewersSkipAsksOnlyWhenGitHubRequiresAReview(t *testing.T) {
 	}
 }
 
+// TestAReviewersCardGoesOnceThePRCanMerge: a card raised while CI ran is
+// cancelled once GitHub lets the PR merge with no review asked of it, or has
+// it approved, so Ben is not asked to pick reviewers beside a merge card.
+func TestAReviewersCardGoesOnceThePRCanMerge(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name string
+		now  func(*pr.Status)
+	}{
+		{"mergeable with no review required", func(s *pr.Status) { s.CI, s.MergeState = pr.CIPassing, "CLEAN" }},
+		{"approved but behind its base", func(s *pr.Status) {
+			s.CI, s.MergeState, s.ReviewDecision = pr.CIPassing, "BEHIND", "APPROVED"
+			s.Reviews = []pr.Review{{Author: "alice", State: "APPROVED", At: time.Now()}}
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			r := newPRRig(t, "reviewers: ask")
+			r.apply(openPR(nil))
+			card := r.only(store.RequestReviewers)
+			r.apply(openPR(tt.now))
+			if got, err := r.store.GetRequest(r.ctx, card.ID); err != nil || got.State != store.RequestCancelled {
+				t.Errorf("reviewers card = %+v, %v; want cancelled", got, err)
+			}
+			for _, o := range r.open() {
+				if o.Type == store.RequestReviewers {
+					t.Errorf("a reviewers card is open: %+v", o)
+				}
+			}
+		})
+	}
+}
+
 func TestCIFailedSendsTheChecksToTheCoder(t *testing.T) {
 	t.Parallel()
 	r := newPRRig(t, "reviewers: skip")
@@ -540,7 +573,10 @@ func TestTheTaskViewCarriesItsPRAndWaits(t *testing.T) {
 		t.Fatalf("before a PR: pr = %+v, opening since %v, %v; want no PR and when the task moved to pr", v.PR, v.OpeningSince, err)
 	}
 
-	r.apply(openPR(func(s *pr.Status) { s.Requested = []string{"ana"} }))
+	r.apply(openPR(func(s *pr.Status) {
+		s.Requested = []string{"ana"}
+		s.Reviews = []pr.Review{{Author: "bob", State: "APPROVED", At: time.Now()}, {Author: "ben", State: "APPROVED", At: time.Now()}}
+	}))
 	v, err := r.flow.TaskView(r.ctx, *r.task0(r.task.ID))
 	if err != nil {
 		t.Fatal(err)
@@ -550,6 +586,9 @@ func TestTheTaskViewCarriesItsPRAndWaits(t *testing.T) {
 	}
 	if !v.OpeningSince.IsZero() {
 		t.Errorf("opening since = %v once the PR is open, want zero", v.OpeningSince)
+	}
+	if want := []store.PRReview{{Login: "bob", State: "APPROVED"}}; !slices.Equal(v.PR.Reviews, want) {
+		t.Errorf("reviews = %+v, want %+v: the author's own approval is not one", v.PR.Reviews, want)
 	}
 	if !slices.Equal(v.PR.Waits, []store.WaitKind{store.WaitCI, store.WaitReviewers}) {
 		t.Errorf("waits = %v, want ci and reviewers", v.PR.Waits)
