@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, Circle, CircleDot, Minus } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
 import { Input } from "@/components/ui/input";
 import { addTodo, type Brief as BriefShape, type Todo } from "~/api/client";
@@ -68,34 +69,41 @@ function TodoIcon({ state }: { state: Todo["state"] }) {
 }
 
 // Todos is the task's steps in the order they were added, each with its
-// state. A dropped one stays, struck through, with why.
+// state. A dropped one stays, struck through, with why. The list stays
+// mounted while it is empty, so the first todo fades in like the rest.
 function Todos({ todos }: { todos: Todo[] }) {
-  if (todos.length === 0) return null;
   return (
     <ul className="grid gap-1 text-note">
-      {todos.map((t) => (
-        <li
-          key={t.id}
-          className={ITEM}
-          title={stateNames[t.state] + (t.note ? `: ${t.note}` : "")}
-        >
-          <TodoIcon state={t.state} />
-          <span
-            className={cn(
-              t.state === "in_progress" && "font-medium",
-              t.state === "done" && "text-muted-foreground",
-              t.state === "dropped" && "text-muted-foreground line-through",
-            )}
+      <AnimatePresence initial={false}>
+        {todos.map((t) => (
+          <motion.li
+            key={t.id}
+            layout="position"
+            initial={{ opacity: 0, y: 3 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18, ease: "easeOut" }}
+            className={ITEM}
+            title={stateNames[t.state] + (t.note ? `: ${t.note}` : "")}
           >
-            {t.text}
-            {t.by === "ben" && (
-              <span className="ml-1.5 text-mini text-muted-foreground">
-                you
-              </span>
-            )}
-          </span>
-        </li>
-      ))}
+            <TodoIcon state={t.state} />
+            <span
+              className={cn(
+                t.state === "in_progress" && "font-medium",
+                t.state === "done" && "text-muted-foreground",
+                t.state === "dropped" && "text-muted-foreground line-through",
+              )}
+            >
+              {t.text}
+              {t.by === "ben" && (
+                <span className="ml-1.5 text-mini text-muted-foreground">
+                  you
+                </span>
+              )}
+            </span>
+          </motion.li>
+        ))}
+      </AnimatePresence>
     </ul>
   );
 }

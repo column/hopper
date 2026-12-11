@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useDefaultLayout } from "react-resizable-panels";
 import { useNavigate, useParams } from "react-router";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
@@ -12,6 +12,7 @@ import { ParentForm } from "~/chat/ParentForm";
 import { QueueActions } from "~/chat/QueueActions";
 import { QuickTaskForm } from "~/chat/QuickTaskForm";
 import { nextWaiting, openCards, orderTasks, queued } from "~/components/queue/order";
+import { Appear } from "~/components/action/grow";
 import { QueueList } from "~/components/queue/QueueList";
 import { ErrorText } from "~/components/requests/common";
 import { GrantsStrip } from "~/components/status/Grants";
@@ -53,6 +54,8 @@ export function QueuePage({ review = false }: { review?: boolean }) {
   // composing is the pane open in place of the task: a new task, the
   // parents, or what waits for later.
   const [composing, setComposing] = useState<"task" | "parent" | "later" | null>(null);
+  // movedTo is the task the page moved to by itself, which fades in.
+  const [movedTo, setMovedTo] = useState<string | null>(null);
 
   const tasks = useMemo(() => orderTasks(view.data?.rows ?? []), [view.data]);
   const inQueue = useMemo(() => queued(tasks), [tasks]);
@@ -73,6 +76,7 @@ export function QueuePage({ review = false }: { review?: boolean }) {
   const pick = (id: string) => {
     setComposing(null);
     closedNext.current = null;
+    setMovedTo(null);
     select(id);
   };
 
@@ -90,6 +94,7 @@ export function QueuePage({ review = false }: { review?: boolean }) {
     if (!view.data || row || tasks.length === 0) return;
     const next = tasks.find((t) => t.id === closedNext.current) ?? tasks[Math.min(lastIndex.current, tasks.length - 1)];
     closedNext.current = null;
+    setMovedTo(next.id);
     select(next.id);
   }, [view.data, row, tasks]);
 
@@ -108,7 +113,9 @@ export function QueuePage({ review = false }: { review?: boolean }) {
     const after = new Set(sent).add(req.id);
     if (req.task_id !== taskId || (row && openCards(row, after).length > 0)) return;
     const next = nextWaiting(tasks, req.task_id, after);
-    if (next) select(next.id);
+    if (!next) return;
+    setMovedTo(next.id);
+    select(next.id);
   };
 
   // Approving a run stays on it, to watch it run; it is no longer a card.
@@ -169,29 +176,37 @@ export function QueuePage({ review = false }: { review?: boolean }) {
           {composing === "later" && <LaterPane held={held} laters={laters} now={now} onPick={pick} onClose={() => setComposing(null)} />}
           {row && !composing && review && <CritView key={row.id} row={row} detail={detail.data ?? null} />}
           {row && !composing && !review && (
-            <TaskPane
-              key={row.id}
-              row={row}
-              docId={docId ?? null}
-              detail={detail.data ?? null}
-              error={detail.error && !view.error ? describe(detail.error, tailnet) : null}
-              now={now}
-              cards={cards}
-              activeId={activeId}
-              notice={notice}
-              term={term}
-              onActivate={setActiveId}
-              onAnswer={onAnswer}
-              onDecided={moveOn}
-              watched={watched}
-              onApproved={watch}
-              onClosing={() => closing(row.id)}
-            />
+            <PaneSwitch key={row.id} moved={movedTo === row.id}>
+              <TaskPane
+                key={row.id}
+                row={row}
+                docId={docId ?? null}
+                detail={detail.data ?? null}
+                error={detail.error && !view.error ? describe(detail.error, tailnet) : null}
+                now={now}
+                cards={cards}
+                activeId={activeId}
+                notice={notice}
+                term={term}
+                onActivate={setActiveId}
+                onAnswer={onAnswer}
+                onDecided={moveOn}
+                watched={watched}
+                onApproved={watch}
+                onClosing={() => closing(row.id)}
+              />
+            </PaneSwitch>
           )}
         </ResizablePanel>
       </ResizablePanelGroup>
     </div>
   );
+}
+
+// PaneSwitch fades in a task the page moved to by itself, after Ben answered
+// or closed the one before, so he sees it changed; one he picks shows at once.
+function PaneSwitch({ moved, children }: { moved: boolean; children: ReactNode }) {
+  return moved ? <Appear flat className="h-full min-h-0">{children}</Appear> : <div className="h-full min-h-0">{children}</div>;
 }
 
 function describe(e: Error, tailnet: TailnetView | null): string {

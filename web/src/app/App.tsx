@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MotionConfig } from "motion/react";
 import { RouterProvider } from "react-router";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { LiveProvider, useLive } from "~/api/live";
@@ -20,7 +21,10 @@ export function App() {
     <QueryClientProvider client={queryClient}>
       <LiveProvider>
         <TooltipProvider>
-          <Page />
+          {/* Moves and slides stop when the system asks for reduced motion. */}
+          <MotionConfig reducedMotion="user">
+            <Page />
+          </MotionConfig>
         </TooltipProvider>
       </LiveProvider>
     </QueryClientProvider>

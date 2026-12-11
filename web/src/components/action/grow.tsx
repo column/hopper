@@ -34,13 +34,14 @@ export function Grow({ children, className }: { children: ReactNode; className?:
 }
 
 // Appear fades its content in as it mounts, so a step that replaces the bar's
-// buttons arrives rather than flashing in.
-export function Appear({ children, className }: { children: ReactNode; className?: string }) {
+// buttons arrives rather than flashing in. flat drops the small rise, for a
+// whole pane.
+export function Appear({ children, className, flat }: { children: ReactNode; className?: string; flat?: boolean }) {
   const still = useReducedMotion();
   return (
     <motion.div
       className={className}
-      initial={still ? false : { opacity: 0, y: 4 }}
+      initial={still ? false : { opacity: 0, y: flat ? 0 : 4 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.16, ease: "easeOut" }}
     >
