@@ -35,7 +35,7 @@ func TestViewListsChatsApartAndHidesTheSpare(t *testing.T) {
 	var ids []string
 	for _, r := range view.Rows {
 		ids = append(ids, r.ID)
-		if r.ID == chat.ID && (r.State != "waiting" || r.Reason != "Idle") {
+		if r.ID == chat.ID && (r.State != "needs you" || r.Reason != "Your turn") {
 			t.Errorf("chat row = %s %q", r.State, r.Reason)
 		}
 	}

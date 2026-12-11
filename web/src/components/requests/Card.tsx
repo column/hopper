@@ -1,6 +1,7 @@
 import type { Answer, PRView, Request } from "~/api/client";
 import { CardText } from "./common";
 import { Grant } from "./Grant";
+import { Done } from "./Done";
 import { Close, Merge, Reviewers } from "./PRCards";
 import { ErrorCard } from "./Error";
 import { ProblemNotice } from "./ProblemNotice";
@@ -36,6 +37,8 @@ export function RequestCard({ request, active, onAnswer, onExecuting, onOpen, on
       return <Merge request={request} active={active} submit={submit} pr={pr} />;
     case "close":
       return <Close request={request} active={active} submit={submit} />;
+    case "done":
+      return <Done request={request} active={active} submit={submit} />;
     case "error":
       return <ErrorCard request={request} active={active} submit={submit} />;
     case "problem":

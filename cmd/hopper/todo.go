@@ -109,6 +109,32 @@ var todoLsCmd = &cobra.Command{
 	},
 }
 
+var doneCmd = &cobra.Command{
+	Use:   "done",
+	Short: "Say this chat's work is all done: Ben closes it or says what else",
+	Long: "Raise the card \"All done. Anything else?\" for this chat, with a --summary of what it did, then end your turn. " +
+		"Every todo must be done or dropped first. Ben closes the chat from the card, or what he writes comes to you as his next message. " +
+		"A ticket's task doesn't use it: its finished work ends the turn and goes on to review.",
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		summary, _ := cmd.Flags().GetString("summary")
+		sessionID, err := agentSession("done")
+		if err != nil {
+			return err
+		}
+		c, err := daemonClient()
+		if err != nil {
+			return err
+		}
+		var r store.Request
+		if err := c.Call(cmd.Context(), "task.done", map[string]any{"session_id": sessionID, "summary": summary}, &r); err != nil {
+			return err
+		}
+		fmt.Printf("Raised %s: All done. Anything else? End your turn now; Ben's answer arrives as your next message, or he closes the chat.\n", r.ID)
+		return nil
+	},
+}
+
 func callTodo(cmd *cobra.Command, method string, params map[string]any) (*store.Todo, error) {
 	sessionID, err := agentSession(strings.ReplaceAll(method, ".", " "))
 	if err != nil {
@@ -157,5 +183,6 @@ func init() {
 	todoDoneCmd.Flags().String("note", "", fmt.Sprintf("What finishing it showed, in a line (at most %d characters)", workflow.NoteLimit))
 	todoDropCmd.Flags().String("reason", "", fmt.Sprintf("Why it no longer belongs (required, at most %d characters)", workflow.NoteLimit))
 	todoCmd.AddCommand(todoAddCmd, todoStartCmd, todoDoneCmd, todoDropCmd, todoLsCmd)
-	rootCmd.AddCommand(todoCmd)
+	doneCmd.Flags().String("summary", "", "What the chat did, for Ben, in a sentence or two (required, at most 400 characters)")
+	rootCmd.AddCommand(todoCmd, doneCmd)
 }

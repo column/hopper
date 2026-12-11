@@ -124,9 +124,14 @@ func TestReduce(t *testing.T) {
 			wantState: Working, wantReason: "Starting", wantSince: created,
 		},
 		{
-			rule: 6, name: "a chat with nothing open (6a)",
+			rule: 6, name: "an idle chat with nothing open is Ben's turn (6a)",
 			in:        Input{Kind: "chat", CreatedAt: created, Sessions: idle},
-			wantState: Waiting, wantReason: "Idle", wantSince: t0.Add(2 * time.Minute),
+			wantState: NeedsYou, wantReason: "Your turn", wantSince: t0.Add(2 * time.Minute),
+		},
+		{
+			rule: 6, name: "an idle chat that stopped with todos open (6a)",
+			in:        Input{Kind: "chat", CreatedAt: created, Sessions: idle, BriefTodo: []string{"a", "b"}},
+			wantState: NeedsYou, wantReason: "Stopped with 2 todos open", wantSince: t0.Add(2 * time.Minute),
 		},
 		{
 			rule: 3, name: "a working chat shows its first todo with no stage before it",

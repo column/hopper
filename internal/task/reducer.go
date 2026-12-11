@@ -64,7 +64,9 @@ const (
 
 	ReasonInLine   = "In line to start"
 	ReasonStarting = "Starting"
-	ReasonIdle     = "Idle"
+	// ReasonYourTurn is a chat whose agent ended its turn with every todo
+	// finished and nothing asked: Ben replies, or closes it.
+	ReasonYourTurn = "Your turn"
 )
 
 // Reduce is the only place a task's state is computed; state is never stored.
@@ -96,7 +98,7 @@ func Reduce(in Input) Verdict {
 		return Verdict{Working, ReasonStarting, in.CreatedAt}
 	}
 	if in.Kind == kindChat {
-		return Verdict{Waiting, ReasonIdle, lastEvent(in.CreatedAt, in.Sessions)}
+		return Verdict{NeedsYou, chatIdle(len(in.BriefTodo)), lastEvent(in.CreatedAt, in.Sessions)}
 	}
 	if len(in.Sessions) == 0 {
 		return Verdict{NeedsYou, "no session is running", in.CreatedAt}
@@ -131,4 +133,16 @@ func workingReason(stage string, todo []string) string {
 		return todo[0]
 	}
 	return stage + ": " + todo[0]
+}
+
+// chatIdle is why an idle chat needs Ben: it stopped with todos open, or it
+// is his turn.
+func chatIdle(open int) string {
+	switch open {
+	case 0:
+		return ReasonYourTurn
+	case 1:
+		return "Stopped with 1 todo open"
+	}
+	return fmt.Sprintf("Stopped with %d todos open", open)
 }

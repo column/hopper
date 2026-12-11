@@ -326,6 +326,12 @@ func (s *Service) Answer(
 			return nil, 0, err
 		}
 		return answered, 0, nil
+	case *request.Done:
+		answered, err := s.answerDone(ctx, *req, a)
+		if err != nil {
+			return nil, 0, err
+		}
+		return answered, 0, nil
 	case *request.Reviewers, *request.Merge, *request.Close:
 		answered, err := s.answerPRCard(ctx, *req, shape, a)
 		if err != nil {

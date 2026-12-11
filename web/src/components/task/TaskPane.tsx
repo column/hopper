@@ -58,6 +58,7 @@ const cardLabels: Record<Request["type"], string> = {
   reviewers: "Reviewers",
   merge: "Merge",
   close: "Close",
+  done: "Done",
   error: "Agent stopped",
   problem: "Problem",
   run_grant: "Grant",

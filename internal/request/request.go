@@ -61,6 +61,8 @@ func Decode(typ store.RequestType, payload json.RawMessage) (Shape, error) {
 		shape = &Merge{}
 	case store.RequestClose:
 		shape = &Close{}
+	case store.RequestDone:
+		shape = &Done{}
 	case store.RequestError:
 		shape = &Error{}
 	case store.RequestProblem:

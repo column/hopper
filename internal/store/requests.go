@@ -21,8 +21,11 @@ const (
 	RequestReviewers RequestType = "reviewers"
 	RequestMerge     RequestType = "merge"
 	RequestClose     RequestType = "close"
-	RequestError     RequestType = "error"
-	RequestProblem   RequestType = "problem"
+	// RequestDone is a chat's agent saying it finished every todo: Ben
+	// closes the chat or says what else to do.
+	RequestDone    RequestType = "done"
+	RequestError   RequestType = "error"
+	RequestProblem RequestType = "problem"
 )
 
 type RequestState string

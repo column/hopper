@@ -168,6 +168,8 @@ type fakeGate struct {
 	after  int
 }
 
+func (g *fakeGate) AfterTurnStart(context.Context, string) error { return nil }
+
 func (g *fakeGate) BeforeTurnEnd(context.Context, string) (string, error) {
 	g.before++
 	if len(g.blocks) == 0 {

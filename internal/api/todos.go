@@ -68,3 +68,17 @@ func (srv *Server) todoList(ctx context.Context, params json.RawMessage) (any, e
 	}
 	return srv.flow.SessionTodos(ctx, p.SessionID)
 }
+
+func (srv *Server) taskDone(ctx context.Context, params json.RawMessage) (any, error) {
+	var p struct {
+		SessionID string `json:"session_id"`
+		Summary   string `json:"summary"`
+	}
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	if err := required("session_id", p.SessionID); err != nil {
+		return nil, err
+	}
+	return srv.flow.Done(ctx, p.SessionID, p.Summary)
+}

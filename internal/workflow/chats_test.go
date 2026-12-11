@@ -116,7 +116,7 @@ func TestNewChatClaimsTheSpareAndAnotherIsMade(t *testing.T) {
 	if len(spares) != 1 || spares[0].TaskID == first.ID {
 		t.Errorf("spares after the claim = %+v, want a new one", spares)
 	}
-	checkVerdict(t, r.view(first.ID), task.Waiting, task.ReasonIdle)
+	checkVerdict(t, r.view(first.ID), task.NeedsYou, task.ReasonYourTurn)
 }
 
 func TestNewChatWithoutASpareStartsOneAndDoesNotCountAgainstTheCap(t *testing.T) {

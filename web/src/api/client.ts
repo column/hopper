@@ -2,7 +2,7 @@ import type { Anchor } from "~/review/anchors";
 
 export type State = "needs you" | "working" | "waiting";
 
-export type RequestType = "question" | "review" | "run" | "run_grant" | "reviewers" | "merge" | "close" | "error" | "problem";
+export type RequestType = "question" | "review" | "run" | "run_grant" | "reviewers" | "merge" | "close" | "done" | "error" | "problem";
 
 export interface Request {
   id: string;
@@ -436,6 +436,11 @@ export interface CloseCard {
   comment?: string;
   close_state?: string;
   key: string;
+}
+
+// DoneCard is a chat's agent saying every todo is finished.
+export interface DoneCard {
+  summary: string;
 }
 
 export interface Link {

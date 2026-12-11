@@ -61,6 +61,7 @@ func (srv *Server) registerMethods() map[string]Handler {
 		"todo.done":       srv.todoDone,
 		"todo.drop":       srv.todoDrop,
 		"todo.list":       srv.todoList,
+		"task.done":       srv.taskDone,
 		"loop.feedback":   srv.loopFeedback,
 		"loop.approve":    srv.loopApprove,
 		"loop.ready":      srv.loopReady,
