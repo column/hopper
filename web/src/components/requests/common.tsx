@@ -75,7 +75,7 @@ export function BarActions({ children }: { children: React.ReactNode }) {
 
 interface ActionProps {
   keyLabel?: string;
-  label: string;
+  label: React.ReactNode;
   primary?: boolean;
   disabled?: boolean;
   className?: string;
