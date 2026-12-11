@@ -63,12 +63,14 @@ export function QueueList({ tasks, selectedId, sent, now, onSelect }: Props) {
         ref={selected ? selectedRef : undefined}
         aria-current={selected || undefined}
         onClick={() => onSelect(task.id)}
-        className={cn(
-          "cursor-pointer overflow-hidden border-b text-body hover:bg-gray-50 dark:hover:bg-white/[0.04]",
-          selected && "bg-gray-100 hover:bg-gray-100 dark:bg-white/[0.07] dark:hover:bg-white/[0.07]",
-        )}
+        className="cursor-pointer overflow-hidden px-1.5 text-body"
       >
-        <div className="grid gap-1 px-4 py-2.5">
+        <div
+          className={cn(
+            "my-px grid gap-1 rounded-lg px-2.5 py-2 transition-colors hover:bg-black/[0.035] dark:hover:bg-white/[0.04]",
+            selected && "bg-background shadow-xs ring-1 ring-black/[0.06] hover:bg-background dark:bg-white/[0.07] dark:shadow-none dark:ring-white/[0.06] dark:hover:bg-white/[0.07]",
+          )}
+        >
           <div className="flex items-start gap-3">
             <span className="flex min-w-0 flex-1 items-start gap-1.5">
               {task.kind === "chat" && <MessageCircle aria-label="Chat" className="mt-[3px] size-3.5 shrink-0 text-muted-foreground" />}
@@ -88,7 +90,7 @@ export function QueueList({ tasks, selectedId, sent, now, onSelect }: Props) {
     <motion.div layoutScroll className="no-scrollbar min-h-0 flex-1 overflow-y-auto">
       {/* One list, titles among the rows, so a row that changes state is
           the same element and slides to its new group. */}
-      <ul>
+      <ul className="pb-3">
         <AnimatePresence initial={false}>
           {stateOrder.flatMap((state) => {
             const group = tasks.filter((t) => t.state === state);
@@ -114,7 +116,7 @@ function GroupTitle({ tone, title, count }: { tone: "urgent" | "plain"; title: s
   return (
     <h3
       className={cn(
-        "flex items-baseline gap-2 border-b bg-background px-4 pt-6 pb-2 text-body font-semibold",
+        "flex items-baseline gap-2 bg-gray-50 px-4 pt-5 pb-1.5 text-body font-semibold dark:bg-sidebar",
         tone === "urgent" ? "text-orange-600 dark:text-orange-400" : "text-foreground",
       )}
     >

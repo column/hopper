@@ -176,7 +176,7 @@ export function QueuePage({ review = false }: { review?: boolean }) {
         defaultLayout={layout.defaultLayout}
         onLayoutChanged={layout.onLayoutChanged}
       >
-        <ResizablePanel id="queue" defaultSize="22%" minSize="264px" className={`${PANE} relative isolate`}>
+        <ResizablePanel id="queue" defaultSize="22%" minSize="264px" className={`${PANE} relative isolate bg-gray-50 dark:bg-sidebar`}>
           <Mark width={120} className="pointer-events-none absolute bottom-5 left-5 -z-10 opacity-[0.18] dark:opacity-[0.22]" />
           {view.error && <ErrorText className="m-3">{describe(view.error, tailnet)}</ErrorText>}
           <QueueActions
