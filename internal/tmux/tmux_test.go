@@ -119,6 +119,9 @@ func TestNewSessionSetsEnvironmentAndDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitForPane(t, tm, "s-env", "id=s-env sp=a b pwd="+realDir)
+	if out, err := tm.Run(ctx, nil, "show-options", "-Av", "-t", "=s-env:", "status"); err != nil || strings.TrimSpace(string(out)) != "off" {
+		t.Errorf("status = %q, %v; want off", out, err)
+	}
 }
 
 func TestEnsureSessionMakesTheSessionOnceAndSetsItsOptions(t *testing.T) {

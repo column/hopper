@@ -74,8 +74,15 @@ func (t *Tmux) NewSession(ctx context.Context, s Session) error {
 	}
 	args = append(args, "--")
 	args = append(args, s.Command...)
-	_, err := t.Run(ctx, nil, args...)
-	return err
+	if _, err := t.Run(ctx, nil, args...); err != nil {
+		return err
+	}
+	// The page shows each pane on its own, so tmux's status line is noise.
+	// Set globally, it also leaves the sessions already running.
+	if _, err := t.Run(ctx, nil, "set-option", "-g", "status", "off"); err != nil {
+		return fmt.Errorf("tmux hide status line: %w", err)
+	}
+	return nil
 }
 
 // EnsureSession creates the session unless one by that name already runs.
