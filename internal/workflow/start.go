@@ -60,15 +60,11 @@ func (s *Service) CreateTask(ctx context.Context, n NewTask) (*store.Task, error
 	if n.Ticket != "" && !ticketPattern.MatchString(n.Ticket) {
 		return nil, validate.Errorf("ticket %q is not a ticket ID like ENG-123", n.Ticket)
 	}
-	if n.Repo == "" {
-		n.Repo = s.cfg.DefaultRepo
+	repo, err := s.pickedRepo(n.Repo)
+	if err != nil {
+		return nil, err
 	}
-	if n.Repo == "" {
-		return nil, validate.Errorf("repo is required: the daemon's config has no default_repo (repos: %v)", s.cfg.RepoNames())
-	}
-	if _, ok := s.cfg.Repo(n.Repo); !ok {
-		return nil, validate.Errorf("repo %q is not in the daemon's config (repos: %v)", n.Repo, s.cfg.RepoNames())
-	}
+	n.Repo = repo.Name
 	if n.Branch != "" {
 		if err := git.ValidBranch(ctx, n.Branch); err != nil {
 			return nil, validate.Errorf("branch %q is not a valid branch name", n.Branch)

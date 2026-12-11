@@ -1,10 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { type ChatRepo, createChat, type Row } from "~/api/client";
+import { createChat, type Row } from "~/api/client";
 import { keys, useRepos } from "~/api/queries";
 import { Action, ErrorText } from "~/components/requests/common";
-import { useClaimed, useFallbackKeys } from "~/lib/keys";
+import { useClaimed, useFallbackKeys, useModalKeys } from "~/lib/keys";
+import { repoKey } from "./parents";
 
 interface Props {
   onChat: (row: Row) => void;
@@ -12,38 +12,25 @@ interface Props {
   onNewParent: () => void;
 }
 
-// CHAT_REPO keeps the repo Ben last started a chat in, across reloads.
-const CHAT_REPO = "hopper-chat-repo";
-
-// chosenRepo is the repo Ben last picked while the daemon still has it, else
-// "" for the daemon's default.
-function chosenRepo(repos: ChatRepo[], picked: string): string {
-  return repos.some((r) => r.name === picked) ? picked : "";
-}
-
-// QueueActions starts a chat in the repo picked beside it, which takes that
-// repo's warm spare when one is ready, or opens the quick-task or parent form.
-// Its c, n and p are fallbacks: a card or pane that uses the same key keeps it.
+// QueueActions starts a chat, or opens the quick-task or parent form. New
+// chat always asks which repo first: a row of the repos, picked by click or
+// by 1 to 9, which takes that repo's warm spare when one is ready. Its c, n
+// and p are fallbacks: a card or pane that uses the same key keeps it.
 export function QueueActions({ onChat, onNewTask, onNewParent }: Props) {
   const client = useQueryClient();
   const repos = useRepos().data ?? [];
-  const [picked, setPicked] = useState(() => localStorage.getItem(CHAT_REPO) ?? "");
-  const repo = chosenRepo(repos, picked);
-  const [starting, setStarting] = useState(false);
+  const [choosing, setChoosing] = useState(false);
+  const [starting, setStarting] = useState("");
   const [error, setError] = useState("");
   // A key the active card answers is the card's, so its hint goes.
   const cardC = useClaimed("c");
   const cardN = useClaimed("n");
   const cardP = useClaimed("p");
 
-  const pick = (name: string) => {
-    setPicked(name);
-    localStorage.setItem(CHAT_REPO, name);
-  };
-
-  const chat = async () => {
+  const chat = async (repo: string) => {
     if (starting) return;
-    setStarting(true);
+    setChoosing(false);
+    setStarting(repo);
     setError("");
     try {
       const row = await createChat(repo);
@@ -52,13 +39,30 @@ export function QueueActions({ onChat, onNewTask, onNewParent }: Props) {
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setStarting(false);
+      setStarting("");
     }
   };
 
+  const choose = () => {
+    if (starting) return;
+    setError("");
+    setChoosing(true);
+  };
+
+  useModalKeys((e) => {
+    if (e.key === "Escape") {
+      setChoosing(false);
+      return true;
+    }
+    const i = repos.findIndex((_, i) => repoKey(i) === e.key);
+    if (i >= 0) void chat(repos[i].name);
+    // While Ben picks, no other key reaches the page.
+    return true;
+  }, choosing);
+
   useFallbackKeys((e) => {
     if (e.key === "c") {
-      void chat();
+      choose();
       return true;
     }
     if (e.key === "n") {
@@ -75,32 +79,25 @@ export function QueueActions({ onChat, onNewTask, onNewParent }: Props) {
   return (
     <div className="shrink-0 border-b px-4 py-2.5">
       <div className="flex flex-wrap items-center gap-2">
-        <Action keyLabel={cardC ? undefined : "c"} label={starting ? "Starting…" : "New chat"} disabled={starting} onClick={() => void chat()} />
+        <Action
+          keyLabel={cardC ? undefined : "c"}
+          label={starting ? `Starting in ${starting}…` : "New chat"}
+          primary={choosing}
+          disabled={starting !== ""}
+          onClick={() => (choosing ? setChoosing(false) : choose())}
+        />
         <Action keyLabel={cardN ? undefined : "n"} label="New task" onClick={onNewTask} />
         <Action keyLabel={cardP ? undefined : "p"} label="Parents" onClick={onNewParent} />
-        {repos.length > 1 && (
-          <Select value={repo || (repos.find((r) => r.default)?.name ?? "")} disabled={starting} onValueChange={pick}>
-            <SelectTrigger
-              size="sm"
-              variant="outline"
-              aria-label="Repo for a new chat"
-              title="The repo a new chat starts in; warm ones start at once"
-              className="min-w-0 font-normal"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            {/* Focus left on the trigger would keep c, n and p from the page. */}
-            <SelectContent position="popper" align="start" onCloseAutoFocus={(e) => e.preventDefault()}>
-              {repos.map((r) => (
-                <SelectItem key={r.name} value={r.name}>
-                  {r.name}
-                  {r.spare ? " · warm" : ""}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
       </div>
+      {choosing && (
+        <div className="mt-2 flex flex-wrap items-center gap-2" role="group" aria-label="Repo for the new chat">
+          <span className="text-[12px] text-muted-foreground">Which repo?</span>
+          {repos.map((r, i) => (
+            <Action key={r.name} keyLabel={repoKey(i) || undefined} label={r.spare ? `${r.name} · warm` : r.name} onClick={() => void chat(r.name)} />
+          ))}
+          <Action keyLabel="esc" label="Cancel" onClick={() => setChoosing(false)} />
+        </div>
+      )}
       {error && <ErrorText>{error}</ErrorText>}
     </div>
   );

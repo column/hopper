@@ -43,7 +43,7 @@ var errNotChat = errors.New("the task is no longer a chat")
 // repo. A ready spare of that repo is claimed at once and another is made;
 // otherwise the chat's worktree and session are made before it returns.
 func (s *Service) NewChat(ctx context.Context, repoName string) (*store.Task, error) {
-	repo, err := s.chatRepo(repoName)
+	repo, err := s.pickedRepo(repoName)
 	if err != nil {
 		return nil, err
 	}
@@ -71,6 +71,20 @@ func (s *Service) NewChat(ctx context.Context, repoName string) (*store.Task, er
 	}
 	slog.Info("chat started", "task", t.ID, "repo", repo.Name)
 	return s.store.GetTask(ctx, t.ID)
+}
+
+// pickedRepo is the repo Ben named for a new chat or task. He always names
+// one: default_repo is only for tickets ingest finds without a repo label.
+func (s *Service) pickedRepo(name string) (config.Repo, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return config.Repo{}, validate.Errorf("pick a repo: one of %v", s.cfg.RepoNames())
+	}
+	repo, ok := s.cfg.Repo(name)
+	if !ok {
+		return config.Repo{}, validate.Errorf("repo %q is not in the daemon's config (repos: %v)", name, s.cfg.RepoNames())
+	}
+	return repo, nil
 }
 
 // chatRepo is the named repo, or the default repo, or the first spare's.
@@ -522,6 +536,9 @@ func (s *Service) CreateQuickTask(ctx context.Context, q QuickTask) (*store.Task
 		return nil, err
 	}
 	if err := validate.OptionalText("text", q.Text, maxSayLength); err != nil {
+		return nil, err
+	}
+	if _, err := s.pickedRepo(q.Repo); err != nil {
 		return nil, err
 	}
 	repo, label, err := s.ticketRepo(q.Repo)

@@ -1,9 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { createQuickTask, type Row } from "~/api/client";
-import { keys, useParents } from "~/api/queries";
+import { keys, useParents, useRepos } from "~/api/queries";
 import { Action, Actions, ErrorText } from "~/components/requests/common";
 import { Field, ParentSelect, submitKeys } from "./fields";
 import { fileBlocked, firstParent, textLimit, titleLimit, tracked } from "./parents";
@@ -21,6 +22,7 @@ export function QuickTaskForm({ selected, onFiled, onCancel }: Props) {
   const client = useQueryClient();
   const parentsQuery = useParents();
   const parents = tracked(parentsQuery.data ?? []);
+  const repos = useRepos().data ?? [];
   const [title, setTitle] = useState("");
   const [text, setText] = useState("");
   const [parentId, setParentId] = useState("");
@@ -29,7 +31,7 @@ export function QuickTaskForm({ selected, onFiled, onCancel }: Props) {
   const [error, setError] = useState("");
   const [tried, setTried] = useState(false);
   const parent = parentId || firstParent(parents, selected);
-  const blocked = parentsQuery.isPending ? "" : fileBlocked(title, parent, parentsQuery.error?.message);
+  const blocked = parentsQuery.isPending ? "" : fileBlocked(title, parent, repo, parentsQuery.error?.message);
   const ready = !parentsQuery.isPending && blocked === "" && !sending;
   // why shows once Ben has a title or tried to file; an empty form needs no telling.
   const why = blocked && (tried || title.trim() !== "") ? blocked : "";
@@ -40,7 +42,7 @@ export function QuickTaskForm({ selected, onFiled, onCancel }: Props) {
     setSending(true);
     setError("");
     try {
-      const row = await createQuickTask({ title: title.trim(), text: text.trim(), parent, repo: repo.trim() });
+      const row = await createQuickTask({ title: title.trim(), text: text.trim(), parent, repo });
       await client.invalidateQueries({ queryKey: keys.view });
       onFiled(row);
     } catch (e) {
@@ -64,7 +66,18 @@ export function QuickTaskForm({ selected, onFiled, onCancel }: Props) {
           <ParentSelect parents={parents} value={parent} onChange={setParentId} />
         </Field>
         <Field label="Repo">
-          <Input inputSize="sm" placeholder="The default repo" value={repo} onChange={(e) => setRepo(e.target.value)} onKeyDown={submitKeys(submit, onCancel)} />
+          <Select value={repo} onValueChange={setRepo}>
+            <SelectTrigger size="sm" variant="outline" aria-label="Repo the task works in" className="w-full font-normal">
+              <SelectValue placeholder="Pick a repo" />
+            </SelectTrigger>
+            <SelectContent position="popper" align="start">
+              {repos.map((r) => (
+                <SelectItem key={r.name} value={r.name}>
+                  {r.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </Field>
         <Actions className="mt-0">
           <Action keyLabel="⏎" label={sending ? "Filing…" : "File the task"} primary disabled={!ready} onClick={() => void submit()} />

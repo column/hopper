@@ -105,7 +105,10 @@ func TestChats(t *testing.T) {
 	)
 
 	spare := d.readySpare()
-	out := d.hopper("chat", "new")
+	if out, err := d.run("chat", "new"); err == nil || !strings.Contains(out+err.Error(), "--repo is required") {
+		t.Errorf("hopper chat new without --repo: %q, %v", out, err)
+	}
+	out := d.hopper("chat", "new", "--repo", "hopper")
 	m := regexp.MustCompile(`^Chat (task_\S+) in (\S+) \(repo hopper\)\n$`).FindStringSubmatch(out)
 	if m == nil {
 		t.Fatalf("hopper chat new printed %q", out)
@@ -201,14 +204,14 @@ func TestCloseChat(t *testing.T) {
 	fake := fakelinear.New(t)
 	d, _, worktrees := startLinearDaemon(t, fake, "")
 
-	out := d.hopper("chat", "new")
+	out := d.hopper("chat", "new", "--repo", "hopper")
 	m := regexp.MustCompile(`^Chat (task_\S+) in `).FindStringSubmatch(out)
 	if m == nil {
 		t.Fatalf("hopper chat new printed %q", out)
 	}
 	byCLI := m[1]
 	var row viewRow
-	d.http("POST", "/v1/tasks", map[string]string{"kind": "chat"}, &row)
+	d.http("POST", "/v1/tasks", map[string]string{"kind": "chat", "repo": "hopper"}, &row)
 	byPage := row.ID
 	for _, id := range []string{byCLI, byPage} {
 		d.waitForEvent("the chat's session launches", func(e event) bool { return e.Type == "session.launched" && e.Task == id })
@@ -252,7 +255,7 @@ func TestQuickTask(t *testing.T) {
 	d.hopper("parent", "track", "ENG-1")
 
 	var row viewRow
-	d.http("POST", "/v1/tasks", map[string]string{"kind": "task", "title": "Fix the flake", "text": "It fails on linux.", "parent": "ENG-1"}, &row)
+	d.http("POST", "/v1/tasks", map[string]string{"kind": "task", "title": "Fix the flake", "text": "It fails on linux.", "parent": "ENG-1", "repo": "hopper"}, &row)
 	if row.Ticket != "ENG-2" || row.Title != "Fix the flake" || row.ParentID == "" {
 		t.Errorf("quick task row = %+v", row)
 	}

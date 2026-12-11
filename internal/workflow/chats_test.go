@@ -96,7 +96,7 @@ func TestNewChatClaimsTheSpareAndAnotherIsMade(t *testing.T) {
 		t.Errorf("a second poll made another spare: %+v, started %v", r.spares(), r.started)
 	}
 
-	claimed, err := r.flow.NewChat(r.ctx, "")
+	claimed, err := r.flow.NewChat(r.ctx, "hopper")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestNewChatClaimsTheSpareAndAnotherIsMade(t *testing.T) {
 func TestNewChatWithoutASpareStartsOneAndDoesNotCountAgainstTheCap(t *testing.T) {
 	t.Parallel()
 	r := newChatRig(t, "default_repo: hopper\nconcurrency: 1\n")
-	chat, err := r.flow.NewChat(r.ctx, "")
+	chat, err := r.flow.NewChat(r.ctx, "hopper")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +183,7 @@ func TestAChatThatDoesNotStartIsDropped(t *testing.T) {
 	t.Parallel()
 	r := newChatRig(t, "default_repo: hopper\nspare: {repo: hopper}\n")
 	r.startErr = errors.New("tmux is gone")
-	if _, err := r.flow.NewChat(r.ctx, ""); err == nil || !strings.Contains(err.Error(), "tmux is gone") {
+	if _, err := r.flow.NewChat(r.ctx, "hopper"); err == nil || !strings.Contains(err.Error(), "tmux is gone") {
 		t.Errorf("new chat: %v", err)
 	}
 	r.pollSpare()
@@ -214,7 +214,7 @@ func TestAChatThatDoesNotStartIsDropped(t *testing.T) {
 func TestAChatKeepsABriefButIsNotReviewed(t *testing.T) {
 	t.Parallel()
 	r := newChatRig(t, "default_repo: hopper\n")
-	chat, err := r.flow.NewChat(r.ctx, "")
+	chat, err := r.flow.NewChat(r.ctx, "hopper")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +246,7 @@ func briefTitled(title string) brief.Fields {
 func TestBriefTitlesChatAndSay(t *testing.T) {
 	t.Parallel()
 	r := newChatRig(t, "default_repo: hopper\n")
-	chat, err := r.flow.NewChat(r.ctx, "")
+	chat, err := r.flow.NewChat(r.ctx, "hopper")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +312,13 @@ func TestAQuickTaskIsFiledInTodoAndQueuedOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	qt, err := r.flow.CreateQuickTask(r.ctx, QuickTask{Title: "Fix the flake", Text: "It fails on linux.", Parent: "eng-1"})
+	if _, err := r.flow.CreateQuickTask(r.ctx, QuickTask{Title: "Fix the flake", Parent: "eng-1"}); !errors.Is(err, validate.ErrInvalid) {
+		t.Errorf("no repo: %v", err)
+	}
+	if created := fake.Created(); len(created) != 0 {
+		t.Fatalf("a quick task with no repo filed %v", created)
+	}
+	qt, err := r.flow.CreateQuickTask(r.ctx, QuickTask{Title: "Fix the flake", Text: "It fails on linux.", Parent: "eng-1", Repo: "hopper"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -355,7 +361,7 @@ func TestPromoteFilesInProgressAndBranchesInPlace(t *testing.T) {
 	r := newChatRig(t, "default_repo: hopper\n")
 	fake := r.withLinear()
 	fake.AddIssue(fakelinear.Issue{Identifier: "ENG-1", Title: "Phase 1", State: "In Progress"})
-	chat, err := r.flow.NewChat(r.ctx, "")
+	chat, err := r.flow.NewChat(r.ctx, "hopper")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -428,7 +434,7 @@ func TestPromoteIntoATrackedProjectByItsTitle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	chat, err := r.flow.NewChat(r.ctx, "")
+	chat, err := r.flow.NewChat(r.ctx, "hopper")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -445,7 +451,7 @@ func TestPromoteIntoATrackedProjectByItsTitle(t *testing.T) {
 	}
 
 	fake.AddProject(fakelinear.Project{ID: "proj-2", SlugID: "0c1d2e3f4a5b", Name: "Untracked"})
-	another, err := r.flow.NewChat(r.ctx, "")
+	another, err := r.flow.NewChat(r.ctx, "hopper")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -497,7 +503,7 @@ func TestClosingAChatByHandWaitsForItsRunsAndEndsPromotion(t *testing.T) {
 	r := newChatRig(t, "default_repo: hopper\n")
 	fake := r.withLinear()
 	fake.AddIssue(fakelinear.Issue{Identifier: "ENG-1", Title: "Phase 1", State: "In Progress"})
-	chat, err := r.flow.NewChat(r.ctx, "")
+	chat, err := r.flow.NewChat(r.ctx, "hopper")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -557,7 +563,7 @@ func TestClosingAChatWithUnpushedWorkKeepsOrDiscardsIt(t *testing.T) {
 	for _, choice := range []WorktreeChoice{{KeepWorktree: true}, {Discard: true}} {
 		t.Run(choiceName(choice), func(t *testing.T) {
 			r := newChatRig(t, "default_repo: hopper\n")
-			chat, err := r.flow.NewChat(r.ctx, "")
+			chat, err := r.flow.NewChat(r.ctx, "hopper")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -599,7 +605,7 @@ func TestClosingAChatWithUnpushedWorkKeepsOrDiscardsIt(t *testing.T) {
 func TestAChatClosedKeepingItsWorktreeKeepsItWhenTheSpareLoopFinishesTheClose(t *testing.T) {
 	t.Parallel()
 	r := newChatRig(t, "default_repo: hopper\n")
-	chat, err := r.flow.NewChat(r.ctx, "")
+	chat, err := r.flow.NewChat(r.ctx, "hopper")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -630,7 +636,7 @@ func TestAChatClosedKeepingItsWorktreeKeepsItWhenTheSpareLoopFinishesTheClose(t 
 func TestRecoverChatsDropsOnlyChatsAStoppedDaemonWasStarting(t *testing.T) {
 	t.Parallel()
 	r := newChatRig(t, "default_repo: hopper\n")
-	started, err := r.flow.NewChat(r.ctx, "")
+	started, err := r.flow.NewChat(r.ctx, "hopper")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -667,7 +673,7 @@ func TestConcurrentPromotionsFileOneIssue(t *testing.T) {
 	r := newChatRig(t, "default_repo: hopper\n")
 	fake := r.withLinear()
 	fake.AddIssue(fakelinear.Issue{Identifier: "ENG-1", Title: "Phase 1", State: "In Progress"})
-	chat, err := r.flow.NewChat(r.ctx, "")
+	chat, err := r.flow.NewChat(r.ctx, "hopper")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -708,7 +714,7 @@ func TestConcurrentPromotionsFileOneIssue(t *testing.T) {
 func TestAChatIsTitledFromBensFirstMessageUntilItsAgentNamesIt(t *testing.T) {
 	t.Parallel()
 	r := newChatRig(t, "default_repo: hopper\n")
-	chat, err := r.flow.NewChat(r.ctx, "")
+	chat, err := r.flow.NewChat(r.ctx, "hopper")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -747,7 +753,7 @@ func TestAChatIsTitledFromBensFirstMessageUntilItsAgentNamesIt(t *testing.T) {
 func TestAChatsConversationIsBensMessagesAndTheAgentsReplies(t *testing.T) {
 	t.Parallel()
 	r := newChatRig(t, "default_repo: hopper\n")
-	chat, err := r.flow.NewChat(r.ctx, "")
+	chat, err := r.flow.NewChat(r.ctx, "hopper")
 	if err != nil {
 		t.Fatal(err)
 	}

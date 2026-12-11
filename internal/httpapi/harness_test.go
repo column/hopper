@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/column/hopper/internal/config"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -42,6 +43,7 @@ type harness struct {
 	t     *testing.T
 	store *store.Store
 	flow  *workflow.Service
+	cfg   config.Config
 	tmux  *tmux.Tmux
 	srv   *Server
 	url   string
@@ -76,7 +78,8 @@ func newHarness(t *testing.T, cfg Config) *harness {
 		now:      time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC),
 	}
 	h.docs = filepath.Join(t.TempDir(), "docs")
-	h.flow = workflow.New(workflow.Deps{Store: st, Send: h.send, DocsDir: h.docs, StopSessions: func(_ context.Context, taskID string) error {
+	h.cfg = harnessConfig(t)
+	h.flow = workflow.New(workflow.Deps{Store: st, Config: h.cfg, Send: h.send, DocsDir: h.docs, StopSessions: func(_ context.Context, taskID string) error {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		h.stopped = append(h.stopped, taskID)
@@ -322,4 +325,15 @@ func (s *stream) expectQuiet(within time.Duration) {
 			return
 		}
 	}
+}
+
+// harnessConfig is a daemon config with one repo, hopper, for the chats and
+// tasks a test starts.
+func harnessConfig(t *testing.T) config.Config {
+	t.Helper()
+	cfg, err := config.Parse([]byte(fmt.Sprintf("default_repo: hopper\nrepos:\n  hopper: {path: %q}\n", t.TempDir())))
+	if err != nil {
+		t.Fatalf("config: %v", err)
+	}
+	return cfg
 }

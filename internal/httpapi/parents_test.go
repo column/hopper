@@ -18,7 +18,7 @@ func (h *harness) withLinear() *fakelinear.Server {
 	fake := fakelinear.New(h.t)
 	client := linear.New("lin_api_test")
 	client.URL = fake.URL()
-	h.flow = workflow.New(workflow.Deps{Store: h.store, Send: h.send, Linear: client})
+	h.flow = workflow.New(workflow.Deps{Store: h.store, Config: h.cfg, Send: h.send, Linear: client})
 	h.srv.flow = h.flow
 	return fake
 }

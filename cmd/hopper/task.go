@@ -26,8 +26,8 @@ var taskNewCmd = &cobra.Command{
 	Short: "Create a task",
 	Long: `Create a task.
 
-With --repo or --ticket, the task is queued for a repo in the daemon's config
-(--repo defaults to its default_repo). The daemon makes a worktree at
+With --repo, the task is queued for that repo in the daemon's config; --ticket
+and --branch need it. The daemon makes a worktree at
 <worktrees_dir>/<repo>/<ticket> on --branch (default: made from the ticket and
 title) off origin/HEAD, and starts a session there when fewer tasks than the
 concurrency cap are in coding or review.
@@ -40,6 +40,9 @@ Otherwise the task works in --dir, which must exist, and its session starts now.
 		repo, _ := cmd.Flags().GetString("repo")
 		branch, _ := cmd.Flags().GetString("branch")
 		inRepo := ticket != "" || repo != "" || branch != ""
+		if inRepo && repo == "" {
+			return errors.New("--repo is required with --ticket or --branch: name the repo the task works in")
+		}
 		if inRepo && cmd.Flags().Changed("dir") {
 			return errors.New("--dir is for a task in a directory; a task with --repo, --ticket or --branch gets a worktree")
 		}
@@ -220,7 +223,7 @@ func init() {
 	taskNewCmd.Flags().String("title", "", "What the task is (required)")
 	taskNewCmd.Flags().String("dir", ".", "Directory the task works in")
 	taskNewCmd.Flags().String("ticket", "", "Linear ticket, such as ENG-123")
-	taskNewCmd.Flags().String("repo", "", "Repo from the daemon's config (default: its default_repo)")
+	taskNewCmd.Flags().String("repo", "", "Repo from the daemon's config (required with --ticket or --branch)")
 	taskNewCmd.Flags().String("branch", "", "Branch to work on (default: made from the ticket and title, or the title and task ID)")
 	_ = taskNewCmd.MarkFlagRequired("title")
 	taskLsCmd.Flags().Bool("all", false, "Include closed tasks")

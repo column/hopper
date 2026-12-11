@@ -254,15 +254,18 @@ func TestAGivenBranchIsUsed(t *testing.T) {
 	}
 }
 
-func TestTheDefaultRepo(t *testing.T) {
+func TestBenNamesTheRepoEvenWithADefault(t *testing.T) {
 	t.Parallel()
-	r := newStartRig(t, "default_repo: hopper\n")
-	q, err := r.flow.CreateTask(r.ctx, NewTask{Title: "x", Ticket: "ENG-3"})
-	if err != nil {
-		t.Fatalf("create: %v", err)
+	r := newChatRig(t, "default_repo: hopper\n")
+	if _, err := r.flow.CreateTask(r.ctx, NewTask{Title: "x", Ticket: "ENG-3"}); !errors.Is(err, validate.ErrInvalid) || !strings.Contains(err.Error(), "pick a repo") {
+		t.Errorf("a task with no repo: %v", err)
 	}
-	if q.Repo != "hopper" {
-		t.Errorf("repo %q", q.Repo)
+	if _, err := r.flow.NewChat(r.ctx, " "); !errors.Is(err, validate.ErrInvalid) || !strings.Contains(err.Error(), "pick a repo: one of [hopper]") {
+		t.Errorf("a chat with no repo: %v", err)
+	}
+	q, err := r.flow.CreateTask(r.ctx, NewTask{Title: "x", Ticket: "ENG-3", Repo: "hopper"})
+	if err != nil || q.Repo != "hopper" {
+		t.Errorf("create in hopper = %+v, %v", q, err)
 	}
 }
 
@@ -516,7 +519,7 @@ func TestCreateTaskRefuses(t *testing.T) {
 		{"a ticket that is not an ID", NewTask{Title: "x", Ticket: "../etc", Repo: "hopper"}, `ticket "../etc" is not a ticket ID`},
 		{"a lower-case ticket", NewTask{Title: "x", Ticket: "eng-5", Repo: "hopper"}, "is not a ticket ID"},
 		{"a repo not in the config", NewTask{Title: "x", Ticket: "ENG-5", Repo: "nope"}, `repo "nope" is not in the daemon's config (repos: [hopper])`},
-		{"no repo and no default", NewTask{Title: "x", Ticket: "ENG-5"}, "repo is required"},
+		{"no repo", NewTask{Title: "x", Ticket: "ENG-5"}, "pick a repo"},
 		{"a bad branch", NewTask{Title: "x", Ticket: "ENG-5", Repo: "hopper", Branch: "has space"}, "is not a valid branch name"},
 		{"a ticket with a task", NewTask{Title: "x", Ticket: "ENG-1", Repo: "hopper"}, "ENG-1 already has task task_"},
 	}

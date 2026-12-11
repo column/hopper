@@ -21,12 +21,15 @@ var chatNewCmd = &cobra.Command{
 	Short: "Start a chat in a detached worktree at origin/HEAD",
 	Long: `Start a chat in a detached worktree at origin/HEAD.
 
-The chat is in --repo, or the config's default_repo. When the config's spare
+The chat is in --repo, which is required. When the config's spare
 repo has a spare chat ready, it is the new chat and another spare starts.
 Otherwise the daemon makes the worktree and starts the session first.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		repo, _ := cmd.Flags().GetString("repo")
+		if repo == "" {
+			return errors.New("--repo is required: name the repo the chat works in")
+		}
 		c, err := daemonClient()
 		if err != nil {
 			return err
@@ -110,7 +113,7 @@ be the chat's repo.`,
 }
 
 func init() {
-	chatNewCmd.Flags().String("repo", "", "Repo from the daemon's config (default: its default_repo)")
+	chatNewCmd.Flags().String("repo", "", "Repo from the daemon's config (required)")
 	chatPromoteCmd.Flags().String("title", "", "The ticket's title (required)")
 	chatPromoteCmd.Flags().String("parent", "", "Parent ticket, such as ENG-123")
 	chatPromoteCmd.Flags().String("project", "", "Project: a tracked one's title, or a URL or slug ID")

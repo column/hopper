@@ -123,7 +123,7 @@ func TestAChatWithALinkedPRIsPromotedIntoStagePR(t *testing.T) {
 	r := newChatRig(t, "default_repo: hopper\n")
 	fake := r.withLinear()
 	fake.AddIssue(fakelinear.Issue{Identifier: "ENG-1", Title: "Parent", State: "In Progress"})
-	chat, err := r.flow.NewChat(r.ctx, "")
+	chat, err := r.flow.NewChat(r.ctx, "hopper")
 	if err != nil {
 		t.Fatal(err)
 	}

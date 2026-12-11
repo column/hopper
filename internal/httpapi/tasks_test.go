@@ -83,7 +83,9 @@ func TestQuickTaskOverHTTP(t *testing.T) {
 	}
 
 	var row Row
-	body := `{"kind":"task","title":"Fix the flake","text":"It fails on linux.","parent":"` + parent.ID + `"}`
+	decodeResponse(t, h.do(http.MethodPost, "/v1/tasks", h.token, `{"kind":"task","title":"x","parent":"`+parent.ID+`"}`), http.StatusBadRequest, nil)
+	decodeResponse(t, h.do(http.MethodPost, "/v1/tasks", h.token, `{"kind":"chat"}`), http.StatusBadRequest, nil)
+	body := `{"kind":"task","title":"Fix the flake","text":"It fails on linux.","parent":"` + parent.ID + `","repo":"hopper"}`
 	decodeResponse(t, h.do(http.MethodPost, "/v1/tasks", h.token, body), http.StatusOK, &row)
 	if row.Ticket != "ENG-2" || row.Stage != store.StageQueued || row.ParentID != parent.ID {
 		t.Errorf("row = %+v", row.Task)
