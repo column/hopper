@@ -190,7 +190,7 @@ func TestPCIAllowlisted(t *testing.T) {
 	parallel(t)
 	d := startDaemon(t)
 	created := d.hopper("task", "new", "--title", "e2e: pci allowlist", "--dir", t.TempDir())
-	sessionID := regexp.MustCompile(`Session (s-\S+) `).FindStringSubmatch(created)
+	sessionID := regexp.MustCompile(`Session (sess_\S+) `).FindStringSubmatch(created)
 	if sessionID == nil {
 		t.Fatalf("hopper task new printed:\n%s", created)
 	}

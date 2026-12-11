@@ -32,7 +32,7 @@ agents:
 `, worktrees, origin.Clone)})
 
 	queued := d.hopper("task", "new", "--title", "e2e: codex brief", "--repo", "hopper")
-	if !strings.HasPrefix(queued, "Queued t-") {
+	if !strings.HasPrefix(queued, "Queued task_") {
 		t.Fatalf("hopper task new printed:\n%s", queued)
 	}
 	task := strings.TrimSuffix(strings.Fields(queued)[1], ":")

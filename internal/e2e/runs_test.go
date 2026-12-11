@@ -64,7 +64,7 @@ func writeFiles(t *testing.T, files map[string]string) string {
 func raise(t *testing.T, d *daemon, runFile string) (string, string) {
 	t.Helper()
 	created := d.hopper("task", "new", "--title", "e2e: "+filepath.Base(runFile), "--dir", t.TempDir())
-	m := regexp.MustCompile(`Session (s-\S+) `).FindStringSubmatch(created)
+	m := regexp.MustCompile(`Session (sess_\S+) `).FindStringSubmatch(created)
 	if m == nil {
 		t.Fatalf("hopper task new printed:\n%s", created)
 	}

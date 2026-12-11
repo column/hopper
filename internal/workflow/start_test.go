@@ -518,7 +518,7 @@ func TestCreateTaskRefuses(t *testing.T) {
 		{"a repo not in the config", NewTask{Title: "x", Ticket: "ENG-5", Repo: "nope"}, `repo "nope" is not in the daemon's config (repos: [hopper])`},
 		{"no repo and no default", NewTask{Title: "x", Ticket: "ENG-5"}, "repo is required"},
 		{"a bad branch", NewTask{Title: "x", Ticket: "ENG-5", Repo: "hopper", Branch: "has space"}, "is not a valid branch name"},
-		{"a ticket with a task", NewTask{Title: "x", Ticket: "ENG-1", Repo: "hopper"}, "ENG-1 already has task t-"},
+		{"a ticket with a task", NewTask{Title: "x", Ticket: "ENG-1", Repo: "hopper"}, "ENG-1 already has task task_"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/column/hopper/internal/ids"
 )
 
 type ParentKind string
@@ -66,7 +68,7 @@ ORDER BY tracked_at DESC
 LIMIT 1`, p.LinearID))
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
-			p.ID = newID("p-")
+			p.ID = ids.New(ids.Parent)
 			p.TrackedAt = storedTime(now)
 			p.UntrackedAt = time.Time{}
 			if err := writeParent(ctx, tx, &p, true); err != nil {

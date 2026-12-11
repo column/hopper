@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/column/hopper/internal/ids"
 )
 
 const EventReplyCreated EventType = "reply.created"
@@ -31,7 +33,7 @@ func (tx Tx) CreateReply(ctx context.Context, r Reply) (*Reply, error) {
 	if _, err := getTask(ctx, tx.tx, r.TaskID); err != nil {
 		return nil, fmt.Errorf("create reply: %w", err)
 	}
-	r.ID = newID("y-")
+	r.ID = ids.New(ids.Reply)
 	r.CreatedAt = storedTime(tx.now)
 	_, err := tx.tx.ExecContext(ctx, `
 INSERT INTO reply (`+replyColumns+`)

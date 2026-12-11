@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/column/hopper/internal/ids"
 )
 
 // NoteSource is where a note came from. Each producer adds its own.
@@ -78,7 +80,7 @@ WHERE source = ? AND external_id = ?`, n.Source, n.ExternalID))
 	if _, err := getTask(ctx, tx.tx, n.TaskID); err != nil {
 		return nil, false, fmt.Errorf("create note: %w", err)
 	}
-	n.ID = newID("n-")
+	n.ID = ids.New(ids.Note)
 	if n.State == "" {
 		n.State = NoteNew
 	}

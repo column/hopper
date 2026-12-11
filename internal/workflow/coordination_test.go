@@ -334,6 +334,8 @@ func TestSignature(t *testing.T) {
 		{"The schema changed.\n\n— hopper s-0h2ex8n8", "s-0h2ex8n8"},
 		{"The schema changed.\n-- hopper s-0h2ex8n8\n\n", "s-0h2ex8n8"},
 		{"The schema changed.\n_— hopper s-0h2ex8n8_", "s-0h2ex8n8"},
+		{"The schema changed.\n\n— hopper sess_3NIuqFOJWgt2j3iQ23SnKh63G9Z", "sess_3NIuqFOJWgt2j3iQ23SnKh63G9Z"},
+		{"— hopper sess_short", ""},
 		{"— hopper s-0h2ex8n8\nBut then Ben wrote more.", ""},
 		{"As the agent said, — hopper s-0h2ex8n8", ""},
 		{"No signature", ""},

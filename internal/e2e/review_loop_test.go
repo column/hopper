@@ -51,7 +51,7 @@ repos:
 func (d *daemon) queueTask(title string) string {
 	d.t.Helper()
 	queued := d.hopper("task", "new", "--title", title, "--repo", "hopper")
-	if !strings.HasPrefix(queued, "Queued t-") {
+	if !strings.HasPrefix(queued, "Queued task_") {
 		d.t.Fatalf("hopper task new printed:\n%s", queued)
 	}
 	return strings.TrimSuffix(strings.Fields(queued)[1], ":")

@@ -226,8 +226,9 @@ func (s *Service) postedBy(ctx context.Context, c linear.IssueComment, viewer st
 }
 
 // signaturePattern is the last line an agent ends its Linear comments with,
-// as the hopper skill tells it: "— hopper s-…", its HOPPER_SESSION.
-var signaturePattern = regexp.MustCompile(`^(?:—|--)\s*hopper\s+(s-[a-z0-9]+)$`)
+// as the hopper skill tells it: "— hopper sess_…", its HOPPER_SESSION. A
+// session made before IDs were KSUIDs signs "s-…".
+var signaturePattern = regexp.MustCompile(`^(?:—|--)\s*hopper\s+(s-[a-z0-9]+|sess_[0-9A-Za-z]{27})$`)
 
 // signature is the session a comment's last line names, or "".
 func signature(body string) string {

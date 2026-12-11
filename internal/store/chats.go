@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/column/hopper/internal/ids"
 )
 
 const (
@@ -43,7 +45,7 @@ const chatColumns = `task_id, repo, spare, claimed_at, seen_turn, keep_worktree`
 // up rather than a worktree nothing knows about.
 func (s *Store) CreateChat(ctx context.Context, t Task, spare bool) (*Task, *Chat, error) {
 	now := s.now()
-	t.ID = newID("t-")
+	t.ID = ids.New(ids.Task)
 	t.Kind = TaskKindChat
 	t.Stage = ""
 	t.CreatedAt = now

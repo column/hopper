@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/column/hopper/internal/ids"
 	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/run"
 	"github.com/column/hopper/internal/store"
@@ -528,7 +529,7 @@ func (s *Service) ListRuns(
 
 // GetRun takes a run request's ID or one of its steps' IDs.
 func (s *Service) GetRun(ctx context.Context, id string) (*RunView, error) {
-	if strings.HasPrefix(id, "run-") {
+	if strings.HasPrefix(id, "run-") || ids.Kind(id) == ids.Run {
 		step, err := s.store.GetRun(ctx, id)
 		if err != nil {
 			return nil, err

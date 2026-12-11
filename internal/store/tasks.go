@@ -2,13 +2,13 @@ package store
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/base32"
 	"errors"
 	"fmt"
 	"slices"
 	"time"
+
+	"github.com/column/hopper/internal/ids"
 )
 
 type TaskKind string
@@ -67,8 +67,6 @@ type TaskFilter struct {
 const taskColumns = `id, kind, ticket, title, repo, parent_id, branch, worktree, stage, autonomy,
 pr_url, snooze_until, snooze_reason, created_at, closed_at, start_error, start_attempts, landed_sha, deployed_at, approval_action, approval_patch`
 
-var idEncoding = base32.NewEncoding("0123456789abcdefghjkmnpqrstvwxyz").WithPadding(base32.NoPadding)
-
 // CreateTask creates the task and the waits it starts with, which may leave
 // TaskID empty.
 // ErrTicketTaken is CreateTask's answer, as a *TicketTakenError, for a ticket
@@ -99,7 +97,7 @@ func (s *Store) CreateTask(ctx context.Context, t Task, waits ...Wait) (*Task, e
 		t.Stage = StageQueued
 	}
 	now := s.now()
-	t.ID = newID("t-")
+	t.ID = ids.New(ids.Task)
 	t.CreatedAt = now
 	normalizeTimes(&t)
 
@@ -377,12 +375,6 @@ func taskValues(t *Task) []any {
 		t.StartError, t.StartAttempts, t.LandedSHA, formatTime(t.DeployedAt),
 		t.ApprovalAction, t.ApprovalPatch,
 	}
-}
-
-func newID(prefix string) string {
-	b := make([]byte, 5)
-	_, _ = rand.Read(b)
-	return prefix + idEncoding.EncodeToString(b)
 }
 
 // StageSince is when the task last moved into stage: its first create or

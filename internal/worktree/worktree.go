@@ -440,12 +440,13 @@ func (w Worktree) checkPaths() error {
 
 // BranchName makes a branch from a ticket and a title: "eng-1-fix-the-thing",
 // cut at a word to at most 60 characters. Without a ticket the task ID ends it,
-// "fix-the-thing-t-abc123", so two tasks with one title get two branches.
+// "fix-the-thing-task_2JxZ…", so two tasks with one title get two branches.
+// The ID goes in as it is: a slug would lowercase its KSUID.
 func BranchName(ticket, title, taskID string) string {
 	if ticket != "" {
 		return withWords(slug(ticket), title, maxBranchLen)
 	}
-	id := slug(taskID)
+	id := taskID
 	name := withWords("", title, maxBranchLen-len(id)-1)
 	if name == "" {
 		return id

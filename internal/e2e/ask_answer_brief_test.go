@@ -26,8 +26,8 @@ func TestAskAnswerBrief(t *testing.T) {
 	)
 
 	created := d.hopper("task", "new", "--title", "e2e: ask, answer, brief", "--dir", t.TempDir())
-	taskID := regexp.MustCompile(`Created (t-\S+):`).FindStringSubmatch(created)
-	sessionID := regexp.MustCompile(`Session (s-\S+) `).FindStringSubmatch(created)
+	taskID := regexp.MustCompile(`Created (task_\S+):`).FindStringSubmatch(created)
+	sessionID := regexp.MustCompile(`Session (sess_\S+) `).FindStringSubmatch(created)
 	if taskID == nil || sessionID == nil {
 		t.Fatalf("hopper task new printed:\n%s", created)
 	}

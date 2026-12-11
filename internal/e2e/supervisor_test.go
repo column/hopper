@@ -15,8 +15,8 @@ import (
 func (d *daemon) newDirTask(title string) (string, string) {
 	d.t.Helper()
 	created := d.hopper("task", "new", "--title", title, "--dir", d.t.TempDir())
-	taskID := regexp.MustCompile(`Created (t-\S+):`).FindStringSubmatch(created)
-	sessionID := regexp.MustCompile(`Session (s-\S+) `).FindStringSubmatch(created)
+	taskID := regexp.MustCompile(`Created (task_\S+):`).FindStringSubmatch(created)
+	sessionID := regexp.MustCompile(`Session (sess_\S+) `).FindStringSubmatch(created)
 	if taskID == nil || sessionID == nil {
 		d.t.Fatalf("hopper task new printed:\n%s", created)
 	}
@@ -195,7 +195,7 @@ func TestSwitchCoder(t *testing.T) {
 	}
 
 	out := d.hopper("task", "agent", task, "--role", "main", "--harness", "codex", "--model", "gpt-5")
-	started := regexp.MustCompile(`Started (s-\S+) \(main codex\)`).FindStringSubmatch(out)
+	started := regexp.MustCompile(`Started (sess_\S+) \(main codex\)`).FindStringSubmatch(out)
 	if started == nil || !regexp.MustCompile(`main\s+codex\s+gpt-5`).MatchString(out) {
 		t.Fatalf("hopper task agent printed:\n%s", out)
 	}

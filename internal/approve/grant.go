@@ -2,14 +2,13 @@ package approve
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/base32"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/column/hopper/internal/ids"
 	"github.com/column/hopper/internal/run"
 )
 
@@ -38,12 +37,8 @@ var errGrantSpent = &refusal{"the run grant expired, reached its run cap or was 
 
 const grantColumns = `id, request_id, task_id, asked, decision, note, decided_at, expires_at, max_runs, used, revoked_at, reported`
 
-var idEncoding = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
-
 func newGrantID() string {
-	b := make([]byte, 5)
-	_, _ = rand.Read(b)
-	return "grant-" + idEncoding.EncodeToString(b)
+	return ids.New(ids.Grant)
 }
 
 func (s *Service) createGrant(ctx context.Context, g Grant) error {

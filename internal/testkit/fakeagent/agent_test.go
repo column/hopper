@@ -403,10 +403,10 @@ func TestRunStepRunsACommandWhereTheAgentRuns(t *testing.T) {
 }
 
 func TestExpandFindsTheNthCommentID(t *testing.T) {
-	text := "Thread c-aaaa1111 on x\nThread c-bbbb2222 on y\nThread c-aaaa1111, Ben replied:"
+	text := "Thread cmnt_3NIvG6WgjEkoyYuU5rvt8HfUjm5 on x\nThread cmnt_3NIvG6WgjEkoyYuU5rvt8HfUjm6 on y\nThread cmnt_3NIvG6WgjEkoyYuU5rvt8HfUjm5, Ben replied:"
 	for arg, want := range map[string]string{
-		"{{comment1}}":      "c-aaaa1111",
-		"{{comment2}} done": "c-bbbb2222 done",
+		"{{comment1}}":      "cmnt_3NIvG6WgjEkoyYuU5rvt8HfUjm5",
+		"{{comment2}} done": "cmnt_3NIvG6WgjEkoyYuU5rvt8HfUjm6 done",
 		"{{comment3}}":      "{{comment3}}",
 	} {
 		if got := expand(arg, text, ""); got != want {

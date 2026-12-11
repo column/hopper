@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/column/hopper/internal/ids"
 	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/validate"
 )
@@ -48,7 +49,7 @@ func (s *Service) SaveUpload(ctx context.Context, sessionID string, data []byte)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("make %s: %w", dir, err)
 	}
-	name := s.now().UTC().Format("20060102-150405") + "-" + strings.TrimPrefix(store.NewDocID(), "d-") + ext
+	name := s.now().UTC().Format("20060102-150405") + "-" + strings.TrimPrefix(store.NewDocID(), ids.Doc+"_") + ext
 	dest := filepath.Join(dir, name)
 	if err := writeFileAtomic(dest, data); err != nil {
 		return nil, err

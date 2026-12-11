@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/column/hopper/internal/ids"
 )
 
 func TestMessageQueuedThenDeliveredAppendsNamedEvents(t *testing.T) {
@@ -27,8 +29,8 @@ func TestMessageQueuedThenDeliveredAppendsNamedEvents(t *testing.T) {
 	if err != nil {
 		t.Fatalf("queue: %v", err)
 	}
-	if queued.ID[:2] != "m-" || queued.State != MessagePending || !queued.CreatedAt.Equal(fixed) {
-		t.Errorf("queued = %+v, want a pending m- message at %v", queued, fixed)
+	if ids.Kind(queued.ID) != ids.Message || queued.State != MessagePending || !queued.CreatedAt.Equal(fixed) {
+		t.Errorf("queued = %+v, want a pending mesg_ message at %v", queued, fixed)
 	}
 
 	if _, err := s.UpdateMessage(ctx, queued.ID, EventMessageSendFailed, func(m *Message) error {

@@ -71,7 +71,7 @@ func TestGrantEndToEnd(t *testing.T) {
 		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "KUBECONFIG="+filepath.Join(dir, "kubeconfig"), "FAKE_LOG="+fakeLog)
 
 	created := d.hopper("task", "new", "--title", "e2e: grant", "--dir", t.TempDir())
-	m := regexp.MustCompile(`Session (s-\S+) `).FindStringSubmatch(created)
+	m := regexp.MustCompile(`Session (sess_\S+) `).FindStringSubmatch(created)
 	if m == nil {
 		t.Fatalf("hopper task new printed:\n%s", created)
 	}

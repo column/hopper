@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/column/hopper/internal/ids"
 )
 
 type RequestType string
@@ -15,7 +17,7 @@ const (
 	RequestQuestion  RequestType = "question"
 	RequestReview    RequestType = "review"
 	RequestRun       RequestType = "run"
-	RequestRunGrant     RequestType = "run_grant"
+	RequestRunGrant  RequestType = "run_grant"
 	RequestReviewers RequestType = "reviewers"
 	RequestMerge     RequestType = "merge"
 	RequestClose     RequestType = "close"
@@ -104,7 +106,7 @@ func insertRequest(
 	if !json.Valid(r.Payload) {
 		return fmt.Errorf("create %s request: payload is not valid JSON", r.Type)
 	}
-	r.ID = newID("r-")
+	r.ID = ids.New(ids.Request)
 	r.State = RequestOpen
 	r.CreatedAt = now
 	normalizeRequestTimes(r)
@@ -121,7 +123,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, requestValues(r)...)
 		return err
 	}
 	for _, run := range runs {
-		run.ID = newID("run-")
+		run.ID = ids.New(ids.Run)
 		run.RequestID = r.ID
 		run.State = RunPending
 		if err := insertRun(ctx, tx, now, r.TaskID, &run); err != nil {

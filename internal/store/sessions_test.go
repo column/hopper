@@ -10,6 +10,8 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
+
+	"github.com/column/hopper/internal/ids"
 )
 
 func TestSessionLifecycleAppendsNamedEvents(t *testing.T) {
@@ -27,8 +29,8 @@ func TestSessionLifecycleAppendsNamedEvents(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	if created.Role != SessionRoleMain || created.TurnState != TurnIdle || created.ID[:2] != "s-" {
-		t.Errorf("created = %+v, want main, idle, s- id", created)
+	if created.Role != SessionRoleMain || created.TurnState != TurnIdle || ids.Kind(created.ID) != ids.Session {
+		t.Errorf("created = %+v, want main, idle, sess_ id", created)
 	}
 	if _, err := s.UpdateSession(ctx, created.ID, EventSessionTurnStarted, func(sess *Session) error {
 		sess.Turn++

@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"slices"
 	"time"
+
+	"github.com/column/hopper/internal/ids"
 )
 
 // LoopPhase is who reviews the task's work: the reviewer agent, or Ben.
@@ -131,7 +133,7 @@ func (tx Tx) ResetLoop(ctx context.Context, taskID string) error {
 	}
 	_, err = tx.tx.ExecContext(ctx, `
 INSERT INTO loop_event (`+loopEventColumns+`)
-VALUES (?, ?, ?, ?, '', '', ?)`, newID("le-"), taskID, l.Round, LoopReset, formatTime(storedTime(tx.now)))
+VALUES (?, ?, ?, ?, '', '', ?)`, ids.New(ids.Loop), taskID, l.Round, LoopReset, formatTime(storedTime(tx.now)))
 	if err != nil {
 		return fmt.Errorf("reset loop for %s: %w", taskID, err)
 	}
@@ -161,7 +163,7 @@ func (tx Tx) AddLoopEvent(ctx context.Context, e LoopEvent) (*LoopEvent, error) 
 	default:
 		return nil, fmt.Errorf("add loop event for %s: unknown type %q", e.TaskID, e.Type)
 	}
-	e.ID = newID("le-")
+	e.ID = ids.New(ids.Loop)
 	e.CreatedAt = storedTime(tx.now)
 	_, err := tx.tx.ExecContext(ctx, `
 INSERT INTO loop_event (`+loopEventColumns+`)

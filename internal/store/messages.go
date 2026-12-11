@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"slices"
 	"time"
+
+	"github.com/column/hopper/internal/ids"
 )
 
 type MessageState string
@@ -88,7 +90,7 @@ func (tx Tx) CreateMessage(ctx context.Context, m Message) (*Message, error) {
 	if _, err := getTask(ctx, tx.tx, m.TaskID); err != nil {
 		return nil, fmt.Errorf("create message: %w", err)
 	}
-	m.ID = newID("m-")
+	m.ID = ids.New(ids.Message)
 	m.State = MessagePending
 	m.Attempts = 0
 	m.LastError = ""

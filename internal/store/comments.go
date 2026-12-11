@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/column/hopper/internal/ids"
 )
 
 // CommentState is where a comment is: Ben's draft, being pasted into an
@@ -83,7 +85,7 @@ func (tx Tx) CreateComment(ctx context.Context, c Comment) (*Comment, error) {
 		return nil, fmt.Errorf("create comment for %s: a new comment is a draft or sent, not %q", c.TaskID, c.State)
 	}
 	if c.ID == "" {
-		c.ID = newID("c-")
+		c.ID = ids.New(ids.Comment)
 	}
 	if c.ThreadID == "" {
 		c.ThreadID = c.ID

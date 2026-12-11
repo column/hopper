@@ -29,8 +29,8 @@ func TestLinks(t *testing.T) {
 		}}}},
 	)
 	created := d.hopper("task", "new", "--title", "e2e: links", "--dir", t.TempDir())
-	taskID := regexp.MustCompile(`Created (t-\S+):`).FindStringSubmatch(created)
-	sessionID := regexp.MustCompile(`Session (s-\S+) `).FindStringSubmatch(created)
+	taskID := regexp.MustCompile(`Created (task_\S+):`).FindStringSubmatch(created)
+	sessionID := regexp.MustCompile(`Session (sess_\S+) `).FindStringSubmatch(created)
 	if taskID == nil || sessionID == nil {
 		t.Fatalf("hopper task new printed:\n%s", created)
 	}
@@ -129,8 +129,8 @@ func TestBoxLinksOpenThroughHopperUp(t *testing.T) {
 	devURL := fmt.Sprintf("http://127.0.0.1:%d/hello", devPort)
 
 	created := d.hopper("task", "new", "--title", "e2e: box links", "--dir", t.TempDir())
-	taskID := regexp.MustCompile(`Created (t-\S+):`).FindStringSubmatch(created)
-	sessionID := regexp.MustCompile(`Session (s-\S+) `).FindStringSubmatch(created)
+	taskID := regexp.MustCompile(`Created (task_\S+):`).FindStringSubmatch(created)
+	sessionID := regexp.MustCompile(`Session (sess_\S+) `).FindStringSubmatch(created)
 	if taskID == nil || sessionID == nil {
 		t.Fatalf("hopper task new printed:\n%s", created)
 	}

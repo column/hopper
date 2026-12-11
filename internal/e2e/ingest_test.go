@@ -33,7 +33,7 @@ func TestIngest(t *testing.T) {
 	})
 
 	tracked := d.hopper("parent", "track", "ENG-1")
-	m := regexp.MustCompile(`^Tracking ENG-1 \((p-\S+)\): Phase 1\n$`).FindStringSubmatch(tracked)
+	m := regexp.MustCompile(`^Tracking ENG-1 \((prnt_\S+)\): Phase 1\n$`).FindStringSubmatch(tracked)
 	if m == nil {
 		t.Fatalf("hopper parent track printed %q", tracked)
 	}

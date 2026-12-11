@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/column/hopper/internal/ids"
 )
 
 func TestSaveLoopUpsertsAndRecordsEachChange(t *testing.T) {
@@ -129,7 +131,7 @@ func TestLoopEventsAndVerdictBlocks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
-	if len(events) != 2 || events[0].Type != LoopFeedback || events[1].Body != "Renamed." || events[0].ID[:3] != "le-" {
+	if len(events) != 2 || events[0].Type != LoopFeedback || events[1].Body != "Renamed." || ids.Kind(events[0].ID) != ids.Loop {
 		t.Errorf("events = %+v, want feedback then ready", events)
 	}
 }

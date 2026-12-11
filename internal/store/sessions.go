@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/column/hopper/internal/ids"
 )
 
 type SessionRole string
@@ -73,7 +75,7 @@ func (s *Store) CreateSession(ctx context.Context, sess Session) (*Session, erro
 		sess.TurnState = TurnIdle
 	}
 	now := s.now()
-	sess.ID = newID("s-")
+	sess.ID = ids.New(ids.Session)
 	sess.CreatedAt = now
 	normalizeSessionTimes(&sess)
 	err := s.inTx(ctx, func(tx *sql.Tx) error {

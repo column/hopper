@@ -258,7 +258,7 @@ func TestReviewAnswersApproveOrRedirect(t *testing.T) {
 	}{
 		{request.Review{Summary: "s", Next: "open the PR"}, request.Answer{Option: 1}, "Go ahead with your proposed next step: open the PR"},
 		{request.Review{Summary: "s"}, request.Answer{Option: 1}, "Carry on with the next step in your brief."},
-		{request.Review{Summary: "s"}, request.Answer{Text: "add a test first"}, "Ben replied to your review r-"},
+		{request.Review{Summary: "s"}, request.Answer{Text: "add a test first"}, "Ben replied to your review rqst_"},
 	} {
 		raised, err := h.flow.Review(h.ctx, h.sess.ID, tt.review)
 		if err != nil {

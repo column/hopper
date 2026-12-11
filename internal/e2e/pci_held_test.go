@@ -153,7 +153,7 @@ func (p *page) waitSwitchedBack(d *daemon, l *laptop) {
 func newSession(t *testing.T, d *daemon, title string) string {
 	t.Helper()
 	created := d.hopper("task", "new", "--title", title, "--dir", t.TempDir())
-	m := regexp.MustCompile(`Session (s-\S+) `).FindStringSubmatch(created)
+	m := regexp.MustCompile(`Session (sess_\S+) `).FindStringSubmatch(created)
 	if m == nil {
 		t.Fatalf("hopper task new printed:\n%s", created)
 	}

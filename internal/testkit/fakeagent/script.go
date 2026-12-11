@@ -144,7 +144,7 @@ func (s Script) validate() error {
 }
 
 var (
-	commentID  = regexp.MustCompile(`\bc-[0-9a-z]{8}\b`)
+	commentID  = regexp.MustCompile(`\bcmnt_[0-9A-Za-z]{27}\b`)
 	commentRef = regexp.MustCompile(`\{\{comment([1-9])\}\}`)
 )
 

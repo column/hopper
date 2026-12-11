@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"time"
+
+	"github.com/column/hopper/internal/ids"
 )
 
 type DocKind string
@@ -55,7 +57,7 @@ type Doc struct {
 const docColumns = `id, task_id, kind, title, path, round, created_at, hidden_at`
 
 // NewDocID is the ID a doc's file is named after before the row exists.
-func NewDocID() string { return newID("d-") }
+func NewDocID() string { return ids.New(ids.Doc) }
 
 // CreateDoc records d. An empty ID gets a new one.
 func (tx Tx) CreateDoc(ctx context.Context, d Doc) (*Doc, error) {

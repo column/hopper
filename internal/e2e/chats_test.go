@@ -106,7 +106,7 @@ func TestChats(t *testing.T) {
 
 	spare := d.readySpare()
 	out := d.hopper("chat", "new")
-	m := regexp.MustCompile(`^Chat (t-\S+) in (\S+) \(repo hopper\)\n$`).FindStringSubmatch(out)
+	m := regexp.MustCompile(`^Chat (task_\S+) in (\S+) \(repo hopper\)\n$`).FindStringSubmatch(out)
 	if m == nil {
 		t.Fatalf("hopper chat new printed %q", out)
 	}
@@ -202,7 +202,7 @@ func TestCloseChat(t *testing.T) {
 	d, _, worktrees := startLinearDaemon(t, fake, "")
 
 	out := d.hopper("chat", "new")
-	m := regexp.MustCompile(`^Chat (t-\S+) in `).FindStringSubmatch(out)
+	m := regexp.MustCompile(`^Chat (task_\S+) in `).FindStringSubmatch(out)
 	if m == nil {
 		t.Fatalf("hopper chat new printed %q", out)
 	}
@@ -231,7 +231,7 @@ func TestCloseChat(t *testing.T) {
 		t.Errorf("chats after closing both = %v", view.Chats)
 	}
 
-	m = regexp.MustCompile(`^Queued (t-\S+):`).FindStringSubmatch(d.hopper("task", "new", "--title", "A task", "--repo", "hopper"))
+	m = regexp.MustCompile(`^Queued (task_\S+):`).FindStringSubmatch(d.hopper("task", "new", "--title", "A task", "--repo", "hopper"))
 	if m == nil {
 		t.Fatal("hopper task new printed no task")
 	}
