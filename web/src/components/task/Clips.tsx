@@ -12,7 +12,7 @@ export function Clips({ taskId, clips }: { taskId: string; clips: Clip[] }) {
   if (clips.length === 0) return null;
   return (
     <div className="mt-4 first:mt-0">
-      <h3 className="mb-1.5 text-meta text-muted-foreground">To copy</h3>
+      <h3 className="mb-1.5 text-meta text-muted-foreground">Clipboard</h3>
       <ul className="grid gap-2">
         {clips.map((c) => (
           <ClipItem key={c.label} clip={c} onRemove={() => void edit.unclip(c.label)} />

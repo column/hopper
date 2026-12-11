@@ -12,8 +12,8 @@ import (
 var clipCmd = &cobra.Command{
 	Use:   `clip "<label>" (-f <file> | -f - | --text "<text>")`,
 	Short: "Put text in your brief for Ben to copy to his laptop, such as a Slack message",
-	Long: `Put text in your task's brief that Ben copies with one click and pastes into
-something on his laptop: a Slack message or reply, a PR or Linear comment you
+	Long: `Put text in your task's brief, under Clipboard, that Ben copies with one
+click and pastes into something on his laptop: a Slack message or reply, a PR or Linear comment you
 cannot post yourself, an email, a snippet for a form.
 
 Use it only for what you cannot do through hopper. A command for Ben's laptop
@@ -24,8 +24,9 @@ The label says what it is and where it goes, at most 60 characters ("Reply in
 #eng-infra thread"). The text is copied exactly as written, at most 40000
 characters; blank lines at its start and end go. Give it in a file (-f), on
 standard input (-f -), or with --text. Running it again with the same label
-replaces the text. A clip stays until you or Ben remove it: 'hopper clip rm
-"<label>"' once it has been used or no longer holds.
+replaces the text. A clip stays until you or Ben remove it: keep the
+clipboard to what Ben still needs, and 'hopper clip rm "<label>"' a clip once
+he has used it or it is no longer right.
 
   hopper clip "Slack reply to Dana" -f - <<'EOF'
   Deployed the fix to staging; ...
@@ -57,7 +58,7 @@ replaces the text. A clip stays until you or Ben remove it: 'hopper clip rm
 		if err := c.Call(cmd.Context(), "clip.set", params, &clip); err != nil {
 			return err
 		}
-		fmt.Printf("Clipped %q (%d characters). Ben copies it from the brief.\n", clip.Label, len([]rune(clip.Text)))
+		fmt.Printf("Clipped %q (%d characters). Ben copies it from the brief's Clipboard.\n", clip.Label, len([]rune(clip.Text)))
 		return nil
 	},
 }
