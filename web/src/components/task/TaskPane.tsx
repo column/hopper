@@ -277,7 +277,7 @@ function ActionColumn({ row, detail, error, now, cards, activeId, notice, term, 
         ))}
         {loaded && <BriefAndWork row={row} now={now} cards={cards} loaded={loaded} />}
         {acting && (
-          <div className="sticky bottom-0 mt-auto shrink-0 border-t bg-gray-25 dark:bg-white/[0.03]">
+          <div className="sticky bottom-0 mt-auto shrink-0 border-t bg-gray-25 dark:bg-[color-mix(in_srgb,white_3%,var(--color-background))]">
             <Grow className="px-6 py-3.5">
             {notice && <ErrorText className="mt-0 mb-2">Not sent: {notice}</ErrorText>}
             {cards.length > 1 && !confirming && <p className="mb-2 text-meta text-muted-foreground">Answering {cards.indexOf(active) + 1} of {cards.length}; [ and ] switch cards</p>}
