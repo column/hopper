@@ -1,6 +1,6 @@
 # Runs: commands Ben runs for you
 
-This session cannot write to AWS or Kubernetes. Write the steps to a YAML file and raise a run. Ben approves it on his laptop, the laptop runs exactly what he approved, and the result comes back as your next message.
+This session cannot write to AWS or Kubernetes, or see Ben's laptop. Write the steps to a YAML file and raise a run. Ben approves it on his laptop, the laptop runs exactly what he approved, and the result comes back as your next message.
 
 ```yaml
 site: bastion
@@ -27,7 +27,7 @@ hopper run -f run.yaml             # raises it; then end your turn
 hopper validates the file and its error names the step, argument and rule; fix it and try again. For a quick read, or a run inside a live grant, `hopper run --wait 5m -f run.yaml` waits for the result.
 
 - **`site`**: `laptop` (Ben's laptop), `bastion` (admin roles; waits for Ben to start the bastion), `pci` (the PCI account and `eks-pci-*` clusters; PCI targets must use it) or `proxy` (an internalappsproxy write as Ben). A profile can mean a different role per site: `staging` is read-only on the laptop and admin on the bastion.
-- **`summary`** (two or three short lines) heads Ben's card: what it does, why it is safe, what success looks like. Each step's **`title`** says in plain words what it does.
+- **`summary`** (two or three short lines, 240 characters) heads Ben's card: what it does, why it is safe, what success looks like. Each step's **`title`** (60 characters) says in plain words what it does.
 - **`tool`** is `aws`, `kubectl`, `script` or `http`. `target` sets the profile and region, or the context and namespace; never set them in `args`. `args` is one list item per argument, with no shell: no quoting, pipes or `$(...)`.
 - **`capture`** names a value in a step's JSON output (`kubectl` needs `[-o, json]`); later steps use it in `args` as `{{name}}`.
 - Steps run in order and stop at the first failure. Ben may leave steps out.
