@@ -20,6 +20,39 @@ export function groupSettings(settings: ConfigSetting[]): SettingGroup[] {
   return groups;
 }
 
+export interface RepoSettings {
+  repo: string;
+  settings: ConfigSetting[];
+}
+
+export interface Arranged {
+  basic: SettingGroup[];
+  repos: RepoSettings[];
+  advanced: SettingGroup[];
+}
+
+// arrange splits the settings into the few changed day to day, by group;
+// each repo's basic ones, a row per repo; and the rest, by group, for
+// Advanced.
+export function arrange(settings: ConfigSetting[]): Arranged {
+  const repos: RepoSettings[] = [];
+  const basic: ConfigSetting[] = [];
+  const advanced: ConfigSetting[] = [];
+  for (const s of settings) {
+    if (!s.basic) advanced.push(s);
+    else if (s.path[0] !== "repos") basic.push(s);
+    else {
+      let r = repos.find((x) => x.repo === s.path[1]);
+      if (!r) {
+        r = { repo: s.path[1], settings: [] };
+        repos.push(r);
+      }
+      r.settings.push(s);
+    }
+  }
+  return { basic: groupSettings(basic), repos, advanced: groupSettings(advanced) };
+}
+
 export function settingKey(s: { path: string[] }): string {
   return s.path.join(".");
 }

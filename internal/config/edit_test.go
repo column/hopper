@@ -117,3 +117,31 @@ func TestWithLiveTakesOnlyTheLiveSettings(t *testing.T) {
 		t.Errorf("poll %v concurrency %d, want the running poll and the saved concurrency", got.GitHub.Poll, got.Concurrency)
 	}
 }
+
+func TestTheBasicSettingsAreTheFewChangedDayToDay(t *testing.T) {
+	c, err := Parse([]byte(boxLike))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var basic []string
+	for _, s := range Settings(c, c) {
+		if !s.Basic {
+			continue
+		}
+		if !s.Live {
+			t.Errorf("%v is basic but applies only after a restart", s.Path)
+		}
+		if s.Path[0] != "repos" {
+			basic = append(basic, strings.Join(s.Path, "."))
+		}
+	}
+	want := []string{
+		"agents.coder.harness", "agents.coder.model", "agents.reviewer.harness", "agents.reviewer.model",
+		"review.auto", "review.max_rounds",
+		"checkpoints.before_pr", "checkpoints.before_reviewers", "checkpoints.before_merge",
+		"concurrency", "default_repo", "spare.repos",
+	}
+	if !slices.Equal(basic, want) {
+		t.Errorf("basic settings = %v, want %v", basic, want)
+	}
+}

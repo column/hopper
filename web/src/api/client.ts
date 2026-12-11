@@ -605,6 +605,7 @@ export interface ConfigSetting {
   options?: string[];
   min?: number;
   live: boolean;
+  basic?: boolean;
   value: boolean | number | string | string[];
   running?: boolean | number | string | string[];
 }

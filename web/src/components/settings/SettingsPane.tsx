@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { ChevronRight } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
@@ -11,17 +12,20 @@ import { Action, ErrorText } from "~/components/requests/common";
 import { BastionClock } from "~/components/status/Bastion";
 import { Connection } from "~/components/status/Tailnet";
 import { useKeys } from "~/lib/keys";
-import { groupSettings, settingKey, shown, toggled, typed } from "./settings";
+import { arrange, type RepoSettings, settingKey, shown, toggled, typed } from "./settings";
 
 // UNSET stands for an optional choice left to its default: the select can't
 // hold an empty value.
 const UNSET = "__unset";
 
-// SettingsPane is every setting hopper has: this laptop's, then the daemon's
-// config file by group. A change saves at once; one the daemon reads only at
-// start says so.
+// SettingsPane is every setting hopper has: the daemon's few changed day to
+// day, a row per repo, this laptop's, then the rest of the daemon's config
+// file folded under Advanced. A change saves at once; one the daemon reads
+// only at start says so.
 export function SettingsPane({ now, onClose }: { now: number; onClose: () => void }) {
   const settings = useConfigSettings();
+  const arranged = useMemo(() => (settings.data ? arrange(settings.data) : null), [settings.data]);
+  const [advanced, setAdvanced] = useState(false);
 
   useKeys((e) => {
     if (e.key !== "Escape") return false;
@@ -38,24 +42,46 @@ export function SettingsPane({ now, onClose }: { now: number; onClose: () => voi
       <p className="mt-1.5 text-note text-muted-foreground">
         Changes save at once. The daemon's go into its config.yaml, comments kept.
       </p>
-      <Laptop now={now} />
       {settings.error && <ErrorText className="mt-6">Could not read the daemon's settings: {settings.error.message}</ErrorText>}
-      {settings.data &&
-        groupSettings(settings.data).map((g) => (
-          <Section key={g.group} title={g.group}>
-            {g.settings.map((s) => (
-              <ConfigRow key={settingKey(s)} setting={s} />
+      {arranged?.basic.map((g) => (
+        <Section key={g.group} title={g.group}>
+          {g.settings.map((s) => (
+            <ConfigRow key={settingKey(s)} setting={s} />
+          ))}
+        </Section>
+      ))}
+      {arranged && arranged.repos.length > 0 && (
+        <Section title="Repos">
+          {arranged.repos.map((r) => (
+            <RepoRow key={r.repo} repo={r} />
+          ))}
+        </Section>
+      )}
+      <Laptop now={now} />
+      {arranged && arranged.advanced.length > 0 && (
+        <section className="mt-7 max-w-3xl">
+          <button type="button" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)} className="flex items-center gap-1 text-body font-medium">
+            <ChevronRight className={cn("size-4 transition-transform", advanced && "rotate-90")} aria-hidden />
+            Advanced
+          </button>
+          {advanced &&
+            arranged.advanced.map((g) => (
+              <Section key={g.group} title={g.group} sub>
+                {g.settings.map((s) => (
+                  <ConfigRow key={settingKey(s)} setting={s} />
+                ))}
+              </Section>
             ))}
-          </Section>
-        ))}
+        </section>
+      )}
     </div>
   );
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function Section({ title, sub, children }: { title: string; sub?: boolean; children: React.ReactNode }) {
   return (
-    <section className="mt-7 max-w-3xl">
-      <h3 className="text-body font-medium">{title}</h3>
+    <section className={cn("max-w-3xl", sub ? "mt-5" : "mt-7")}>
+      <h3 className={sub ? "text-note text-muted-foreground" : "text-body font-medium"}>{title}</h3>
       <div className="mt-2 divide-y rounded-md border">{children}</div>
     </section>
   );
@@ -135,8 +161,8 @@ function Laptop({ now }: { now: number }) {
   );
 }
 
-// ConfigRow edits one setting of the daemon's config file.
-function ConfigRow({ setting }: { setting: ConfigSetting }) {
+// useSave saves one setting of the daemon's config file.
+function useSave(setting: ConfigSetting) {
   const client = useQueryClient();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -154,6 +180,12 @@ function ConfigRow({ setting }: { setting: ConfigSetting }) {
       setSaving(false);
     }
   };
+  return { saving, error, save: (v: ConfigSetting["value"]) => void save(v) };
+}
+
+// ConfigRow edits one setting of the daemon's config file.
+function ConfigRow({ setting }: { setting: ConfigSetting }) {
+  const { saving, error, save } = useSave(setting);
   const badge = !setting.live && (
     <span
       className={cn("rounded px-1.5 text-mini", setting.running !== undefined ? "bg-amber-100 text-amber-800 dark:bg-amber-400/15 dark:text-amber-300" : "bg-gray-100 text-muted-foreground dark:bg-white/[0.06]")}
@@ -164,8 +196,35 @@ function ConfigRow({ setting }: { setting: ConfigSetting }) {
   );
   return (
     <Row label={setting.label} help={setting.help} badge={badge} error={error}>
-      <Control setting={setting} saving={saving} onSave={(v) => void save(v)} />
+      <Control setting={setting} saving={saving} onSave={save} />
     </Row>
+  );
+}
+
+// RepoRow is one repo's basic settings side by side; the rest are under
+// Advanced.
+function RepoRow({ repo }: { repo: RepoSettings }) {
+  return (
+    <Row label={repo.repo}>
+      <div className="flex flex-wrap items-start gap-x-6 gap-y-2">
+        {repo.settings.map((s) => (
+          <RepoSetting key={settingKey(s)} setting={s} />
+        ))}
+      </div>
+    </Row>
+  );
+}
+
+function RepoSetting({ setting }: { setting: ConfigSetting }) {
+  const { saving, error, save } = useSave(setting);
+  return (
+    <div className="min-w-0">
+      <div className="flex items-center gap-2">
+        <span className="text-meta text-muted-foreground">{setting.label}</span>
+        <Control setting={setting} saving={saving} onSave={save} />
+      </div>
+      {error && <ErrorText className="mt-1.5">{error}</ErrorText>}
+    </div>
   );
 }
 

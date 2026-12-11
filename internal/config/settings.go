@@ -29,7 +29,10 @@ type Setting struct {
 	Options []string    `json:"options,omitempty"`
 	Min     int         `json:"min,omitempty"`
 	Live    bool        `json:"live"`
-	Value   any         `json:"value"`
+	// Basic settings are the few changed day to day; the page folds the
+	// rest under Advanced.
+	Basic bool `json:"basic,omitempty"`
+	Value any  `json:"value"`
 	// Running is the value the daemon runs with, when it is not Value: a
 	// setting saved since the start that applies at the next one.
 	Running any `json:"running,omitempty"`
@@ -48,31 +51,31 @@ func settingDefs(c Config) []settingDef {
 	repos := c.RepoNames()
 	ask := []string{string(CheckpointAsk), string(CheckpointAuto)}
 	defs := []settingDef{
-		{Setting{Path: []string{"agents", "coder", "harness"}, Group: "Agents", Label: "Coder harness", Kind: KindChoice, Options: harnesses, Live: true},
+		{Setting{Path: []string{"agents", "coder", "harness"}, Group: "Agents", Label: "Coder harness", Kind: KindChoice, Options: harnesses, Live: true, Basic: true},
 			func(c Config) any { return c.Agents.Coder.Harness }},
-		{Setting{Path: []string{"agents", "coder", "model"}, Group: "Agents", Label: "Coder model", Help: "Empty is the harness's default.", Kind: KindText, Live: true},
+		{Setting{Path: []string{"agents", "coder", "model"}, Group: "Agents", Label: "Coder model", Help: "Empty is the harness's default.", Kind: KindText, Live: true, Basic: true},
 			func(c Config) any { return c.Agents.Coder.Model }},
-		{Setting{Path: []string{"agents", "reviewer", "harness"}, Group: "Agents", Label: "Reviewer harness", Help: "Unset is the harness the coder is not using.", Kind: KindChoice, Options: append([]string{""}, harnesses...), Live: true},
+		{Setting{Path: []string{"agents", "reviewer", "harness"}, Group: "Agents", Label: "Reviewer harness", Help: "Unset is the harness the coder is not using.", Kind: KindChoice, Options: append([]string{""}, harnesses...), Live: true, Basic: true},
 			func(c Config) any { return c.Agents.Reviewer.Harness }},
-		{Setting{Path: []string{"agents", "reviewer", "model"}, Group: "Agents", Label: "Reviewer model", Help: "Empty is the harness's default.", Kind: KindText, Live: true},
+		{Setting{Path: []string{"agents", "reviewer", "model"}, Group: "Agents", Label: "Reviewer model", Help: "Empty is the harness's default.", Kind: KindText, Live: true, Basic: true},
 			func(c Config) any { return c.Agents.Reviewer.Model }},
 
-		{Setting{Path: []string{"review", "auto"}, Group: "Review", Label: "Agent review", Help: "A reviewer agent reviews finished code first. A task's own setting overrides it.", Kind: KindBool, Live: true},
+		{Setting{Path: []string{"review", "auto"}, Group: "Review", Label: "Agent review", Help: "A reviewer agent reviews finished code first. A task's own setting overrides it.", Kind: KindBool, Live: true, Basic: true},
 			func(c Config) any { return c.Review.Auto }},
-		{Setting{Path: []string{"review", "max_rounds"}, Group: "Review", Label: "Most review rounds", Kind: KindInt, Min: 1, Live: true},
+		{Setting{Path: []string{"review", "max_rounds"}, Group: "Review", Label: "Most review rounds", Kind: KindInt, Min: 1, Live: true, Basic: true},
 			func(c Config) any { return c.Review.MaxRounds }},
-		{Setting{Path: []string{"checkpoints", "before_pr"}, Group: "Review", Label: "Before the PR", Help: "Ask raises a card; auto goes ahead. A task's own setting overrides it.", Kind: KindChoice, Options: ask, Live: true},
+		{Setting{Path: []string{"checkpoints", "before_pr"}, Group: "Review", Label: "Before the PR", Help: "Ask raises a card; auto goes ahead. A task's own setting overrides it.", Kind: KindChoice, Options: ask, Live: true, Basic: true},
 			func(c Config) any { return string(c.Checkpoints.BeforePR) }},
-		{Setting{Path: []string{"checkpoints", "before_reviewers"}, Group: "Review", Label: "Before reviewers", Kind: KindChoice, Options: ask, Live: true},
+		{Setting{Path: []string{"checkpoints", "before_reviewers"}, Group: "Review", Label: "Before reviewers", Kind: KindChoice, Options: ask, Live: true, Basic: true},
 			func(c Config) any { return string(c.Checkpoints.BeforeReviewers) }},
-		{Setting{Path: []string{"checkpoints", "before_merge"}, Group: "Review", Label: "Before the merge", Kind: KindChoice, Options: ask, Live: true},
+		{Setting{Path: []string{"checkpoints", "before_merge"}, Group: "Review", Label: "Before the merge", Kind: KindChoice, Options: ask, Live: true, Basic: true},
 			func(c Config) any { return string(c.Checkpoints.BeforeMerge) }},
 
-		{Setting{Path: []string{"concurrency"}, Group: "Queue", Label: "Tasks at once", Help: "Tasks in coding or review at once; the rest wait in line.", Kind: KindInt, Min: 1, Live: true},
+		{Setting{Path: []string{"concurrency"}, Group: "Queue", Label: "Tasks at once", Help: "Tasks in coding or review at once; the rest wait in line.", Kind: KindInt, Min: 1, Live: true, Basic: true},
 			func(c Config) any { return c.Concurrency }},
-		{Setting{Path: []string{"default_repo"}, Group: "Queue", Label: "Default repo", Kind: KindChoice, Options: append([]string{""}, repos...), Live: true},
+		{Setting{Path: []string{"default_repo"}, Group: "Queue", Label: "Default repo", Kind: KindChoice, Options: append([]string{""}, repos...), Live: true, Basic: true},
 			func(c Config) any { return c.DefaultRepo }},
-		{Setting{Path: []string{"spare", "repos"}, Group: "Queue", Label: "Warm chats", Help: "Repos that keep a chat started and ready.", Kind: KindChoices, Options: repos, Live: true},
+		{Setting{Path: []string{"spare", "repos"}, Group: "Queue", Label: "Warm chats", Help: "Repos that keep a chat started and ready.", Kind: KindChoices, Options: repos, Live: true, Basic: true},
 			func(c Config) any { return nonNil(c.Spare.Repos) }},
 		{Setting{Path: []string{"spare", "harness"}, Group: "Queue", Label: "Warm chat harness", Kind: KindChoice, Options: harnesses, Live: true},
 			func(c Config) any { return c.Spare.Harness }},
@@ -113,11 +116,11 @@ func settingDefs(c Config) []settingDef {
 		repo := func(c Config) Repo { r, _ := c.Repo(name); return r }
 		p := func(key string) []string { return []string{"repos", name, key} }
 		defs = append(defs,
-			settingDef{Setting{Path: p("reviewers"), Group: group, Label: "Reviewers", Help: "Ask raises a reviewers card; skip asks for none.", Kind: KindChoice, Options: []string{string(ReviewersAsk), string(ReviewersSkip)}, Live: true},
+			settingDef{Setting{Path: p("reviewers"), Group: group, Label: "Reviewers", Help: "Ask raises a reviewers card; skip asks for none.", Kind: KindChoice, Options: []string{string(ReviewersAsk), string(ReviewersSkip)}, Live: true, Basic: true},
 				func(c Config) any { return string(repo(c).Reviewers) }},
 			settingDef{Setting{Path: p("reviewbot"), Group: group, Label: "Reviewbot", Kind: KindBool, Live: true},
 				func(c Config) any { return repo(c).Reviewbot }},
-			settingDef{Setting{Path: p("land"), Group: group, Label: "Lands by", Help: "pr: a pull request. main: the coder lands on main with the land command.", Kind: KindChoice, Options: []string{string(LandPR), string(LandMain)}, Live: true},
+			settingDef{Setting{Path: p("land"), Group: group, Label: "Lands by", Help: "pr: a pull request. main: the coder lands on main with the land command.", Kind: KindChoice, Options: []string{string(LandPR), string(LandMain)}, Live: true, Basic: true},
 				func(c Config) any { return string(repo(c).Land) }},
 			settingDef{Setting{Path: p("land_command"), Group: group, Label: "Land command", Help: "{title} is the ticket's ID and title.", Kind: KindText, Live: true},
 				func(c Config) any { return repo(c).LandCommand }},
