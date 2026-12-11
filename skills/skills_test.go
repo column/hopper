@@ -20,7 +20,7 @@ func read(t *testing.T, name string) string {
 }
 
 func TestEverySkillIsEmbeddedUnderItsName(t *testing.T) {
-	for _, name := range []string{"hopper", "code", "review", "review-loop", "pr", "land"} {
+	for _, name := range []string{"hopper", "code", "review", "review-loop", "pr", "land", "plan"} {
 		if body := read(t, name); !strings.HasPrefix(body, "--- name: "+name+" description: ") {
 			t.Errorf("%s: frontmatter = %.80q", name, body)
 		}
@@ -43,7 +43,7 @@ func TestTheSkillsStateTheLimitsTheDaemonEnforces(t *testing.T) {
 }
 
 func TestNoSkillReachesForToolsHopperReplaced(t *testing.T) {
-	for _, name := range []string{"hopper", "code", "review", "review-loop", "pr", "land"} {
+	for _, name := range []string{"hopper", "code", "review", "review-loop", "pr", "land", "plan"} {
 		body := read(t, name)
 		for _, gone := range []string{"tape ", "hopper comment", "gh run rerun", "gh workflow run"} {
 			if strings.Contains(body, gone) {

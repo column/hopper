@@ -33,6 +33,7 @@ var methodTimeouts = map[string]time.Duration{
 	"chat.new":       ChatStartTimeout,
 	"task.promote":   PromoteTimeout,
 	"chat.close":     ChatCloseTimeout,
+	"plan.file":      PlanFileTimeout,
 }
 
 const (
@@ -44,6 +45,9 @@ const (
 	ChatCloseTimeout = 2 * time.Minute
 	// PromoteTimeout covers a promotion's Linear calls and branch checkout.
 	PromoteTimeout = 2 * time.Minute
+	// PlanFileTimeout covers filing the largest plan the file allows: about
+	// six Linear calls a ticket, each with its own 30-second limit.
+	PlanFileTimeout = 15 * time.Minute
 )
 
 type Request struct {

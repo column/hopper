@@ -1,0 +1,84 @@
+---
+name: plan
+description: Plan work with Ben and file it as tickets hopper works in order, from one hard ticket to a project of many. Use when Ben asks you to plan, scope, design or break down work, or says "Use the `plan` skill".
+---
+
+# Plan
+
+Turn what Ben wants into tickets that hopper's coders can each pick up cold. You do the research; Ben makes the decisions that matter; `hopper plan file` files the tickets so each starts once its blockers land.
+
+You reach Ben only through hopper (the `hopper` skill): questions with `hopper ask`, docs with `hopper show` then `hopper review`. Never `AskUserQuestion`, and nothing in a `.henry/` directory.
+
+## Size it as you go
+
+There is one flow, at whatever depth the work needs. Start with the least process that could work: one plan doc and one review. Add a step only when you find a reason for it, and tell Ben the reason when you add it:
+
+- **A research doc** when there are real unknowns: an external API, production data, a system nobody here has read. Fan the research out to subagents when the threads are independent.
+- **A decision round before the plan** when a choice changes how everything slices ("two ways to store X, and they slice differently"). Settle it with `hopper ask` before writing tickets on top of it.
+- **A design doc** when the decisions are many or subtle enough that Ben should approve them before you slice.
+
+A plan can be one ticket: planning a hard ticket before anyone codes it. A plan that grows past what you sized says so to Ben; it does not quietly grow. Ben can override your sizing on any card.
+
+## Steps
+
+### 1. Frame it
+
+Restate the goal in a few sentences and say how big you think it is. Set the brief (`hopper brief set --goal`, and `--title` in a chat) and add todos for the steps you expect. Read what already exists before asking anything: the code, `hopper ticket` for related tickets and their comments, and read-only queries where they settle a question.
+
+### 2. Discover and decide
+
+Follow `references/questioning.md`: propose answers and let Ben correct them, and group independent questions into one card or one doc. Keep a decision log as you go: each decision that matters gets a number (D-1, D-2, ...), the choice, the option not taken, and why. Tickets cite decisions by number.
+
+### 3. Write the plan doc
+
+Ben reviews decisions, not tickets: a 30-ticket plan should not ask him to read 30 tickets. The doc is as long as the decisions need, and it does not grow with the ticket count. It has these sections:
+
+1. **Goal.** What changes and why, for Ben coming to it cold.
+2. **Decisions.** The D-n log: only the decisions that matter, each with the option not taken and why.
+3. **Risks and unknowns.** What could make the plan wrong, and what will show it early.
+4. **Ticket shape.** How many tickets, in what order, what runs in parallel, and one line per ticket or group of tickets.
+5. **Needs your eyes.** The few tickets that do: migrations, anything irreversible, external APIs, anything you are unsure of, each with a line on why.
+
+Research and full ticket bodies are separate docs. Show them only if Ben would want to open them, never instead of the plan doc.
+
+`hopper show` the plan doc and `hopper review` it, with the next step "File the tickets". Answer each comment thread (`hopper thread reply`), revise, and show the new version (hiding the old with `hopper show rm`) until Ben approves.
+
+### 4. Slice into tickets
+
+Follow `references/slicing.md`. Write the tickets to a YAML file in your scratch directory: give the plan a short `name` (such as `widgets`), and write each ticket in the template from `references/tickets.md`. For each ticket:
+
+- **It stands alone.** Its coder starts from the ticket and its parent, nothing else. Give its description, context (citing decisions by D-n), approach and files.
+- **A ticket that changes an API response type lists its fields** in `api_fields`, as `references/tickets.md` says.
+- **Its acceptance criteria can be shown,** not just "tests pass". Include using it end to end the way Ben will, when the repo's AGENTS.md asks for that.
+- **blocked_by names only real dependencies.** hopper starts every ticket whose blockers have landed, in parallel.
+- **Its repo is set** when it is not the file's repo.
+- **hold: true** if Ben wants it filed but left in Backlog.
+
+Run `hopper plan file -f <file> --dry-run`, and fix what it reports until it checks out. It doesn't need a parent yet. Once a parent is picked, run it with `--parent` as well, which also checks that every repo's label exists in Linear.
+
+### 5. Pick the parent
+
+Every ticket of the plan goes under one parent issue that hopper tracks (`hopper parent ls`):
+
+- **An existing ticket** Ben names: `hopper parent track ENG-123` if it isn't tracked yet. Post the plan doc to it as a comment, signed as the `hopper` skill says.
+- **A new parent:** `hopper parent create "<title>" --project <tracked project> --description "$(cat <plan doc>)"`. It is filed in Backlog, so hopper never makes the parent a task itself.
+
+When it isn't clear which, ask Ben in the same card that approves the plan.
+
+### 6. File
+
+Only after Ben approves the plan, run `hopper plan file -f <file>`. It files every new ticket in Backlog with its repo's label, and records the blockers. Then it reads every ticket back from Linear and checks its repo and its complete set of blockers. Only then does it move the tickets to Todo, where hopper makes them tasks. Check its table: every ticket has an identifier, and the right ones are in Todo with the right blockers.
+
+If it fails, read the error, fix the cause, and run the same file again. It finds the tickets it already filed by the `hopper plan ticket: <name>/<id>` line that ends each description, and files only the missing ones.
+
+After filing, `hopper task ls` shows the new tasks, each held until its blockers land.
+
+### 7. Finish
+
+Tell Ben what was filed: the parent, the tickets, and what starts first. In a chat, run `hopper done --summary "<what was filed>"` and end your turn.
+
+## Changing a filed plan
+
+To add tickets later, add them to the same file and file it again. Each ticket already filed is found by its id, whatever state it is in: one that is done or cancelled is left alone, and only the new tickets are filed, with their blockers. Keep the plan's name and every id the same between filings.
+
+To change a filed ticket, edit it in Linear itself (`linear-cli`), keeping its last line. Then comment on it, signed, so its coder hears about the change if it has started. If you change a ticket's blockers or repo, make the same change in the file too: filing again checks the tickets against the file, and refuses to move any of them to Todo while they differ.

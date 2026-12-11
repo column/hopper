@@ -65,6 +65,11 @@ type Move struct {
 	From, To   string
 }
 
+// Block is one blocking relation a client added.
+type Block struct {
+	Blocker, Blocked string
+}
+
 // Posted is one comment a client posted.
 type Posted struct {
 	ID         string
@@ -96,6 +101,7 @@ type Server struct {
 	ops         []string
 	moves       []Move
 	posted      []Posted
+	blocks      []Block
 	rateLimited int
 	comments    int
 	lastComment time.Time
@@ -284,6 +290,13 @@ func (s *Server) Posted() []Posted {
 	return slices.Clone(s.posted)
 }
 
+// Blocks are the blocking relations clients added, in order.
+func (s *Server) Blocks() []Block {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.blocks)
+}
+
 // Moves is every state change a client made.
 func (s *Server) Moves() []Move {
 	s.mu.Lock()
@@ -400,7 +413,42 @@ func (s *Server) answer(op string, vars map[string]any) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"issue": map[string]any{"inverseRelations": rels}}, nil
+		return map[string]any{"issue": map[string]any{"id": i.ID, "identifier": i.Identifier, "inverseRelations": rels}}, nil
+	case "AllChildren":
+		parent := s.issue(str("id"))
+		if parent == nil {
+			return map[string]any{"issue": nil}, nil
+		}
+		var nodes []any
+		for _, i := range s.issues {
+			if i.Parent != parent.Identifier {
+				continue
+			}
+			labels := []any{}
+			for _, l := range i.Labels {
+				labels = append(labels, map[string]any{"name": l})
+			}
+			nodes = append(nodes, map[string]any{
+				"id": i.ID, "identifier": i.Identifier, "title": i.Title, "description": i.Description,
+				"state":  map[string]any{"name": i.State, "type": stateTypes[i.State]},
+				"labels": map[string]any{"nodes": labels},
+			})
+		}
+		return map[string]any{"issue": map[string]any{"id": parent.ID, "children": map[string]any{
+			"pageInfo": map[string]any{"hasNextPage": false, "endCursor": ""}, "nodes": nonNil(nodes),
+		}}}, nil
+	case "BlockIssue":
+		in, _ := vars["input"].(map[string]any)
+		str := func(name string) string { v, _ := in[name].(string); return v }
+		blocker, blocked := s.issueByID(str("issueId")), s.issueByID(str("relatedIssueId"))
+		if blocker == nil || blocked == nil || str("type") != "blocks" {
+			return nil, fmt.Errorf("fakelinear: BlockIssue wants two issue IDs and type blocks, got %v", in)
+		}
+		if !slices.Contains(blocked.BlockedBy, blocker.Identifier) {
+			blocked.BlockedBy = append(blocked.BlockedBy, blocker.Identifier)
+		}
+		s.blocks = append(s.blocks, Block{Blocker: blocker.Identifier, Blocked: blocked.Identifier})
+		return map[string]any{"issueRelationCreate": map[string]any{"success": true}}, nil
 	case "Issue":
 		i := s.issue(str("id"))
 		if i == nil {
@@ -785,6 +833,16 @@ func (s *Server) node(i *Issue) map[string]any {
 func (s *Server) issue(id string) *Issue {
 	for _, i := range s.issues {
 		if i.ID == id || strings.EqualFold(i.Identifier, id) {
+			return i
+		}
+	}
+	return nil
+}
+
+// issueByID finds an issue by its ID only, as Linear's mutation inputs take.
+func (s *Server) issueByID(id string) *Issue {
+	for _, i := range s.issues {
+		if i.ID == id {
 			return i
 		}
 	}

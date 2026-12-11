@@ -214,3 +214,14 @@ func (c *Client) label(ctx context.Context, name, teamID string) (string, error)
 	}
 	return "", fmt.Errorf("linear label %q: %w", name, ErrNotFound)
 }
+
+// CheckLabel reports an error unless issues under the parent can have the
+// label: one of the parent's team or of the whole workspace.
+func (c *Client) CheckLabel(ctx context.Context, parent, name string) error {
+	t, _, err := c.parentTarget(ctx, parent, map[string]any{})
+	if err != nil {
+		return err
+	}
+	_, err = c.label(ctx, name, t.ID)
+	return err
+}

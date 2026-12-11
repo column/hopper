@@ -95,6 +95,9 @@ type Service struct {
 	// live setting replaces it under cfgMu.
 	cfgMu sync.RWMutex
 	cfg   config.Config
+	// planMu runs one plan filing at a time, so two cannot both find a
+	// ticket missing and file it twice.
+	planMu sync.Mutex
 	// configPath is the daemon's config file, which the settings page
 	// edits; empty refuses the edits.
 	configPath string
