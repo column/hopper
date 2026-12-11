@@ -619,6 +619,11 @@ export function setConfigSetting(path: string[], value: ConfigSetting["value"]):
   return call<ConfigSetting[]>("/api/settings", { method: "POST", body: JSON.stringify({ path, value }) });
 }
 
+// sendPageNote logs what the page reports about itself in the daemon's log.
+export function sendPageNote(n: { note: string; task_id: string; fields: Record<string, string> }): Promise<unknown> {
+  return call("/api/page-notes", { method: "POST", body: JSON.stringify(n) });
+}
+
 export function listRepos(signal?: AbortSignal): Promise<ChatRepo[]> {
   return call<ChatRepo[]>("/api/repos", { signal });
 }

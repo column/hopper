@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useDefaultLayout } from "react-resizable-panels";
 import { useNavigate, useParams } from "react-router";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
-import { type Answer, type ApiError, type Request, type TailnetView } from "~/api/client";
+import { type Answer, type ApiError, type Request, sendPageNote, type TailnetView } from "~/api/client";
 import { useLive } from "~/api/live";
 import { useAnswer, useTask, useView } from "~/api/queries";
 import { Mark } from "~/components/layout/Mark";
@@ -11,6 +11,7 @@ import { NewChatForm } from "~/chat/NewChatForm";
 import { ParentForm } from "~/chat/ParentForm";
 import { QueueActions } from "~/chat/QueueActions";
 import { QuickTaskForm } from "~/chat/QuickTaskForm";
+import { noCardNote, noteKey } from "~/components/queue/nocard";
 import { nextWaiting, openCards, orderTasks, queued } from "~/components/queue/order";
 import { Appear } from "~/components/action/grow";
 import { QueueList } from "~/components/queue/QueueList";
@@ -26,6 +27,8 @@ import { showBadge } from "~/lib/badge";
 import { CritView } from "~/review/CritView";
 
 const ageTick = 30_000;
+// noted holds the no-card notes already sent while the page is open.
+const noted = new Set<string>();
 const PANE = "flex min-h-0 flex-col";
 const HANDLE = "after:w-2 hover:bg-ring focus-visible:ring-0 focus-visible:bg-ring";
 
@@ -104,6 +107,16 @@ export function QueuePage({ review = false }: { review?: boolean }) {
     setMovedTo(next.id);
     select(next.id);
   }, [view.data, row, tasks]);
+
+  // A task that shows Needs you with no card is reported once, so the
+  // daemon's log says whether a card went missing and why.
+  const note = row && view.data ? noCardNote(row, sent, view.data.seq, Date.now() - view.dataUpdatedAt) : null;
+  const key = note ? noteKey(note) : null;
+  useEffect(() => {
+    if (!note || !key || noted.has(key)) return;
+    noted.add(key);
+    sendPageNote(note).catch(() => {});
+  }, [key]);
 
   const markSent = (id: string, isSent: boolean) =>
     setSent((s) => {
