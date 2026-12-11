@@ -248,15 +248,17 @@ func (s *Service) Hook(
 	if sig.Kind == harness.SignalPermissionRequested {
 		slog.Warn("permission request in a bypass-permissions session", "session", id)
 	}
+	// Before the runner sees it: a send of hopper's that this turn confirms
+	// returns once it does, and the gate tells its turn from Ben's by it.
+	if sig.Kind == harness.SignalTurnStarted && s.gate != nil {
+		if err := s.gate.AfterTurnStart(ctx, id); err != nil {
+			slog.Warn("after a turn started", "session", id, "err", err)
+		}
+	}
 	s.runner.Observe(Event{SessionID: id, Signal: sig})
 	if sig.Kind == harness.SignalTurnEnded && s.replies != nil {
 		if err := s.replies.KeepReply(ctx, id, said); err != nil {
 			slog.Warn("keep the reply a turn ended with", "session", id, "err", err)
-		}
-	}
-	if sig.Kind == harness.SignalTurnStarted && s.gate != nil {
-		if err := s.gate.AfterTurnStart(ctx, id); err != nil {
-			slog.Warn("after a turn started", "session", id, "err", err)
 		}
 	}
 	if sig.Kind == harness.SignalTurnEnded && s.gate != nil {

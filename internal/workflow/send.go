@@ -98,3 +98,29 @@ func (s *Service) isSending(id string) bool {
 	_, ok := s.sending[id]
 	return ok
 }
+
+// counted wraps send so delivering knows which sessions are being sent to
+// while each send lasts.
+func (s *Service) counted(send SendFunc) SendFunc {
+	return func(ctx context.Context, sessionID, msg string) (int, error) {
+		s.mu.Lock()
+		s.delivering[sessionID]++
+		s.mu.Unlock()
+		defer func() {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if s.delivering[sessionID]--; s.delivering[sessionID] <= 0 {
+				delete(s.delivering, sessionID)
+			}
+		}()
+		return send(ctx, sessionID, msg)
+	}
+}
+
+// isDelivering reports whether hopper is sending to the session now, so the
+// turn starting there is one of its messages, not Ben typing to the agent.
+func (s *Service) isDelivering(sessionID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.delivering[sessionID] > 0
+}

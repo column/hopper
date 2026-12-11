@@ -86,7 +86,9 @@ func (s *Service) answerDone(ctx context.Context, req store.Request, a request.A
 // AfterTurnStart cancels a chat's open done card when a new turn of its
 // main session starts: Ben typed to the agent instead of answering it, or
 // the agent took up something else, so the card no longer says where things
-// stand.
+// stand. A turn hopper did not start is Ben typing to the agent, which
+// answers the questions the session left open, so their cards close too
+// instead of keeping the task in Needs you.
 func (s *Service) AfterTurnStart(ctx context.Context, sessionID string) error {
 	sess, err := s.store.GetSession(ctx, sessionID)
 	if err != nil {
@@ -95,9 +97,39 @@ func (s *Service) AfterTurnStart(ctx context.Context, sessionID string) error {
 	if sess.Role != store.SessionRoleMain {
 		return nil
 	}
+	typed := !s.isDelivering(sess.ID)
 	return s.store.InTx(ctx, func(tx store.Tx) error {
-		return cancelDoneCards(ctx, tx, sess.TaskID)
+		if err := cancelDoneCards(ctx, tx, sess.TaskID); err != nil {
+			return err
+		}
+		if !typed {
+			return nil
+		}
+		return cancelOpenQuestions(ctx, tx, sess.TaskID, sess.ID)
 	})
+}
+
+// cancelOpenQuestions closes the questions the session asked with hopper ask
+// that are still open. A question the daemon raised has its own handler and
+// stays.
+func cancelOpenQuestions(ctx context.Context, tx store.Tx, taskID, sessionID string) error {
+	open, err := tx.ListRequests(ctx, store.RequestFilter{TaskID: taskID, Type: store.RequestQuestion})
+	if err != nil {
+		return err
+	}
+	for _, r := range open {
+		if r.State != store.RequestOpen || r.RaisedBy != store.RaisedByAgent || r.SessionID != sessionID {
+			continue
+		}
+		if _, err := tx.UpdateRequest(ctx, r.ID, store.EventRequestCancelled, func(r *store.Request) error {
+			r.State = store.RequestCancelled
+			return nil
+		}); err != nil {
+			return err
+		}
+		slog.Info("question closed: Ben typed to the agent instead", "task", taskID, "session", sessionID, "request", r.ID)
+	}
+	return nil
 }
 
 func cancelDoneCards(ctx context.Context, tx store.Tx, taskID string) error {

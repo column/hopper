@@ -129,7 +129,10 @@ type Service struct {
 	answering map[string]bool
 	// sending holds the outbox messages whose send has not been recorded.
 	sending map[string]sending
-	waiters map[string]chan string
+	// delivering counts each session's sends under way, so a turn one of
+	// them starts is told from one Ben started by typing to the agent.
+	delivering map[string]int
+	waiters    map[string]chan string
 	// handed holds when each result was handed to a waiter, which must
 	// acknowledge it before the task stops waiting on the run.
 	handed map[string]time.Time
@@ -197,6 +200,7 @@ func New(d Deps) *Service {
 		ingestWake:      make(chan struct{}, 1),
 		answering:       map[string]bool{},
 		sending:         map[string]sending{},
+		delivering:      map[string]int{},
 		waiters:         map[string]chan string{},
 		handed:          map[string]time.Time{},
 		lastStart:       map[string]time.Time{},
@@ -205,6 +209,9 @@ func New(d Deps) *Service {
 		planWake:        make(chan struct{}, 1),
 		filing:          map[string]bool{},
 		planRead:        map[string]time.Time{},
+	}
+	if s.send != nil {
+		s.send = s.counted(s.send)
 	}
 	if s.cfg.Concurrency == 0 {
 		s.cfg = config.Default()
