@@ -103,3 +103,18 @@ func TestTheLandSkillTellsHopperAndNeverOpensAPR(t *testing.T) {
 		t.Error("land skill opens a PR")
 	}
 }
+
+func TestThePrimerIsTheHopperSkillWithoutItsFrontmatter(t *testing.T) {
+	primer, err := skills.Primer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(primer, "description:") {
+		t.Errorf("primer keeps the frontmatter: %.200q", primer)
+	}
+	for _, want := range []string{"This is a hopper session", "# hopper", "hopper ask", "hopper brief set"} {
+		if !strings.Contains(primer, want) {
+			t.Errorf("primer does not say %q", want)
+		}
+	}
+}

@@ -2,10 +2,12 @@ package session
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -423,5 +425,32 @@ func TestATurnEndHandsOnItsReply(t *testing.T) {
 	}
 	if !slices.Equal(*kept, []string{"Because."}) {
 		t.Errorf("kept %q, want only the transcript's reply", *kept)
+	}
+}
+
+func TestSessionStartPutsTheHopperSkillInContext(t *testing.T) {
+	ctx := context.Background()
+	svc, _, sess := newTestService(t)
+	for _, source := range []string{"startup", "compact"} {
+		out, err := svc.Hook(ctx, sess.ID, "SessionStart", []byte(`{"session_id":"n-1","source":"`+source+`"}`))
+		if err != nil {
+			t.Fatalf("hook: %v", err)
+		}
+		var got struct {
+			HookSpecificOutput struct {
+				HookEventName     string `json:"hookEventName"`
+				AdditionalContext string `json:"additionalContext"`
+			} `json:"hookSpecificOutput"`
+		}
+		if err := json.Unmarshal([]byte(out), &got); err != nil {
+			t.Fatalf("%s: decode %q: %v", source, out, err)
+		}
+		if got.HookSpecificOutput.HookEventName != "SessionStart" || !strings.Contains(got.HookSpecificOutput.AdditionalContext, "hopper ask") {
+			t.Errorf("%s: output = %.200q, want the hopper skill as SessionStart context", source, out)
+		}
+	}
+	out, err := svc.Hook(ctx, sess.ID, "UserPromptSubmit", []byte(`{"session_id":"n-1","prompt":"hi"}`))
+	if err != nil || out != "" {
+		t.Errorf("turn start printed %q, %v; want nothing", out, err)
 	}
 }

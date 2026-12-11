@@ -35,6 +35,9 @@ type Kind struct {
 	ParseHook func(event string, payload []byte) (Signal, error)
 	// StopBlock is what the hook prints to keep a turn going, with reason as what to do next.
 	StopBlock func(reason string) ([]byte, error)
+	// StartContext is what the SessionStart hook prints to add text to the
+	// conversation's context.
+	StartContext func(text string) ([]byte, error)
 	// ReadyOnScreen is set for a harness that runs its SessionStart hook only
 	// when its first turn starts. Its session counts as started once its
 	// screen shows it waiting for input.
@@ -49,12 +52,13 @@ func (k Kind) StartsOnFirstTurn() bool {
 
 var kinds = map[string]Kind{
 	Claude: {
-		Name:      Claude,
-		Prepare:   PrepareClaude,
-		Trust:     TrustClaude,
-		Command:   ClaudeCommand,
-		ParseHook: ParseClaudeHook,
-		StopBlock: ClaudeStopBlock,
+		Name:         Claude,
+		Prepare:      PrepareClaude,
+		Trust:        TrustClaude,
+		Command:      ClaudeCommand,
+		ParseHook:    ParseClaudeHook,
+		StopBlock:    ClaudeStopBlock,
+		StartContext: SessionStartContext,
 	},
 	Codex: {
 		Name:          Codex,
@@ -63,6 +67,7 @@ var kinds = map[string]Kind{
 		Command:       CodexCommand,
 		ParseHook:     ParseCodexHook,
 		StopBlock:     CodexStopBlock,
+		StartContext:  SessionStartContext,
 		ReadyOnScreen: CodexReady,
 	},
 }

@@ -93,6 +93,19 @@ func ClaudeStopBlock(reason string) ([]byte, error) {
 	return out, nil
 }
 
+// SessionStartContext is what a SessionStart hook prints to add text to the
+// conversation's context. Claude Code and Codex read the same shape.
+func SessionStartContext(text string) ([]byte, error) {
+	out, err := json.Marshal(map[string]any{"hookSpecificOutput": map[string]string{
+		"hookEventName":     "SessionStart",
+		"additionalContext": text,
+	}})
+	if err != nil {
+		return nil, fmt.Errorf("encode session start context: %w", err)
+	}
+	return out, nil
+}
+
 // WriteClaudeSettings writes the settings file every hopper Claude Code session
 // is launched with. Each hook runs `hopper hook <event>`, which finds its
 // session through HOPPER_SESSION.

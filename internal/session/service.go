@@ -11,6 +11,7 @@ import (
 
 	"github.com/column/hopper/internal/harness"
 	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/skills"
 )
 
 var errAlreadyEnded = errors.New("session already ended")
@@ -263,7 +264,24 @@ func (s *Service) Hook(
 			return "", fmt.Errorf("after the turn of %s ended: %w", id, err)
 		}
 	}
+	if sig.Kind == harness.SignalSessionStarted && kind.StartContext != nil {
+		return startContext(kind)
+	}
 	return "", nil
+}
+
+// startContext puts the hopper skill in a starting session's context, and
+// again after a resume or a compaction, which start it anew.
+func startContext(kind harness.Kind) (string, error) {
+	primer, err := skills.Primer()
+	if err != nil {
+		return "", err
+	}
+	out, err := kind.StartContext(primer)
+	if err != nil {
+		return "", err
+	}
+	return string(out), nil
 }
 
 // reply is what the turn said last: carried by the hook, or read from the
