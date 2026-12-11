@@ -9,6 +9,8 @@ import { Grow } from "~/components/action/grow";
 import { TypeIcon } from "~/components/icons";
 import { RequestCard } from "~/components/requests/Card";
 import { ErrorText } from "~/components/requests/common";
+import { finished } from "~/components/requests/selection";
+import { useRun } from "~/api/queries";
 import { TaskBastion, useBastionNeed } from "~/components/status/Bastion";
 import { AgentControls } from "~/components/terminal/AgentControls";
 import { type TermTab, TerminalPane } from "~/components/terminal/TerminalPane";
@@ -166,6 +168,22 @@ function Terminals({ row, loaded, term, tabs }: { row: Row; loaded: TaskDetail |
   );
 }
 
+// Watching shows the run Ben just approved while it runs, and leaves once
+// every step has ended: the Approved commands tab keeps it after that.
+function Watching({ request, term, onAnswer }: { request: Request; term: TerminalState; onAnswer: Props["onAnswer"] }) {
+  const run = useRun(request.id);
+  if (run.data && finished(run.data.steps)) return null;
+  return (
+    <section className="border-b px-6 pt-5 pb-6">
+      <p className="mb-2 flex items-center gap-2 text-meta text-muted-foreground">
+        <TypeIcon type="run" className="size-3.5" />
+        Run · approved
+      </p>
+      <RequestCard request={request} active={false} onAnswer={onAnswer} onExecuting={term.onExecuting} onOpen={term.showOutput} />
+    </section>
+  );
+}
+
 // Header names the task and its ticket, or the chat and its repo, over its
 // cards.
 function Header({ row, now, error }: { row: Row; now: number; error: string | null }) {
@@ -235,15 +253,7 @@ function ActionColumn({ row, detail, error, now, cards, activeId, notice, term, 
     <BarTarget.Provider value={bar}>
       <div className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto">
         <Header row={row} now={now} error={error} />
-        {watching && (
-          <section className="border-b px-6 pt-5 pb-6">
-            <p className="mb-2 flex items-center gap-2 text-meta text-muted-foreground">
-              <TypeIcon type="run" className="size-3.5" />
-              Run · approved
-            </p>
-            <RequestCard request={watching} active={false} onAnswer={onAnswer} onExecuting={term.onExecuting} onOpen={term.showOutput} />
-          </section>
-        )}
+        {watching && <Watching key={watching.id} request={watching} term={term} onAnswer={onAnswer} />}
         {cards.map((r) => (
           <section
             key={r.id}

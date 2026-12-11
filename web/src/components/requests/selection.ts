@@ -1,4 +1,10 @@
-import type { StepStatus } from "../../api/client";
+import type { StepState, StepStatus } from "../../api/client";
+
+// finished is a run with every step at its end, so nothing is left to watch.
+export function finished(steps: StepStatus[]): boolean {
+  const live: StepState[] = ["awaiting approval", "approved", "running"];
+  return steps.length > 0 && steps.every((s) => !live.includes(s.state));
+}
 
 // pending are the steps still waiting on Ben's decision.
 export function pending(steps: StepStatus[]): StepStatus[] {

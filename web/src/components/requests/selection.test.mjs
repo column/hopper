@@ -1,7 +1,7 @@
 // Run with `npm test`, which compiles selection.ts first.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { blocked, toggle } from "../../../.test-out/components/requests/selection.js";
+import { blocked, finished, toggle } from "../../../.test-out/components/requests/selection.js";
 
 const step = (n, extra = {}) => ({ step: n, run_id: "r", tool: "kubectl", state: "awaiting approval", reported: true, ...extra });
 
@@ -28,4 +28,11 @@ test("a later step that captures the same name stands in for a skipped one", () 
   const steps = [step(1, { capture: { id: ".id" } }), step(2, { capture: { id: ".id" } }), step(3, { uses: ["id"] })];
   assert.equal(blocked(steps, new Set([2, 3])), "");
   assert.match(blocked(steps, new Set([1, 3])), /Step 3 uses \{\{id\}\}, which step 2 captures/);
+});
+
+test("a run is finished once every step has ended, whatever the ending", () => {
+  assert.equal(finished([step(1, { state: "succeeded" }), step(2, { state: "failed" }), step(3, { state: "omitted" })]), true);
+  assert.equal(finished([step(1, { state: "succeeded" }), step(2, { state: "running" })]), false);
+  assert.equal(finished([step(1, { state: "approved" })]), false);
+  assert.equal(finished([]), false);
 });
