@@ -80,12 +80,23 @@ interface ActionProps {
   disabled?: boolean;
   className?: string;
   onClick: () => void;
+  onPointerEnter?: () => void;
+  onFocus?: () => void;
 }
 
 // Action is a button that shows the key that does the same.
-export function Action({ keyLabel, label, primary, disabled, className, onClick }: ActionProps) {
+export function Action({ keyLabel, label, primary, disabled, className, onClick, onPointerEnter, onFocus }: ActionProps) {
   return (
-    <Button type="button" size="sm" variant={primary ? "primary" : "secondary"} disabled={disabled} className={className} onClick={onClick}>
+    <Button
+      type="button"
+      size="sm"
+      variant={primary ? "primary" : "secondary"}
+      disabled={disabled}
+      className={className}
+      onClick={onClick}
+      onPointerEnter={onPointerEnter}
+      onFocus={onFocus}
+    >
       {label}
       {keyLabel && <Kbd className={cn(primary && "bg-white/20 text-white")}>{keyLabel}</Kbd>}
     </Button>

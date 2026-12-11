@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 import type { Answer, Request, Review, Role, Row, Session, TaskDetail } from "~/api/client";
 import { ChatActions } from "~/chat/ChatActions";
 import { BarTarget } from "~/components/action/bar";
+import { Grow } from "~/components/action/grow";
 import { TypeIcon } from "~/components/icons";
 import { RequestCard } from "~/components/requests/Card";
 import { ErrorText } from "~/components/requests/common";
@@ -276,7 +277,8 @@ function ActionColumn({ row, detail, error, now, cards, activeId, notice, term, 
         ))}
         {loaded && <BriefAndWork row={row} now={now} cards={cards} loaded={loaded} />}
         {acting && (
-          <div className="sticky bottom-0 mt-auto shrink-0 border-t bg-gray-25 px-6 py-3.5 dark:bg-white/[0.03]">
+          <div className="sticky bottom-0 mt-auto shrink-0 border-t bg-gray-25 dark:bg-white/[0.03]">
+            <Grow className="px-6 py-3.5">
             {notice && <ErrorText className="mt-0 mb-2">Not sent: {notice}</ErrorText>}
             {cards.length > 1 && !confirming && <p className="mb-2 text-meta text-muted-foreground">Answering {cards.indexOf(active) + 1} of {cards.length}; [ and ] switch cards</p>}
             {need && <TaskBastion need={need} />}
@@ -306,6 +308,7 @@ function ActionColumn({ row, detail, error, now, cards, activeId, notice, term, 
               </div>
             )}
             <div ref={setBar} className={cn(confirming && "hidden")} />
+            </Grow>
           </div>
         )}
       </div>
