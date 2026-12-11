@@ -30,6 +30,12 @@ func reviewComments(id string, threads []threadText) string {
 	return commentsText(fmt.Sprintf("Ben commented on your review %s:", id), threads)
 }
 
+// docComments carries comments Ben sent on the task's docs with no review
+// card open.
+func docComments(threads []threadText) string {
+	return commentsText("Ben commented on your docs. Answer each thread with `hopper thread reply <id> \"<text>\"`:", threads)
+}
+
 func commentsText(intro string, threads []threadText) string {
 	var b strings.Builder
 	b.WriteString(intro + "\n")

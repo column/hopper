@@ -812,6 +812,12 @@ export function resolveThread(id: string): Promise<Comment> {
   return call<Comment>(`/api/comments/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ state: "resolved" }) });
 }
 
+// sendComments sends Ben's drafts: as his answer to the task's open review
+// card, or straight to its agent when none is open.
+export function sendComments(taskId: string): Promise<unknown> {
+  return call(`/api/tasks/${encodeURIComponent(taskId)}/comments/send`, { method: "POST" });
+}
+
 export function deleteComment(id: string): Promise<unknown> {
   return call(`/api/comments/${encodeURIComponent(id)}`, { method: "DELETE" });
 }

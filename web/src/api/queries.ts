@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type Answer, answer, deleteComment, draftComment, editComment, getConfigSettings, getDocRaw, getGrants, getRun, getTask, getTaskRuns, getView, listParents, listRepos, listRuns, type Request, resolveThread } from "./client";
+import { type Answer, answer, deleteComment, draftComment, editComment, getConfigSettings, getDocRaw, getGrants, getRun, getTask, getTaskRuns, getView, listParents, listRepos, listRuns, type Request, resolveThread, sendComments } from "./client";
 
 export const keys = {
   settings: ["settings"] as const,
@@ -102,5 +102,19 @@ export function useCommentChange(taskId: string) {
       }
     },
     onSettled: () => client.invalidateQueries({ queryKey: keys.task(taskId) }),
+  });
+}
+
+// useSendComments sends Ben's drafts; the task and the queue refresh once it
+// lands, since a review card it answers leaves the queue.
+export function useSendComments(taskId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => sendComments(taskId),
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: keys.task(taskId) });
+      void client.invalidateQueries({ queryKey: keys.view });
+      void client.invalidateQueries({ queryKey: keys.tasks });
+    },
   });
 }

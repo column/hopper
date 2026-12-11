@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router";
+import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { cn } from "@/lib/utils";
 import type { Doc, Thread as ThreadShape } from "~/api/client";
-import { useCommentChange, useDocRaw } from "~/api/queries";
+import { useCommentChange, useDocRaw, useSendComments } from "~/api/queries";
 import { ErrorText } from "~/components/requests/common";
 import { useKeys } from "~/lib/keys";
 import { type Anchor, blockFor, blockSelection, commentable, diffRowFor, diffSelection, parseDiff, type RowKind, type Selection } from "./anchors";
@@ -28,6 +29,7 @@ const shownLines = 10000;
 // threads where they sit.
 export function DocView({ taskId, doc, docs, threads }: Props) {
   const mutation = useCommentChange(taskId);
+  const send = useSendComments(taskId);
   const change: Change = (c) => mutation.mutateAsync(c);
   const own = threads.filter((t) => t.doc_id === doc.id);
   const drafts = threads.reduce((n, t) => n + t.comments.filter((c) => c.state === "draft").length, 0);
@@ -54,11 +56,16 @@ export function DocView({ taskId, doc, docs, threads }: Props) {
           {kindLabel[doc.kind]}
           {doc.round > 0 && ` · round ${doc.round}`}
         </span>
-        {drafts > 0 && <span>{drafts === 1 ? "1 draft" : `${drafts} drafts`} to send</span>}
+        {drafts > 0 && (
+          <Button type="button" size="xs" variant="primary" className="-my-1 self-center" disabled={send.isPending} onClick={() => send.mutate()}>
+            {drafts === 1 ? "Send 1 comment" : `Send ${drafts} comments`}
+          </Button>
+        )}
         <a className="ml-auto text-blue-600 hover:underline dark:text-blue-300" href={raw} target="_blank" rel="noreferrer">
           Raw
         </a>
       </p>
+      {send.error && <ErrorText>{send.error.message}</ErrorText>}
       <h2 className="mt-1 mb-3 text-heading font-medium text-blue-800 [overflow-wrap:anywhere] dark:text-white">
         {doc.title || doc.id}
       </h2>

@@ -220,19 +220,44 @@ func TestAFollowUpDraftedBeforeTheCodersReplyStillNeedsOne(t *testing.T) {
 	}
 }
 
-func TestSendingNeedsDraftsAndAnOpenCard(t *testing.T) {
+func TestSendingNeedsDrafts(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	h.withDocs()
 	h.change(h.inWorktree())
-	_, err := h.flow.SendComments(h.ctx, h.task.ID)
-	wantInvalid(t, err, "has no open review card")
-
 	card, _ := h.toBensCard()
-	_, err = h.flow.SendComments(h.ctx, h.task.ID)
+	_, err := h.flow.SendComments(h.ctx, h.task.ID)
 	wantInvalid(t, err, "no draft comments to send")
 	if got, _ := h.store.GetRequest(h.ctx, card.ID); got.State != store.RequestOpen {
 		t.Errorf("card = %s; a refused send leaves it open", got.State)
+	}
+}
+
+func TestCommentsWithNoCardGoToTheAgentAsAMessage(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.withDocs()
+	plan := h.show("plan.md", []byte("one\ntwo\n"))
+	_, err := h.flow.SendComments(h.ctx, h.task.ID)
+	wantInvalid(t, err, "no draft comments to send")
+
+	c := h.draft(Draft{DocID: plan.ID, Anchor: store.Anchor{From: 2, To: 2}, Quote: "two", Body: "Say three."})
+	req, err := h.flow.SendComments(h.ctx, h.task.ID)
+	if err != nil || req != nil {
+		t.Fatalf("send = %v, %v; want sent with no card", req, err)
+	}
+	if got := h.comment(c.ID); got.State != store.CommentSent {
+		t.Errorf("comment = %s, want sent", got.State)
+	}
+	pending := h.pending(store.SessionRoleMain)
+	if len(pending) != 1 || pending[0].Kind != MessageComments ||
+		!strings.Contains(pending[0].Body, "Thread "+c.ID) || !strings.Contains(pending[0].Body, "Say three.") {
+		t.Fatalf("pending = %+v, want one comments message with the thread", pending)
+	}
+
+	h.reply(c.ID, "Done.")
+	if got := h.comment(c.ID); got.State != store.CommentAnswered {
+		t.Errorf("thread = %s after the reply, want answered", got.State)
 	}
 }
 

@@ -162,27 +162,59 @@ func (s *Service) ResolveThread(ctx context.Context, id string) (*store.Comment,
 	return resolved, err
 }
 
-// SendComments answers the task's open review card with Ben's drafts, as
-// answering it with "Send comments" does.
+// SendComments sends Ben's drafts. An open review card that takes comments
+// gets them as his answer to it, as "Send comments" on the card does; with no
+// such card they go to the task's agent as a message, delivered once it is
+// idle, so he can send comments on any doc whenever he likes.
 func (s *Service) SendComments(ctx context.Context, taskID string) (*store.Request, error) {
 	open, err := s.store.ListRequests(ctx, store.RequestFilter{TaskID: taskID, Type: store.RequestReview})
 	if err != nil {
 		return nil, err
 	}
-	if len(open) == 0 {
-		return nil, validate.Errorf("%s has no open review card; comments go with Ben's answer to one", taskID)
+	if len(open) > 0 {
+		card := open[len(open)-1]
+		var rv request.Review
+		if err := json.Unmarshal(card.Payload, &rv); err != nil {
+			return nil, fmt.Errorf("decode %s: %w", card.ID, err)
+		}
+		if a, ok := rv.CommentsAnswer(); ok {
+			answered, _, err := s.Answer(ctx, card.ID, a)
+			return answered, err
+		}
 	}
-	card := open[len(open)-1]
-	var rv request.Review
-	if err := json.Unmarshal(card.Payload, &rv); err != nil {
-		return nil, fmt.Errorf("decode %s: %w", card.ID, err)
+	return nil, s.messageComments(ctx, taskID)
+}
+
+// messageComments queues Ben's drafts for the task's main session and marks
+// them sent; the agent answers each in its thread.
+func (s *Service) messageComments(ctx context.Context, taskID string) error {
+	t, err := s.store.GetTask(ctx, taskID)
+	if err != nil {
+		return err
 	}
-	a, ok := rv.CommentsAnswer()
-	if !ok {
-		return nil, validate.Errorf("%s's review card %s has no option that sends comments", taskID, card.ID)
+	if !t.ClosedAt.IsZero() {
+		return validate.Errorf("task %s is closed", taskID)
 	}
-	answered, _, err := s.Answer(ctx, card.ID, a)
-	return answered, err
+	var sent int
+	err = s.store.InTx(ctx, func(tx store.Tx) error {
+		b, err := draftBatch(ctx, tx, taskID)
+		if err != nil {
+			return err
+		}
+		if err := markSent(ctx, tx, b.ids, 0); err != nil {
+			return err
+		}
+		sent = len(b.threads)
+		return s.Queue(ctx, tx, store.Message{
+			TaskID: taskID, Role: store.SessionRoleMain, Kind: MessageComments, Body: docComments(b.threads),
+		})
+	})
+	if err != nil {
+		return err
+	}
+	slog.Info("Ben sent comments without a review card", "task", taskID, "threads", sent)
+	s.wakeOutbox()
+	return nil
 }
 
 // commentBatch is the drafts a "Send comments" answer sends, as the coder

@@ -79,7 +79,7 @@ export function Editor({ label, initial = "", saveLabel = "Save draft", onSave, 
         <Button type="button" size="sm" variant="secondary" onClick={onCancel}>
           Cancel
         </Button>
-        <span className="text-meta text-muted-foreground">Drafts go to the agent when you send comments from the review card</span>
+        <span className="text-meta text-muted-foreground">Drafts go to the agent when you send them</span>
       </div>
       {error && <ErrorText className="mt-1">{error}</ErrorText>}
     </div>
