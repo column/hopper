@@ -1,7 +1,7 @@
 // Run with `npm test`, which compiles plan.ts first.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { plannable, suggestionHeading, suggestionState, ticketCounts, ticketStatus } from "../../../.test-out/components/task/plan.js";
+import { plannable, suggestionHeading, suggestionState, ticketCounts, ticketStatus, verdictLabel } from "../../../.test-out/components/task/plan.js";
 
 const ticket = (over = {}) => ({ identifier: "ENG-8", title: "Schema", blocked_by: [], blocks: [], ...over });
 const label = (t) => ticketStatus(t).label;
@@ -58,4 +58,11 @@ test("a suggestion says what it is, who made it and where it stands", () => {
   assert.equal(suggestionState(sg()), "Waiting");
   assert.equal(suggestionState(sg({ request_id: "req_1" })), "On a card");
   assert.equal(suggestionState(sg({ request_id: "req_1", decided: true })), "Decided");
+  assert.equal(suggestionState(sg({ decided: true, decided_by: "planner", verdict: "rejected" })), "Planner rejected");
+  assert.equal(suggestionState(sg({ decided: true, decided_by: "ben", verdict: "accepted" })), "Ben accepted");
+});
+
+test("a verdict on Ben's card is proposed until the card is approved", () => {
+  assert.equal(verdictLabel({ verdict: "accepted", request_id: "req_1" }), "Proposes to accept");
+  assert.equal(verdictLabel({ verdict: "rejected", decided: true }), "Rejected");
 });

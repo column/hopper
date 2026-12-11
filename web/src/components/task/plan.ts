@@ -42,9 +42,15 @@ export function plannable(row: { kind: string; stage?: string; ticket?: string; 
   return row.kind === "task" && !row.closed_at && !!row.ticket && (row.stage === "queued" || row.stage === "coding");
 }
 
-// suggestionState is where a suggestion stands with Ben.
+// suggestionState is where a suggestion stands: who decided it and how, or
+// whether it waits on a card.
 export function suggestionState(s: PlanSuggestion): string {
-  if (s.decided) return "Decided";
+  if (s.decided) {
+    const who = s.decided_by === "planner" ? "Planner" : "Ben";
+    if (s.verdict === "accepted") return `${who} accepted`;
+    if (s.verdict === "rejected") return `${who} rejected`;
+    return "Decided";
+  }
   if (s.request_id) return "On a card";
   return "Waiting";
 }
@@ -53,4 +59,12 @@ export function suggestionState(s: PlanSuggestion): string {
 export function suggestionHeading(s: PlanSuggestion): string {
   const what = s.kind === "change" ? `Change to ${s.ticket}` : s.kind === "design" ? "Design" : "New ticket";
   return `${what} · from ${s.from_ticket || s.from_task}`;
+}
+
+// verdictLabel heads a suggestion's reason: the verdict once decided, or the
+// one the revision on Ben's card proposes.
+export function verdictLabel(s: PlanSuggestion): string {
+  const accept = s.verdict !== "rejected";
+  if (s.decided) return accept ? "Accepted" : "Rejected";
+  return accept ? "Proposes to accept" : "Proposes to reject";
 }

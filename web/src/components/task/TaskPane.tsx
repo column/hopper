@@ -220,7 +220,7 @@ function BriefAndWork({ row, now, cards, loaded }: { row: Row; now: number; card
       <Paused row={row} now={now} />
       {loaded.plan && (
         <div className="border-b px-6 pt-5 pb-6">
-          <Plan taskId={row.id} plan={loaded.plan} docs={loaded.docs ?? []} now={now} />
+          <Plan taskId={row.id} plan={loaded.plan} docs={loaded.docs ?? []} now={now} open={!row.closed_at && row.stage !== "done"} />
         </div>
       )}
       <div className="border-b px-6 pt-5 pb-6 empty:hidden">

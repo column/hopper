@@ -94,7 +94,7 @@ func (s *Service) Suggest(ctx context.Context, sg Suggestion) (*store.PlanSugges
 		}); err != nil {
 			return err
 		}
-		return s.wakePlanner(ctx, tx, pl.ID, MessagePlanSuggested, planSuggested(pl.Ticket))
+		return s.wakePlanner(ctx, tx, pl.ID, MessagePlanSuggested, planSuggested(pl.Ticket, p.Auto))
 	})
 	if err != nil {
 		return nil, err
@@ -259,7 +259,7 @@ func (s *Service) followPlan(ctx context.Context, t store.Task) error {
 		if retro {
 			return s.Queue(ctx, tx, store.Message{TaskID: t.ID, Role: store.SessionRoleMain, Kind: MessagePlanRetro, Body: planRetro(t.Ticket, news)})
 		}
-		return s.Queue(ctx, tx, store.Message{TaskID: t.ID, Role: store.SessionRoleMain, Kind: MessagePlanLanded, Body: planLanded(t.Ticket, news, open)})
+		return s.Queue(ctx, tx, store.Message{TaskID: t.ID, Role: store.SessionRoleMain, Kind: MessagePlanLanded, Body: planLanded(t.Ticket, news, open, p.Auto)})
 	})
 	if err != nil {
 		return err
@@ -375,8 +375,12 @@ func (s *Service) PauseChild(ctx context.Context, c PauseCall) (*PauseResult, er
 	if settled(*child, nil) || child.Stage == store.StageLanding {
 		return nil, validate.Errorf("%s is %s; there is no work left to pause", child.Ticket, child.Stage)
 	}
-	if c.SessionID == "" {
-		paused, err := s.pause(ctx, child.ID, pl, c.Reason, "Ben paused")
+	who, err := s.pauser(ctx, c, pl.ID)
+	if err != nil {
+		return nil, err
+	}
+	if who != "" {
+		paused, err := s.pause(ctx, child.ID, pl, c.Reason, who)
 		if err != nil {
 			return nil, err
 		}
@@ -412,6 +416,55 @@ func (s *Service) PauseChild(ctx context.Context, c PauseCall) (*PauseResult, er
 		return nil, err
 	}
 	return &PauseResult{Task: child, RequestID: id}, nil
+}
+
+// pauser is who pauses a child at once, as the changelog names them: Ben,
+// or the planner in auto mode. It is empty when the planner must ask Ben.
+func (s *Service) pauser(ctx context.Context, c PauseCall, planID string) (string, error) {
+	if c.SessionID == "" {
+		return "Ben paused", nil
+	}
+	p, err := s.store.GetPlan(ctx, planID)
+	if err != nil || !p.Auto {
+		return "", err
+	}
+	return autoPaused, nil
+}
+
+const autoPaused = "Auto mode: the planner paused"
+
+// RedirectChild records in the plan's changelog that its planner redirected
+// a child, and why: the comment on the child's ticket wakes its agent, and
+// this is what the plan's page keeps of it.
+func (s *Service) RedirectChild(ctx context.Context, c PauseCall) (*store.Task, error) {
+	c.Reason = strings.TrimSpace(c.Reason)
+	if err := validate.Text("reason", c.Reason, maxReasonLength); err != nil {
+		return nil, err
+	}
+	if c.SessionID == "" {
+		return nil, validate.Errorf("hopper plan redirect is the planner's")
+	}
+	child, pl, err := s.pauseTarget(ctx, c, "redirect")
+	if err != nil {
+		return nil, err
+	}
+	err = s.store.InTx(ctx, func(tx store.Tx) error {
+		p, err := tx.GetPlan(ctx, pl.ID)
+		if err != nil {
+			return err
+		}
+		who := "The planner redirected"
+		if p.Auto {
+			who = "Auto mode: the planner redirected"
+		}
+		_, err = tx.UpdatePlan(ctx, pl.ID, fmt.Sprintf("%s %s: %s", who, child.Ticket, c.Reason), func(*store.Plan) error { return nil })
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	slog.Info("the planner redirected a plan's child", "task", child.ID, "plan", pl.ID)
+	return child, nil
 }
 
 // pauseTarget is the child a pause or resume names and its plan: the
@@ -454,6 +507,15 @@ func (s *Service) pauseTarget(ctx context.Context, c PauseCall, verb string) (ch
 func (s *Service) pause(ctx context.Context, childID string, pl *store.Task, reason, who string) (*store.Task, error) {
 	var paused *store.Task
 	err := s.store.InTx(ctx, func(tx store.Tx) error {
+		if who == autoPaused {
+			p, err := tx.GetPlan(ctx, pl.ID)
+			if err != nil {
+				return err
+			}
+			if !p.Auto {
+				return validate.Errorf("Ben turned auto mode off meanwhile; run hopper plan pause again to ask him")
+			}
+		}
 		var err error
 		paused, err = tx.UpdateTask(ctx, childID, func(t *store.Task) error {
 			if t.Paused() {

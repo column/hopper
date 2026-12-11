@@ -1,17 +1,20 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { FileText } from "lucide-react";
+import { useState } from "react";
 import { Link } from "react-router";
 import { cn } from "@/lib/utils";
-import type { Doc, PlanSuggestion, PlanTicket, PlanView } from "~/api/client";
+import { type Doc, type PlanSuggestion, type PlanTicket, type PlanView, setPlanAuto } from "~/api/client";
+import { keys } from "~/api/queries";
 import { ErrorText } from "~/components/requests/common";
 import { age } from "~/lib/time";
-import { suggestionHeading, suggestionState, ticketCounts, ticketStatus } from "./plan";
+import { suggestionHeading, suggestionState, ticketCounts, ticketStatus, verdictLabel } from "./plan";
 
 const toneText = { plain: "text-muted-foreground", good: "text-green-700 dark:text-green-400", warn: "text-amber-700 dark:text-amber-400", bad: "text-red-600" };
 
 // Plan is a plan's own part of its page: its plan doc and tickets doc, why
 // its last filing failed, every ticket under it with where its work is, and
 // its changelog.
-export function Plan({ taskId, plan, docs, now }: { taskId: string; plan: PlanView; docs: Doc[]; now: number }) {
+export function Plan({ taskId, plan, docs, now, open }: { taskId: string; plan: PlanView; docs: Doc[]; now: number; open: boolean }) {
   const doc = (id?: string) => (id ? docs.find((d) => d.id === id) : undefined);
   const planDoc = doc(plan.doc_id);
   const ticketsDoc = doc(plan.tickets_doc_id);
@@ -19,6 +22,7 @@ export function Plan({ taskId, plan, docs, now }: { taskId: string; plan: PlanVi
   const suggestions = plan.suggestions ?? [];
   return (
     <div className="grid gap-5">
+      {open && <AutoMode taskId={taskId} on={plan.auto} />}
       {(planDoc || ticketsDoc || retroDoc) && (
         <ul className="grid gap-1 text-note">
           {planDoc && <DocLink taskId={taskId} doc={planDoc} label="Plan doc" />}
@@ -60,6 +64,50 @@ export function Plan({ taskId, plan, docs, now }: { taskId: string; plan: PlanVi
           </ol>
         </div>
       )}
+    </div>
+  );
+}
+
+// AutoMode is Ben's switch for the plan's auto mode: on, the planner decides
+// suggestions itself and records why in the changelog.
+function AutoMode({ taskId, on }: { taskId: string; on: boolean }) {
+  const client = useQueryClient();
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
+  const flip = async () => {
+    setSending(true);
+    setError("");
+    try {
+      await setPlanAuto(taskId, !on);
+      await client.invalidateQueries({ queryKey: keys.task(taskId) });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSending(false);
+    }
+  };
+  const shown = sending ? !on : on;
+  return (
+    <div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={shown}
+        disabled={sending}
+        onClick={() => void flip()}
+        className="-mx-1.5 flex items-center gap-2 rounded px-1.5 py-1 text-left text-note hover:bg-gray-100 disabled:cursor-wait dark:hover:bg-white/[0.06]"
+      >
+        <span className={cn("relative h-3.5 w-6 shrink-0 rounded-full transition-colors", shown ? "bg-blue-500" : "bg-gray-200 dark:bg-white/15")} aria-hidden>
+          <span className={cn("absolute top-0.5 size-2.5 rounded-full bg-white transition-[left]", shown ? "left-3" : "left-0.5")} />
+        </span>
+        <span className={cn(!shown && "text-muted-foreground")}>Auto mode</span>
+      </button>
+      <p className="text-meta text-muted-foreground">
+        {shown
+          ? "The planner decides suggestions and pauses itself, with its reasons in the changes. A change to a D-n decision still comes to you."
+          : "Suggestions and pauses come to you on a card."}
+      </p>
+      {error && <ErrorText>{error}</ErrorText>}
     </div>
   );
 }
@@ -118,7 +166,7 @@ function Ticket({ t }: { t: PlanTicket }) {
 }
 
 // Suggestion is one ticket's proposal to the plan: what, why, and where it
-// stands with Ben.
+// stands: who decided it, how and why.
 function Suggestion({ sg, now }: { sg: PlanSuggestion; now: number }) {
   return (
     <li className={cn("grid min-w-0 gap-0.5", sg.decided && "text-muted-foreground")}>
@@ -130,6 +178,7 @@ function Suggestion({ sg, now }: { sg: PlanSuggestion; now: number }) {
       </div>
       <p className="[overflow-wrap:anywhere]">{sg.what}</p>
       <p className="text-meta text-muted-foreground [overflow-wrap:anywhere]">Why: {sg.why}</p>
+      {sg.reason && <p className="text-meta text-muted-foreground [overflow-wrap:anywhere]">{verdictLabel(sg)}: {sg.reason}</p>}
     </li>
   );
 }

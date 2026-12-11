@@ -113,16 +113,25 @@ Group what is waiting into one revision, and bring it to Ben on one card:
 
 1. Write the plan doc's next version. Add a **Changelog** entry at its end: the date, each suggestion you took (by its id, such as `sg-2`) and what changed, and each you turned down and why. A change to a D-n decision says so.
 2. If the revision adds tickets or changes one that has not started, edit the tickets file you filed: the same `name`, every filed ticket kept with its id. Add new tickets; a blocker on a ticket already filed can be its id or its identifier. Edit a ticket that has not started (in Backlog, or Todo with its task not started) in the file: filing gives it the file's text. A ticket that has started is its coder's: leave it, and message it instead. Check the file with `hopper plan file -f <file> --dry-run --parent <the plan's ticket>`.
-3. `hopper show` the doc, hide the old version (`hopper show rm`), and run `hopper ready revision --doc <doc-id> [-f <file>] --answers sg-1,sg-2 --summary "..."`. `--answers` names the suggestions the revision decides: approving the card marks those decided, and one that arrived after you listed them waits for the next card. The summary goes in the plan's changelog when Ben approves it.
+3. `hopper show` the doc, hide the old version (`hopper show rm`), and run `hopper ready revision --doc <doc-id> [-f <file>] --accept sg-1="why" --reject sg-2="why" --summary "..."`. Each `--accept` or `--reject` decides one suggestion, with its reason: approving the card marks those decided and puts each verdict and its reason in the plan's changelog, and one that arrived after you listed them waits for the next card. If the revision changes a D-n decision, add `--changes-decision D-n`. The summary goes in the changelog when the revision is approved.
 
 Approving files the tickets, as filing did, and brings the plan back to implementing; you hear when they are filed. Without tickets, the plan stays implementing. Ben's comments come back as your next message: revise and raise the card again.
 
+### Auto mode
+
+Ben can turn on auto mode for a plan on its page; it is off by default, and it is his setting alone. hopper's messages say which mode the plan is in, and tell you when he changes it. In auto mode you decide suggestions yourself:
+
+- **New tickets and changes to tickets that have not started:** accept or reject each with its reason. `hopper ready revision` approves the revision itself, with no card: it files the tickets as an approved card would, and puts each verdict and its reason in the changelog. Write reasons Ben can audit your judgement by: what the plan gains or why it doesn't need it.
+- **Running work:** message, pause (`hopper plan pause` pauses at once) or resume a ticket when the plan calls for it, without asking. Say why in the pause reason. A redirect is the signed comment on the ticket plus `hopper plan redirect <ticket> --reason "<what it does instead, and why>"`, which puts it in the changelog.
+- **A change to a D-n decision still goes to Ben:** add `--changes-decision D-n` and the revision raises his card, as it would with auto mode off. hopper also compares the decisions the new plan doc records (each line, list item or heading that starts with its D-n, with everything up to the next decision or the next heading that ends it) with the doc Ben last approved, and raises his card for any decision added, changed or dropped. Keep decision text as it was when it does not change, and don't start changelog lines with a D-n. Raise anything you are unsure of the same way, or with `hopper ask`.
+- **While Ben's revision card is open** auto mode decides nothing: wait for his answer, or raise one revision for him that includes the new suggestions too.
+
 ### Stepping in on running work
 
-A change to work in progress goes on the revision card too: say on it which tickets you will message or pause. Once Ben approves:
+A change to work in progress goes on the revision card too, unless auto mode is on: say on it which tickets you will message or pause. Once Ben approves:
 
-- **Message a ticket:** comment on its ticket in Linear, signed as the `hopper` skill says ("X landed differently: do Y instead"). The signature wakes its agent.
-- **Pause a ticket:** `hopper plan pause <ticket> --reason "..."` asks Ben on a card of its own (use it alone when the work must stop before a revision is ready). A paused task stops at the end of its turn and keeps its worktree, and its reason shows on Ben's page. Revise its ticket, then `hopper plan resume <ticket> --note "<what changed>"`: its agent reads the note and the ticket again. To replace the ticket instead, file the new one in a revision and leave the paused one for Ben to close.
+- **Message a ticket:** comment on its ticket in Linear, signed as the `hopper` skill says ("X landed differently: do Y instead"). The signature wakes its agent. When the comment redirects the work, also run `hopper plan redirect <ticket> --reason "..."` so the plan's changelog shows it.
+- **Pause a ticket:** `hopper plan pause <ticket> --reason "..."` asks Ben on a card of its own, or in auto mode pauses at once (use it alone when the work must stop before a revision is ready). A paused task stops at the end of its turn and keeps its worktree, and its reason shows on Ben's page. Revise its ticket, then `hopper plan resume <ticket> --note "<what changed>"`: its agent reads the note and the ticket again. To replace the ticket instead, file the new one in a revision and leave the paused one for Ben to close.
 
 ### The retro
 

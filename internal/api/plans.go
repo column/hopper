@@ -110,6 +110,23 @@ func (srv *Server) planPause(ctx context.Context, params json.RawMessage) (any, 
 	return srv.flow.PauseChild(ctx, p.call())
 }
 
+func (srv *Server) planRedirect(ctx context.Context, params json.RawMessage) (any, error) {
+	var p pauseParams
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	if err := required("session_id", p.SessionID); err != nil {
+		return nil, err
+	}
+	if err := required("ticket", p.Ticket); err != nil {
+		return nil, err
+	}
+	if err := required("reason", p.Reason); err != nil {
+		return nil, err
+	}
+	return srv.flow.RedirectChild(ctx, p.call())
+}
+
 func (srv *Server) planResume(ctx context.Context, params json.RawMessage) (any, error) {
 	var p pauseParams
 	if err := decode(params, &p); err != nil {

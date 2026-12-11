@@ -289,55 +289,71 @@ func (s *Service) planScratch(t store.Task) string {
 // or the tickets for filing. It replaces the plan's open card. Raising the
 // tickets again after a failed filing puts the plan back in slicing until
 // Ben approves them.
-func (s *Service) readyPlan(ctx context.Context, c ReadyCall) (string, error) {
+func (s *Service) readyPlan(ctx context.Context, c ReadyCall) (ReadyResult, error) {
+	id, decided, err := s.raisePlanCard(ctx, c)
+	return ReadyResult{RequestID: id, Decided: decided}, err
+}
+
+// raisePlanCard raises the plan's card, or decides a revision in auto mode,
+// reporting which.
+func (s *Service) raisePlanCard(ctx context.Context, c ReadyCall) (id string, decided bool, err error) {
 	sess, err := s.liveSession(ctx, c.SessionID)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if sess.Role != store.SessionRoleMain {
-		return "", validate.Errorf("only the plan's agent runs hopper ready")
+		return "", false, validate.Errorf("only the plan's agent runs hopper ready")
 	}
 	t, err := s.store.GetTask(ctx, sess.TaskID)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if t.Kind != store.TaskKindPlan {
-		return "", validate.Errorf("%s is a %s; hopper ready %s is for a plan", t.ID, t.Kind, c.Stage)
+		return "", false, validate.Errorf("%s is a %s; hopper ready %s is for a plan", t.ID, t.Kind, c.Stage)
 	}
 	c.Summary = strings.TrimSpace(c.Summary)
 	if c.Summary == "" {
-		return "", validate.Errorf("hopper ready %s needs a --summary for Ben's card", c.Stage)
+		return "", false, validate.Errorf("hopper ready %s needs a --summary for Ben's card", c.Stage)
 	}
 	if err := (&request.Review{Summary: c.Summary}).Validate(); err != nil {
-		return "", err
+		return "", false, err
 	}
 	if len(c.Options) > 0 {
-		return "", validate.Errorf("a plan's card has its own options: Approve and Send comments")
+		return "", false, validate.Errorf("a plan's card has its own options: Approve and Send comments")
 	}
 	if from := planReadyFrom[c.Stage]; !slices.Contains(from, t.Stage) {
-		return "", validate.Errorf("%s is in stage %s; hopper ready %s is for a plan in stage %s", t.ID, t.Stage, c.Stage, joinStages(from))
+		return "", false, validate.Errorf("%s is in stage %s; hopper ready %s is for a plan in stage %s", t.ID, t.Stage, c.Stage, joinStages(from))
 	}
 	if s.isFiling(t.ID) {
-		return "", validate.Errorf("hopper is filing %s's tickets now; wait for the result", t.ID)
+		return "", false, validate.Errorf("hopper is filing %s's tickets now; wait for the result", t.ID)
+	}
+	if err := checkRevision(&c); err != nil {
+		return "", false, err
 	}
 	if err := s.checkAnswers(ctx, *t, c); err != nil {
-		return "", err
+		return "", false, err
+	}
+	auto, err := s.decidesItself(ctx, *t, &c)
+	if err != nil {
+		return "", false, err
 	}
 	items, tickets, err := s.planCardItems(ctx, *t, c)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	review := request.Review{Summary: c.Summary, Stage: c.Stage, Options: planOptions, Items: items}
+	if auto {
+		return "", true, s.decideRevision(ctx, *t, c, items, tickets)
+	}
+	review := request.Review{Summary: cardSummary(c), Stage: c.Stage, Options: planOptions, Items: items}
 	if err := review.Validate(); err != nil {
 		tickets.remove()
-		return "", err
+		return "", false, err
 	}
 	payload, err := json.Marshal(review)
 	if err != nil {
 		tickets.remove()
-		return "", fmt.Errorf("encode review: %w", err)
+		return "", false, fmt.Errorf("encode review: %w", err)
 	}
-	var id string
 	err = s.store.InTx(ctx, func(tx store.Tx) error {
 		cur, err := tx.GetTask(ctx, t.ID)
 		if err != nil {
@@ -373,9 +389,10 @@ func (s *Service) readyPlan(ctx context.Context, c ReadyCall) (string, error) {
 					switch {
 					case sg.Decided:
 					case slices.Contains(c.Answers, sg.ID):
-						p.Suggestions[i].RequestID = id
+						v, _ := c.verdictOf(sg.ID)
+						p.Suggestions[i].RequestID, p.Suggestions[i].Verdict, p.Suggestions[i].Reason = id, v.Verdict, v.Reason
 					default:
-						p.Suggestions[i].RequestID = ""
+						p.Suggestions[i].RequestID, p.Suggestions[i].Verdict, p.Suggestions[i].Reason = "", "", ""
 					}
 				}
 			}
@@ -406,10 +423,10 @@ func (s *Service) readyPlan(ctx context.Context, c ReadyCall) (string, error) {
 	})
 	if err != nil {
 		tickets.remove()
-		return "", err
+		return "", false, err
 	}
 	slog.Info("the plan's agent raised its card", "task", t.ID, "stage", c.Stage, "request", id)
-	return id, nil
+	return id, false, nil
 }
 
 // checkAnswers holds a revision's --answers to suggestions still waiting,
@@ -670,19 +687,25 @@ func (s *Service) answerPlanApproval(ctx context.Context, id string, rv request.
 				return err
 			}
 		}
-		if _, err := tx.UpdatePlan(ctx, t.ID, note, func(p *store.Plan) error {
+		var decided []string
+		p, err := tx.UpdatePlan(ctx, t.ID, note, func(p *store.Plan) error {
 			p.FilingError = ""
 			if rv.Stage == request.StageRevision {
 				p.DocID = rv.Items[0].DocID
 				p.RetroAsked = p.RetroAsked && next != store.StageFiling
 				for i := range p.Suggestions {
 					if p.Suggestions[i].RequestID == id {
-						p.Suggestions[i].Decided = true
+						p.Suggestions[i].Decided, p.Suggestions[i].DecidedBy = true, decidedByBen
+						decided = append(decided, p.Suggestions[i].ID)
 					}
 				}
 			}
 			return nil
-		}); err != nil {
+		})
+		if err != nil {
+			return err
+		}
+		if err := noteVerdicts(ctx, tx, t.ID, p, decided, decidedByBen); err != nil {
 			return err
 		}
 		if next == store.StageFiling {
@@ -1043,6 +1066,7 @@ type PlanView struct {
 	TicketsDocID string             `json:"tickets_doc_id,omitempty"`
 	FilingError  string             `json:"filing_error,omitempty"`
 	Filing       bool               `json:"filing,omitempty"`
+	Auto         bool               `json:"auto"`
 	Changes      []store.PlanChange `json:"changes"`
 	Tickets      []PlanTicketView   `json:"tickets"`
 	// Suggestions are what the plan's tickets proposed, newest first.
@@ -1086,7 +1110,7 @@ func (s *Service) PlanView(ctx context.Context, t store.Task) (*PlanView, error)
 		return nil, err
 	}
 	v := &PlanView{
-		Prompt: p.Prompt, DocID: p.DocID, TicketsDocID: p.TicketsDocID, FilingError: p.FilingError, Filing: s.isFiling(t.ID), Changes: changes,
+		Prompt: p.Prompt, DocID: p.DocID, TicketsDocID: p.TicketsDocID, FilingError: p.FilingError, Filing: s.isFiling(t.ID), Auto: p.Auto, Changes: changes,
 		Tickets: []PlanTicketView{}, Suggestions: newestFirst(p.Suggestions), RetroDocID: p.RetroDocID,
 	}
 	for _, ft := range p.Filed {

@@ -75,17 +75,33 @@ func chatMadePlan(tk Ticket, dir string) string {
 // chatPlanPrompt is what a chat made a plan asks for.
 const chatPlanPrompt = "Plan the work this chat turned into."
 
-func planSuggested(ticket string) string {
-	return fmt.Sprintf("Tickets under %s suggested changes to the plan. `hopper plan suggestions` lists the ones Ben has not decided. Group them, write the plan doc's next version with a changelog entry, `hopper show` it, and bring the changes to Ben on one card: `hopper ready revision --doc <doc-id> [-f <tickets.yaml>] --answers <sg-ids> --summary \"...\"`, naming the suggestions it decides,, as the `plan` skill says.", ticket)
+func planSuggested(ticket string, auto bool) string {
+	if auto {
+		return fmt.Sprintf("Tickets under %s suggested changes to the plan. `hopper plan suggestions` lists the ones still open. Auto mode is on: you decide them yourself. Group them, write the plan doc's next version with a changelog entry, `hopper show` it, and run `hopper ready revision --doc <doc-id> [-f <tickets.yaml>] --accept sg-1=\"why\" --reject sg-2=\"why\" --summary \"...\"`. hopper files accepted tickets without a card and puts each verdict and its reason in the changelog. A revision that changes a D-n decision still goes to Ben: add `--changes-decision D-n`. See the `plan` skill.", ticket)
+	}
+	return fmt.Sprintf("Tickets under %s suggested changes to the plan. `hopper plan suggestions` lists the ones Ben has not decided. Group them, write the plan doc's next version with a changelog entry, `hopper show` it, and bring the changes to Ben on one card: `hopper ready revision --doc <doc-id> [-f <tickets.yaml>] --accept sg-1=\"why\" --reject sg-2=\"why\" --summary \"...\"`, naming each suggestion it decides, as the `plan` skill says.", ticket)
 }
 
-func planLanded(ticket string, ended, open []string) string {
+// planAutoChanged tells the planner Ben turned its plan's auto mode on or
+// off.
+func planAutoChanged(ticket string, on bool) string {
+	if on {
+		return fmt.Sprintf("Ben turned auto mode on for %s. From now on you decide suggestions yourself: accept or reject new tickets and changes to tickets that have not started, and message, pause or resume running tickets when the plan calls for it, without a card. Give every verdict its reason: hopper puts them in the changelog for Ben to check. A change to a D-n decision still goes to Ben (`--changes-decision D-n`). See the `plan` skill. If nothing waits on you, update the brief and end your turn.", ticket)
+	}
+	return fmt.Sprintf("Ben turned auto mode off for %s. Suggestions, and stepping in on running tickets, go to him on a revision card again, as the `plan` skill says. If nothing waits on you, update the brief and end your turn.", ticket)
+}
+
+func planLanded(ticket string, ended, open []string, auto bool) string {
 	next := "Nothing else is open."
 	if len(open) > 0 {
 		next = "Still open: " + strings.Join(open, ", ") + "."
 	}
-	return fmt.Sprintf("Under %s, %s landed or was dropped. %s Check that what comes next still makes sense: if a ticket that has not started needs changing, or one running needs a word or a pause, bring it to Ben as the `plan` skill says. If nothing needs to change, update the brief and end your turn.",
-		ticket, strings.Join(ended, ", "), next)
+	who := "bring it to Ben"
+	if auto {
+		who = "auto mode is on, so decide it yourself"
+	}
+	return fmt.Sprintf("Under %s, %s landed or was dropped. %s Check that what comes next still makes sense: if a ticket that has not started needs changing, or one running needs a word or a pause, %s as the `plan` skill says. If nothing needs to change, update the brief and end your turn.",
+		ticket, strings.Join(ended, ", "), next, who)
 }
 
 func planRetro(ticket string, ended []string) string {

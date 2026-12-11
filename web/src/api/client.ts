@@ -207,6 +207,8 @@ export interface PlanView {
   tickets_doc_id?: string;
   filing_error?: string;
   filing?: boolean;
+  // auto is Ben's auto mode: the planner decides suggestions itself.
+  auto: boolean;
   changes: PlanChange[];
   tickets: PlanTicket[];
   // suggestions are what the plan's tickets proposed, newest first.
@@ -216,7 +218,9 @@ export interface PlanView {
 
 // PlanSuggestion is a ticket's proposal to its plan: a new ticket, a change
 // to one that has not started, or a design correction. request_id is the
-// revision card it went to Ben on, and decided is set once he approved it.
+// revision card it went to Ben on, and decided is set once the revision was
+// approved: by Ben, or by the planner in auto mode (decided_by). verdict and
+// reason are what the revision made of it.
 export interface PlanSuggestion {
   id: string;
   kind: "ticket" | "change" | "design";
@@ -227,7 +231,10 @@ export interface PlanSuggestion {
   why: string;
   at: string;
   request_id?: string;
+  verdict?: "accepted" | "rejected";
+  reason?: string;
   decided?: boolean;
+  decided_by?: "ben" | "planner";
 }
 
 export interface PlanChange {
@@ -844,6 +851,11 @@ export function switchAgent(taskId: string, role: Role, harness: string, model: 
 // resumeTask lifts a paused ticket's pause; its agent reads the note first.
 export function resumeTask(taskId: string, note: string): Promise<unknown> {
   return call(`/api/tasks/${encodeURIComponent(taskId)}/actions/resume`, { method: "POST", body: JSON.stringify({ note }) });
+}
+
+// setPlanAuto turns a plan's auto mode on or off.
+export function setPlanAuto(taskId: string, on: boolean): Promise<unknown> {
+  return call(`/api/tasks/${encodeURIComponent(taskId)}/plan/auto`, { method: "POST", body: JSON.stringify({ on }) });
 }
 
 export function restartTask(taskId: string): Promise<unknown> {

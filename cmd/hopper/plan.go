@@ -269,6 +269,32 @@ var planResumeCmd = &cobra.Command{
 	},
 }
 
+var planRedirectCmd = &cobra.Command{
+	Use:   `redirect <ticket> --reason "..."`,
+	Short: "Record in the plan's changelog that you redirected a running ticket, and why",
+	Long: `Record in the plan's changelog that you redirected a running ticket of your
+plan, and why, so Ben sees it on the plan's page. Run it with the signed
+comment on the ticket that tells its agent what to do instead.`,
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		reason, _ := cmd.Flags().GetString("reason")
+		sessionID, err := agentSession("plan redirect")
+		if err != nil {
+			return err
+		}
+		c, err := daemonClient()
+		if err != nil {
+			return err
+		}
+		var t store.Task
+		if err := c.Call(cmd.Context(), "plan.redirect", map[string]any{"session_id": sessionID, "ticket": args[0], "reason": reason}, &t); err != nil {
+			return err
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "Recorded the redirect of %s in the plan's changelog.\n", t.Ticket)
+		return nil
+	},
+}
+
 var planRetroCmd = &cobra.Command{
 	Use:   "retro --doc <doc-id>",
 	Short: "Record the plan's retro, once every ticket has landed or been dropped, and move the plan to done",
@@ -350,6 +376,7 @@ func init() {
 	planPauseCmd.Flags().String("reason", "", "Why it pauses; Ben sees it on the page")
 	planResumeCmd.Flags().String("note", "", "What its agent should know: what changed in its ticket")
 	planRetroCmd.Flags().String("doc", "", "The retro's doc ID, from hopper show")
-	planCmd.AddCommand(planFileCmd, planNewCmd, planSuggestCmd, planSuggestionsCmd, planPauseCmd, planResumeCmd, planRetroCmd)
+	planRedirectCmd.Flags().String("reason", "", "What the ticket does instead, and why; Ben sees it in the plan's changelog")
+	planCmd.AddCommand(planFileCmd, planNewCmd, planSuggestCmd, planSuggestionsCmd, planPauseCmd, planResumeCmd, planRedirectCmd, planRetroCmd)
 	rootCmd.AddCommand(planCmd)
 }

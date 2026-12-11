@@ -27,8 +27,21 @@ type ReadyCall struct {
 	// tickets file (YAML) its filing card files.
 	DocID   string
 	Tickets string
-	// Answers are the suggestions a revision decides.
-	Answers []string
+	// Answers are the suggestions a revision decides; Verdicts what it
+	// makes of them, and why. ChangesDecisions are the D-n decisions it
+	// changes, which bring it to Ben even in auto mode.
+	Answers          []string
+	Verdicts         []SuggestionVerdict
+	ChangesDecisions []string
+	// approvedDocID is the plan doc an auto revision was checked against.
+	approvedDocID string
+}
+
+// ReadyResult is what hopper ready did: raised a card for Ben, or, for a
+// plan in auto mode, decided the revision without one.
+type ReadyResult struct {
+	RequestID string `json:"request_id,omitempty"`
+	Decided   bool   `json:"decided,omitempty"`
 }
 
 // ReadyFor moves the coder's task to the stage it says it is ready for, and
@@ -38,9 +51,21 @@ type ReadyCall struct {
 // diff; merge and close raise the cards that merge the PR and close the task,
 // which only Ben answers.
 func (s *Service) ReadyFor(ctx context.Context, c ReadyCall) (string, error) {
+	out, err := s.ReadyOutcome(ctx, c)
+	return out.RequestID, err
+}
+
+// ReadyOutcome is ReadyFor, saying also whether a plan's revision was decided
+// without a card.
+func (s *Service) ReadyOutcome(ctx context.Context, c ReadyCall) (ReadyResult, error) {
 	if c.Stage.ForPlan() {
 		return s.readyPlan(ctx, c)
 	}
+	id, err := s.readyFor(ctx, c)
+	return ReadyResult{RequestID: id}, err
+}
+
+func (s *Service) readyFor(ctx context.Context, c ReadyCall) (string, error) {
 	c.Summary = strings.TrimSpace(c.Summary)
 	t, sess, err := s.readyTask(ctx, c)
 	if err != nil {

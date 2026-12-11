@@ -41,7 +41,10 @@ type Plan struct {
 	Heard []string `json:"heard"`
 	// RetroAsked is set once the agent was asked for the retro, every ticket
 	// having landed or been dropped; RetroDocID is the retro it wrote.
-	RetroAsked bool      `json:"retro_asked,omitempty"`
+	RetroAsked bool `json:"retro_asked,omitempty"`
+	// Auto is Ben's auto mode: its agent decides suggestions itself, and
+	// brings him only what changes a recorded decision.
+	Auto       bool      `json:"auto,omitempty"`
 	RetroDocID string    `json:"retro_doc_id,omitempty"`
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
@@ -73,8 +76,9 @@ const (
 )
 
 // PlanSuggestion is one child's proposal to the plan. RequestID is the
-// revision card it went to Ben on, and Decided is set when he approved that
-// card.
+// revision card that decides it, and Decided is set when that card was
+// approved: by Ben, or in auto mode by the plan's agent (DecidedBy).
+// Verdict and Reason are what the revision makes of it.
 type PlanSuggestion struct {
 	ID         string         `json:"id"`
 	Kind       SuggestionKind `json:"kind"`
@@ -86,8 +90,18 @@ type PlanSuggestion struct {
 	Why       string    `json:"why"`
 	At        time.Time `json:"at"`
 	RequestID string    `json:"request_id,omitempty"`
+	Verdict   Verdict   `json:"verdict,omitempty"`
+	Reason    string    `json:"reason,omitempty"`
 	Decided   bool      `json:"decided,omitempty"`
+	DecidedBy string    `json:"decided_by,omitempty"`
 }
+
+type Verdict string
+
+const (
+	VerdictAccepted Verdict = "accepted"
+	VerdictRejected Verdict = "rejected"
+)
 
 // PlanPause is a pause of a child the planner asked Ben for, on the
 // question RequestID.
@@ -105,7 +119,7 @@ type PlanChange struct {
 }
 
 const planColumns = `task_id, prompt, doc_id, tickets, tickets_doc_id, filed, filing_error,
-suggestions, pauses, heard, retro_asked, retro_doc_id, created_at, updated_at`
+suggestions, pauses, heard, retro_asked, retro_doc_id, auto, created_at, updated_at`
 
 // CreatePlanTask creates a task of kind plan and its plan row in one
 // transaction.
@@ -140,8 +154,8 @@ func createPlan(ctx context.Context, tx *sql.Tx, now time.Time, taskID, prompt, 
 	}
 	_, err = tx.ExecContext(ctx, `
 INSERT INTO plan (`+planColumns+`)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, p.TaskID, p.Prompt, p.DocID, p.Tickets, p.TicketsDocID, lists.filed, p.FilingError,
-		lists.suggestions, lists.pauses, lists.heard, p.RetroAsked, p.RetroDocID,
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, p.TaskID, p.Prompt, p.DocID, p.Tickets, p.TicketsDocID, lists.filed, p.FilingError,
+		lists.suggestions, lists.pauses, lists.heard, p.RetroAsked, p.RetroDocID, p.Auto,
 		formatTime(p.CreatedAt), formatTime(p.UpdatedAt))
 	if err != nil {
 		return fmt.Errorf("insert plan: %w", err)
@@ -201,9 +215,10 @@ SET
     heard = ?,
     retro_asked = ?,
     retro_doc_id = ?,
+    auto = ?,
     updated_at = ?
 WHERE task_id = ?`, p.Prompt, p.DocID, p.Tickets, p.TicketsDocID, lists.filed, p.FilingError,
-		lists.suggestions, lists.pauses, lists.heard, p.RetroAsked, p.RetroDocID, formatTime(p.UpdatedAt), taskID)
+		lists.suggestions, lists.pauses, lists.heard, p.RetroAsked, p.RetroDocID, p.Auto, formatTime(p.UpdatedAt), taskID)
 	if err != nil {
 		return nil, fmt.Errorf("update plan %s: %w", taskID, err)
 	}
@@ -260,7 +275,7 @@ func getPlan(ctx context.Context, q querier, taskID string) (*Plan, error) {
 SELECT `+planColumns+`
 FROM plan
 WHERE task_id = ?`, taskID).Scan(&p.TaskID, &p.Prompt, &p.DocID, &p.Tickets, &p.TicketsDocID, &filed, &p.FilingError,
-		&suggestions, &pauses, &heard, &p.RetroAsked, &p.RetroDocID, &createdAt, &updatedAt)
+		&suggestions, &pauses, &heard, &p.RetroAsked, &p.RetroDocID, &p.Auto, &createdAt, &updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("plan %s: %w", taskID, ErrNotFound)
 	}
