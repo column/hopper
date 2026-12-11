@@ -6,7 +6,7 @@ import type { Row, State } from "~/api/client";
 import { isDown, isUp, useKeys } from "~/lib/keys";
 import { StageChip } from "~/components/task/StageChip";
 import { age } from "~/lib/time";
-import { openCards, stateOrder } from "./order";
+import { openCards, scrollToShow, stateOrder } from "./order";
 
 const groupTitles: Record<State, string> = { "needs you": "Needs you", working: "Working", waiting: "Waiting" };
 
@@ -21,12 +21,23 @@ interface Props {
 // QueueList is the first column: every task and chat once, under its state;
 // a chat is marked with its icon.
 export function QueueList({ tasks, selectedId, sent, now, onSelect }: Props) {
-  const selectedRef = useRef<HTMLLIElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const index = tasks.findIndex((t) => t.id === selectedId);
 
+  // The selected row stays in view as j/k move it or the list reorders,
+  // below the sticky group title rather than under it. scrollIntoView does
+  // not move this list while its rows animate, so it scrolls the box itself,
+  // once the frame is laid out.
   useEffect(() => {
-    selectedRef.current?.scrollIntoView({ block: "nearest" });
-  }, [selectedId]);
+    const frame = requestAnimationFrame(() => {
+      const box = listRef.current;
+      const row = box?.querySelector<HTMLElement>("li[aria-current]");
+      if (!row || !box) return;
+      const title = box.querySelector("h3")?.offsetHeight ?? 0;
+      box.scrollTop += scrollToShow(row.getBoundingClientRect(), box.getBoundingClientRect(), title);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [selectedId, tasks]);
 
   useKeys((e) => {
     if (tasks.length === 0) return false;
@@ -60,7 +71,6 @@ export function QueueList({ tasks, selectedId, sent, now, onSelect }: Props) {
         animate={{ opacity: 1, height: "auto" }}
         exit={{ opacity: 0, height: 0 }}
         transition={rowMove}
-        ref={selected ? selectedRef : undefined}
         aria-current={selected || undefined}
         onClick={() => onSelect(task.id)}
         className="cursor-pointer overflow-hidden px-1.5 text-body"
@@ -88,7 +98,7 @@ export function QueueList({ tasks, selectedId, sent, now, onSelect }: Props) {
     );
   };
   return (
-    <motion.div layoutScroll className="no-scrollbar min-h-0 flex-1 overflow-y-auto">
+    <motion.div ref={listRef} layoutScroll className="no-scrollbar min-h-0 flex-1 overflow-y-auto">
       {/* One list, titles among the rows, so a row that changes state is
           the same element and slides to its new group. */}
       <ul className="pb-3">

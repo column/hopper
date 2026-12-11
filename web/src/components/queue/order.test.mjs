@@ -1,7 +1,7 @@
 // Run with `npm test`, which compiles order.ts first.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { nextWaiting, openCards, orderTasks } from "../../../.test-out/components/queue/order.js";
+import { nextNeedsYou, nextWaiting, openCards, orderTasks, scrollToShow } from "../../../.test-out/components/queue/order.js";
 
 const req = (id, at) => ({ id, created_at: `2026-12-09T10:0${at}:00Z` });
 const rows = [
@@ -50,4 +50,23 @@ test("a chat sorts exactly like a task, in its state's group", () => {
     chat("c2", "waiting", []),
   ];
   assert.deepEqual(orderTasks(mixed).map((r) => r.id), ["t2", "c1", "t1", "c2"]);
+});
+
+test("leaving needs you moves to the task now in its place, or the group's last", () => {
+  const queue = [
+    { id: "a", state: "needs you" },
+    { id: "b", state: "needs you" },
+    { id: "done", state: "working" },
+  ];
+  assert.equal(nextNeedsYou(queue, 0)?.id, "a");
+  assert.equal(nextNeedsYou(queue, 1)?.id, "b");
+  assert.equal(nextNeedsYou(queue, 2)?.id, "b");
+  assert.equal(nextNeedsYou([{ id: "done", state: "working" }], 0), null);
+});
+
+test("the list scrolls only as far as it takes to show the row below the title", () => {
+  const box = { top: 100, bottom: 500 };
+  assert.equal(scrollToShow({ top: 200, bottom: 240 }, box, 40), 0);
+  assert.equal(scrollToShow({ top: 520, bottom: 560 }, box, 40), 68);
+  assert.equal(scrollToShow({ top: 120, bottom: 160 }, box, 40), -28);
 });

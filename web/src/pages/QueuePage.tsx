@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useDefaultLayout } from "react-resizable-panels";
 import { useNavigate, useParams } from "react-router";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
-import { type Answer, type ApiError, type Request, sendPageNote, type TailnetView } from "~/api/client";
+import { type Answer, type ApiError, type Request, type Row, sendPageNote, type TailnetView } from "~/api/client";
 import { useLive } from "~/api/live";
 import { useAnswer, useTask, useView } from "~/api/queries";
 import { Mark } from "~/components/layout/Mark";
@@ -13,7 +13,7 @@ import { ParentForm } from "~/chat/ParentForm";
 import { QueueActions } from "~/chat/QueueActions";
 import { QuickTaskForm } from "~/chat/QuickTaskForm";
 import { noCardNote, noteKey } from "~/components/queue/nocard";
-import { nextWaiting, openCards, orderTasks } from "~/components/queue/order";
+import { nextNeedsYou, nextWaiting, openCards, orderTasks } from "~/components/queue/order";
 import { Appear } from "~/components/action/grow";
 import { QueueList } from "~/components/queue/QueueList";
 import { ErrorText } from "~/components/requests/common";
@@ -106,6 +106,21 @@ export function QueuePage({ review = false }: { review?: boolean }) {
     setMovedTo(next.id);
     select(next.id);
   }, [view.data, row, tasks]);
+
+  // When the selected task leaves needs you, Ben is done with it for now:
+  // the task now in its place in needs you takes the selection. With nothing
+  // left that needs him, it stays.
+  const shown = useRef<{ id: string; state: Row["state"]; index: number } | null>(null);
+  useEffect(() => {
+    if (!row) return;
+    const was = shown.current;
+    shown.current = { id: row.id, state: row.state, index };
+    if (was?.id !== row.id || was.state !== "needs you" || row.state === "needs you") return;
+    const next = nextNeedsYou(tasks, was.index);
+    if (!next) return;
+    setMovedTo(next.id);
+    select(next.id);
+  }, [row?.id, row?.state, tasks]);
 
   // A task that shows Needs you with no card is reported once, so the
   // daemon's log says whether a card went missing and why.
