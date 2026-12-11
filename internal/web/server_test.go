@@ -248,6 +248,22 @@ func TestPageAndAssetsAreServedWithoutTheCookie(t *testing.T) {
 	}
 }
 
+// An asset's name carries a hash of its content, so the browser keeps it; the
+// page that names the assets is read fresh every time.
+func TestAssetsAreCachedAndThePageIsNot(t *testing.T) {
+	h := newHarness(t)
+	for path, want := range map[string]string{
+		"/assets/app.js": "public, max-age=31536000, immutable",
+		"/":              "no-store",
+		"/tasks/t-1":     "no-store",
+	} {
+		resp, _ := h.do(call{method: "GET", path: path})
+		if got := resp.Header.Get("Cache-Control"); got != want {
+			t.Errorf("GET %s: Cache-Control %q, want %q", path, got, want)
+		}
+	}
+}
+
 // Chrome fetches the manifest and its icons without the page's cookie, so
 // what installs the hopper app is public; the API behind it is not.
 func TestAppFilesAreServedWithoutTheCookieAndTheAPIIsNot(t *testing.T) {

@@ -115,12 +115,12 @@ func rank(e Entry) int {
 // trips the output scan stays on the laptop.
 func (e Entry) Report() workflow.StepReport {
 	rep := workflow.StepReport{
-		State:     e.State,
-		StartedAt: e.StartedAt,
-		EndedAt:   e.EndedAt,
-		ExitCode:  e.ExitCode,
-		Summary:   e.Summary,
-		RunGrantID:   e.RunGrantID,
+		State:      e.State,
+		StartedAt:  e.StartedAt,
+		EndedAt:    e.EndedAt,
+		ExitCode:   e.ExitCode,
+		Summary:    e.Summary,
+		RunGrantID: e.RunGrantID,
 	}
 	if e.Withheld() {
 		rep.Summary = pci.Withheld

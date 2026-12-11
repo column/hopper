@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"net/url"
 	"os"
+	"runtime"
 	"sync"
 	"syscall"
 	"time"
@@ -26,6 +28,11 @@ var migrationFiles embed.FS
 const legacySchemaVersion = 6
 
 const timeLayout = "2006-01-02T15:04:05.000000Z07:00"
+
+// slowTx is how long a transaction may hold the database before it is logged.
+// The store has one connection, so every other read and write, the page's
+// among them, waits behind it.
+const slowTx = 100 * time.Millisecond
 
 var (
 	ErrNotFound = errors.New("not found")
@@ -192,6 +199,12 @@ func (s *Store) stampBaseline(
 }
 
 func (s *Store) inTx(ctx context.Context, fn func(*sql.Tx) error) error {
+	start := s.now()
+	defer func() {
+		if held := s.now().Sub(start); held > slowTx {
+			slog.Warn("slow transaction", "caller", txCaller(), "held", held)
+		}
+	}()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
@@ -205,6 +218,15 @@ func (s *Store) inTx(ctx context.Context, fn func(*sql.Tx) error) error {
 	}
 	s.wakeWatchers()
 	return nil
+}
+
+// txCaller names the store method that opened the transaction.
+func txCaller() string {
+	pc, _, _, ok := runtime.Caller(3)
+	if !ok {
+		return "unknown"
+	}
+	return runtime.FuncForPC(pc).Name()
 }
 
 // WatchEvents returns a channel that receives a value after any write commits.

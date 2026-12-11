@@ -25,6 +25,9 @@ const (
 	idleTimeout       = 2 * time.Minute
 	shutdownGrace     = 5 * time.Second
 	maxBodyBytes      = 64 << 10
+	// slowRead is how long a GET may take before it is logged: reads come
+	// from the store, in about a millisecond on real data.
+	slowRead = 250 * time.Millisecond
 )
 
 const (
@@ -168,7 +171,12 @@ func serveJSON(h jsonHandler) http.HandlerFunc {
 		defer cancel()
 		start := time.Now()
 		result, err := h(ctx, r)
-		slog.Debug("http request", "method", r.Method, "path", r.URL.Path, "duration", time.Since(start), "err", err)
+		took := time.Since(start)
+		slog.Debug("http request", "method", r.Method, "path", r.URL.Path, "duration", took, "err", err)
+		// A write may wait on a session or on git; a read never should.
+		if r.Method == http.MethodGet && took > slowRead {
+			slog.Warn("slow read", "path", r.URL.Path, "duration", took)
+		}
 		if err != nil {
 			writeError(w, err)
 			return

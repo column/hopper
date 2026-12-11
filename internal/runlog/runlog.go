@@ -37,7 +37,7 @@ type Entry struct {
 	Summary         string          `json:"summary,omitempty"`
 	Decision        string          `json:"decision,omitempty"`
 	Bytes           int64           `json:"bytes,omitempty"`
-	RunGrantID         string          `json:"run_grant_id,omitempty"`
+	RunGrantID      string          `json:"run_grant_id,omitempty"`
 	Version         int             `json:"version"`
 	ReportedVersion int             `json:"reported_version"`
 }

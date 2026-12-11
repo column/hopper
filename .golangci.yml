@@ -39,3 +39,7 @@ linters:
       # The fakes print GitHub's own error messages, capitals and all.
       - path: internal/testkit/
         linters: [errcheck, staticcheck]
+
+formatters:
+  enable:
+    - gofmt

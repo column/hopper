@@ -195,7 +195,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /tasks/{id}", s.index)
 	mux.HandleFunc("GET /tasks/{id}/docs/{doc}", s.index)
 	mux.HandleFunc("GET /tasks/{id}/review", s.index)
-	mux.Handle("GET /assets/", http.FileServerFS(s.assets))
+	mux.Handle("GET /assets/", immutable(http.FileServerFS(s.assets)))
 	for name, contentType := range appFiles {
 		mux.HandleFunc("GET /"+name, s.appFile(name, contentType))
 	}
@@ -243,6 +243,16 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 	if _, err := w.Write(page); err != nil {
 		slog.Debug("write page", "err", err)
 	}
+}
+
+// immutable lets the browser keep an asset for good: Vite puts a hash of its
+// content in its name, so a new build asks for new names. The embedded files
+// carry no modification time, so without this every load fetched them again.
+func immutable(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		h.ServeHTTP(w, r)
+	})
 }
 
 // appFile serves one of appFiles. It is never cached, so the worker and the
