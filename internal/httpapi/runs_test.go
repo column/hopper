@@ -51,7 +51,7 @@ func TestTheLaptopReportsARunOverHTTP(t *testing.T) {
 	}
 	var view View
 	h.getJSON("/v1/view", &view)
-	if row := view.Rows[0]; row.State != task.Waiting || row.Reason != "Run on laptop: List clusters" {
+	if row := view.Rows[0]; row.State != task.Later || row.Reason != "Run on laptop: List clusters" {
 		t.Errorf("row while running = %s %q; want waiting on the run", row.State, row.Reason)
 	}
 

@@ -322,6 +322,7 @@ func runDaemon(
 	loops["spare chat"] = flow.RunSpare
 	loops["github watcher"] = ghwatch.New(ghwatch.Deps{Store: st, Flow: flow, GH: ghRead, Interval: cfg.GitHub.Poll}).Run
 	if lin != nil {
+		loops["later tickets"] = flow.RunLaters
 		loops["linear ingest"] = ingest.New(ingest.Deps{Store: st, Flow: flow, Linear: lin, Interval: cfg.Linear.Poll}).Run
 	} else {
 		slog.Warn("LINEAR_API_KEY is not set: tracked parents are not read and tickets are not moved")

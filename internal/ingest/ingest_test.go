@@ -190,7 +190,7 @@ func TestAPassQueuesEligibleTicketsAndHoldsBlockedOnes(t *testing.T) {
 	if got := r.waits(tasks["ENG-3"].ID); !slices.Equal(got, []string{"ENG-9"}) {
 		t.Errorf("ENG-3 waits on %v", got)
 	}
-	if v := r.view(tasks["ENG-3"]); v.State != task.Waiting || v.Reason != "Blocked by ENG-9" {
+	if v := r.view(tasks["ENG-3"]); v.State != task.Later || v.Reason != "Blocked by ENG-9" {
 		t.Errorf("ENG-3 is %s: %s", v.State, v.Reason)
 	}
 	if v := r.view(tasks["ENG-2"]); v.State != task.Working || v.Reason != task.ReasonStarting {
@@ -437,7 +437,7 @@ func TestATicketThatIsNotReadyHoldsItsQueuedTask(t *testing.T) {
 
 	r.fake.SetState("ENG-2", "Backlog")
 	r.poll()
-	if v := r.view(r.tasks()["ENG-2"]); v.State != task.Waiting || v.Reason != "Not in Todo (Backlog)" {
+	if v := r.view(r.tasks()["ENG-2"]); v.State != task.Later || v.Reason != "Not in Todo (Backlog)" {
 		t.Errorf("a held task is %s: %s", v.State, v.Reason)
 	}
 
@@ -512,7 +512,7 @@ func TestANewTicketWhoseBlockersAreUnknownStartsHeld(t *testing.T) {
 	if got := r.waits(tangled.ID); !slices.Equal(got, []string{"unknown"}) {
 		t.Fatalf("ENG-2 waits on %v", got)
 	}
-	if v := r.view(tangled); v.State != task.Waiting || v.Reason != "Blockers not read from Linear yet" {
+	if v := r.view(tangled); v.State != task.Later || v.Reason != "Blockers not read from Linear yet" {
 		t.Errorf("ENG-2 is %s: %s", v.State, v.Reason)
 	}
 

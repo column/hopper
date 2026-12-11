@@ -34,7 +34,9 @@ type Issue struct {
 	BlockedBy   []string
 	Related     []string
 	NotMine     bool
-	Comments    []Comment
+	// DueDate is the YYYY-MM-DD day the issue is due, if it has one.
+	DueDate  string
+	Comments []Comment
 }
 
 // Comment is a comment on an issue. Mine marks one written by the key's own
@@ -614,7 +616,7 @@ func (s *Server) create(in map[string]any) (*Issue, error) {
 	if !ok || stateTypes[state] == "" {
 		return nil, fmt.Errorf("fakelinear: CreateIssue: unknown state %q", str("stateId"))
 	}
-	i := &Issue{Title: str("title"), Description: str("description"), State: state, NotMine: str("assigneeId") != viewerID}
+	i := &Issue{Title: str("title"), Description: str("description"), State: state, NotMine: str("assigneeId") != viewerID, DueDate: str("dueDate")}
 	if id := str("parentId"); id != "" {
 		parent := s.issue(id)
 		if parent == nil {

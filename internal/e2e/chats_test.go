@@ -128,7 +128,7 @@ func TestChats(t *testing.T) {
 	if _, ok := view.row(next); ok {
 		t.Errorf("the new spare %s is shown", next)
 	}
-	if r, _ := view.row(chat); r.Kind != "chat" || r.State != "waiting" || r.Reason != "Idle" {
+	if r, _ := view.row(chat); r.Kind != "chat" || r.State != "needs you" || r.Reason != "Your turn" {
 		t.Errorf("chat row = %+v", r)
 	}
 	for _, g := range view.Groups {

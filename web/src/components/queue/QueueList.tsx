@@ -7,7 +7,7 @@ import { StageChip } from "~/components/task/StageChip";
 import { age } from "~/lib/time";
 import { openCards, stateOrder } from "./order";
 
-const groupTitles: Record<State, string> = { "needs you": "Needs you", working: "Working", waiting: "Waiting" };
+const groupTitles: Record<State, string> = { "needs you": "Needs you", working: "Working", later: "Later" };
 
 interface Props {
   tasks: Row[];
@@ -43,13 +43,12 @@ export function QueueList({ tasks, selectedId, sent, now, onSelect }: Props) {
   if (tasks.length === 0) {
     return (
       <div className="grid gap-1.5 p-4 text-note text-muted-foreground">
-        <p>Nothing yet: c starts a chat, n files a task, p shows the parents</p>
+        <p>Nothing needs you or is working: c starts a chat, n files a task, p shows the parents, l what waits for later</p>
         <p className="text-meta text-muted-foreground/70">j/k moves through the queue</p>
       </div>
     );
   }
   const item = (task: Row) => {
-    const muted = task.state === "waiting";
     const card = openCards(task, sent)[0];
     const selected = task.id === selectedId;
     return (
@@ -60,7 +59,6 @@ export function QueueList({ tasks, selectedId, sent, now, onSelect }: Props) {
         onClick={() => onSelect(task.id)}
         className={cn(
           "grid cursor-pointer gap-1 border-b px-4 py-2.5 text-body hover:bg-gray-50 dark:hover:bg-white/[0.04]",
-          muted && "text-muted-foreground",
           selected && "bg-gray-100 hover:bg-gray-100 dark:bg-white/[0.07] dark:hover:bg-white/[0.07]",
         )}
       >

@@ -25,6 +25,8 @@ type NewIssue struct {
 	State       string
 	// Label is a label to add, such as "repo:trellis"; it must exist.
 	Label string
+	// DueDate is the issue's due date, a YYYY-MM-DD day, or empty for none.
+	DueDate string
 }
 
 // CreatedIssue is an issue the daemon filed.
@@ -90,6 +92,9 @@ func (c *Client) issueInput(ctx context.Context, n NewIssue) (map[string]any, er
 	input := map[string]any{"title": n.Title}
 	if n.Description != "" {
 		input["description"] = n.Description
+	}
+	if n.DueDate != "" {
+		input["dueDate"] = n.DueDate
 	}
 	var (
 		t        team

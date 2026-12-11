@@ -30,11 +30,13 @@ type Row struct {
 // it to stay current.
 // Groups list every task row's ID once, under its parent; Chats lists the
 // chat rows' IDs, in the order of the rows. Spare chats are not shown.
+// Laters are the tickets waiting in Backlog for their time, soonest first.
 type View struct {
-	Seq    int64    `json:"seq"`
-	Rows   []Row    `json:"rows"`
-	Groups []Group  `json:"groups"`
-	Chats  []string `json:"chats"`
+	Seq    int64         `json:"seq"`
+	Rows   []Row         `json:"rows"`
+	Groups []Group       `json:"groups"`
+	Chats  []string      `json:"chats"`
+	Laters []store.Later `json:"laters"`
 }
 
 type TaskDetail struct {
@@ -69,7 +71,7 @@ type TaskDetail struct {
 	Conversation []workflow.Said `json:"conversation,omitempty"`
 }
 
-var stateOrder = map[task.State]int{task.NeedsYou: 0, task.Working: 1, task.Waiting: 2}
+var stateOrder = map[task.State]int{task.NeedsYou: 0, task.Working: 1, task.Later: 2}
 
 func (srv *Server) view(ctx context.Context, _ *http.Request) (any, error) {
 	seq, err := srv.store.LastEventSeq(ctx)
@@ -104,7 +106,11 @@ func (srv *Server) view(ctx context.Context, _ *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return View{Seq: seq, Rows: rows, Groups: groups, Chats: chats}, nil
+	laters, err := srv.flow.ListLaters(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return View{Seq: seq, Rows: rows, Groups: groups, Chats: chats, Laters: laters}, nil
 }
 
 func (srv *Server) taskDetail(ctx context.Context, r *http.Request) (any, error) {

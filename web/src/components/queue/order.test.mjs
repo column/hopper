@@ -1,12 +1,12 @@
 // Run with `npm test`, which compiles order.ts first.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { nextWaiting, openCards, orderTasks } from "../../../.test-out/components/queue/order.js";
+import { nextWaiting, openCards, orderTasks, queued } from "../../../.test-out/components/queue/order.js";
 
 const req = (id, at) => ({ id, created_at: `2026-12-09T10:0${at}:00Z` });
 const rows = [
   { id: "t1", state: "needs you", requests: [req("r3", 3)] },
-  { id: "t2", state: "waiting", requests: [] },
+  { id: "t2", state: "later", requests: [] },
   { id: "t3", state: "needs you", requests: [req("r4", 4), req("r1", 1)] },
   { id: "t4", state: "needs you", requests: [req("r2", 2)] },
   { id: "t5", state: "working", requests: [] },
@@ -44,10 +44,22 @@ test("an answered task moves the selection to the next one still waiting", () =>
 test("a chat sorts exactly like a task, in its state's group", () => {
   const chat = (id, state, requests) => ({ id, kind: "chat", state, requests });
   const mixed = [
-    { id: "t1", kind: "task", state: "waiting", requests: [] },
+    { id: "t1", kind: "task", state: "later", requests: [] },
     chat("c1", "needs you", [req("r2", 2)]),
     { id: "t2", kind: "task", state: "needs you", requests: [req("r1", 1)] },
-    chat("c2", "waiting", []),
+    chat("c2", "later", []),
   ];
   assert.deepEqual(orderTasks(mixed).map((r) => r.id), ["t2", "c1", "t1", "c2"]);
+});
+
+test("the queue leaves out the held tasks, which the Later pane shows", () => {
+  const rows = [
+    { id: "a", state: "needs you", requests: [] },
+    { id: "b", state: "later", requests: [] },
+    { id: "c", state: "working", requests: [] },
+  ];
+  assert.deepEqual(
+    queued(rows).map((r) => r.id),
+    ["a", "c"],
+  );
 });

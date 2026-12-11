@@ -11,7 +11,10 @@ type State string
 const (
 	NeedsYou State = "needs you"
 	Working  State = "working"
-	Waiting  State = "waiting"
+	// Later is a task held on something other than Ben or an agent: CI,
+	// reviewers, a merge, a blocker, a run on the laptop, or its turn to
+	// start. The page keeps it out of the queue, in its Later pane.
+	Later State = "later"
 )
 
 type Session struct {
@@ -83,7 +86,7 @@ func Reduce(in Input) Verdict {
 	}
 	if len(in.Waits) > 0 {
 		oldest := slices.MinFunc(in.Waits, func(a, b Wait) int { return a.Since.Compare(b.Since) })
-		return Verdict{Waiting, countMore(oldest.Reason, len(in.Waits)), oldest.Since}
+		return Verdict{Later, countMore(oldest.Reason, len(in.Waits)), oldest.Since}
 	}
 	if in.AgentReview != "" {
 		return Verdict{Working, in.AgentReview, lastEvent(in.CreatedAt, in.Sessions)}
@@ -93,7 +96,7 @@ func Reduce(in Input) Verdict {
 			return Verdict{NeedsYou, "Not started: " + in.StartFailed, in.CreatedAt}
 		}
 		if in.OverCap {
-			return Verdict{Waiting, ReasonInLine, in.CreatedAt}
+			return Verdict{Later, ReasonInLine, in.CreatedAt}
 		}
 		return Verdict{Working, ReasonStarting, in.CreatedAt}
 	}

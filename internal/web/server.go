@@ -131,6 +131,9 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("DELETE /api/parents/{id}", s.relayWrite(writeTimeout, func(r *http.Request) string {
 		return "/v1/parents/" + url.PathEscape(r.PathValue("id"))
 	}))
+	apiMux.HandleFunc("POST /api/laters/{id}/{action}", s.relayWrite(api.PromoteTimeout, func(r *http.Request) string {
+		return "/v1/laters/" + url.PathEscape(r.PathValue("id")) + "/" + url.PathEscape(r.PathValue("action"))
+	}))
 	apiMux.HandleFunc("POST /api/tasks/{id}/settings", s.relayWrite(writeTimeout, func(r *http.Request) string {
 		return "/v1/tasks/" + url.PathEscape(r.PathValue("id")) + "/settings"
 	}))

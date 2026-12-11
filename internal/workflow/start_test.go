@@ -275,13 +275,13 @@ func TestTheCapHoldsTasksInLine(t *testing.T) {
 	first := r.queue("ENG-1", "first")
 	second := r.queue("ENG-2", "second")
 	checkVerdict(t, r.view(first.ID), task.Working, "Starting")
-	checkVerdict(t, r.view(second.ID), task.Waiting, "In line to start")
+	checkVerdict(t, r.view(second.ID), task.Later, "In line to start")
 
 	r.poll()
 	if !slices.Equal(r.started, []string{first.ID}) {
 		t.Fatalf("started %v, want only the first", r.started)
 	}
-	checkVerdict(t, r.view(second.ID), task.Waiting, "In line to start")
+	checkVerdict(t, r.view(second.ID), task.Later, "In line to start")
 
 	r.setStage(first.ID, store.StageReview)
 	r.poll()
@@ -304,7 +304,7 @@ func TestADirectoryTaskCountsAgainstTheCap(t *testing.T) {
 		t.Fatal(err)
 	}
 	q := r.queue("ENG-1", "x")
-	checkVerdict(t, r.view(q.ID), task.Waiting, "In line to start")
+	checkVerdict(t, r.view(q.ID), task.Later, "In line to start")
 	r.poll()
 	if len(r.started) != 0 {
 		t.Errorf("started %v over the cap", r.started)
@@ -621,7 +621,7 @@ func TestAStartInterruptedByShutdownIsRecovered(t *testing.T) {
 		t.Fatalf("the interrupted task should be left in coding: %+v", stuck)
 	}
 	next := r.queue("ENG-2", "next")
-	checkVerdict(t, r.view(next.ID), task.Waiting, "In line to start")
+	checkVerdict(t, r.view(next.ID), task.Later, "In line to start")
 
 	r.restart()
 	if err := r.flow.RecoverStarts(r.ctx); err != nil {

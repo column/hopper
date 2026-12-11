@@ -1,6 +1,6 @@
 import type { Anchor } from "~/review/anchors";
 
-export type State = "needs you" | "working" | "waiting";
+export type State = "needs you" | "working" | "later";
 
 export type RequestType = "question" | "review" | "run" | "run_grant" | "reviewers" | "merge" | "close" | "done" | "error" | "problem";
 
@@ -88,6 +88,23 @@ export interface Loop {
 export interface View {
   seq: number;
   rows: Row[];
+  // laters are the tickets waiting in Backlog for their time, soonest first.
+  laters?: Later[];
+}
+
+// Later is a ticket a task filed in Backlog for work that cannot happen now,
+// which hopper moves to Todo at wake_at.
+export interface Later {
+  id: string;
+  task_id: string;
+  ticket: string;
+  title: string;
+  url?: string;
+  parent_id: string;
+  wake_at: string;
+  state: "waiting" | "woken" | "dropped";
+  note?: string;
+  created_at: string;
 }
 
 // Parent is a Linear issue or project hopper files tasks under.
@@ -613,6 +630,12 @@ export function addTodo(taskId: string, text: string): Promise<Todo> {
 // untrackParent stops ingest for a parent; its tasks stay as they are.
 export function untrackParent(id: string): Promise<Parent> {
   return call<Parent>(`/api/parents/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+// laterAction moves a later's ticket to Todo now (wake), or stops hopper
+// moving it (drop), leaving the ticket where it is.
+export function laterAction(id: string, action: "wake" | "drop"): Promise<Later> {
+  return call<Later>(`/api/laters/${encodeURIComponent(id)}/${action}`, { method: "POST" });
 }
 
 // NewParent is a parent issue Ben files in a project: a tracked one's ID or
