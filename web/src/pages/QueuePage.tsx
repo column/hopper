@@ -148,7 +148,7 @@ export function QueuePage({ review = false }: { review?: boolean }) {
   };
 
   return (
-    <div className="flex h-svh flex-col bg-background">
+    <div className="flex h-svh flex-col border-t bg-background">
       <UpdateNotice />
       <TailnetNotice view={tailnet} />
       <GrantsStrip now={now} />
