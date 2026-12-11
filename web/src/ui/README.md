@@ -13,6 +13,9 @@ and behaves like Column's internal apps.
   commit; the kit itself has none.
 - Files are copied verbatim, so `@/` here means this directory (see
   `vite.config.ts` and `tsconfig.json`). Copy a kit file again rather than
-  editing it. The one edit: `tooltip.tsx` drops an unused import, which this
-  project's `noUnusedLocals` refuses.
+  editing it. Two edits: `tooltip.tsx` drops an unused import, which this
+  project's `noUnusedLocals` refuses, and `lib/utils.ts` teaches `cn` hopper's
+  type scale (`text-mini` to `text-page`, in `src/index.css`).
 - `styles.css` and `fonts/` are the kit's theme, tokens and Inter.
+- Only what the page imports is kept: delete a kit file once nothing imports
+  it, and copy it again when something needs it.

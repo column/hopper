@@ -45,7 +45,7 @@ export function DocView({ taskId, doc, docs, threads }: Props) {
 
   return (
     <div className="no-scrollbar h-full overflow-y-auto px-6 pt-4 pb-8">
-      <p className="flex items-baseline gap-3 text-[12px] text-muted-foreground">
+      <p className="flex items-baseline gap-3 text-meta text-muted-foreground">
         <Link to={brief} className="text-blue-600 hover:underline dark:text-blue-300">
           ← Brief
         </Link>
@@ -59,7 +59,7 @@ export function DocView({ taskId, doc, docs, threads }: Props) {
           Raw
         </a>
       </p>
-      <h2 className="mt-1 mb-3 text-[18px] leading-[1.25] font-medium tracking-[-0.02em] text-blue-800 [overflow-wrap:anywhere] dark:text-white">
+      <h2 className="mt-1 mb-3 text-heading font-medium text-blue-800 [overflow-wrap:anywhere] dark:text-white">
         {doc.title || doc.id}
       </h2>
       {doc.kind === "image" ? (
@@ -69,8 +69,8 @@ export function DocView({ taskId, doc, docs, threads }: Props) {
       )}
       {earlier.length > 0 && (
         <section className="mt-6">
-          <h3 className="mb-1 text-[13px] font-medium">Earlier rounds</h3>
-          <p className="mb-1 text-[12px] text-muted-foreground">Threads on an earlier diff, with the lines they were on</p>
+          <h3 className="mb-1 text-note font-medium">Earlier rounds</h3>
+          <p className="mb-1 text-meta text-muted-foreground">Threads on an earlier diff, with the lines they were on</p>
           {earlier.map((t) => (
             <Thread key={t.id} thread={t} change={change} quote place={placeOn(docs.find((d) => d.id === t.doc_id), t.anchor)} />
           ))}
@@ -99,7 +99,7 @@ function ImageDoc({ doc, src, threads, change }: { doc: Doc; src: string; thread
             onCancel={() => setComposing(false)}
           />
         ) : (
-          <button type="button" className="text-[13px] text-blue-600 hover:underline dark:text-blue-300" onClick={() => setComposing(true)}>
+          <button type="button" className="text-note text-blue-600 hover:underline dark:text-blue-300" onClick={() => setComposing(true)}>
             Comment on this image
           </button>
         )}
@@ -125,8 +125,8 @@ interface Rows {
 function TextDoc({ doc, threads, change }: { doc: Doc; threads: ThreadShape[]; change: Change }) {
   const text = useDocRaw(doc.id);
   if (text.error) return <ErrorText>{text.error.message}</ErrorText>;
-  if (text.data === undefined) return <p className="text-[12px] text-muted-foreground">Loading…</p>;
-  if (text.data === "") return <p className="text-[12px] text-muted-foreground">Empty</p>;
+  if (text.data === undefined) return <p className="text-meta text-muted-foreground">Loading…</p>;
+  if (text.data === "") return <p className="text-meta text-muted-foreground">Empty</p>;
   return doc.kind === "diff" ? <DiffDoc doc={doc} text={text.data} threads={threads} change={change} /> : <MarkdownDoc doc={doc} text={text.data} threads={threads} change={change} />;
 }
 
@@ -146,7 +146,7 @@ function MarkdownDoc({ doc, text, threads, change }: BodyProps) {
     canStart: () => true,
   };
   return (
-    <Commentable doc={doc} rows={rows} threads={threads} change={change} className="grid gap-2 text-[14px] leading-relaxed">
+    <Commentable doc={doc} rows={rows} threads={threads} change={change} className="grid gap-2 text-body leading-relaxed">
       {(i) => <BlockView block={blocks[i]} />}
     </Commentable>
   );
@@ -172,7 +172,7 @@ function DiffDoc({ doc, text, threads, change }: BodyProps) {
   };
   return (
     <>
-      <Commentable doc={doc} rows={rows} threads={threads} change={change} className="rounded border bg-background py-1 font-mono text-[12px] leading-snug">
+      <Commentable doc={doc} rows={rows} threads={threads} change={change} className="rounded border bg-background py-1 font-mono text-meta leading-snug">
         {(i) => (
           <div className={cn("flex min-h-[1lh]", LINE_TONE[shown[i].kind])}>
             <span className="w-10 shrink-0 pr-1 text-right text-muted-foreground/70 tabular-nums select-none">{shown[i].old ?? ""}</span>
@@ -181,7 +181,7 @@ function DiffDoc({ doc, text, threads, change }: BodyProps) {
           </div>
         )}
       </Commentable>
-      {all.length > shown.length && <p className="mt-1 text-[12px] text-muted-foreground">{all.length - shown.length} more lines; open Raw for the rest</p>}
+      {all.length > shown.length && <p className="mt-1 text-meta text-muted-foreground">{all.length - shown.length} more lines; open Raw for the rest</p>}
     </>
   );
 }
@@ -236,7 +236,7 @@ function Commentable({ doc, rows, threads, change, className, children }: Commen
                 tabIndex={-1}
                 disabled={!rows.canStart(i) && !range}
                 onClick={(e) => pick(i, e.shiftKey)}
-                className="w-5 shrink-0 cursor-pointer text-center font-sans text-[13px] leading-none text-blue-600 opacity-0 group-hover:opacity-100 disabled:cursor-default disabled:opacity-0 dark:text-blue-300"
+                className="w-5 shrink-0 cursor-pointer text-center font-sans text-note leading-none text-blue-600 opacity-0 group-hover:opacity-100 disabled:cursor-default disabled:opacity-0 dark:text-blue-300"
               >
                 +
               </button>
@@ -246,7 +246,7 @@ function Commentable({ doc, rows, threads, change, className, children }: Commen
               <div className="my-1.5 ml-5 mr-2 rounded-md border bg-gray-25 px-3 py-2 font-sans dark:bg-white/[0.03]">
                 {selection ? (
                   <>
-                    <p className="mb-1.5 text-[12px] text-muted-foreground">{where(selection.anchor)} · shift-click another line to extend</p>
+                    <p className="mb-1.5 text-meta text-muted-foreground">{where(selection.anchor)} · shift-click another line to extend</p>
                     <Editor
                       label="Your comment on these lines"
                       text={draft}
@@ -259,7 +259,7 @@ function Commentable({ doc, rows, threads, change, className, children }: Commen
                     />
                   </>
                 ) : (
-                  <p className="text-[12px] text-muted-foreground">
+                  <p className="text-meta text-muted-foreground">
                     A comment covers lines in one hunk of one file.{" "}
                     <button type="button" className="text-blue-600 hover:underline dark:text-blue-300" onClick={clear}>
                       Clear

@@ -54,7 +54,7 @@ export function AgentControls({ taskId, role, agent, harnesses }: Props) {
   };
 
   return (
-    <div className="flex min-w-0 flex-wrap items-center justify-end gap-2 text-[12px] text-muted-foreground">
+    <div className="flex min-w-0 flex-wrap items-center justify-end gap-2 text-meta text-muted-foreground">
       {mode === null && (
         <>
           {agent && <span className="truncate">{[agent.harness, agent.model, stateWords[agent.state] ?? agent.state].filter(Boolean).join(" · ")}</span>}

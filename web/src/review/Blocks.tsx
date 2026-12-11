@@ -35,7 +35,7 @@ export function Text({ text }: { text: string }) {
   return <>{inlines(parseInline(text))}</>;
 }
 
-const headingSize = ["text-[20px]", "text-[17px]", "text-[15px]", "text-[14px]", "text-[13px]", "text-[13px]"];
+const headingSize = ["text-page", "text-heading", "text-body", "text-body", "text-note", "text-note"];
 
 function cells(row: string): string[] {
   return row.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
@@ -47,7 +47,7 @@ function Table({ text }: { text: string }) {
   const divider = rows[1] && /^[\s|:-]+$/.test(rows[1]);
   const body = rows.slice(divider ? 2 : 1).map(cells);
   return (
-    <table className="my-1 text-[13px]">
+    <table className="my-1 text-note">
       <thead>
         <tr>
           {head.map((c, i) => (
@@ -90,7 +90,7 @@ export function BlockView({ block }: { block: Block }) {
   switch (block.kind) {
     case "heading":
       return (
-        <p className={cn("font-medium tracking-[-0.01em] text-blue-800 dark:text-white", headingSize[block.level - 1], block.level <= 2 && "mt-2")}>
+        <p className={cn("font-medium text-blue-800 dark:text-white", headingSize[block.level - 1], block.level <= 2 && "mt-2")}>
           <Text text={block.text} />
         </p>
       );
@@ -101,7 +101,7 @@ export function BlockView({ block }: { block: Block }) {
         </p>
       );
     case "code":
-      return <pre className="overflow-x-auto rounded border bg-gray-25 px-2 py-1.5 font-mono text-[12px] leading-snug dark:bg-white/[0.03]">{block.text}</pre>;
+      return <pre className="overflow-x-auto rounded border bg-gray-25 px-2 py-1.5 font-mono text-meta leading-snug dark:bg-white/[0.03]">{block.text}</pre>;
     case "quote":
       return (
         <blockquote className="border-l-2 pl-3 text-muted-foreground [overflow-wrap:anywhere]">

@@ -116,7 +116,7 @@ export function Close({ row, detail, shown, yieldD, onClosing, onConfirming }: P
   if (step === "blocked") {
     return (
       <div className="grid gap-2">
-        <p className="text-[13px] font-medium [overflow-wrap:anywhere]">Can't close {row.title}</p>
+        <p className="text-note font-medium [overflow-wrap:anywhere]">Can't close {row.title}</p>
         <BarRow button={<Action keyLabel="esc" label="Back" onClick={() => setStep("idle")} />}>{why}</BarRow>
       </div>
     );
@@ -124,8 +124,8 @@ export function Close({ row, detail, shown, yieldD, onClosing, onConfirming }: P
   if (step === "asking") {
     return (
       <div className="grid gap-2">
-        <p className="text-[13px] font-medium [overflow-wrap:anywhere]">{closeAsk(row.title, atRisk)}</p>
-        {checking && <p className="text-[13px] text-muted-foreground">Checking the worktree for unpushed work…</p>}
+        <p className="text-note font-medium [overflow-wrap:anywhere]">{closeAsk(row.title, atRisk)}</p>
+        {checking && <p className="text-note text-muted-foreground">Checking the worktree for unpushed work…</p>}
         {check.isError && <ErrorText className="mt-0">Could not check the worktree for unpushed work: {String(check.error.message)}</ErrorText>}
         {warning && <ErrorText className="mt-0">{warning}</ErrorText>}
         {choices.map((c) => (

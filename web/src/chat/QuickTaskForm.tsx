@@ -53,8 +53,8 @@ export function QuickTaskForm({ selected, onFiled, onCancel }: Props) {
 
   return (
     <div className="no-scrollbar h-full overflow-y-auto px-6 pt-5 pb-8">
-      <h2 className="text-[20px] leading-[1.2] font-medium tracking-[-0.022em] text-blue-800 dark:text-white">New task</h2>
-      <p className="mt-1.5 text-[13px] text-muted-foreground">Files the issue in Todo under the parent, and queues its task to start.</p>
+      <h2 className="text-page font-medium text-blue-800 dark:text-white">New task</h2>
+      <p className="mt-1.5 text-note text-muted-foreground">Files the issue in Todo under the parent, and queues its task to start.</p>
       <div className="mt-5 grid max-w-xl gap-4">
         <Field label="Title">
           <Input inputSize="sm" autoFocus maxLength={titleLimit} value={title} onChange={(e) => setTitle(e.target.value)} onKeyDown={submitKeys(submit, onCancel)} />
@@ -83,7 +83,7 @@ export function QuickTaskForm({ selected, onFiled, onCancel }: Props) {
           <Action keyLabel="⏎" label={sending ? "Filing…" : "File the task"} primary disabled={!ready} onClick={() => void submit()} />
           <Action keyLabel="esc" label="Cancel" disabled={sending} onClick={onCancel} />
         </Actions>
-        <p className="-mt-2 text-[12px] text-muted-foreground">⌘⏎ files it from the details box</p>
+        <p className="-mt-2 text-meta text-muted-foreground">⌘⏎ files it from the details box</p>
         {why && <ErrorText className="mt-0">{why}</ErrorText>}
         {error && <ErrorText className="mt-0">{error}</ErrorText>}
       </div>

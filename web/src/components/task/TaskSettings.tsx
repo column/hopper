@@ -73,7 +73,7 @@ export function TaskSettings({ row }: { row: Row }) {
     <div className="relative w-10 shrink-0 border-l">
       <div className="absolute top-0 right-0 z-10 flex h-full w-60 flex-col border-l bg-background px-4 pt-4 shadow-[-8px_0_24px_-12px_rgb(0_0_0/0.18)]">
         <div className="mb-3 flex items-center justify-between">
-          <h3 className="text-[12px] text-muted-foreground">Settings</h3>
+          <h3 className="text-meta text-muted-foreground">Settings</h3>
           <button
             type="button"
             title="Hide settings"
@@ -97,13 +97,13 @@ export function TaskSettings({ row }: { row: Row }) {
                 title={toggleTitle(t, shown)}
                 disabled={sending !== null}
                 onClick={() => void flip(t.name)}
-                className="flex items-center gap-2 rounded px-1.5 py-1 text-left text-[13px] hover:bg-gray-100 disabled:cursor-wait dark:hover:bg-white/[0.06]"
+                className="flex items-center gap-2 rounded px-1.5 py-1 text-left text-note hover:bg-gray-100 disabled:cursor-wait dark:hover:bg-white/[0.06]"
               >
                 <span className={cn("relative h-3.5 w-6 shrink-0 rounded-full transition-colors", on ? "bg-blue-500" : "bg-gray-200 dark:bg-white/15")} aria-hidden>
                   <span className={cn("absolute top-0.5 size-2.5 rounded-full bg-white transition-[left]", on ? "left-3" : "left-0.5")} />
                 </span>
                 <span className={cn("min-w-0 flex-1", !on && "text-muted-foreground")}>{t.label}</span>
-                <Kbd className="h-4 min-w-4 bg-transparent px-0.5 text-[11px]">⇧{t.key}</Kbd>
+                <Kbd className="h-4 min-w-4 bg-transparent px-0.5 text-mini">⇧{t.key}</Kbd>
               </button>
             );
           })}

@@ -45,7 +45,7 @@ export function CritView({ row, detail }: Props) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <p className="flex items-baseline gap-3 border-b px-4 py-2 text-[12px] text-muted-foreground">
+      <p className="flex items-baseline gap-3 border-b px-4 py-2 text-meta text-muted-foreground">
         <Link to={brief} className="text-blue-600 hover:underline dark:text-blue-300">
           ← Close review
         </Link>
@@ -62,7 +62,7 @@ export function CritView({ row, detail }: Props) {
         )}
       </p>
       {error && <ErrorText className="m-4">{error}</ErrorText>}
-      {!error && !review && <p className="m-4 text-[13px] text-muted-foreground">Starting Crit on the box…</p>}
+      {!error && !review && <p className="m-4 text-note text-muted-foreground">Starting Crit on the box…</p>}
       {review && <iframe title="Crit review" src={review.url} className="min-h-0 w-full flex-1 border-0 bg-white" />}
     </div>
   );

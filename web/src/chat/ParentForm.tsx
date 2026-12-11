@@ -90,12 +90,12 @@ export function ParentForm({ onCancel }: Props) {
 
   return (
     <div className="no-scrollbar h-full overflow-y-auto px-6 pt-5 pb-8">
-      <h2 className="text-[20px] leading-[1.2] font-medium tracking-[-0.022em] text-blue-800 dark:text-white">Parents</h2>
-      <p className="mt-1.5 text-[13px] text-muted-foreground">
+      <h2 className="text-page font-medium text-blue-800 dark:text-white">Parents</h2>
+      <p className="mt-1.5 text-note text-muted-foreground">
         Each Todo ticket under a tracked parent, with no sub-issues, becomes a queued task.
       </p>
       <ParentList parents={all} loading={parents.isPending} loadError={parents.error?.message ?? ""} onUntrack={(p) => void untrack(p)} />
-      <h3 className="mt-6 text-[14px] font-medium">Add a parent</h3>
+      <h3 className="mt-6 text-body font-medium">Add a parent</h3>
       <Tabs value={mode} onValueChange={switchTo} className="mt-3">
         <TabsList>
           <TabsTrigger value="track">Track one in Linear</TabsTrigger>
@@ -169,8 +169,8 @@ export function ParentForm({ onCancel }: Props) {
           />
           <Action keyLabel="esc" label="Close" disabled={sending} onClick={onCancel} />
         </Actions>
-        {mode === "create" && <p className="-mt-2 text-[12px] text-muted-foreground">Filed in Backlog, so it never becomes a task itself. ⌘⏎ files it from the description</p>}
-        {done && <p className="-mt-1 text-[13px] text-muted-foreground">{done}</p>}
+        {mode === "create" && <p className="-mt-2 text-meta text-muted-foreground">Filed in Backlog, so it never becomes a task itself. ⌘⏎ files it from the description</p>}
+        {done && <p className="-mt-1 text-note text-muted-foreground">{done}</p>}
         {error && <ErrorText className="mt-0">{error}</ErrorText>}
       </div>
     </div>
@@ -193,17 +193,17 @@ function openTasks(n = 0): string {
 function ParentList({ parents, loading, loadError, onUntrack }: ListProps) {
   const [confirming, setConfirming] = useState("");
   if (loadError) return <ErrorText>Can't load the parents: {loadError}</ErrorText>;
-  if (loading) return <p className="mt-4 text-[13px] text-muted-foreground">Loading…</p>;
-  if (parents.length === 0) return <p className="mt-4 text-[13px] text-muted-foreground">No parents are tracked yet.</p>;
+  if (loading) return <p className="mt-4 text-note text-muted-foreground">Loading…</p>;
+  if (parents.length === 0) return <p className="mt-4 text-note text-muted-foreground">No parents are tracked yet.</p>;
   return (
     <ul className="mt-4 max-w-xl divide-y rounded-md border">
       {parents.map((p) => (
-        <li key={p.id} className="flex items-center gap-3 px-3 py-2 text-[13px]">
-          <span className="w-20 shrink-0 font-mono text-[12px] text-muted-foreground">{p.ticket ?? "project"}</span>
+        <li key={p.id} className="flex items-center gap-3 px-3 py-2 text-note">
+          <span className="w-20 shrink-0 font-mono text-meta text-muted-foreground">{p.ticket ?? "project"}</span>
           <span className="min-w-0 flex-1 truncate" title={p.title}>
             {p.title}
           </span>
-          <span className="shrink-0 text-[12px] text-muted-foreground">{openTasks(p.open_tasks)}</span>
+          <span className="shrink-0 text-meta text-muted-foreground">{openTasks(p.open_tasks)}</span>
           {confirming === p.id ? (
             <span className="flex shrink-0 gap-1.5">
               <Action

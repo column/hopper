@@ -6,7 +6,7 @@ import { parentLabel } from "./parents";
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label className="grid gap-1.5">
-      <span className="text-[12px] text-muted-foreground">{label}</span>
+      <span className="text-meta text-muted-foreground">{label}</span>
       {children}
     </label>
   );
@@ -20,7 +20,7 @@ interface ParentSelectProps {
 
 export function ParentSelect({ parents, value, onChange }: ParentSelectProps) {
   if (parents.length === 0) {
-    return <p className="text-[13px] text-muted-foreground">No parents are tracked. Track one under Parents (p).</p>;
+    return <p className="text-note text-muted-foreground">No parents are tracked. Track one under Parents (p).</p>;
   }
   return (
     <Select value={value} onValueChange={onChange}>

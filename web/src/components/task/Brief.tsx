@@ -18,8 +18,8 @@ function Text({ title, children }: { title: string; children: string }) {
   if (!children) return null;
   return (
     <div className="mt-4 first:mt-0">
-      <h3 className="mb-1 text-[12px] text-muted-foreground">{title}</h3>
-      <div className="grid gap-1 text-[14px] [overflow-wrap:anywhere]">
+      <h3 className="mb-1 text-meta text-muted-foreground">{title}</h3>
+      <div className="grid gap-1 text-body [overflow-wrap:anywhere]">
         {splitBlocks(children).map((b) => (
           <BlockView key={b.from} block={b} />
         ))}
@@ -72,7 +72,7 @@ function TodoIcon({ state }: { state: Todo["state"] }) {
 function Todos({ todos }: { todos: Todo[] }) {
   if (todos.length === 0) return null;
   return (
-    <ul className="grid gap-1 text-[13px]">
+    <ul className="grid gap-1 text-note">
       {todos.map((t) => (
         <li
           key={t.id}
@@ -89,7 +89,7 @@ function Todos({ todos }: { todos: Todo[] }) {
           >
             {t.text}
             {t.by === "ben" && (
-              <span className="ml-1.5 text-[11px] text-muted-foreground">
+              <span className="ml-1.5 text-mini text-muted-foreground">
                 you
               </span>
             )}
@@ -104,7 +104,7 @@ function Todos({ todos }: { todos: Todo[] }) {
 // task whose agent wrote them then.
 function LegacyLists({ todo, done }: { todo: string[]; done: string[] }) {
   return (
-    <ul className="grid gap-1 text-[13px]">
+    <ul className="grid gap-1 text-note">
       {todo.map((item, i) => (
         <li key={`t${i}`} className={ITEM}>
           <Circle className={cn(ICON, "text-gray-400")} strokeWidth={1.5} />
@@ -189,7 +189,7 @@ export function Brief({ taskId, brief, todos, open, shown }: Props) {
   return (
     <div>
       {brief?.stale && (
-        <p className="mb-2 text-[13px] text-yellow-700 dark:text-yellow-500">
+        <p className="mb-2 text-note text-yellow-700 dark:text-yellow-500">
           Brief not updated last turn
         </p>
       )}
@@ -198,7 +198,7 @@ export function Brief({ taskId, brief, todos, open, shown }: Props) {
         <Text title="Status">{brief.status}</Text>
       )}
       <div className="mt-4 first:mt-0">
-        <h3 className="mb-1.5 text-[12px] text-muted-foreground">Todos</h3>
+        <h3 className="mb-1.5 text-meta text-muted-foreground">Todos</h3>
         {legacy ? (
           <LegacyLists todo={brief?.todo ?? []} done={brief?.done ?? []} />
         ) : (

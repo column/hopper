@@ -60,7 +60,7 @@ export function Editor({ label, initial = "", saveLabel = "Save draft", onSave, 
         rows={3}
         maxLength={commentLimit}
         value={text}
-        className="bg-background text-[13px]"
+        className="bg-background text-note"
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Escape") {
@@ -79,7 +79,7 @@ export function Editor({ label, initial = "", saveLabel = "Save draft", onSave, 
         <Button type="button" size="sm" variant="secondary" onClick={onCancel}>
           Cancel
         </Button>
-        <span className="text-[12px] text-muted-foreground">Drafts go to the agent when you send comments from the review card</span>
+        <span className="text-meta text-muted-foreground">Drafts go to the agent when you send comments from the review card</span>
       </div>
       {error && <ErrorText className="mt-1">{error}</ErrorText>}
     </div>
@@ -88,7 +88,7 @@ export function Editor({ label, initial = "", saveLabel = "Save draft", onSave, 
 
 function Small({ onClick, children, disabled }: { onClick: () => void; children: React.ReactNode; disabled?: boolean }) {
   return (
-    <button type="button" disabled={disabled} onClick={onClick} className="text-[12px] text-blue-600 hover:underline disabled:opacity-50 dark:text-blue-300">
+    <button type="button" disabled={disabled} onClick={onClick} className="text-meta text-blue-600 hover:underline disabled:opacity-50 dark:text-blue-300">
       {children}
     </button>
   );
@@ -120,8 +120,8 @@ function CommentView({ c, change }: { c: Comment; change: Change }) {
     }
   };
   return (
-    <div className={cn("text-[13px]", draft && "rounded border border-dashed border-yellow-500/70 px-2 py-1.5")}>
-      <p className="mb-0.5 flex items-baseline gap-2 text-[12px] text-muted-foreground">
+    <div className={cn("text-note", draft && "rounded border border-dashed border-yellow-500/70 px-2 py-1.5")}>
+      <p className="mb-0.5 flex items-baseline gap-2 text-meta text-muted-foreground">
         <span className="font-medium text-foreground">{c.author === "ben" ? "You" : "Coder"}</span>
         {draft && <span className="text-yellow-700 dark:text-yellow-500">draft</span>}
         {draft && (
@@ -164,7 +164,7 @@ export function Thread({ thread, change, quote, place }: ThreadProps) {
       data-thread={thread.id}
       className={cn("my-1.5 grid gap-2 rounded-md border bg-background px-3 py-2 font-sans shadow-xs", thread.state === "resolved" && "opacity-70")}
     >
-      <p className="flex items-baseline gap-2 text-[12px] text-muted-foreground">
+      <p className="flex items-baseline gap-2 text-meta text-muted-foreground">
         <span>{stateLabel[thread.state]}</span>
         {open && (
           <span className="ml-auto flex gap-3">
@@ -173,9 +173,9 @@ export function Thread({ thread, change, quote, place }: ThreadProps) {
           </span>
         )}
       </p>
-      {place && <p className="-mt-1.5 text-[12px] text-muted-foreground [overflow-wrap:anywhere]">{place}</p>}
+      {place && <p className="-mt-1.5 text-meta text-muted-foreground [overflow-wrap:anywhere]">{place}</p>}
       {quote && thread.quote && (
-        <pre className="max-h-40 overflow-auto rounded border bg-gray-25 px-2 py-1 font-mono text-[12px] leading-snug whitespace-pre dark:bg-white/[0.03]">{thread.quote}</pre>
+        <pre className="max-h-40 overflow-auto rounded border bg-gray-25 px-2 py-1 font-mono text-meta leading-snug whitespace-pre dark:bg-white/[0.03]">{thread.quote}</pre>
       )}
       {thread.comments.map((c) => (
         <CommentView key={c.id} c={c} change={change} />

@@ -54,14 +54,14 @@ export function RunPane({ target }: { target: OutputTarget }) {
     <div className="mt-1.5">
       <pre
         ref={view}
-        className="m-0 max-h-72 overflow-auto rounded border bg-gray-25 px-2 py-1.5 font-mono text-[12px] leading-snug whitespace-pre-wrap empty:hidden [overflow-wrap:anywhere] dark:bg-white/[0.02]"
+        className="m-0 max-h-72 overflow-auto rounded border bg-gray-25 px-2 py-1.5 font-mono text-meta leading-snug whitespace-pre-wrap empty:hidden [overflow-wrap:anywhere] dark:bg-white/[0.02]"
         onScroll={onScroll}
       >
         {skipped > 0 && <span className="text-muted-foreground">… {skipped} earlier characters are only in the output files on this laptop{"\n"}</span>}
         {cleanOutput(text)}
         {text === "" && state && !finalState(state.state) && <span className="text-muted-foreground">no output yet</span>}
       </pre>
-      <p className="mt-1 text-[12px] text-muted-foreground">
+      <p className="mt-1 text-meta text-muted-foreground">
         <StepLine state={state} />
       </p>
     </div>

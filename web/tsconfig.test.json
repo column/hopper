@@ -5,29 +5,5 @@
     "outDir": ".test-out",
     "rootDir": "src"
   },
-  "include": [
-    "src/components/terminal/connection.ts",
-    "src/lib/text.ts",
-    "src/lib/worker.ts",
-    "src/components/terminal/tabs.ts",
-    "src/components/requests/answering.ts",
-    "src/components/requests/reviewing.ts",
-    "src/components/requests/pulls.ts",
-    "src/lib/shell.ts",
-    "src/components/queue/order.ts",
-    "src/components/task/stage.ts",
-    "src/components/task/closing.ts",
-    "src/components/task/toggles.ts",
-    "src/components/requests/selection.ts",
-    "src/components/requests/target.ts",
-    "src/chat/parents.ts",
-    "src/review/markdown.ts",
-    "src/review/github.ts",
-    "src/review/anchors.ts",
-    "src/lib/keytiers.ts",
-    "src/components/status/updating.ts",
-    "src/components/requests/granting.ts",
-    "src/components/terminal/mackeys.ts",
-    "src/components/terminal/images.ts"
-  ]
+  "include": ["src/**/*.ts"]
 }

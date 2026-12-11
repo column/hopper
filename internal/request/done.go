@@ -44,8 +44,3 @@ func (d *Done) validateAnswer(a Answer) error {
 	}
 	return validate.Errorf("option %d does not exist; choose 1 to %d", a.Option, len(doneChoices))
 }
-
-// DoneSummaryWithin shortens a summary written elsewhere to fit a done card.
-func DoneSummaryWithin(s string) string {
-	return within(s, doneSummaryLimit)
-}

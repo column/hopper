@@ -21,7 +21,7 @@ interface PRProps extends Props {
 }
 
 function Overview({ children }: { children: React.ReactNode }) {
-  return <p className="mb-1 text-[12px] text-muted-foreground">{children}</p>;
+  return <p className="mb-1 text-meta text-muted-foreground">{children}</p>;
 }
 
 function PRTitle({ pr }: { pr: PRLink }) {
@@ -36,7 +36,7 @@ function PRTitle({ pr }: { pr: PRLink }) {
 
 function ItemBox({ title, children }: { title: React.ReactNode; children: React.ReactNode }) {
   return (
-    <div className="mt-3 rounded-md border bg-gray-25 px-2.5 py-2 text-[13px] dark:bg-white/[0.02]">
+    <div className="mt-3 rounded-md border bg-gray-25 px-2.5 py-2 text-note dark:bg-white/[0.02]">
       <p className="font-medium">{title}</p>
       {children}
     </div>
@@ -109,7 +109,7 @@ export function Reviewers({ request, active, submit, pr }: PRProps) {
               <button
                 type="button"
                 className={cn(
-                  "flex w-full cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-left font-mono text-[12px] hover:bg-gray-100 dark:hover:bg-white/10",
+                  "flex w-full cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-left font-mono text-meta hover:bg-gray-100 dark:hover:bg-white/10",
                   picks.includes(who) && "bg-gray-100 dark:bg-white/10",
                 )}
                 onClick={() => pick(who)}
@@ -194,7 +194,7 @@ export function Merge({ request, active, submit, pr }: PRProps) {
         PR #{c.pr.number} · ready to merge
       </Overview>
       <PRTitle pr={c.pr} />
-      {c.summary && <Markdown text={c.summary} className="mt-1.5 text-[13px] text-muted-foreground" />}
+      {c.summary && <Markdown text={c.summary} className="mt-1.5 text-note text-muted-foreground" />}
       <Fields rows={rows} />
       {active && (
         <InBar>
@@ -270,7 +270,7 @@ export function Close({ request, active, submit }: Props) {
             <>
               <Textarea
                 aria-label={`Comment for ${c.ticket}`}
-                className="mt-1.5 font-mono text-[12px]"
+                className="mt-1.5 font-mono text-meta"
                 autoFocus
                 rows={8}
                 maxLength={closeCommentLimit}
@@ -288,7 +288,7 @@ export function Close({ request, active, submit }: Props) {
               </Actions>
             </>
           ) : (
-            <Markdown text={comment} className="mt-1.5 text-[13px]" />
+            <Markdown text={comment} className="mt-1.5 text-note" />
           )}
         </ItemBox>
       )}

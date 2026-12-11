@@ -23,13 +23,13 @@ export function Notes({ notes, now }: { notes: Note[]; now: number }) {
   if (newest.length === 0) return null;
   return (
     <div>
-      <h3 className="mb-1.5 text-[12px] text-muted-foreground">Notes</h3>
+      <h3 className="mb-1.5 text-meta text-muted-foreground">Notes</h3>
       <ul className="grid gap-3">
         {newest.map((n) => {
           const title = quietTitle[n.state];
           return (
-          <li key={n.id} title={title} className={cn("text-[13px]", title && "text-muted-foreground")}>
-            <p className="text-[12px] text-muted-foreground">
+          <li key={n.id} title={title} className={cn("text-note", title && "text-muted-foreground")}>
+            <p className="text-meta text-muted-foreground">
               {n.url ? (
                 <a href={n.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 underline-offset-2 hover:text-foreground hover:underline">
                   {meta(n, now)}
@@ -61,11 +61,11 @@ function NoteBody({ note }: { note: Note }) {
       ))}
       {more &&
         (note.url ? (
-          <a href={note.url} target="_blank" rel="noreferrer" className="text-[12px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
+          <a href={note.url} target="_blank" rel="noreferrer" className="text-meta text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
             More
           </a>
         ) : (
-          <p className="text-[12px] text-muted-foreground">…</p>
+          <p className="text-meta text-muted-foreground">…</p>
         ))}
     </div>
   );

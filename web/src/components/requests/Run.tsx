@@ -110,9 +110,9 @@ export function Run({ request, active, onExecuting, onOpen, onDecided, onApprove
 
   return (
     <div>
-      <p className="text-[14px] leading-5 whitespace-pre-wrap [overflow-wrap:anywhere]">{status.summary}</p>
+      <p className="text-body leading-5 whitespace-pre-wrap [overflow-wrap:anywhere]">{status.summary}</p>
       {[status.warning, status.waiting].filter(Boolean).map((note) => (
-        <p key={note} className="mt-1.5 text-[12px] text-muted-foreground">
+        <p key={note} className="mt-1.5 text-meta text-muted-foreground">
           {note}
         </p>
       ))}
@@ -146,7 +146,7 @@ export function Run({ request, active, onExecuting, onOpen, onDecided, onApprove
           ) : waiting ? (
             <RunActions status={status} chosen={chosen} total={open.length} stuck={stuck} onApprove={approve} onDeny={() => setDenying(true)} />
           ) : (
-            !sending && <p className="text-[13px] text-muted-foreground">{progress(status)}</p>
+            !sending && <p className="text-note text-muted-foreground">{progress(status)}</p>
           )}
           <Status sending={sending} error={error} />
         </InBar>
@@ -183,7 +183,7 @@ function RunActions({ status, chosen, total, stuck, onApprove, onDeny }: Actions
         <BarRow button={<Action keyLabel="a" label="Approve" primary disabled={!!stuck || chosen.length === 0} onClick={onApprove} />}>
           {chosen.length === 0 ? "Select a step to run, or deny the run" : what}
           {neverGrantable(status.steps.filter((s) => chosen.includes(s.step)))}
-          {total > 1 && <span className="block text-[12px]">Click a step or press its number to skip it</span>}
+          {total > 1 && <span className="block text-meta">Click a step or press its number to skip it</span>}
         </BarRow>
       )}
       <BarRow button={<Action keyLabel="d" label="Deny" onClick={onDeny} />}>Run nothing; write why, and the agent gets your reason</BarRow>
@@ -263,7 +263,7 @@ function Step({ step, choosing, selected, onToggle, onOpen }: StepProps) {
       onClick={onToggle}
       aria-selected={choosing ? selected : undefined}
       className={cn(
-        "rounded-md border bg-gray-25 px-2.5 py-2 text-[13px] dark:bg-white/[0.02]",
+        "rounded-md border bg-gray-25 px-2.5 py-2 text-note dark:bg-white/[0.02]",
         choosing && "cursor-pointer hover:border-gray-300 dark:hover:border-white/20",
         skipped && "opacity-45",
       )}
@@ -273,7 +273,7 @@ function Step({ step, choosing, selected, onToggle, onOpen }: StepProps) {
           <Kbd className={cn("self-center", selected && "bg-blue-500 text-white dark:bg-blue-500")}>{step.step}</Kbd>
         )}
         <span className={cn("font-medium [overflow-wrap:anywhere]", skipped && "line-through")}>{title(step)}</span>
-        <span className={cn("ml-auto text-[12px] whitespace-nowrap text-muted-foreground", STATE_TONE[step.state])}>
+        <span className={cn("ml-auto text-meta whitespace-nowrap text-muted-foreground", STATE_TONE[step.state])}>
           {skipped ? "skip" : stateLabels[step.state]}
         </span>
       </div>
@@ -301,7 +301,7 @@ export function StepCommand({ step }: { step: StepStatus }) {
       {step.http ? <Call http={step.http} /> : step.argv && <Command argv={step.argv} />}
       {step.resolved && !step.http && !step.script && <Target tool={step.tool} resolved={step.resolved} />}
       {step.script && <Script script={step.script} />}
-      {marked.length > 0 && <p className="mt-1.5 text-[12px] text-yellow-700 dark:text-yellow-500">Not plain ASCII: {marked.join(", ")}</p>}
+      {marked.length > 0 && <p className="mt-1.5 text-meta text-yellow-700 dark:text-yellow-500">Not plain ASCII: {marked.join(", ")}</p>}
     </>
   );
 }
@@ -310,7 +310,7 @@ export function StepCommand({ step }: { step: StepStatus }) {
 // Ben still reads it here.
 export function Withheld({ step }: { step: StepStatus }) {
   if (!step.withheld) return null;
-  return <p className="mt-1 text-[12px] text-muted-foreground">Output withheld from the agent: it looked like a card number or a credential</p>;
+  return <p className="mt-1 text-meta text-muted-foreground">Output withheld from the agent: it looked like a card number or a credential</p>;
 }
 
 function Outcome({ step, onOpen }: { step: StepStatus; onOpen?: () => void }) {
@@ -320,17 +320,17 @@ function Outcome({ step, onOpen }: { step: StepStatus; onOpen?: () => void }) {
   if (step.started_at && step.ended_at) parts.push(duration(Date.parse(step.ended_at) - Date.parse(step.started_at)));
   return (
     <>
-      {parts.length > 0 && <p className="mt-1 text-[12px] text-muted-foreground">{parts.join(" · ")}</p>}
+      {parts.length > 0 && <p className="mt-1 text-meta text-muted-foreground">{parts.join(" · ")}</p>}
       <Withheld step={step} />
       {step.summary && (
-        <pre className="mt-1 max-h-30 overflow-auto font-mono text-[12px] leading-snug whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">
+        <pre className="mt-1 max-h-30 overflow-auto font-mono text-meta leading-snug whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">
           {step.summary}
         </pre>
       )}
       {onOpen && step.output_dir && (
         <button
           type="button"
-          className="mt-1 cursor-pointer text-[12px] text-blue-600 hover:underline dark:text-blue-300"
+          className="mt-1 cursor-pointer text-meta text-blue-600 hover:underline dark:text-blue-300"
           onClick={(e) => {
             e.stopPropagation();
             onOpen();
@@ -357,7 +357,7 @@ function Target({ tool, resolved }: { tool: string; resolved: Resolved }) {
   const to = target(tool, resolved);
   if (!to) return null;
   return (
-    <p className="mt-1 font-mono text-[11px] text-muted-foreground [overflow-wrap:anywhere]">
+    <p className="mt-1 font-mono text-mini text-muted-foreground [overflow-wrap:anywhere]">
       → <Marked text={to} />
     </p>
   );
@@ -366,7 +366,7 @@ function Target({ tool, resolved }: { tool: string; resolved: Resolved }) {
 // Command is the step as one shell-quoted line, to read or to copy.
 function Command({ argv }: { argv: string[] }) {
   return (
-    <code className="mt-1.5 block rounded border bg-background px-2 py-1.5 font-mono text-[12px] leading-normal whitespace-pre-wrap select-text [overflow-wrap:anywhere]">
+    <code className="mt-1.5 block rounded border bg-background px-2 py-1.5 font-mono text-meta leading-normal whitespace-pre-wrap select-text [overflow-wrap:anywhere]">
       <Marked text={commandLine(argv)} />
     </code>
   );
@@ -377,7 +377,7 @@ function Command({ argv }: { argv: string[] }) {
 function Script({ script }: { script: ScriptView }) {
   return (
     <>
-      <p className="mt-1.5 text-[12px] text-muted-foreground [overflow-wrap:anywhere]">
+      <p className="mt-1.5 text-meta text-muted-foreground [overflow-wrap:anywhere]">
         runs beside{" "}
         {script.files.map((f, i) => (
           <span key={f.name}>
@@ -398,10 +398,10 @@ function Script({ script }: { script: ScriptView }) {
 function Call({ http }: { http: HTTPView }) {
   return (
     <>
-      <code className="mt-1.5 block rounded border bg-background px-2 py-1.5 font-mono text-[12px] leading-normal whitespace-pre-wrap select-text [overflow-wrap:anywhere]">
+      <code className="mt-1.5 block rounded border bg-background px-2 py-1.5 font-mono text-meta leading-normal whitespace-pre-wrap select-text [overflow-wrap:anywhere]">
         <strong className="font-medium">{http.method}</strong> <Marked text={http.url} />
       </code>
-      {http.body ? <Block label="body">{http.body}</Block> : <p className="mt-1 text-[12px] text-muted-foreground">no body</p>}
+      {http.body ? <Block label="body">{http.body}</Block> : <p className="mt-1 text-meta text-muted-foreground">no body</p>}
     </>
   );
 }
@@ -409,8 +409,8 @@ function Call({ http }: { http: HTTPView }) {
 function Block({ label, children }: { label: string; children: string }) {
   return (
     <figure className="mt-1.5 overflow-hidden rounded border bg-background">
-      <figcaption className="border-b px-2 py-1 font-mono text-[11px] text-muted-foreground">{label}</figcaption>
-      <pre className="max-h-80 overflow-auto px-2 py-1.5 font-mono text-[12px] leading-normal select-text">
+      <figcaption className="border-b px-2 py-1 font-mono text-mini text-muted-foreground">{label}</figcaption>
+      <pre className="max-h-80 overflow-auto px-2 py-1.5 font-mono text-meta leading-normal select-text">
         <Marked text={children} multiline />
       </pre>
     </figure>

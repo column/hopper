@@ -168,7 +168,7 @@ export function TaskBastion({ need }: { need: BastionNeed }) {
     if (status.pin_prompt) {
       return (
         <div className="mb-3 grid gap-2">
-          <p className="flex items-center gap-2 text-[13px]">
+          <p className="flex items-center gap-2 text-note">
             Enter your YubiKey PIN: the bastion for {these} is waiting on it
             <Kbd title="Puts the cursor in the PIN field">p</Kbd>
           </p>
@@ -178,9 +178,9 @@ export function TaskBastion({ need }: { need: BastionNeed }) {
     }
     const touch = /touch|user presence/i.test(status.message ?? "");
     return (
-      <p className="mb-3 text-[13px]">
+      <p className="mb-3 text-note">
         {touch ? `Touch your YubiKey: the bastion for ${these} is waiting on it` : <span className={MUTED}>Starting the bastion for {these}</span>}
-        {!touch && status.message && <span className={cn(MUTED, "ml-2 font-mono text-[12px]")}>{status.message}</span>}
+        {!touch && status.message && <span className={cn(MUTED, "ml-2 font-mono text-meta")}>{status.message}</span>}
       </p>
     );
   }
@@ -203,8 +203,8 @@ export function TaskBastion({ need }: { need: BastionNeed }) {
             : "Fail the approved steps waiting on it"}
         </BarRow>
       )}
-      {status.problem && <p className={cn("text-[13px]", BAD)}>{status.problem}</p>}
-      {error && <p className={cn("text-[13px]", BAD)}>{error}</p>}
+      {status.problem && <p className={cn("text-note", BAD)}>{status.problem}</p>}
+      {error && <p className={cn("text-note", BAD)}>{error}</p>}
     </div>
   );
 }
@@ -254,8 +254,8 @@ function PINField({ prompt, focus }: { prompt: string; focus: number }) {
           if (e.key === "Escape") void send("");
         }}
       />
-      <span className={cn(MUTED, "text-[13px]")}>⏎ sends it; then touch the key</span>
-      {error && <span className={cn(BAD, "text-[13px]")}>{error}</span>}
+      <span className={cn(MUTED, "text-note")}>⏎ sends it; then touch the key</span>
+      {error && <span className={cn(BAD, "text-note")}>{error}</span>}
     </form>
   );
 }

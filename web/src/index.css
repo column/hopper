@@ -1,9 +1,30 @@
 @import "./ui/styles.css";
 
+/* hopper's type scale. The kit's own text-xs and text-sm stay as the kit's
+   components expect them; the page uses these, never a pixel size. */
+@theme {
+  --text-mini: 11px;
+  --text-meta: 12px;
+  --text-note: 13px;
+  --text-body: 14px;
+  --text-heading: 17px;
+  --text-heading--line-height: 1.25;
+  --text-heading--letter-spacing: -0.02em;
+  --text-page: 20px;
+  --text-page--line-height: 1.2;
+  --text-page--letter-spacing: -0.022em;
+}
+
 html,
 body,
 #root {
   height: 100%;
+}
+
+/* The header's ASCII hopper is drawn in pixels, outside the type scale. */
+.logo {
+  font-size: 10px;
+  line-height: 9px;
 }
 
 /* A character that is not plain ASCII in a run's command or target, and the

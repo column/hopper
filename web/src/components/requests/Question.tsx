@@ -40,7 +40,7 @@ export function Question({ request, active, submit }: Props) {
     <div className="max-h-[40vh] overflow-y-auto">
       <CardText>{q.text}</CardText>
       {q.context && (
-        <p className="mt-1.5 text-[13px] whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">
+        <p className="mt-1.5 text-note whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">
           <Text text={githubMarkdown(q.context)} />
         </p>
       )}
@@ -75,7 +75,6 @@ export function Question({ request, active, submit }: Props) {
             ))}
             {takesText(q) && <Action keyLabel="t" label="Write an answer" disabled={sending} onClick={() => setWriting(true)} />}
           </div>
-          {request.raised_by === "agent" && <p className="text-[12px] text-muted-foreground">The agent gets the option you pick as your answer.</p>}
         </BarActions>
       )}
       <Status sending={sending} error={error} />

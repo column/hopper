@@ -1,12 +1,6 @@
-import { CircleAlert, CircleCheck, CircleDashed, CircleX, CircleDot, CircleHelp, Eye, GitMerge, KeyRound, type LucideIcon, SquareTerminal, TriangleAlert, Users } from "lucide-react";
+import { CircleCheck, CircleX, CircleHelp, Eye, GitMerge, KeyRound, type LucideIcon, SquareTerminal, TriangleAlert, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { RequestType, State } from "~/api/client";
-
-const STATE: Record<State, { icon: LucideIcon; tone: string }> = {
-  "needs you": { icon: CircleAlert, tone: "text-orange-500 dark:text-orange-400" },
-  working: { icon: CircleDot, tone: "text-blue-500 dark:text-blue-400" },
-  waiting: { icon: CircleDashed, tone: "text-gray-400 dark:text-gray-500" },
-};
+import type { RequestType } from "~/api/client";
 
 const TYPE: Record<RequestType, { icon: LucideIcon; tone: string }> = {
   question: { icon: CircleHelp, tone: "text-blue-500 dark:text-blue-400" },
@@ -20,11 +14,6 @@ const TYPE: Record<RequestType, { icon: LucideIcon; tone: string }> = {
   problem: { icon: CircleX, tone: "text-red-600 dark:text-red-400" },
   run_grant: { icon: KeyRound, tone: "text-orange-500 dark:text-orange-400" },
 };
-
-export function StateIcon({ state, className }: { state: State; className?: string }) {
-  const { icon: Icon, tone } = STATE[state] ?? STATE.waiting;
-  return <Icon aria-label={state} className={cn("size-4 shrink-0", tone, className)} />;
-}
 
 export function TypeIcon({ type, className }: { type: RequestType; className?: string }) {
   const { icon: Icon, tone } = TYPE[type] ?? TYPE.question;

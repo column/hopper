@@ -15,7 +15,7 @@ export function BarRow({ button, children }: { button: ReactNode; children: Reac
   return (
     <div className="flex items-center gap-3">
       <div className="w-40 shrink-0 [&>button]:w-full [&>button]:justify-between">{button}</div>
-      <p className="min-w-0 text-[13px] text-muted-foreground [overflow-wrap:anywhere]">{children}</p>
+      <p className="min-w-0 text-note text-muted-foreground [overflow-wrap:anywhere]">{children}</p>
     </div>
   );
 }

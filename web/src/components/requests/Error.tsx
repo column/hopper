@@ -31,7 +31,7 @@ export function ErrorCard({ request, active, submit }: Props) {
   return (
     <>
       <CardText>{e.what}</CardText>
-      {e.tried && <p className="mt-2 text-[13px] text-muted-foreground [overflow-wrap:anywhere]">Tried: {e.tried}</p>}
+      {e.tried && <p className="mt-2 text-note text-muted-foreground [overflow-wrap:anywhere]">Tried: {e.tried}</p>}
       {active && (
         <InBar>
           <BarActions>

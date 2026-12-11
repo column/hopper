@@ -13,7 +13,7 @@ const tones: Record<ChipTone, string> = {
 export function StageChip({ row, now, className }: { row: Row; now: number; className?: string }) {
   const chip = stageChip(row, now);
   if (!chip) return null;
-  const style = cn("inline-flex max-w-full truncate rounded px-1.5 text-[11.5px] leading-[18px] font-medium", tones[chip.tone], className);
+  const style = cn("inline-flex max-w-full truncate rounded px-1.5 text-mini leading-[18px] font-medium", tones[chip.tone], className);
   if (!chip.href) return <span className={style}>{chip.label}</span>;
   return (
     <a

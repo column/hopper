@@ -19,7 +19,7 @@ export function Gallery({ taskId, docs, threads }: { taskId: string; docs: Doc[]
   if (images.length === 0) return null;
   return (
     <div className="mt-4">
-      <h3 className="mb-1.5 text-[12px] text-muted-foreground">Images</h3>
+      <h3 className="mb-1.5 text-meta text-muted-foreground">Images</h3>
       <ul className="grid grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] gap-2">
         {images.map((d, i) => {
           const on = threads.filter((t) => t.doc_id === d.id).length;
@@ -34,7 +34,7 @@ export function Gallery({ taskId, docs, threads }: { taskId: string; docs: Doc[]
                 <img src={rawURL(d)} alt="" loading="lazy" className="size-full object-cover object-top" />
               </button>
               <div className="mt-0.5 flex min-w-0 items-center gap-1">
-                <p className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground" title={d.title}>
+                <p className="min-w-0 flex-1 truncate text-meta text-muted-foreground" title={d.title}>
                   {d.title || d.id}
                   {on > 0 && ` · ${on} thread${on === 1 ? "" : "s"}`}
                 </p>
@@ -44,7 +44,7 @@ export function Gallery({ taskId, docs, threads }: { taskId: string; docs: Doc[]
           );
         })}
       </ul>
-      {edit.error && <p className="mt-1 text-[12px] text-red-600">{edit.error}</p>}
+      {edit.error && <p className="mt-1 text-meta text-red-600">{edit.error}</p>}
       {open !== null && images[open] && (
         <Lightbox taskId={taskId} images={images} at={open} onMove={setOpen} onClose={() => setOpen(null)} />
       )}
@@ -104,7 +104,7 @@ function Lightbox({ taskId, images, at, onMove, onClose }: LightboxProps) {
       className="fixed inset-0 z-50 flex flex-col bg-black/90 text-white outline-none"
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
-      <div className="flex items-center gap-3 bg-black px-4 py-2 text-[13px]">
+      <div className="flex items-center gap-3 bg-black px-4 py-2 text-note">
         <span className="min-w-0 truncate font-medium">{doc.title || doc.id}</span>
         {images.length > 1 && (
           <span className="shrink-0 text-white/60">

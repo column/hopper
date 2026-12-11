@@ -15,8 +15,8 @@ export function DocList({ taskId, docs, threads }: { taskId: string; docs: Doc[]
   if (shown.length === 0) return null;
   return (
     <div className="mt-4">
-      <h3 className="mb-1.5 text-[12px] text-muted-foreground">Docs</h3>
-      <ul className="grid gap-1 text-[13px]">
+      <h3 className="mb-1.5 text-meta text-muted-foreground">Docs</h3>
+      <ul className="grid gap-1 text-note">
         {shown.map((d) => {
           const Icon = icons[d.kind] ?? FileText;
           const on = threads.filter((t) => t.doc_id === d.id);
@@ -30,7 +30,7 @@ export function DocList({ taskId, docs, threads }: { taskId: string; docs: Doc[]
               >
                 {d.title || d.id}
               </Link>
-              <span className="shrink-0 text-[12px] text-muted-foreground">
+              <span className="shrink-0 text-meta text-muted-foreground">
                 {d.round > 0 && `round ${d.round}`}
                 {on.length > 0 && `${d.round > 0 ? " · " : ""}${on.length} thread${on.length === 1 ? "" : "s"}`}
                 {drafts > 0 && `, ${drafts} draft${drafts === 1 ? "" : "s"}`}
@@ -40,7 +40,7 @@ export function DocList({ taskId, docs, threads }: { taskId: string; docs: Doc[]
           );
         })}
       </ul>
-      {edit.error && <p className="mt-1 text-[12px] text-red-600">{edit.error}</p>}
+      {edit.error && <p className="mt-1 text-meta text-red-600">{edit.error}</p>}
     </div>
   );
 }

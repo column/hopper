@@ -79,8 +79,8 @@ export function Grant({ request, active, onDecided }: Props) {
 
   return (
     <div>
-      <p className="text-[14px] leading-5 whitespace-pre-wrap [overflow-wrap:anywhere]">{asked.asked.reason}</p>
-      <p className="mt-3 rounded-md border bg-gray-25 px-2.5 py-2 text-[13px] [overflow-wrap:anywhere] dark:bg-white/[0.02]">{asked.words}</p>
+      <p className="text-body leading-5 whitespace-pre-wrap [overflow-wrap:anywhere]">{asked.asked.reason}</p>
+      <p className="mt-3 rounded-md border bg-gray-25 px-2.5 py-2 text-note [overflow-wrap:anywhere] dark:bg-white/[0.02]">{asked.words}</p>
       <Fields
         rows={[
           [
@@ -94,7 +94,7 @@ export function Grant({ request, active, onDecided }: Props) {
                   aria-pressed={m === chosenLength}
                   onClick={() => setLength(m)}
                   className={cn(
-                    "cursor-pointer rounded border px-1.5 text-[12px]",
+                    "cursor-pointer rounded border px-1.5 text-meta",
                     m === chosenLength ? "border-blue-500 bg-blue-500 text-white" : "hover:border-gray-300 dark:hover:border-white/20",
                   )}
                 >
@@ -115,9 +115,9 @@ export function Grant({ request, active, onDecided }: Props) {
                 value={runs === "" ? String(askedRuns) : runs}
                 disabled={!waiting}
                 onChange={(e) => setRuns(e.target.value)}
-                className="h-6 w-20 text-[12px]"
+                className="h-6 w-20 text-meta"
               />
-              <span className="text-[12px] text-muted-foreground">at most {askedRuns}, as asked</span>
+              <span className="text-meta text-muted-foreground">at most {askedRuns}, as asked</span>
             </span>,
           ],
         ]}

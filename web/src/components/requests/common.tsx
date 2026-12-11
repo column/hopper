@@ -93,23 +93,23 @@ export function Action({ keyLabel, label, primary, disabled, className, onClick 
 }
 
 export function Status({ sending, error }: { sending: boolean; error: string }) {
-  if (sending) return <p className="mt-2 text-[13px] text-muted-foreground">Sending…</p>;
+  if (sending) return <p className="mt-2 text-note text-muted-foreground">Sending…</p>;
   if (error) return <ErrorText>{error}</ErrorText>;
   return null;
 }
 
 export function ErrorText({ className, children }: { className?: string; children: React.ReactNode }) {
-  return <p className={cn("mt-2 text-[13px] whitespace-pre-wrap text-red-600 dark:text-red-400", className)}>{children}</p>;
+  return <p className={cn("mt-2 text-note whitespace-pre-wrap text-red-600 dark:text-red-400", className)}>{children}</p>;
 }
 
 export function CardText({ children }: { children: React.ReactNode }) {
-  return <p className="text-[14px] font-medium whitespace-pre-wrap [overflow-wrap:anywhere]">{children}</p>;
+  return <p className="text-body font-medium whitespace-pre-wrap [overflow-wrap:anywhere]">{children}</p>;
 }
 
 // Fields lays out labelled lines: the label muted on the left, the value beside it.
 export function Fields({ className, rows }: { className?: string; rows: [string, React.ReactNode][] }) {
   return (
-    <dl className={cn("mt-3 text-[13px] leading-5", className)}>
+    <dl className={cn("mt-3 text-note leading-5", className)}>
       {rows.map(([name, value], i) => (
         <div key={i} className="grid grid-cols-[72px_minmax(0,1fr)] gap-3 py-0.5">
           <dt className="text-muted-foreground">{name}</dt>

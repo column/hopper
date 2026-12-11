@@ -70,13 +70,6 @@ func Reruns(checks []Check) (reruns []Rerun, left []string) {
 	return reruns, left
 }
 
-func (r Rerun) String() string {
-	if r.Tool == RerunGH {
-		return "GitHub Actions run " + r.Run
-	}
-	return "Depot workflow " + r.Workflow
-}
-
 // Steps is how many run steps the rerun takes: Depot finds the run first.
 func (r Rerun) Steps() int {
 	if r.Tool == RerunDepot {

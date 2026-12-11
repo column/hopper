@@ -32,8 +32,8 @@ export function Links({ taskId, links, oKey = true }: { taskId: string; links: T
   const ordered = [...apps, ...links.filter((l) => !l.box_port)];
   return (
     <div className="mt-4">
-      <h3 className="mb-1.5 text-[12px] text-muted-foreground">Links</h3>
-      <ul className="grid gap-1 text-[13px]">
+      <h3 className="mb-1.5 text-meta text-muted-foreground">Links</h3>
+      <ul className="grid gap-1 text-note">
         {ordered.map((l) => {
           const Icon = l.box_port ? AppWindow : l.source === "pr" ? GitPullRequest : ExternalLink;
           return (
@@ -48,7 +48,7 @@ export function Links({ taskId, links, oKey = true }: { taskId: string; links: T
           );
         })}
       </ul>
-      {edit.error && <p className="mt-1 text-[12px] text-red-600">{edit.error}</p>}
+      {edit.error && <p className="mt-1 text-meta text-red-600">{edit.error}</p>}
     </div>
   );
 }
@@ -58,8 +58,8 @@ export function AppLinks({ taskId, links }: { taskId: string; links: TaskLink[] 
   const apps = appLinks(links);
   if (apps.length === 0) return null;
   return (
-    <div className="mt-3 rounded-md border bg-gray-25 px-2.5 py-2 text-[13px] dark:bg-white/[0.02]">
-      <p className="mb-1 text-[12px] text-muted-foreground">Open the app</p>
+    <div className="mt-3 rounded-md border bg-gray-25 px-2.5 py-2 text-note dark:bg-white/[0.02]">
+      <p className="mb-1 text-meta text-muted-foreground">Open the app</p>
       <ul className="grid gap-1">
         {apps.map((l, i) => (
           <li key={l.url} className="flex min-w-0 items-center gap-2">

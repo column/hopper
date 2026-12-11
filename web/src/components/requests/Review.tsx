@@ -69,12 +69,13 @@ export function Review({ request, active, submit }: Props) {
     return false;
   });
 
+  const heading = overview(r, request.raised_by);
   return (
     <div>
-      <p className="mb-1 text-[12px] text-muted-foreground">{overview(r, request.raised_by)}</p>
-      <Markdown text={r.summary} className="text-[14px] font-medium" />
+      {heading && <p className="mb-1 text-meta text-muted-foreground">{heading}</p>}
+      <Markdown text={r.summary} className="text-body font-medium" />
       {r.next && nextIsForBen(r.next) && (
-        <p className="mt-1.5 text-[13px] whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">
+        <p className="mt-1.5 text-note whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">
           For you: <span className="text-foreground">{forBenText(r.next)}</span>
         </p>
       )}
@@ -87,7 +88,7 @@ export function Review({ request, active, submit }: Props) {
         </ol>
       )}
       {!r.items?.some((it) => it.doc_id === diff) && (
-        <p className="mt-2 text-[12px] text-muted-foreground">
+        <p className="mt-2 text-meta text-muted-foreground">
           <Kbd>v</Kbd> reviews the diff in Crit
         </p>
       )}
@@ -147,8 +148,9 @@ function overview(r: ReviewShape, raisedBy: Request["raised_by"]): string {
   } else if (r.checkpoint === "before_pr") {
     parts.push(r.lands ? "Before landing on main" : "Before the PR");
     if (r.round) parts.push(`round ${r.round} of your review`);
-  } else {
-    parts.push(raisedBy === "daemon" ? "Review" : "The agent asks for your review");
+  } else if (raisedBy !== "daemon") {
+    // The card's header already says Review.
+    parts.push("The agent asks for your review");
   }
   const n = r.items?.length ?? 0;
   if (n > 0) parts.push(`${n} item${n === 1 ? "" : "s"}`);
@@ -165,9 +167,9 @@ function Item({ item, taskId, threads, diffKey }: { item: ReviewItem; taskId: st
   const drafts = draftCount(on);
   const open = item.doc_id !== undefined && item.doc_id === docId;
   return (
-    <li className={cn("min-w-0 rounded-md border bg-gray-25 px-2.5 py-2 text-[13px] dark:bg-white/[0.02]", open && "border-blue-500")}>
+    <li className={cn("min-w-0 rounded-md border bg-gray-25 px-2.5 py-2 text-note dark:bg-white/[0.02]", open && "border-blue-500")}>
       <div className="flex items-baseline gap-2">
-        <span className="font-mono text-[12px] text-muted-foreground">{item.kind}</span>
+        <span className="font-mono text-meta text-muted-foreground">{item.kind}</span>
         {item.doc_id ? (
           <Link
             to={diffKey ? `/tasks/${encodeURIComponent(taskId)}/review` : `/tasks/${encodeURIComponent(taskId)}/docs/${encodeURIComponent(item.doc_id)}`}
@@ -185,7 +187,7 @@ function Item({ item, taskId, threads, diffKey }: { item: ReviewItem; taskId: st
         {diffKey && <Kbd className="shrink-0">v</Kbd>}
         {diffKey && item.doc_id && (
           <a
-            className="shrink-0 text-[12px] text-muted-foreground hover:underline"
+            className="shrink-0 text-meta text-muted-foreground hover:underline"
             href={`/api/docs/${encodeURIComponent(item.doc_id)}/raw`}
             target="_blank"
             rel="noreferrer"
@@ -194,14 +196,14 @@ function Item({ item, taskId, threads, diffKey }: { item: ReviewItem; taskId: st
           </a>
         )}
         {on.length > 0 && (
-          <span className="ml-auto text-[12px] whitespace-nowrap text-muted-foreground">
+          <span className="ml-auto text-meta whitespace-nowrap text-muted-foreground">
             {on.length === 1 ? "1 thread" : `${on.length} threads`}
             {drafts > 0 && `, ${drafts} draft${drafts === 1 ? "" : "s"}`}
           </span>
         )}
       </div>
       {item.url && item.url !== title && (
-        <a className="mt-1 block text-[12px] text-blue-600 hover:underline [overflow-wrap:anywhere] dark:text-blue-300" href={item.url} target="_blank" rel="noreferrer noopener">
+        <a className="mt-1 block text-meta text-blue-600 hover:underline [overflow-wrap:anywhere] dark:text-blue-300" href={item.url} target="_blank" rel="noreferrer noopener">
           {item.url}
         </a>
       )}

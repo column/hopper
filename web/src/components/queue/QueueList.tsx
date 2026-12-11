@@ -42,9 +42,9 @@ export function QueueList({ tasks, selectedId, sent, now, onSelect }: Props) {
 
   if (tasks.length === 0) {
     return (
-      <div className="grid gap-1.5 p-4 text-[13px] text-muted-foreground">
+      <div className="grid gap-1.5 p-4 text-note text-muted-foreground">
         <p>Nothing yet: c starts a chat, n files a task, p shows the parents</p>
-        <p className="text-[12px] text-muted-foreground/70">j/k moves through the queue</p>
+        <p className="text-meta text-muted-foreground/70">j/k moves through the queue</p>
       </div>
     );
   }
@@ -59,7 +59,7 @@ export function QueueList({ tasks, selectedId, sent, now, onSelect }: Props) {
         aria-current={selected || undefined}
         onClick={() => onSelect(task.id)}
         className={cn(
-          "grid cursor-pointer gap-1 border-b px-4 py-2.5 text-[14px] hover:bg-gray-50 dark:hover:bg-white/[0.04]",
+          "grid cursor-pointer gap-1 border-b px-4 py-2.5 text-body hover:bg-gray-50 dark:hover:bg-white/[0.04]",
           muted && "text-muted-foreground",
           selected && "bg-gray-100 hover:bg-gray-100 dark:bg-white/[0.07] dark:hover:bg-white/[0.07]",
         )}
@@ -69,10 +69,10 @@ export function QueueList({ tasks, selectedId, sent, now, onSelect }: Props) {
             {task.kind === "chat" && <MessageCircle aria-label="Chat" className="mt-[3px] size-3.5 shrink-0 text-muted-foreground" />}
             <span className="line-clamp-2 break-words">{task.title}</span>
           </span>
-          <span className="shrink-0 pt-px text-[12px] text-muted-foreground tabular-nums">{age(card?.created_at ?? task.since, now)}</span>
+          <span className="shrink-0 pt-px text-meta text-muted-foreground tabular-nums">{age(card?.created_at ?? task.since, now)}</span>
         </div>
         <div className="flex min-w-0 items-center gap-2">
-          {task.ticket && <span className="shrink-0 text-[12px] text-muted-foreground tabular-nums">{task.ticket}</span>}
+          {task.ticket && <span className="shrink-0 text-meta text-muted-foreground tabular-nums">{task.ticket}</span>}
           <StageChip row={task} now={now} className="min-w-0" />
         </div>
       </li>
@@ -98,7 +98,7 @@ function GroupTitle({ tone, title, count }: { tone: "urgent" | "plain"; title: s
   return (
     <h3
       className={cn(
-        "sticky top-0 z-10 flex items-baseline gap-2 border-b bg-background px-4 pt-6 pb-2 text-[15px] font-semibold",
+        "sticky top-0 z-10 flex items-baseline gap-2 border-b bg-background px-4 pt-6 pb-2 text-body font-semibold",
         tone === "urgent" ? "text-orange-600 dark:text-orange-400" : "text-foreground",
       )}
     >

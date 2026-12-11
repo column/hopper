@@ -19,7 +19,7 @@ export function ProblemNotice({ request, active, submit }: { request: Request; a
 
   const rows: [string, React.ReactNode][] = [];
   if (e.fix) rows.push(["Fix", e.fix]);
-  if (e.detail) rows.push(["Said", <code className="font-mono text-[12px]">{e.detail}</code>]);
+  if (e.detail) rows.push(["Said", <code className="font-mono text-meta">{e.detail}</code>]);
   return (
     <div>
       <CardText>{e.problem}</CardText>

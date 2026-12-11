@@ -13,7 +13,7 @@ import { isToggleKey, macKeyBytes } from "~/components/terminal/mackeys";
 import { RunsTab } from "~/components/terminal/RunsTab";
 import { cycle } from "~/components/terminal/tabs";
 
-const STATUS = "truncate text-[12px] text-muted-foreground";
+const STATUS = "truncate text-meta text-muted-foreground";
 const DOWN = "text-yellow-700 dark:text-yellow-500";
 
 // A tab is a terminal on a session (its agent, or a shell beside it), the
@@ -84,7 +84,7 @@ export function TerminalPane({ tabs, tab, taskId, output, onTab, onOutput, aside
             key={t.id}
             type="button"
             className={cn(
-              "inline-flex h-7 cursor-pointer items-center rounded-md px-2.5 text-[12px] text-muted-foreground",
+              "inline-flex h-7 cursor-pointer items-center rounded-md px-2.5 text-meta text-muted-foreground",
               t.id === current.id && "bg-gray-100 text-foreground dark:bg-white/[0.07]",
             )}
             onClick={() => {
@@ -95,7 +95,7 @@ export function TerminalPane({ tabs, tab, taskId, output, onTab, onOutput, aside
             {t.label}
           </button>
         ))}
-        {tabs.length > 1 && <span className="ml-1 text-[11px] text-muted-foreground/70">{"{ }"} switch tabs</span>}
+        {tabs.length > 1 && <span className="ml-1 text-mini text-muted-foreground/70">{"{ }"} switch tabs</span>}
         <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-3">
           {current.kind === "xterm" && status && <TermStatusLine status={status} />}
           {aside?.(current)}
@@ -115,8 +115,8 @@ export function TerminalPane({ tabs, tab, taskId, output, onTab, onOutput, aside
           />
         ))}
       {current.kind === "runs" && <RunsTab taskId={taskId} output={output} onOutput={onOutput} />}
-      {current.kind === "none" && <p className="m-auto text-[13px] text-muted-foreground">{current.note}</p>}
-      {status?.state === "closed" && <p className="mt-1.5 text-[12px] text-muted-foreground">enter reconnects</p>}
+      {current.kind === "none" && <p className="m-auto text-note text-muted-foreground">{current.note}</p>}
+      {status?.state === "closed" && <p className="mt-1.5 text-meta text-muted-foreground">enter reconnects</p>}
     </section>
   );
 }
@@ -319,7 +319,7 @@ function TermView({ sessionId, shell, active, focusToken, onFocus, onStatus }: V
     <div className="relative flex min-h-0 flex-1 flex-col" hidden={!active}>
       <div ref={host} className="min-h-0 flex-1" />
       {upload && (
-        <p className={cn("absolute right-2 bottom-1 rounded-md bg-background px-2 py-0.5 text-[12px] shadow-sm", upload.state === "failed" ? "text-red-600 dark:text-red-400" : "text-muted-foreground")}>
+        <p className={cn("absolute right-2 bottom-1 rounded-md bg-background px-2 py-0.5 text-meta shadow-sm", upload.state === "failed" ? "text-red-600 dark:text-red-400" : "text-muted-foreground")}>
           {upload.text}
           {upload.state === "failed" && (
             <button type="button" className="ml-2 underline" onClick={() => setUpload(null)}>

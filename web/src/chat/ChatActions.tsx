@@ -59,7 +59,7 @@ function PromoteForm({ row, onCancel }: { row: Row; onCancel: () => void }) {
 
   return (
     <div className="grid gap-3">
-      <p className="text-[13px] text-muted-foreground">
+      <p className="text-note text-muted-foreground">
         Files the issue In Progress, checks out its branch in this chat's worktree, and makes the chat a task in coding. The agent is told
         to carry on with the code skill.
       </p>

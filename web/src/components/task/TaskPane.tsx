@@ -170,11 +170,11 @@ function Terminals({ row, loaded, term, tabs }: { row: Row; loaded: TaskDetail |
 function Header({ row, now, error }: { row: Row; now: number; error: string | null }) {
   return (
     <div className="border-b px-6 pt-5 pb-4">
-      <h2 className="text-[17px] leading-[1.25] font-medium tracking-[-0.02em] text-blue-800 [overflow-wrap:anywhere] dark:text-white">{row.title}</h2>
+      <h2 className="text-heading font-medium text-blue-800 [overflow-wrap:anywhere] dark:text-white">{row.title}</h2>
       <div className="mt-2 flex min-w-0 items-center gap-2">
         {row.kind === "chat"
-          ? row.repo && <span className="shrink-0 text-[13px] text-muted-foreground">{row.repo}</span>
-          : row.ticket && <span className="shrink-0 text-[13px] text-muted-foreground tabular-nums">{row.ticket}</span>}
+          ? row.repo && <span className="shrink-0 text-note text-muted-foreground">{row.repo}</span>
+          : row.ticket && <span className="shrink-0 text-note text-muted-foreground tabular-nums">{row.ticket}</span>}
         <StageChip row={row} now={now} className="min-w-0" />
       </div>
       {error && <ErrorText>{error}</ErrorText>}
@@ -236,7 +236,7 @@ function ActionColumn({ row, detail, error, now, cards, activeId, notice, term, 
         <Header row={row} now={now} error={error} />
         {watching && (
           <section className="border-b px-6 pt-5 pb-6">
-            <p className="mb-2 flex items-center gap-2 text-[12px] text-muted-foreground">
+            <p className="mb-2 flex items-center gap-2 text-meta text-muted-foreground">
               <TypeIcon type="run" className="size-3.5" />
               Run · approved
             </p>
@@ -258,7 +258,7 @@ function ActionColumn({ row, detail, error, now, cards, activeId, notice, term, 
               r === active && r.type === "question" && "hidden",
             )}
           >
-            <p className="mb-2 flex items-center gap-2 text-[12px] text-muted-foreground">
+            <p className="mb-2 flex items-center gap-2 text-meta text-muted-foreground">
               <TypeIcon type={r.type} className="size-3.5" />
               {cardLabels[r.type] ?? r.type} · {age(r.created_at, now)}
             </p>
@@ -278,15 +278,15 @@ function ActionColumn({ row, detail, error, now, cards, activeId, notice, term, 
         {acting && (
           <div className="sticky bottom-0 mt-auto shrink-0 border-t bg-gray-25 px-6 py-3.5 dark:bg-white/[0.03]">
             {notice && <ErrorText className="mt-0 mb-2">Not sent: {notice}</ErrorText>}
-            {cards.length > 1 && !confirming && <p className="mb-2 text-[12px] text-muted-foreground">Answering {cards.indexOf(active) + 1} of {cards.length}; [ and ] switch cards</p>}
+            {cards.length > 1 && !confirming && <p className="mb-2 text-meta text-muted-foreground">Answering {cards.indexOf(active) + 1} of {cards.length}; [ and ] switch cards</p>}
             {need && <TaskBastion need={need} />}
             {active?.type === "question" && !confirming && (
-              <p className="mb-2 flex items-center gap-2 text-[12px] text-muted-foreground">
+              <p className="mb-2 flex items-center gap-2 text-meta text-muted-foreground">
                 <TypeIcon type="question" className="size-3.5" />
                 {cardLabels.question} · {age(active.created_at, now)}
               </p>
             )}
-            {cards.length === 0 && !need && row.state === "needs you" && <p className={cn("text-[13px]", closeShown && "mb-2.5")}>Needs you: {row.reason}</p>}
+            {cards.length === 0 && !need && row.state === "needs you" && <p className={cn("text-note", closeShown && "mb-2.5")}>Needs you: {row.reason}</p>}
             {row.kind === "chat" && (
               <div className={cn("empty:hidden", !promoting && closeShown && "mb-2.5")}>
                 <ChatActions key={row.id} row={row} shown={cards.length === 0 && !need && !confirming} onPromoting={setPromoting} />

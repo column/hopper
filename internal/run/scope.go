@@ -50,8 +50,9 @@ const (
 type positional int
 
 const (
-	// resourcesOnly is TYPE NAME..., TYPE/NAME... or TYPE,TYPE NAME.
-	resourcesOnly positional = iota
+	// resourcesOnly is TYPE NAME..., TYPE/NAME... or TYPE,TYPE NAME: the zero
+	// value, so a verb that names no positional takes this.
+	resourcesOnly positional = iota //nolint:unused // named for the reader; only the zero value uses it
 	// resourcesAndPairs also takes key=value and key- arguments, as label,
 	// annotate and set do.
 	resourcesAndPairs

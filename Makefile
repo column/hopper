@@ -7,7 +7,7 @@ HOST ?= devbox-bdoyle
 COMMIT ?= $(shell git rev-parse HEAD 2>/dev/null)
 LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(COMMIT)
 
-.PHONY: build build-all test vet install web deploy deploy-local proof land
+.PHONY: build build-all test vet lint install web deploy deploy-local proof land scratch scratch-down
 
 # The page is built into internal/web/dist/page and embedded in the binary.
 # Without npm (the devbox) hopper builds without it: the daemon does not need
@@ -36,6 +36,21 @@ test:
 
 vet:
 	go vet ./...
+
+# .golangci.yml is the config; make test lints the packages it tests.
+lint:
+	@command -v golangci-lint >/dev/null || { echo "install golangci-lint v2: brew install golangci-lint, or see golangci-lint.run"; exit 1; }
+	golangci-lint run ./...
+
+# A scratch daemon and paired hopper up with the fake agent and fake gh, on
+# their own tmux server: make scratch PORT=7600, then make scratch-down PORT=7600.
+scratch: export PORT := $(PORT)
+scratch:
+	@scripts/scratch.sh up
+
+scratch-down: export PORT := $(PORT)
+scratch-down:
+	@scripts/scratch.sh down
 
 # Drives a scratch daemon end to end with the fake agent. It fails if any test
 # in it was skipped (tmux missing fails rather than skips here) or none ran.

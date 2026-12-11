@@ -91,7 +91,7 @@ export function QueueActions({ onChat, onNewTask, onNewParent }: Props) {
       </div>
       {choosing && (
         <div className="mt-2 flex flex-wrap items-center gap-2" role="group" aria-label="Repo for the new chat">
-          <span className="text-[12px] text-muted-foreground">Which repo?</span>
+          <span className="text-meta text-muted-foreground">Which repo?</span>
           {repos.map((r, i) => (
             <Action key={r.name} keyLabel={repoKey(i) || undefined} label={r.spare ? `${r.name} · warm` : r.name} onClick={() => void chat(r.name)} />
           ))}

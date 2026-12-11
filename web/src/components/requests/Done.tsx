@@ -43,7 +43,7 @@ export function Done({ request, active, submit }: Props) {
   return (
     <div>
       <CardText>All done. Anything else?</CardText>
-      <Markdown text={c.summary} className="mt-1.5 text-[13px]" />
+      <Markdown text={c.summary} className="mt-1.5 text-note" />
       {active && (
         <InBar>
           {more && !sending ? (

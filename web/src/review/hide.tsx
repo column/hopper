@@ -52,7 +52,7 @@ export function HiddenDocs({ taskId, docs }: { taskId: string; docs: Doc[] }) {
   const hidden = docs.filter(isHidden).sort((a, b) => Date.parse(b.hidden_at ?? "") - Date.parse(a.hidden_at ?? ""));
   if (hidden.length === 0) return null;
   return (
-    <div className="mt-4 text-[12px] text-muted-foreground">
+    <div className="mt-4 text-meta text-muted-foreground">
       <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex items-center gap-1 hover:text-foreground">
         <ChevronRight className={`size-3.5 transition-transform ${open ? "rotate-90" : ""}`} />
         {hidden.length} hidden

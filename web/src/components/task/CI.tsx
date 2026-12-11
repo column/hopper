@@ -15,14 +15,14 @@ export function CI({ pr, notes }: { pr?: PRView; notes: Note[] }) {
   for (const n of notes) if (n.source === "ci_failed" && n.url) runs.set(n.body, n.url);
   return (
     <div>
-      <h3 className="mb-1 text-[12px] text-muted-foreground">CI</h3>
-      <a href={pr.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-[14px] underline-offset-2 hover:underline">
+      <h3 className="mb-1 text-meta text-muted-foreground">CI</h3>
+      <a href={pr.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-body underline-offset-2 hover:underline">
         <span className={tone[pr.ci]}>{ciText(pr.ci)}</span>
         <span className="text-muted-foreground">&nbsp;· PR #{pr.number}</span>
         <ArrowUpRight className="size-3 text-muted-foreground" />
       </a>
       {pr.failing.length > 0 && (
-        <ul className="mt-1.5 grid gap-1 text-[13px]">
+        <ul className="mt-1.5 grid gap-1 text-note">
           {pr.failing.map((name) => {
             const url = runs.get(name);
             return (
