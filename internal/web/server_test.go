@@ -363,6 +363,7 @@ func TestParentsAreRelayed(t *testing.T) {
 	h.do(call{method: "POST", path: "/api/parents", body: `{"ref":"ENG-1"}`, cookie: h.cookie, header: write})
 	h.do(call{method: "POST", path: "/api/parents/create", body: `{"title":"x","project":"Infra"}`, cookie: h.cookie, header: write})
 	h.do(call{method: "DELETE", path: "/api/parents/p%2F1", cookie: h.cookie, header: write})
+	h.do(call{method: "POST", path: "/api/parents/p-1/repo", body: `{"repo":"hopper"}`, cookie: h.cookie, header: write})
 	resp, _ := h.do(call{method: "DELETE", path: "/api/parents/p-1", cookie: h.cookie})
 	if resp.StatusCode != http.StatusForbidden {
 		t.Errorf("an untrack without the page's Origin: %d", resp.StatusCode)
@@ -372,6 +373,7 @@ func TestParentsAreRelayed(t *testing.T) {
 		{"POST", "/v1/parents", `{"ref":"ENG-1"}`},
 		{"POST", "/v1/parents/create", `{"title":"x","project":"Infra"}`},
 		{"DELETE", "/v1/parents/p%2F1", ""},
+		{"POST", "/v1/parents/p-1/repo", `{"repo":"hopper"}`},
 	}
 	if got := h.relayed(); !slices.Equal(got, want) {
 		t.Errorf("relayed %+v, want %+v", got, want)

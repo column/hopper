@@ -43,6 +43,19 @@ func TestTrackListAndUntrackOverHTTP(t *testing.T) {
 	decodeResponse(t, h.do(http.MethodPost, "/v1/parents", h.token, `{"ticket":"ENG-1"}`), http.StatusBadRequest, nil)
 	decodeResponse(t, h.do(http.MethodPost, "/v1/parents", "", `{"ref":"ENG-1"}`), http.StatusUnauthorized, nil)
 
+	repoPath := "/v1/parents/" + tracked.ID + "/repo"
+	var set store.Parent
+	decodeResponse(t, h.do(http.MethodPost, repoPath, h.token, `{"repo":"hopper"}`), http.StatusOK, &set)
+	if set.Repo != "hopper" {
+		t.Errorf("repo set: %+v", set)
+	}
+	decodeResponse(t, h.do(http.MethodPost, repoPath, h.token, `{"repo":"nope"}`), http.StatusBadRequest, nil)
+	var cleared store.Parent
+	decodeResponse(t, h.do(http.MethodPost, repoPath, h.token, `{"repo":""}`), http.StatusOK, &cleared)
+	if cleared.ID != tracked.ID || cleared.Repo != "" {
+		t.Errorf("repo cleared: %+v", cleared)
+	}
+
 	var untracked store.Parent
 	decodeResponse(t, h.do(http.MethodDelete, "/v1/parents/"+tracked.ID, h.token, ""), http.StatusOK, &untracked)
 	if untracked.ID != tracked.ID || untracked.Tracked() {

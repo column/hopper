@@ -40,6 +40,18 @@ func (srv *Server) untrackParent(ctx context.Context, r *http.Request) (any, err
 	return srv.flow.UntrackParent(ctx, r.PathValue("id"))
 }
 
+// setParentRepo sets the repo a parent's unlabelled tickets run in; an empty
+// repo is the default.
+func (srv *Server) setParentRepo(ctx context.Context, r *http.Request) (any, error) {
+	var body struct {
+		Repo string `json:"repo"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		return nil, err
+	}
+	return srv.flow.SetParentRepo(ctx, r.PathValue("id"), body.Repo)
+}
+
 // Group is the tasks under one parent, most urgent first. Parent is nil for
 // the tasks under none.
 type Group struct {

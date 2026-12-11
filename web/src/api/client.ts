@@ -119,6 +119,8 @@ export interface Parent {
   kind: "issue" | "project";
   tracked_at?: string;
   untracked_at?: string;
+  // repo is where its tickets without a repo: label run; empty for the default.
+  repo?: string;
   // open_tasks is how many of its tasks are open, on the parents list only.
   open_tasks?: number;
 }
@@ -757,6 +759,12 @@ export function addTodo(taskId: string, text: string): Promise<Todo> {
 // untrackParent stops ingest for a parent; its tasks stay as they are.
 export function untrackParent(id: string): Promise<Parent> {
   return call<Parent>(`/api/parents/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+// setParentRepo sets the repo a parent's tickets without a repo: label run
+// in; an empty repo is the default.
+export function setParentRepo(id: string, repo: string): Promise<Parent> {
+  return call<Parent>(`/api/parents/${encodeURIComponent(id)}/repo`, { method: "POST", body: JSON.stringify({ repo }) });
 }
 
 // laterAction moves a later's ticket to Todo now (wake), or stops hopper

@@ -4,8 +4,8 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { createParent, type Parent, trackParent, untrackParent } from "~/api/client";
-import { keys, useParents } from "~/api/queries";
+import { type ChatRepo, createParent, type Parent, setParentRepo, trackParent, untrackParent } from "~/api/client";
+import { keys, useParents, useRepos } from "~/api/queries";
 import { Action, Actions, ErrorText } from "~/components/requests/common";
 import { Field, submitKeys } from "./fields";
 import { parentLabel, textLimit, titleLimit, tracked } from "./parents";
@@ -27,6 +27,7 @@ const another = "another";
 export function ParentForm({ onCancel }: Props) {
   const client = useQueryClient();
   const parents = useParents();
+  const repos = useRepos().data ?? [];
   const all = tracked(parents.data ?? []);
   const projects = all.filter((p) => p.kind === "project");
   const [mode, setMode] = useState<Mode>("track");
@@ -82,6 +83,18 @@ export function ParentForm({ onCancel }: Props) {
     }
   };
 
+  const changeRepo = async (p: Parent, repo: string) => {
+    setError("");
+    setDone("");
+    try {
+      const updated = await setParentRepo(p.id, repo);
+      setDone(`${parentLabel(updated)}'s tickets without a repo: label now run in ${updated.repo || "the default repo"}`);
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   const switchTo = (m: string) => {
     setMode(m as Mode);
     setError("");
@@ -92,9 +105,17 @@ export function ParentForm({ onCancel }: Props) {
     <div className="no-scrollbar h-full overflow-y-auto px-6 pt-5 pb-8">
       <h2 className="text-page font-medium text-blue-800 dark:text-white">Parents</h2>
       <p className="mt-1.5 text-note text-muted-foreground">
-        Each Todo ticket under a tracked parent, with no sub-issues, becomes a queued task.
+        Each Todo ticket under a tracked parent, with no sub-issues, becomes a queued task. It runs in its parent's repo, unless its own repo: label names
+        another.
       </p>
-      <ParentList parents={all} loading={parents.isPending} loadError={parents.error?.message ?? ""} onUntrack={(p) => void untrack(p)} />
+      <ParentList
+        parents={all}
+        repos={repos}
+        loading={parents.isPending}
+        loadError={parents.error?.message ?? ""}
+        onUntrack={(p) => void untrack(p)}
+        onRepo={(p, repo) => void changeRepo(p, repo)}
+      />
       <h3 className="mt-6 text-body font-medium">Add a parent</h3>
       <Tabs value={mode} onValueChange={switchTo} className="mt-3">
         <TabsList>
@@ -179,9 +200,20 @@ export function ParentForm({ onCancel }: Props) {
 
 interface ListProps {
   parents: Parent[];
+  repos: ChatRepo[];
   loading: boolean;
   loadError: string;
   onUntrack: (p: Parent) => void;
+  onRepo: (p: Parent, repo: string) => void;
+}
+
+// defaultRepo is the repo choice that clears a parent's repo, since a select
+// item can't have an empty value.
+const defaultRepo = " default";
+
+function defaultLabel(repos: ChatRepo[]): string {
+  const def = repos.find((r) => r.default)?.name;
+  return def ? `default (${def})` : "default";
 }
 
 function openTasks(n = 0): string {
@@ -189,8 +221,8 @@ function openTasks(n = 0): string {
 }
 
 // ParentList is the tracked parents, the longest tracked first, with how many
-// of each one's tasks are open.
-function ParentList({ parents, loading, loadError, onUntrack }: ListProps) {
+// of each one's tasks are open and the repo its tickets run in.
+function ParentList({ parents, repos, loading, loadError, onUntrack, onRepo }: ListProps) {
   const [confirming, setConfirming] = useState("");
   if (loadError) return <ErrorText>Can't load the parents: {loadError}</ErrorText>;
   if (loading) return <p className="mt-4 text-note text-muted-foreground">Loading…</p>;
@@ -204,6 +236,19 @@ function ParentList({ parents, loading, loadError, onUntrack }: ListProps) {
             {p.title}
           </span>
           <span className="shrink-0 text-meta text-muted-foreground">{openTasks(p.open_tasks)}</span>
+          <Select value={p.repo || defaultRepo} onValueChange={(v) => onRepo(p, v === defaultRepo ? "" : v)}>
+            <SelectTrigger size="sm" variant="outline" aria-label={`Repo ${parentLabel(p)}'s tickets run in`} className="w-40 shrink-0 font-normal">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent position="popper" align="end">
+              <SelectItem value={defaultRepo}>{defaultLabel(repos)}</SelectItem>
+              {repos.map((r) => (
+                <SelectItem key={r.name} value={r.name}>
+                  {r.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
           {confirming === p.id ? (
             <span className="flex shrink-0 gap-1.5">
               <Action
