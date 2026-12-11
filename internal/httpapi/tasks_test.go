@@ -77,7 +77,7 @@ func TestQuickTaskOverHTTP(t *testing.T) {
 	h := newHarness(t, Config{Dev: true})
 	fake := h.withLinear()
 	fake.AddIssue(fakelinear.Issue{Identifier: "ENG-1", Title: "Phase 1", State: "In Progress"})
-	parent, err := h.flow.TrackParent(ctx, "ENG-1")
+	parent, err := h.flow.TrackParent(ctx, "ENG-1", "")
 	if err != nil {
 		t.Fatal(err)
 	}

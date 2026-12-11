@@ -8,7 +8,7 @@ import { StageChip } from "~/components/task/StageChip";
 import { age } from "~/lib/time";
 import { openCards, stateOrder } from "./order";
 
-const groupTitles: Record<State, string> = { "needs you": "Needs you", working: "Working", later: "Later" };
+const groupTitles: Record<State, string> = { "needs you": "Needs you", working: "Working", waiting: "Waiting" };
 
 interface Props {
   tasks: Row[];
@@ -44,7 +44,7 @@ export function QueueList({ tasks, selectedId, sent, now, onSelect }: Props) {
   if (tasks.length === 0) {
     return (
       <div className="grid gap-1.5 p-4 text-note text-muted-foreground">
-        <p>Nothing needs you or is working: c starts a chat, n files a task, p shows the parents, l what waits for later</p>
+        <p>Nothing needs you, is working or is waiting: c starts a chat, n files a task, p shows the parents, l the tickets scheduled for later</p>
         <p className="text-meta text-muted-foreground/70">j/k moves through the queue</p>
       </div>
     );

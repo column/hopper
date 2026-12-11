@@ -74,7 +74,7 @@ type TaskDetail struct {
 	Plan *workflow.PlanView `json:"plan,omitempty"`
 }
 
-var stateOrder = map[task.State]int{task.NeedsYou: 0, task.Working: 1, task.Later: 2}
+var stateOrder = map[task.State]int{task.NeedsYou: 0, task.Working: 1, task.Waiting: 2}
 
 func (srv *Server) view(ctx context.Context, _ *http.Request) (any, error) {
 	seq, err := srv.store.LastEventSeq(ctx)

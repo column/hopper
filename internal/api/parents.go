@@ -9,7 +9,8 @@ import (
 
 func (srv *Server) parentTrack(ctx context.Context, params json.RawMessage) (any, error) {
 	var p struct {
-		Ref string `json:"ref"`
+		Ref  string `json:"ref"`
+		Repo string `json:"repo"`
 	}
 	if err := decode(params, &p); err != nil {
 		return nil, err
@@ -17,7 +18,21 @@ func (srv *Server) parentTrack(ctx context.Context, params json.RawMessage) (any
 	if err := required("ref", p.Ref); err != nil {
 		return nil, err
 	}
-	return srv.flow.TrackParent(ctx, p.Ref)
+	return srv.flow.TrackParent(ctx, p.Ref, p.Repo)
+}
+
+func (srv *Server) parentSetRepo(ctx context.Context, params json.RawMessage) (any, error) {
+	var p struct {
+		Ref  string `json:"ref"`
+		Repo string `json:"repo"`
+	}
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	if err := required("ref", p.Ref); err != nil {
+		return nil, err
+	}
+	return srv.flow.SetParentRepo(ctx, p.Ref, p.Repo)
 }
 
 func (srv *Server) parentCreate(ctx context.Context, params json.RawMessage) (any, error) {

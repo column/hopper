@@ -37,7 +37,7 @@ func newPlanTaskRig(t *testing.T) (*startRig, *fakelinear.Server, *store.Task) {
 	fake := r.withLinear()
 	fake.AddProject(fakelinear.Project{ID: "proj-1", SlugID: "89204bfeef75", Name: "Hopper"})
 	fake.AddLabel("repo:hopper")
-	if _, err := r.flow.TrackParent(r.ctx, "89204bfeef75"); err != nil {
+	if _, err := r.flow.TrackParent(r.ctx, "89204bfeef75", ""); err != nil {
 		t.Fatal(err)
 	}
 	r.flow.docsDir = t.TempDir()

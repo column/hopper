@@ -153,7 +153,7 @@ func TestOpenMigratesAVersionSixDatabaseAndKeepsItsRows(t *testing.T) {
 			t.Errorf("table %s: %v", table, err)
 		}
 	}
-	if got := appliedMigrations(t, s); !slices.Equal(got, []string{"baseline", "workflow_parity", "brief_todo", "chat_keep_worktree", "reply", "landed", "grant", "approval", "run_grant", "doc_hidden", "todo", "later", "plan", "living_plan", "plan_auto", "retro"}) {
+	if got := appliedMigrations(t, s); !slices.Equal(got, []string{"baseline", "workflow_parity", "brief_todo", "chat_keep_worktree", "reply", "landed", "grant", "approval", "run_grant", "doc_hidden", "todo", "later", "plan", "living_plan", "plan_auto", "retro", "parent_repo", "drop_snooze"}) {
 		t.Errorf("applied = %v", got)
 	}
 	var legacy int
@@ -256,8 +256,8 @@ func TestOpenRefusesADatabaseNewerThanTheBinary(t *testing.T) {
 		"schema_migrations": {
 			seed: `
 CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL);
-INSERT INTO schema_migrations VALUES (1, 'baseline', ''), (2, 'workflow_parity', ''), (3, 'brief_todo', ''), (4, 'chat_keep_worktree', ''), (5, 'reply', ''), (6, 'landed', ''), (7, 'grant', ''), (8, 'approval', ''), (9, 'run_grant', ''), (10, 'doc_hidden', ''), (11, 'todo', ''), (12, 'later', ''), (13, 'plan', ''), (14, 'living_plan', ''), (15, 'plan_auto', ''), (16, 'retro', ''), (17, 'from_the_future', '');`,
-			want: "database schema version 17 is newer than this hopper understands (16)",
+INSERT INTO schema_migrations VALUES (1, 'baseline', ''), (2, 'workflow_parity', ''), (3, 'brief_todo', ''), (4, 'chat_keep_worktree', ''), (5, 'reply', ''), (6, 'landed', ''), (7, 'grant', ''), (8, 'approval', ''), (9, 'run_grant', ''), (10, 'doc_hidden', ''), (11, 'todo', ''), (12, 'later', ''), (13, 'plan', ''), (14, 'living_plan', ''), (15, 'plan_auto', ''), (16, 'retro', ''), (17, 'parent_repo', ''), (18, 'drop_snooze', ''), (19, 'from_the_future', '');`,
+			want: "database schema version 19 is newer than this hopper understands (18)",
 		},
 	}
 	for name, c := range cases {
@@ -339,8 +339,19 @@ VALUES (
 			continue
 		}
 		updated = append(updated, e.TaskID)
-		// Unknown fields fail, so a misspelt key shows even when its value is zero.
-		dec := json.NewDecoder(bytes.NewReader(e.Payload))
+		// Unknown fields fail, so a misspelt key shows even when its value is
+		// zero. The snooze columns these events carry were dropped since.
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(e.Payload, &fields); err != nil {
+			t.Fatalf("event %d: %v", e.Seq, err)
+		}
+		delete(fields, "snooze_until")
+		delete(fields, "snooze_reason")
+		payload, err := json.Marshal(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dec := json.NewDecoder(bytes.NewReader(payload))
 		dec.DisallowUnknownFields()
 		var fromEvent Task
 		if err := dec.Decode(&fromEvent); err != nil {

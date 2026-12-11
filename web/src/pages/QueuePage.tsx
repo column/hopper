@@ -13,7 +13,7 @@ import { ParentForm } from "~/chat/ParentForm";
 import { QueueActions } from "~/chat/QueueActions";
 import { QuickTaskForm } from "~/chat/QuickTaskForm";
 import { noCardNote, noteKey } from "~/components/queue/nocard";
-import { nextWaiting, openCards, orderTasks, queued } from "~/components/queue/order";
+import { nextWaiting, openCards, orderTasks } from "~/components/queue/order";
 import { Appear } from "~/components/action/grow";
 import { QueueList } from "~/components/queue/QueueList";
 import { ErrorText } from "~/components/requests/common";
@@ -59,16 +59,14 @@ export function QueuePage({ review = false }: { review?: boolean }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [watched, setWatched] = useState<Request | null>(null);
   // composing is the pane open in place of the task: a new chat or task, the
-  // settings, parents, or what waits for later.
+  // settings, parents, or the tickets scheduled for later.
   const [composing, setComposing] = useState<"chat" | "task" | "plan" | "parent" | "later" | "settings" | null>(null);
   // movedTo is the task the page moved to by itself, which fades in.
   const [movedTo, setMovedTo] = useState<string | null>(null);
 
   const tasks = useMemo(() => orderTasks(view.data?.rows ?? []), [view.data]);
-  const inQueue = useMemo(() => queued(tasks), [tasks]);
-  const held = tasks.filter((t) => t.state === "later");
   const laters = view.data?.laters ?? [];
-  const waiting = view.data ? inQueue.filter((t) => t.state === "needs you").length : null;
+  const waiting = view.data ? tasks.filter((t) => t.state === "needs you").length : null;
   useEffect(() => {
     if (waiting !== null) void showBadge(navigator, waiting);
   }, [waiting]);
@@ -187,10 +185,10 @@ export function QueuePage({ review = false }: { review?: boolean }) {
             onNewParent={() => setComposing("parent")}
             onLater={() => setComposing("later")}
             onSettings={() => setComposing("settings")}
-            later={held.length + laters.length}
+            later={laters.length}
           />
           <QueueStatus now={now} />
-          {view.data && <QueueList tasks={inQueue} selectedId={row?.id ?? null} sent={sent} now={now} onSelect={pick} />}
+          {view.data && <QueueList tasks={tasks} selectedId={row?.id ?? null} sent={sent} now={now} onSelect={pick} />}
         </ResizablePanel>
         <ResizableHandle className={HANDLE} />
         <ResizablePanel id="task" defaultSize="78%" minSize="480px" className={PANE}>
@@ -199,7 +197,7 @@ export function QueuePage({ review = false }: { review?: boolean }) {
           {composing === "plan" && <NewPlanForm selected={row} onStarted={(r) => pick(r.id)} onCancel={() => setComposing(null)} />}
           {composing === "parent" && <ParentForm onCancel={() => setComposing(null)} />}
           {composing === "settings" && <SettingsPane now={now} onClose={() => setComposing(null)} />}
-          {composing === "later" && <LaterPane held={held} laters={laters} now={now} onPick={pick} onClose={() => setComposing(null)} />}
+          {composing === "later" && <LaterPane laters={laters} now={now} onClose={() => setComposing(null)} />}
           {row && !composing && review && <CritView key={row.id} row={row} detail={detail.data ?? null} />}
           {row && !composing && !review && (
             <PaneSwitch key={row.id} moved={movedTo === row.id}>

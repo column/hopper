@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -33,8 +34,11 @@ type Parent struct {
 	Title         string     `json:"title"`
 	Kind          ParentKind `json:"kind"`
 	CommentCursor string     `json:"comment_cursor,omitempty"`
-	TrackedAt     time.Time  `json:"tracked_at"`
-	UntrackedAt   time.Time  `json:"untracked_at,omitzero"`
+	// Repo is where its tickets' tasks run unless a ticket's repo:<name>
+	// label says otherwise; empty is the config's default_repo.
+	Repo        string    `json:"repo,omitempty"`
+	TrackedAt   time.Time `json:"tracked_at"`
+	UntrackedAt time.Time `json:"untracked_at,omitzero"`
 }
 
 func (p *Parent) Tracked() bool {
@@ -45,7 +49,7 @@ type ParentFilter struct {
 	IncludeUntracked bool
 }
 
-const parentColumns = `id, linear_id, ticket, title, kind, comment_cursor, tracked_at, untracked_at`
+const parentColumns = `id, linear_id, ticket, title, kind, comment_cursor, repo, tracked_at, untracked_at`
 
 // TrackParent tracks p. A parent tracked before under the same Linear ID is
 // tracked again, keeping its ID and its tasks; one tracked now is returned as
@@ -82,6 +86,7 @@ LIMIT 1`, p.LinearID))
 			return nil
 		default:
 			existing.Ticket, existing.Title = p.Ticket, p.Title
+			existing.Repo = cmp.Or(p.Repo, existing.Repo)
 			existing.TrackedAt = storedTime(now)
 			existing.UntrackedAt = time.Time{}
 			if err := writeParent(ctx, tx, existing, false); err != nil {
@@ -199,12 +204,12 @@ func writeParent(
 	p *Parent,
 	insert bool,
 ) error {
-	values := []any{p.ID, p.LinearID, p.Ticket, p.Title, p.Kind, p.CommentCursor, formatTime(p.TrackedAt), formatTime(p.UntrackedAt)}
+	values := []any{p.ID, p.LinearID, p.Ticket, p.Title, p.Kind, p.CommentCursor, p.Repo, formatTime(p.TrackedAt), formatTime(p.UntrackedAt)}
 	var err error
 	if insert {
 		_, err = tx.ExecContext(ctx, `
 INSERT INTO parent (`+parentColumns+`)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, values...)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, values...)
 	} else {
 		_, err = tx.ExecContext(ctx, `
 UPDATE parent
@@ -214,6 +219,7 @@ SET
     title = ?,
     kind = ?,
     comment_cursor = ?,
+    repo = ?,
     tracked_at = ?,
     untracked_at = ?
 WHERE id = ?`, append(values[1:], p.ID)...)
@@ -244,7 +250,7 @@ func scanParent(row rowScanner) (*Parent, error) {
 		p                  Parent
 		tracked, untracked string
 	)
-	err := row.Scan(&p.ID, &p.LinearID, &p.Ticket, &p.Title, &p.Kind, &p.CommentCursor, &tracked, &untracked)
+	err := row.Scan(&p.ID, &p.LinearID, &p.Ticket, &p.Title, &p.Kind, &p.CommentCursor, &p.Repo, &tracked, &untracked)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}

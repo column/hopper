@@ -21,7 +21,7 @@ func (srv *Server) trackParent(ctx context.Context, r *http.Request) (any, error
 	if err := decodeBody(r, &body); err != nil {
 		return nil, err
 	}
-	return srv.flow.TrackParent(ctx, body.Ref)
+	return srv.flow.TrackParent(ctx, body.Ref, "")
 }
 
 func (srv *Server) createParent(ctx context.Context, r *http.Request) (any, error) {

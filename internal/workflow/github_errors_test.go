@@ -57,7 +57,7 @@ func TestAFailingLookAtGitHubReachesBenOnce(t *testing.T) {
 	if cards := r.errorCards(); len(cards) != 0 {
 		t.Errorf("a dismissed card came back while GitHub still fails: %+v", cards)
 	}
-	if v := r.view(r.task.ID); v.State != "later" || v.Reason != "Waiting on GitHub: look at the PR: github graphql: Resource not accessible by personal access token" {
+	if v := r.view(r.task.ID); v.State != "waiting" || v.Reason != "Waiting on GitHub: look at the PR: github graphql: Resource not accessible by personal access token" {
 		t.Errorf("view = %s %q, want waiting on GitHub", v.State, v.Reason)
 	}
 

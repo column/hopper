@@ -238,3 +238,8 @@ func bensTodo(t store.Todo) string {
 		"Do it as part of this task, then `hopper todo done " + t.ID + "`; if it can't or shouldn't be done, " +
 		"`hopper todo drop " + t.ID + " --reason \"...\"` and say why."
 }
+
+// waitOver wakes a session whose `hopper wait --until` has come.
+func waitOver(why string) string {
+	return "Wait over: " + why
+}

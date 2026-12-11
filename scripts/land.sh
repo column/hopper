@@ -22,6 +22,14 @@ base=$(git rev-parse --verify "origin/main^{commit}")
 git merge-base --is-ancestor "$base" HEAD ||
 	refuse "HEAD is not on top of origin/main; run git rebase origin/main first"
 
+# make test skips -race for speed, so the race detector runs here, on what
+# lands. On macOS its runtime crashes or spins in forked children, so it runs
+# there only with RACE=1.
+if [ "$(uname -s)" != Darwin ] || [ "${RACE:-}" = 1 ]; then
+	echo "land: make test with -race first"
+	RACE=1 scripts/test.sh || refuse "the tests failed with -race; fix them, or the race, and land again"
+fi
+
 sq=$(git commit-tree "HEAD^{tree}" -p "$base" -m "$title" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>")
 stat=$(git diff --stat "$base" "$sq")
 [ -n "$stat" ] || refuse "the squash changes nothing against origin/main"

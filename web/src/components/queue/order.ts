@@ -8,13 +8,9 @@ function firstAsked(row: Row): number {
   return Math.min(...row.requests.map((r) => Date.parse(r.created_at)));
 }
 
-export const stateOrder: State[] = ["needs you", "working", "later"];
-
-// queued is the rows the queue shows: those held on something other than Ben
-// or an agent are in the Later pane instead.
-export function queued(rows: Row[]): Row[] {
-  return rows.filter((r) => r.state !== "later");
-}
+// stateOrder is the queue's groups, top to bottom: waiting is the tasks held
+// on something other than Ben or an agent, below the ones being worked.
+export const stateOrder: State[] = ["needs you", "working", "waiting"];
 
 // orderTasks lists each task once, grouped by state in stateOrder: those with
 // cards first within needs you, the longest waiting at the top, then the

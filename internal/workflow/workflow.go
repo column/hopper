@@ -672,7 +672,11 @@ func (s *Service) taskView(ctx context.Context, t store.Task, q *startQueue) (Ta
 			in.Asks = append(in.Asks, task.Request{Title: w.Reason, CreatedAt: w.CreatedAt})
 			continue
 		}
-		in.Waits = append(in.Waits, task.Wait{Reason: w.Reason, Since: w.CreatedAt})
+		reason := w.Reason
+		if w.Kind == store.WaitDate {
+			reason = dateWaitReason(w, s.now())
+		}
+		in.Waits = append(in.Waits, task.Wait{Reason: reason, Since: w.CreatedAt})
 	}
 	for _, sess := range sessions {
 		in.Sessions = append(in.Sessions, task.Session{Running: sess.TurnState == store.TurnRunning, LastEventAt: sess.LastEventAt})

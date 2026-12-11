@@ -11,10 +11,11 @@ type State string
 const (
 	NeedsYou State = "needs you"
 	Working  State = "working"
-	// Later is a task held on something other than Ben or an agent: CI,
-	// reviewers, a merge, a blocker, a run on the laptop, or its turn to
-	// start. The page keeps it out of the queue, in its Later pane.
-	Later State = "later"
+	// Waiting is a task held on something other than Ben or an agent: CI,
+	// reviewers, a merge, a blocker, a run on the laptop, a time (hopper
+	// wait), or its turn to start. The page keeps it out of the queue, in its
+	// Waiting pane.
+	Waiting State = "waiting"
 )
 
 type Session struct {
@@ -78,8 +79,9 @@ const (
 )
 
 // Reduce is the only place a task's state is computed; state is never stored.
-// The rules are DESIGN.md's "State (the reducer)" table, in order. Snoozes
-// (1) are not built yet.
+// The rules are DESIGN.md's "State (the reducer)" table, in order. Ben's
+// snooze (1) is not a rule of its own: a task held until a time is a date
+// wait, which shows as waiting.
 func Reduce(in Input) Verdict {
 	if asks := append(slices.Clone(in.OpenRequests), in.Asks...); len(asks) > 0 {
 		oldest := slices.MinFunc(asks, func(a, b Request) int { return a.CreatedAt.Compare(b.CreatedAt) })
@@ -90,11 +92,11 @@ func Reduce(in Input) Verdict {
 		return Verdict{Working, workingReason(in.Stage, in.BriefTodo), lastEvent(in.CreatedAt, running)}
 	}
 	if in.Paused != "" {
-		return Verdict{Later, "Paused: " + in.Paused, in.PausedAt}
+		return Verdict{Waiting, "Paused: " + in.Paused, in.PausedAt}
 	}
 	if len(in.Waits) > 0 {
 		oldest := slices.MinFunc(in.Waits, func(a, b Wait) int { return a.Since.Compare(b.Since) })
-		return Verdict{Later, countMore(oldest.Reason, len(in.Waits)), oldest.Since}
+		return Verdict{Waiting, countMore(oldest.Reason, len(in.Waits)), oldest.Since}
 	}
 	if in.AgentReview != "" {
 		return Verdict{Working, in.AgentReview, lastEvent(in.CreatedAt, in.Sessions)}
@@ -104,7 +106,7 @@ func Reduce(in Input) Verdict {
 			return Verdict{NeedsYou, "Not started: " + in.StartFailed, in.CreatedAt}
 		}
 		if in.OverCap {
-			return Verdict{Later, ReasonInLine, in.CreatedAt}
+			return Verdict{Waiting, ReasonInLine, in.CreatedAt}
 		}
 		return Verdict{Working, ReasonStarting, in.CreatedAt}
 	}
@@ -142,7 +144,7 @@ func planIdle(in Input) Verdict {
 	case "filing":
 		return Verdict{Working, ReasonFiling, since}
 	case "implementing":
-		return Verdict{Later, ReasonImplementing, since}
+		return Verdict{Waiting, ReasonImplementing, since}
 	case "done":
 		return Verdict{NeedsYou, ReasonPlanDone, since}
 	}

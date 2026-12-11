@@ -27,7 +27,7 @@ build-all: web
 	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -ldflags "$(LDFLAGS)" -o bin/hopper-darwin-arm64 ./cmd/hopper
 
 # Tests the packages this branch changes; scripts/test.sh has the rules.
-# ALL=1 runs everything, PKGS names packages, RACE=1 adds -race on macOS.
+# ALL=1 runs everything, PKGS names packages, RACE=1 adds -race (make land does).
 test: export PKGS := $(PKGS)
 test: export ALL := $(ALL)
 test: export RACE := $(RACE)
@@ -99,5 +99,6 @@ deploy-local:
 # Lands this branch on main as one squash: make land TITLE="ENG-123: What it does"
 # AGENTS.md has the rules.
 land: export TITLE := $(TITLE)
+land: export RACE := $(RACE)
 land:
 	scripts/land.sh "$$TITLE"

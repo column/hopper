@@ -31,7 +31,7 @@ func newPlanRig(t *testing.T) (*startRig, *fakelinear.Server) {
 	fake.AddIssue(fakelinear.Issue{Identifier: "ENG-50", Title: "Elsewhere", State: "In Progress"})
 	fake.AddLabel("repo:trellis")
 	fake.AddLabel("repo:hopper")
-	if _, err := r.flow.TrackParent(r.ctx, "ENG-1"); err != nil {
+	if _, err := r.flow.TrackParent(r.ctx, "ENG-1", ""); err != nil {
 		t.Fatal(err)
 	}
 	return r, fake
@@ -246,7 +246,7 @@ func TestFilePlanRefusesAnUnknownRepoNoRepoOrABadFile(t *testing.T) {
 	r := newChatRig(t, "")
 	fake := r.withLinear()
 	fake.AddIssue(fakelinear.Issue{Identifier: "ENG-1", Title: "Plan", State: "Backlog"})
-	if _, err := r.flow.TrackParent(r.ctx, "ENG-1"); err != nil {
+	if _, err := r.flow.TrackParent(r.ctx, "ENG-1", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.flow.FilePlan(r.ctx, PlanFiling{File: planFile()}); !errors.Is(err, validate.ErrInvalid) || !strings.Contains(err.Error(), `repo "trellis"`) {

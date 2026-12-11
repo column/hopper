@@ -14,6 +14,7 @@ import (
 	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/task"
 	"github.com/column/hopper/internal/testkit/fakelinear"
+	"github.com/column/hopper/internal/validate"
 	"github.com/column/hopper/internal/workflow"
 )
 
@@ -39,7 +40,7 @@ func newRig(t *testing.T) *rig {
 			t.Error(err)
 		}
 	})
-	cfg, err := config.Parse([]byte("default_repo: hopper\nrepos:\n  hopper: {path: /src/hopper}\n"))
+	cfg, err := config.Parse([]byte("default_repo: hopper\nrepos:\n  hopper: {path: /src/hopper}\n  column: {path: /src/column}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +55,7 @@ func newRig(t *testing.T) *rig {
 
 func (r *rig) track(ref string) *store.Parent {
 	r.t.Helper()
-	p, err := r.flow.TrackParent(r.ctx, ref)
+	p, err := r.flow.TrackParent(r.ctx, ref, "")
 	if err != nil {
 		r.t.Fatalf("track %s: %v", ref, err)
 	}
@@ -190,7 +191,7 @@ func TestAPassQueuesEligibleTicketsAndHoldsBlockedOnes(t *testing.T) {
 	if got := r.waits(tasks["ENG-3"].ID); !slices.Equal(got, []string{"ENG-9"}) {
 		t.Errorf("ENG-3 waits on %v", got)
 	}
-	if v := r.view(tasks["ENG-3"]); v.State != task.Later || v.Reason != "Blocked by ENG-9" {
+	if v := r.view(tasks["ENG-3"]); v.State != task.Waiting || v.Reason != "Blocked by ENG-9" {
 		t.Errorf("ENG-3 is %s: %s", v.State, v.Reason)
 	}
 	if v := r.view(tasks["ENG-2"]); v.State != task.Working || v.Reason != task.ReasonStarting {
@@ -312,6 +313,35 @@ func TestAQueuedTasksRepoFollowsItsLabel(t *testing.T) {
 	r.poll()
 	if got := r.tasks()["ENG-2"].Repo; got != started.Repo {
 		t.Errorf("a started task's repo became %q", got)
+	}
+}
+
+func TestAParentsRepoIsWhereItsUnlabelledTicketsRun(t *testing.T) {
+	r := newRig(t)
+	parentWithEveryKindOfChild(r.fake)
+	if _, err := r.flow.TrackParent(r.ctx, "ENG-1", "trellis"); !errors.Is(err, validate.ErrInvalid) {
+		t.Errorf("a repo not in the config: %v", err)
+	}
+	p, err := r.flow.TrackParent(r.ctx, "ENG-1", "Column")
+	if err != nil || p.Repo != "column" {
+		t.Fatalf("track = %+v, %v", p, err)
+	}
+	r.poll()
+	if got := r.tasks(); got["ENG-2"].Repo != "column" || got["ENG-7"].Repo != "trellis" {
+		t.Errorf("ENG-2 runs in %q, want the parent's; ENG-7 in %q, want its label's", got["ENG-2"].Repo, got["ENG-7"].Repo)
+	}
+	if again := r.track("ENG-1"); again.Repo != "column" {
+		t.Errorf("tracking it again lost its repo: %+v", again)
+	}
+
+	started := r.tasks()["ENG-3"]
+	r.setStage(started.ID, store.StageCoding)
+	if _, err := r.flow.SetParentRepo(r.ctx, "ENG-1", ""); err != nil {
+		t.Fatal(err)
+	}
+	r.poll()
+	if got := r.tasks(); got["ENG-2"].Repo != "" || got["ENG-3"].Repo != "column" {
+		t.Errorf("after clearing: ENG-2 runs in %q, want the default; started ENG-3 in %q, want where it started", got["ENG-2"].Repo, got["ENG-3"].Repo)
 	}
 }
 
@@ -437,7 +467,7 @@ func TestATicketThatIsNotReadyHoldsItsQueuedTask(t *testing.T) {
 
 	r.fake.SetState("ENG-2", "Backlog")
 	r.poll()
-	if v := r.view(r.tasks()["ENG-2"]); v.State != task.Later || v.Reason != "Not in Todo (Backlog)" {
+	if v := r.view(r.tasks()["ENG-2"]); v.State != task.Waiting || v.Reason != "Not in Todo (Backlog)" {
 		t.Errorf("a held task is %s: %s", v.State, v.Reason)
 	}
 
@@ -512,7 +542,7 @@ func TestANewTicketWhoseBlockersAreUnknownStartsHeld(t *testing.T) {
 	if got := r.waits(tangled.ID); !slices.Equal(got, []string{"unknown"}) {
 		t.Fatalf("ENG-2 waits on %v", got)
 	}
-	if v := r.view(tangled); v.State != task.Later || v.Reason != "Blockers not read from Linear yet" {
+	if v := r.view(tangled); v.State != task.Waiting || v.Reason != "Blockers not read from Linear yet" {
 		t.Errorf("ENG-2 is %s: %s", v.State, v.Reason)
 	}
 

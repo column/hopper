@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -31,11 +32,16 @@ func (s *Service) IngestWake() <-chan struct{} {
 }
 
 // TrackParent tracks a parent issue, given as its ticket, or a project, given
-// as its URL, slug ID or UUID. Ingest reads it at once.
-func (s *Service) TrackParent(ctx context.Context, ref string) (*store.Parent, error) {
+// as its URL, slug ID or UUID, with the repo its tickets run in when it names
+// one. Ingest reads it at once.
+func (s *Service) TrackParent(ctx context.Context, ref, repo string) (*store.Parent, error) {
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
 		return nil, validate.Errorf("a ticket such as ENG-123 or a project URL is required")
+	}
+	repo, err := s.knownRepo(repo)
+	if err != nil {
+		return nil, err
 	}
 	if s.linear == nil {
 		return nil, errNoLinear
@@ -56,12 +62,56 @@ func (s *Service) TrackParent(ctx context.Context, ref string) (*store.Parent, e
 		}
 		p = store.Parent{LinearID: project.ID, Title: project.Name, Kind: store.ParentProject}
 	}
+	p.Repo = repo
 	tracked, err := s.store.TrackParent(ctx, p)
 	if err != nil {
 		return nil, err
 	}
+	if repo != "" && tracked.Repo != repo {
+		return s.SetParentRepo(ctx, tracked.ID, repo)
+	}
 	s.wakeIngest()
 	return tracked, nil
+}
+
+// SetParentRepo makes repo the one a tracked parent's tickets run in unless
+// a ticket's repo:<name> label says otherwise; empty is the config's
+// default_repo. Its queued tasks move with it at the next ingest.
+func (s *Service) SetParentRepo(ctx context.Context, ref, repo string) (*store.Parent, error) {
+	repo, err := s.knownRepo(repo)
+	if err != nil {
+		return nil, err
+	}
+	parents, err := s.store.ListParents(ctx, store.ParentFilter{})
+	if err != nil {
+		return nil, err
+	}
+	p, ok := findParent(parents, ref)
+	if !ok {
+		return nil, fmt.Errorf("tracked parent %q: %w", ref, store.ErrNotFound)
+	}
+	updated, err := s.store.UpdateParent(ctx, p.ID, store.EventParentUpdated, func(p *store.Parent) error {
+		p.Repo = repo
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	slog.Info("parent repo set", "parent", updated.ID, "repo", repo)
+	s.wakeIngest()
+	return updated, nil
+}
+
+// knownRepo is name, trimmed and lowercased, once the config has it.
+func (s *Service) knownRepo(name string) (string, error) {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "" {
+		return "", nil
+	}
+	if _, ok := s.config().Repo(name); !ok {
+		return "", validate.Errorf("repo %q is not in the daemon's config (repos: %v)", name, s.config().RepoNames())
+	}
+	return name, nil
 }
 
 func (s *Service) wakeIngest() {
@@ -294,7 +344,7 @@ func (s *Service) ApplyIssues(ctx context.Context, seen Seen) error {
 	for _, issue := range seen.Issues {
 		listed[issue.Identifier] = true
 		if t, ok := byTicket[issue.Identifier]; ok {
-			if err := s.syncTask(ctx, parent.ID, t, issue, slices.Contains(holds[t.ID][store.WaitTicket], ticketGone)); err != nil {
+			if err := s.syncTask(ctx, *parent, t, issue, slices.Contains(holds[t.ID][store.WaitTicket], ticketGone)); err != nil {
 				errs = append(errs, fmt.Errorf("bring %s up to date: %w", issue.Identifier, err))
 				continue
 			}
@@ -315,7 +365,7 @@ func (s *Service) ApplyIssues(ctx context.Context, seen Seen) error {
 		if !issue.BlockersKnown {
 			waits = []store.Wait{{Kind: store.WaitBlockedBy, Key: blockersUnknown, Reason: "Blockers not read from Linear yet"}}
 		}
-		t, err := s.ingestTicket(ctx, parent.ID, issue, waits)
+		t, err := s.ingestTicket(ctx, *parent, issue, waits)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("make a task of %s: %w", issue.Identifier, err))
 			continue
@@ -345,14 +395,14 @@ func (s *Service) ApplyIssues(ctx context.Context, seen Seen) error {
 // ingestTicket makes a queued task of a ticket. It makes none, and no error,
 // when the ticket has a task already: one made, say, by hand since the pass
 // listed the tasks.
-func (s *Service) ingestTicket(ctx context.Context, parentID string, issue linear.Issue, waits []store.Wait) (*store.Task, error) {
+func (s *Service) ingestTicket(ctx context.Context, parent store.Parent, issue linear.Issue, waits []store.Wait) (*store.Task, error) {
 	t, err := s.store.CreateTask(ctx, store.Task{
 		Kind:     store.TaskKindTask,
 		Stage:    store.StageQueued,
 		Ticket:   issue.Identifier,
 		Title:    issue.Title,
-		Repo:     linear.RepoFromLabels(issue.Labels),
-		ParentID: parentID,
+		Repo:     ticketRepo(parent, issue),
+		ParentID: parent.ID,
 	}, waits...)
 	if taken := new(store.TicketTakenError); errors.As(err, &taken) {
 		slog.Info("a ticket got a task while ingest was making one", "ticket", taken.Ticket, "task", taken.TaskID)
@@ -361,8 +411,14 @@ func (s *Service) ingestTicket(ctx context.Context, parentID string, issue linea
 	if err != nil {
 		return nil, err
 	}
-	slog.Info("ingested a ticket", "task", t.ID, "ticket", t.Ticket, "parent", parentID, "repo", t.Repo)
+	slog.Info("ingested a ticket", "task", t.ID, "ticket", t.Ticket, "parent", parent.ID, "repo", t.Repo)
 	return t, nil
+}
+
+// ticketRepo is the repo a ticket's task runs in: its repo:<name> label's,
+// else its parent's; empty is the config's default_repo.
+func ticketRepo(parent store.Parent, issue linear.Issue) string {
+	return cmp.Or(linear.RepoFromLabels(issue.Labels), parent.Repo)
 }
 
 // blockersUnknown keys the hold on a new task whose blockers could not all be
@@ -389,17 +445,19 @@ func notReady(issue linear.Issue) []store.Wait {
 }
 
 // syncTask brings an existing task's title from Linear. A queued task that
-// ingest made also takes its repo from the ticket's label, or the default
-// repo when there is none, and moves here when its ticket left its parent.
-func (s *Service) syncTask(ctx context.Context, parentID string, t store.Task, issue linear.Issue, gone bool) error {
+// ingest made also takes its repo from the ticket's label, else its parent's,
+// else the default repo, and moves here when its ticket left its parent.
+func (s *Service) syncTask(ctx context.Context, parent store.Parent, t store.Task, issue linear.Issue, gone bool) error {
 	if t.Stage == store.StageClosed {
 		return nil
 	}
+	parentID := parent.ID
 	ingested := t.Stage == store.StageQueued && t.ParentID != ""
-	repo := linear.RepoFromLabels(issue.Labels)
+	repo := ticketRepo(parent, issue)
 	retitle := issue.Title != "" && issue.Title != t.Title
-	relabel := ingested && repo != t.Repo
 	refile := ingested && gone && t.ParentID != parentID
+	// A ticket under two tracked parents takes its repo from its own.
+	relabel := ingested && (t.ParentID == parentID || refile) && repo != t.Repo
 	if !retitle && !relabel && !refile {
 		return nil
 	}

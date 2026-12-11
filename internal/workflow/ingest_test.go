@@ -25,17 +25,17 @@ func (r *startRig) withLinear() *fakelinear.Server {
 func TestTrackParentNeedsAKeyAndAParentLinearHas(t *testing.T) {
 	t.Parallel()
 	r := newStartRig(t, "")
-	if _, err := r.flow.TrackParent(r.ctx, "ENG-1"); !errors.Is(err, validate.ErrInvalid) || !strings.Contains(err.Error(), "LINEAR_API_KEY") {
+	if _, err := r.flow.TrackParent(r.ctx, "ENG-1", ""); !errors.Is(err, validate.ErrInvalid) || !strings.Contains(err.Error(), "LINEAR_API_KEY") {
 		t.Errorf("without a key: %v", err)
 	}
 	fake := r.withLinear()
 	fake.AddProject(fakelinear.Project{ID: "proj-1", SlugID: "89204bfeef75", Name: "Infra"})
 	for _, ref := range []string{"", "ENG-404", "https://linear.app/x/project/nothing-000000000000"} {
-		if _, err := r.flow.TrackParent(r.ctx, ref); !errors.Is(err, validate.ErrInvalid) {
+		if _, err := r.flow.TrackParent(r.ctx, ref, ""); !errors.Is(err, validate.ErrInvalid) {
 			t.Errorf("track %q: %v", ref, err)
 		}
 	}
-	p, err := r.flow.TrackParent(r.ctx, "89204bfeef75")
+	p, err := r.flow.TrackParent(r.ctx, "89204bfeef75", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestCreateParentFilesItInBacklogInTheProjectAndTracksIt(t *testing.T) {
 	fake := r.withLinear()
 	fake.AddProject(fakelinear.Project{ID: "proj-1", SlugID: "89204bfeef75", Name: "Infra"})
 	fake.AddProject(fakelinear.Project{ID: "proj-2", SlugID: "aaaabbbbcccc", Name: "Payments"})
-	if _, err := r.flow.TrackParent(r.ctx, "89204bfeef75"); err != nil {
+	if _, err := r.flow.TrackParent(r.ctx, "89204bfeef75", ""); err != nil {
 		t.Fatal(err)
 	}
 	for _, n := range []NewParent{{Project: "infra"}, {Title: "x"}, {Title: "x", Project: "https://linear.app/x/project/nothing-000000000000"}} {
@@ -185,7 +185,7 @@ func TestIngestLeavesATicketThatGotATaskMeanwhile(t *testing.T) {
 	r := newStartRig(t, "")
 	byHand := r.queue("ENG-2", "by hand")
 	issue := linear.Issue{Identifier: "ENG-2", Title: "Ready", State: "Todo", BlockersKnown: true}
-	got, err := r.flow.ingestTicket(r.ctx, "p-1", issue, nil)
+	got, err := r.flow.ingestTicket(r.ctx, store.Parent{ID: "p-1"}, issue, nil)
 	if got != nil || err != nil {
 		t.Fatalf("ingestTicket = %+v, %v", got, err)
 	}

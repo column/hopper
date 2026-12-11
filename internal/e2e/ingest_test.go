@@ -82,14 +82,14 @@ func TestIngest(t *testing.T) {
 				t.Errorf("ENG-2 row = %+v", r)
 			}
 		case "ENG-3":
-			if r.Stage != "queued" || r.State != "later" || r.Reason != "Blocked by ENG-9" {
+			if r.Stage != "queued" || r.State != "waiting" || r.Reason != "Blocked by ENG-9" {
 				t.Errorf("ENG-3 row = %+v", r)
 			}
 		default:
 			t.Errorf("unexpected row %+v", r)
 		}
 	}
-	if out := d.hopper("parent", "ls"); !regexp.MustCompile(parent + `\s+issue\s+ENG-1\s+2\s`).MatchString(out) {
+	if out := d.hopper("parent", "ls"); !regexp.MustCompile(parent + `\s+issue\s+ENG-1\s+-\s+2\s`).MatchString(out) {
 		t.Errorf("hopper parent ls printed:\n%s", out)
 	}
 

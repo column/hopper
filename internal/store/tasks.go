@@ -42,21 +42,19 @@ const (
 )
 
 type Task struct {
-	ID           string    `json:"id"`
-	Kind         TaskKind  `json:"kind"`
-	Ticket       string    `json:"ticket,omitempty"`
-	Title        string    `json:"title"`
-	Repo         string    `json:"repo,omitempty"`
-	ParentID     string    `json:"parent_id,omitempty"`
-	Branch       string    `json:"branch,omitempty"`
-	Worktree     string    `json:"worktree,omitempty"`
-	Stage        Stage     `json:"stage,omitempty"`
-	Autonomy     string    `json:"autonomy,omitempty"`
-	PRURL        string    `json:"pr_url,omitempty"`
-	SnoozeUntil  time.Time `json:"snooze_until,omitzero"`
-	SnoozeReason string    `json:"snooze_reason,omitempty"`
-	CreatedAt    time.Time `json:"created_at"`
-	ClosedAt     time.Time `json:"closed_at,omitzero"`
+	ID        string    `json:"id"`
+	Kind      TaskKind  `json:"kind"`
+	Ticket    string    `json:"ticket,omitempty"`
+	Title     string    `json:"title"`
+	Repo      string    `json:"repo,omitempty"`
+	ParentID  string    `json:"parent_id,omitempty"`
+	Branch    string    `json:"branch,omitempty"`
+	Worktree  string    `json:"worktree,omitempty"`
+	Stage     Stage     `json:"stage,omitempty"`
+	Autonomy  string    `json:"autonomy,omitempty"`
+	PRURL     string    `json:"pr_url,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	ClosedAt  time.Time `json:"closed_at,omitzero"`
 	// StartError is why the last start failed; StartAttempts counts them.
 	StartError    string `json:"start_error,omitempty"`
 	StartAttempts int    `json:"start_attempts,omitempty"`
@@ -97,7 +95,7 @@ type TaskFilter struct {
 }
 
 const taskColumns = `id, kind, ticket, title, repo, parent_id, branch, worktree, stage, autonomy,
-pr_url, snooze_until, snooze_reason, created_at, closed_at, start_error, start_attempts, landed_sha, deployed_at, approval_action, approval_patch,
+pr_url, created_at, closed_at, start_error, start_attempts, landed_sha, deployed_at, approval_action, approval_patch,
 paused_at, pause_reason, retro, held_close`
 
 // CreateTask creates the task and the waits it starts with, which may leave
@@ -180,7 +178,7 @@ func (s *Store) createTaskTx(ctx context.Context, tx *sql.Tx, t Task) (*Task, er
 func insertTask(ctx context.Context, tx *sql.Tx, now time.Time, t *Task) error {
 	_, err := tx.ExecContext(ctx, `
 INSERT INTO task (`+taskColumns+`)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, taskValues(t)...)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, taskValues(t)...)
 	if err != nil {
 		return fmt.Errorf("insert task: %w", err)
 	}
@@ -331,8 +329,6 @@ SET
     stage = ?,
     autonomy = ?,
     pr_url = ?,
-    snooze_until = ?,
-    snooze_reason = ?,
     created_at = ?,
     closed_at = ?,
     start_error = ?,
@@ -380,13 +376,13 @@ type rowScanner interface {
 
 func scanTask(row rowScanner) (*Task, error) {
 	var (
-		t                                Task
-		snoozeUntil, createdAt, closedAt string
-		deployedAt, pausedAt             string
+		t                    Task
+		createdAt, closedAt  string
+		deployedAt, pausedAt string
 	)
 	err := row.Scan(
 		&t.ID, &t.Kind, &t.Ticket, &t.Title, &t.Repo, &t.ParentID, &t.Branch, &t.Worktree, &t.Stage, &t.Autonomy,
-		&t.PRURL, &snoozeUntil, &t.SnoozeReason, &createdAt, &closedAt, &t.StartError, &t.StartAttempts,
+		&t.PRURL, &createdAt, &closedAt, &t.StartError, &t.StartAttempts,
 		&t.LandedSHA, &deployedAt, &t.ApprovalAction, &t.ApprovalPatch,
 		&pausedAt, &t.PauseReason, &t.Retro, &t.HeldClose,
 	)
@@ -395,9 +391,6 @@ func scanTask(row rowScanner) (*Task, error) {
 	}
 	if err != nil {
 		return nil, fmt.Errorf("scan task: %w", err)
-	}
-	if t.SnoozeUntil, err = parseTime(snoozeUntil); err != nil {
-		return nil, fmt.Errorf("task %s snooze_until: %w", t.ID, err)
 	}
 	if t.CreatedAt, err = parseTime(createdAt); err != nil {
 		return nil, fmt.Errorf("task %s created_at: %w", t.ID, err)
@@ -415,7 +408,6 @@ func scanTask(row rowScanner) (*Task, error) {
 }
 
 func normalizeTimes(t *Task) {
-	t.SnoozeUntil = storedTime(t.SnoozeUntil)
 	t.CreatedAt = storedTime(t.CreatedAt)
 	t.ClosedAt = storedTime(t.ClosedAt)
 	t.DeployedAt = storedTime(t.DeployedAt)
@@ -425,7 +417,7 @@ func normalizeTimes(t *Task) {
 func taskValues(t *Task) []any {
 	return []any{
 		t.ID, t.Kind, t.Ticket, t.Title, t.Repo, t.ParentID, t.Branch, t.Worktree, t.Stage, t.Autonomy,
-		t.PRURL, formatTime(t.SnoozeUntil), t.SnoozeReason, formatTime(t.CreatedAt), formatTime(t.ClosedAt),
+		t.PRURL, formatTime(t.CreatedAt), formatTime(t.ClosedAt),
 		t.StartError, t.StartAttempts, t.LandedSHA, formatTime(t.DeployedAt),
 		t.ApprovalAction, t.ApprovalPatch,
 		formatTime(t.PausedAt), t.PauseReason, t.Retro, t.HeldClose,

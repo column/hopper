@@ -1,24 +1,19 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { MessageCircle } from "lucide-react";
 import { useState } from "react";
-import { laterAction, type Later, type Row } from "~/api/client";
+import { laterAction, type Later } from "~/api/client";
 import { keys } from "~/api/queries";
 import { Action, ErrorText } from "~/components/requests/common";
 import { useKeys } from "~/lib/keys";
-import { age } from "~/lib/time";
 
 interface Props {
-  held: Row[];
   laters: Later[];
   now: number;
-  onPick: (id: string) => void;
   onClose: () => void;
 }
 
-// LaterPane is what is not in front of Ben and not being worked on: the
-// tasks held on CI, reviewers, a merge, a blocker or their turn to start, and
-// the tickets waiting in Backlog for their time, which hopper moves to Todo.
-export function LaterPane({ held, laters, now, onPick, onClose }: Props) {
+// LaterPane is the tickets scheduled for later: filed in Backlog with hopper
+// later, which hopper moves to Todo at their time.
+export function LaterPane({ laters, now, onClose }: Props) {
   const client = useQueryClient();
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -63,55 +58,6 @@ export function LaterPane({ held, laters, now, onPick, onClose }: Props) {
         />
       </div>
       <p className="mt-1.5 text-note text-muted-foreground">
-        Nothing here needs you. Each comes back to the queue by itself when its
-        wait ends.
-      </p>
-
-      <h3 className="mt-6 text-body font-medium">Held</h3>
-      {held.length === 0 ? (
-        <p className="mt-2 text-note text-muted-foreground">
-          No task is held.
-        </p>
-      ) : (
-        <ul
-          className="mt-3 max-w-2xl divide-y rounded-md border"
-          aria-label="Held tasks"
-        >
-          {held.map((r) => (
-            <li
-              key={r.id}
-              className="cursor-pointer px-3 py-2 text-note hover:bg-gray-50 dark:hover:bg-white/[0.04]"
-              onClick={() => onPick(r.id)}
-            >
-              <div className="flex items-start gap-3">
-                <span className="flex min-w-0 flex-1 items-start gap-1.5">
-                  {r.kind === "chat" && (
-                    <MessageCircle
-                      aria-label="Chat"
-                      className="mt-[2px] size-3.5 shrink-0 text-muted-foreground"
-                    />
-                  )}
-                  <span className="truncate" title={r.title}>
-                    {r.title}
-                  </span>
-                </span>
-                <span className="shrink-0 text-meta text-muted-foreground tabular-nums">
-                  {age(r.since, now)}
-                </span>
-              </div>
-              <div className="mt-0.5 flex min-w-0 gap-2 text-meta text-muted-foreground">
-                {r.ticket && (
-                  <span className="shrink-0 tabular-nums">{r.ticket}</span>
-                )}
-                <span className="truncate">{r.reason}</span>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      <h3 className="mt-6 text-body font-medium">Scheduled tickets</h3>
-      <p className="mt-1 text-meta text-muted-foreground">
         Filed in Backlog by a task with hopper later. At its time hopper moves
         it to Todo, and it becomes a task.
       </p>

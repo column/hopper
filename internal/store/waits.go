@@ -26,6 +26,11 @@ const WaitBen WaitKind = "ben"
 // Linear; its key names why.
 const WaitTicket WaitKind = "ticket"
 
+// WaitDate holds a task whose agent has nothing to do until Until: hopper
+// wakes its session then. Its key is Until in RFC 3339, so a new time
+// replaces the old.
+const WaitDate WaitKind = "date"
+
 // The key of WaitBlockedBy is the blocking ticket; of the others, the PR number.
 const (
 	WaitBlockedBy WaitKind = "blocked-by"

@@ -97,7 +97,7 @@ func TestARunReportedStepByStepWaitsThenDeliversItsResult(t *testing.T) {
 
 	h.approve(steps...)
 	h.report(steps[0].ID, StepReport{StartedAt: t0, State: store.RunRunning, Summary: "partial"})
-	if v := h.view(); v.State != task.Later || v.Reason != "Run on laptop: List the staging cluster's nodes" {
+	if v := h.view(); v.State != task.Waiting || v.Reason != "Run on laptop: List the staging cluster's nodes" {
 		t.Errorf("while running: %s %q; want waiting on the run", v.State, v.Reason)
 	}
 	if req := h.request(raised.ID); req.State != store.RequestAnswered || string(req.Answer) != `{"decision":"approved"}` {
@@ -452,7 +452,7 @@ func TestAnAskFromTheLaptopPutsTheTaskInNeedsYouUntilItIsCleared(t *testing.T) {
 	h := newHarness(t)
 	_, steps := h.raiseTwoStepRun()
 	h.approve(steps...)
-	if v := h.view(); v.State != task.Later {
+	if v := h.view(); v.State != task.Waiting {
 		t.Fatalf("approved: %s %q; want waiting on the run", v.State, v.Reason)
 	}
 
@@ -467,7 +467,7 @@ func TestAnAskFromTheLaptopPutsTheTaskInNeedsYouUntilItIsCleared(t *testing.T) {
 	if err := h.flow.SetAsks(h.ctx, nil); err != nil {
 		t.Fatal(err)
 	}
-	if v := h.view(); v.State != task.Later {
+	if v := h.view(); v.State != task.Waiting {
 		t.Errorf("after the PIN: %s %q; want waiting on the run again", v.State, v.Reason)
 	}
 	if err := h.flow.SetAsks(h.ctx, []Ask{{TaskID: h.task.ID, Key: "k", Reason: ""}}); !errors.Is(err, validate.ErrInvalid) {

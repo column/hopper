@@ -307,7 +307,7 @@ func TestAQuickTaskIsFiledInTodoAndQueuedOnce(t *testing.T) {
 	if _, err := r.flow.CreateQuickTask(r.ctx, QuickTask{Title: "x", Parent: "ENG-1"}); !errors.Is(err, validate.ErrInvalid) {
 		t.Errorf("an untracked parent: %v", err)
 	}
-	parent, err := r.flow.TrackParent(r.ctx, "ENG-1")
+	parent, err := r.flow.TrackParent(r.ctx, "ENG-1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -433,7 +433,7 @@ func TestPromoteIntoATrackedProjectByItsTitle(t *testing.T) {
 	r := newChatRig(t, "default_repo: hopper\n")
 	fake := r.withLinear()
 	fake.AddProject(fakelinear.Project{ID: "proj-1", SlugID: "89204bfeef75", Name: "Infra"})
-	tracked, err := r.flow.TrackParent(r.ctx, "89204bfeef75")
+	tracked, err := r.flow.TrackParent(r.ctx, "89204bfeef75", "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -18,6 +18,7 @@ hopper tells you what happened. What to do next is your call; these are the usua
 | `Ben chose` | Act on the option and his words; usually `hopper ready` again once it's done. |
 | `Ben approved your review` · `Ben replied to your review` | Carry on from his reply. |
 | `Your run` · `Ben denied your run` · `Ben stopped your run` | See `runs.md`: a denied run needs a change before you raise it again; an unknown step needs a read of the real state first. |
+| `Wait over:` | Your `hopper wait --until` came: do what you waited for, then wait again or carry on. |
 | `This chat is now` | The chat is a ticket now; the `code` skill is a good default. |
 | `You are taking over as the` · `You were interrupted` | Check the worktree (`git status`, `git log`) against the brief, then carry on. |
 

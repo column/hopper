@@ -19,7 +19,6 @@ func TestReduce(t *testing.T) {
 		wantReason string
 		wantSince  time.Time
 	}{
-		{rule: 1, name: "snoozed until a date that has not passed", pending: "snoozes are not built yet"},
 		{
 			rule: 2, name: "one open request",
 			in:        Input{Stage: "coding", Sessions: idle, OpenRequests: []Request{{Title: "Tabs or spaces?", CreatedAt: t0}}},
@@ -64,12 +63,12 @@ func TestReduce(t *testing.T) {
 			rule: 4, name: "a paused task waits to be resumed, before its other waits",
 			in: Input{Stage: "coding", Sessions: idle, Paused: "the schema changed", PausedAt: t0.Add(4 * time.Minute),
 				Waits: []Wait{{Reason: "CI", Since: t0}}},
-			wantState: Later, wantReason: "Paused: the schema changed", wantSince: t0.Add(4 * time.Minute),
+			wantState: Waiting, wantReason: "Paused: the schema changed", wantSince: t0.Add(4 * time.Minute),
 		},
 		{
 			rule: 4, name: "a wait shows its reason and since when",
 			in:        Input{Stage: "coding", Sessions: idle, Waits: []Wait{{Reason: "Run on laptop: list clusters", Since: t0.Add(5 * time.Minute)}}},
-			wantState: Later, wantReason: "Run on laptop: list clusters", wantSince: t0.Add(5 * time.Minute),
+			wantState: Waiting, wantReason: "Run on laptop: list clusters", wantSince: t0.Add(5 * time.Minute),
 		},
 		{
 			rule: 4, name: "the oldest of several waits, plus a count",
@@ -77,7 +76,7 @@ func TestReduce(t *testing.T) {
 				{Reason: "newer", Since: t0.Add(time.Hour)},
 				{Reason: "oldest", Since: t0},
 			}},
-			wantState: Later, wantReason: "oldest (+1 more)", wantSince: t0,
+			wantState: Waiting, wantReason: "oldest (+1 more)", wantSince: t0,
 		},
 		{
 			rule: 4, name: "a running turn wins over a wait",
@@ -102,12 +101,12 @@ func TestReduce(t *testing.T) {
 		{
 			rule: 5, name: "queued over the concurrency cap",
 			in:        Input{Kind: "task", Stage: "queued", CreatedAt: created, OverCap: true},
-			wantState: Later, wantReason: "In line to start", wantSince: created,
+			wantState: Waiting, wantReason: "In line to start", wantSince: created,
 		},
 		{
 			rule: 5, name: "a wait wins over the line",
 			in:        Input{Kind: "task", Stage: "queued", CreatedAt: created, OverCap: true, Waits: []Wait{{Reason: "Blocked by ENG-2", Since: t0}}},
-			wantState: Later, wantReason: "Blocked by ENG-2", wantSince: t0,
+			wantState: Waiting, wantReason: "Blocked by ENG-2", wantSince: t0,
 		},
 		{
 			rule: 5, name: "an open request wins over the line",
@@ -187,7 +186,7 @@ func TestReduce(t *testing.T) {
 		{
 			rule: 6, name: "a plan whose tickets are being worked waits on them",
 			in:        Input{Kind: "plan", Stage: "implementing", CreatedAt: created, Sessions: idle},
-			wantState: Later, wantReason: ReasonImplementing, wantSince: t0.Add(2 * time.Minute),
+			wantState: Waiting, wantReason: ReasonImplementing, wantSince: t0.Add(2 * time.Minute),
 		},
 		{
 			rule: 6, name: "a done plan is Ben's to close",

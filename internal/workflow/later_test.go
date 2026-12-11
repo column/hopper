@@ -17,7 +17,7 @@ func laterRig(t *testing.T) (*startRig, *fakelinear.Server, *store.Session) {
 	r := newStartRig(t, "default_repo: hopper\n")
 	fake := r.withLinear()
 	fake.AddIssue(fakelinear.Issue{Identifier: "ENG-1", Title: "Phase 1", State: "In Progress"})
-	if _, err := r.flow.TrackParent(r.ctx, "ENG-1"); err != nil {
+	if _, err := r.flow.TrackParent(r.ctx, "ENG-1", ""); err != nil {
 		t.Fatal(err)
 	}
 	task, err := r.flow.CreateQuickTask(r.ctx, QuickTask{Title: "Ship the cache", Parent: "ENG-1", Repo: "hopper"})

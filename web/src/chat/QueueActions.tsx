@@ -8,12 +8,12 @@ interface Props {
   onNewParent: () => void;
   onLater: () => void;
   onSettings: () => void;
-  // later counts the held tasks and the scheduled tickets.
+  // later counts the tickets scheduled for later.
   later: number;
 }
 
 // QueueActions opens the new-chat, quick-task or new-plan form, the parents,
-// the Later pane or the settings. Its c, n, m, p, l and , are fallbacks: a
+// the tickets scheduled for later or the settings. Its c, n, m, p, l and , are fallbacks: a
 // card or pane that uses the same key keeps it.
 export function QueueActions({ onNewChat, onNewTask, onNewPlan, onNewParent, onLater, onSettings, later }: Props) {
   // A key the active card answers is the card's, so its hint goes.

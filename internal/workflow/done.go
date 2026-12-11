@@ -83,12 +83,12 @@ func (s *Service) answerDone(ctx context.Context, req store.Request, a request.A
 	}
 }
 
-// AfterTurnStart cancels a chat's open done card when a new turn of its
-// main session starts: Ben typed to the agent instead of answering it, or
-// the agent took up something else, so the card no longer says where things
-// stand. A turn hopper did not start is Ben typing to the agent, which
-// answers the questions the session left open, so their cards close too
-// instead of keeping the task in Needs you.
+// AfterTurnStart ends the task's date wait and cancels a chat's open done
+// card when a new turn of its main session starts: Ben typed to the agent
+// instead of answering it, or the agent took up something else, so neither
+// says where things stand any more. A turn hopper did not start is Ben
+// typing to the agent, which answers the questions the session left open, so
+// their cards close too instead of keeping the task in Needs you.
 func (s *Service) AfterTurnStart(ctx context.Context, sessionID string) error {
 	sess, err := s.store.GetSession(ctx, sessionID)
 	if err != nil {
@@ -98,6 +98,9 @@ func (s *Service) AfterTurnStart(ctx context.Context, sessionID string) error {
 		return nil
 	}
 	typed := !s.isDelivering(sess.ID)
+	if err := s.endDateWait(ctx, sess); err != nil {
+		return err
+	}
 	return s.store.InTx(ctx, func(tx store.Tx) error {
 		if err := cancelDoneCards(ctx, tx, sess.TaskID); err != nil {
 			return err

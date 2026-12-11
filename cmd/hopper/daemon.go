@@ -327,6 +327,7 @@ func runDaemon(
 	loops["task starts"] = flow.RunStarts
 	loops["spare chat"] = flow.RunSpare
 	loops["plans"] = flow.RunPlans
+	loops["date waits"] = flow.RunDateWaits
 	loops["github watcher"] = ghwatch.New(ghwatch.Deps{Store: st, Flow: flow, GH: ghRead, Interval: cfg.GitHub.Poll}).Run
 	if lin != nil {
 		loops["later tickets"] = flow.RunLaters

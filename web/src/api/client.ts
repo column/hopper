@@ -1,6 +1,6 @@
 import type { Anchor } from "~/review/anchors";
 
-export type State = "needs you" | "working" | "later";
+export type State = "needs you" | "working" | "waiting";
 
 export type RequestType = "question" | "review" | "run" | "run_grant" | "reviewers" | "merge" | "close" | "done" | "error" | "problem";
 

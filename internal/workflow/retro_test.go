@@ -147,7 +147,7 @@ func newRetroRig(t *testing.T) *prRig {
 	r.linear.AddIssue(fakelinear.Issue{Identifier: "ENG-100", Title: "Infra"})
 	r.linear.AddProject(fakelinear.Project{ID: "proj-hopper", SlugID: "a1b2c3d4e5f6", Name: "hopper"})
 	r.linear.AddLabel("repo:hopper")
-	parent, err := r.flow.TrackParent(r.ctx, "ENG-100")
+	parent, err := r.flow.TrackParent(r.ctx, "ENG-100", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func TestARetrosFindingsComeToBenOnACardEachAndAreFiledOnApproval(t *testing.T) 
 	sess := r.liveSession(r.task.ID)
 	_, err := r.flow.AddRetroItem(r.ctx, RetroItem{SessionID: sess.ID, Kind: RetroHopper, Title: "x"})
 	wantInvalid(t, err, `project "hopper" is not tracked`)
-	if _, err := r.flow.TrackParent(r.ctx, "https://linear.app/column-na/project/hopper-a1b2c3d4e5f6"); err != nil {
+	if _, err := r.flow.TrackParent(r.ctx, "https://linear.app/column-na/project/hopper-a1b2c3d4e5f6", ""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -252,7 +252,7 @@ func TestARetrosFindingsComeToBenOnACardEachAndAreFiledOnApproval(t *testing.T) 
 func TestHopperFindingsAreFiledInTheHopperProject(t *testing.T) {
 	t.Parallel()
 	r := newRetroRig(t)
-	if _, err := r.flow.TrackParent(r.ctx, "a1b2c3d4e5f6"); err != nil {
+	if _, err := r.flow.TrackParent(r.ctx, "a1b2c3d4e5f6", ""); err != nil {
 		t.Fatal(err)
 	}
 	takeRetro(t, r.store, r.flow, r.task.ID, func(sess *store.Session) {
