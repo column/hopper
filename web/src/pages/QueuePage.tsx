@@ -151,7 +151,7 @@ export function QueuePage({ review = false }: { review?: boolean }) {
         onLayoutChanged={layout.onLayoutChanged}
       >
         <ResizablePanel id="queue" defaultSize="22%" minSize="264px" className={`${PANE} relative isolate`}>
-          <Mark width={160} className="pointer-events-none absolute bottom-5 left-5 -z-10 opacity-[0.12] dark:opacity-[0.18]" />
+          <Mark width={120} className="pointer-events-none absolute bottom-5 left-5 -z-10 opacity-[0.18] dark:opacity-[0.22]" />
           {view.error && <ErrorText className="m-3">{describe(view.error, tailnet)}</ErrorText>}
           <QueueActions
             onChat={(r: Row) => pick(r.id)}

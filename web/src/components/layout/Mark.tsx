@@ -1,38 +1,48 @@
-// SPRITE is hopper's mark, a grasshopper in pixel art: one string per row,
-// one letter per pixel, "." clear. Each letter is a shade in SHADES.
+// SPRITE is hopper's mark in pixel art: a factory hopper on its frame, a heap
+// of work on top and pieces dropping from its chute. One string per row, one
+// letter per pixel, "." clear; each letter is a shade in SHADES.
 const SPRITE = [
-  "...............................A",
-  "..............................A.",
-  ".......ff....................A..",
-  "......fFFf..................A...",
-  "......fFFFf................A....",
-  ".....L.fFFFf..............A.....",
-  ".....L..fFFFf............A......",
-  ".....L...fFFFf.........hhhh.....",
-  "....L.....fFFFfWWWWWWhhHHHhh....",
-  "....L...WWWWfFFFfWWWWhHHHHHHh...",
-  "....L..WbbbbbfFFfbbbbhHHHHEHHh..",
-  "...L..WbBBBBBBffBBBBBhHHHHHHHHh.",
-  "...L..bBBBBBBBBBBBBBBhHHHHHHHh..",
-  "...L...bbbbbbbbbbbbbbhhhhhhhh...",
-  "..L.........L....L....L..L......",
-  "..L........L....L....L....L.....",
-  ".LL.......LL...LL...LL...LL.....",
+  "..........mmmm............",
+  "........mmMMmmmm..........",
+  "......mmMMMMMMmmmm........",
+  ".KKKKKKKKKKKKKKKKKKKKKKKK.",
+  "..KHSSSSSSSSSSSSSSSSSSDK..",
+  "..KHSSSSSSSSSSSSSSSSSSDK..",
+  "..KKKKKKKKKKKKKKKKKKKKKK..",
+  "..KHSSSSSSSSSSSSSSSSSSDK..",
+  "..KHSSSSSSSSSSSSSSSSSSDK..",
+  "..KKHSSSSSSSSSSSSSSSSDKK..",
+  "..K.KHSSSSSSSSSSSSSSDK.K..",
+  "..K..KHSSSSSSSSSSSSDK..K..",
+  "..K...KHSSSSSSSSSSDK...K..",
+  "..K....KHSSSSSSSSDK....K..",
+  "..KKKKKKKHSSSSSSDKKKKKKK..",
+  "..K......KHSSSSDK......K..",
+  "..K.......KGGGGK.......K..",
+  "..K........KDDK........K..",
+  "..K.........mm.........K..",
+  "..K....................K..",
+  "..K.........mm.........K..",
+  "..K....................K..",
+  "..K.........mm.........K..",
+  ".KKK..................KKK.",
 ];
 
 const SHADES: Record<string, string> = {
-  A: "#1f6b3a", L: "#1f6b3a", f: "#1f6b3a", h: "#1f6b3a",
-  W: "#256f40", b: "#256f40",
-  B: "#2f9a55",
-  F: "#3fb36a", H: "#3fb36a",
-  E: "#0b1f12",
+  K: "#1f2328",
+  D: "#57606a",
+  G: "#3d444d",
+  S: "#8b949e",
+  H: "#c9d1d9",
+  m: "#3b5bdb",
+  M: "#5c7cfa",
 };
 
 const PIXELS = SPRITE.flatMap((row, y) =>
   [...row].flatMap((c, x) => (SHADES[c] ? [{ x, y, fill: SHADES[c] }] : [])),
 );
 
-// Mark draws the grasshopper, crisp at any size: width sets it, in pixels.
+// Mark draws the hopper, crisp at any size: width sets it, in pixels.
 export function Mark({ width, className }: { width: number; className?: string }) {
   const w = SPRITE[0].length;
   const h = SPRITE.length;
