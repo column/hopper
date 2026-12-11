@@ -9,7 +9,7 @@ import { ErrorText } from "~/components/requests/common";
 import { useKeys } from "~/lib/keys";
 import { type Anchor, blockFor, blockSelection, commentable, diffRowFor, diffSelection, parseDiff, type RowKind, type Selection } from "./anchors";
 import { BlockView } from "./Blocks";
-import { splitBlocks } from "./markdown";
+import { sameTable, splitBlocks, tableRows } from "./markdown";
 import { type Change, Editor, Thread } from "./Thread";
 
 interface Props {
@@ -127,6 +127,7 @@ interface Rows {
   select: (start: number, end: number) => Selection | null;
   rowFor: (a: Anchor) => number;
   canStart: (i: number) => boolean;
+  rowClass?: (i: number) => string;
 }
 
 function TextDoc({ doc, threads, change }: { doc: Doc; threads: ThreadShape[]; change: Change }) {
@@ -145,15 +146,18 @@ interface BodyProps {
 }
 
 function MarkdownDoc({ doc, text, threads, change }: BodyProps) {
-  const { blocks, lines } = useMemo(() => ({ blocks: splitBlocks(text), lines: text.replace(/\r\n?/g, "\n").split("\n") }), [text]);
+  const { blocks, lines } = useMemo(() => ({ blocks: tableRows(splitBlocks(text)), lines: text.replace(/\r\n?/g, "\n").split("\n") }), [text]);
   const rows: Rows = {
     count: blocks.length,
     select: (s, e) => blockSelection(blocks, lines, s, e),
     rowFor: (a) => blockFor(blocks, a),
     canStart: () => true,
+    // A table's rows sit against each other, their borders overlapping, so a
+    // row after a thread keeps its top border; other blocks are spaced apart.
+    rowClass: (i) => (i === 0 ? "" : sameTable(blocks[i - 1], blocks[i]) ? "-mt-px" : "mt-2"),
   };
   return (
-    <Commentable doc={doc} rows={rows} threads={threads} change={change} className="grid gap-2 text-body leading-relaxed">
+    <Commentable doc={doc} rows={rows} threads={threads} change={change} className="text-body leading-relaxed">
       {(i) => <BlockView block={blocks[i]} />}
     </Commentable>
   );
@@ -235,7 +239,7 @@ function Commentable({ doc, rows, threads, change, className, children }: Commen
       ))}
       <div className={className}>
         {Array.from({ length: rows.count }, (_, i) => (
-          <div key={i}>
+          <div key={i} className={rows.rowClass?.(i)}>
             <div className={cn("group relative flex", i >= lo && i <= hi && "bg-blue-500/10 shadow-[inset_2px_0_0_var(--color-blue-500)]")}>
               <button
                 type="button"

@@ -1,7 +1,7 @@
 // Run with `npm test`, which compiles markdown.ts first.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseInline, safeHref, splitBlocks } from "../../.test-out/review/markdown.js";
+import { parseInline, safeHref, sameTable, splitBlocks, tableRows } from "../../.test-out/review/markdown.js";
 
 const doc = `# Plan
 
@@ -94,4 +94,36 @@ test("a bare URL is a link without its trailing period", () => {
     { kind: "link", href: "https://linear.app/x", children: [{ kind: "text", text: "https://linear.app/x" }] },
     { kind: "text", text: "." },
   ]);
+});
+
+test("a table splits into rows that share its columns", () => {
+  const src = "Intro\n\n| Where | Verdict |\n|---|---|\n| daemon | fine |\n| agents | most of the cost, by far |\n\nAfter";
+  const blocks = tableRows(splitBlocks(src));
+  assert.deepEqual(
+    blocks.map((b) => [b.kind, b.from, b.to]),
+    [
+      ["paragraph", 1, 1],
+      ["row", 3, 4],
+      ["row", 5, 5],
+      ["row", 6, 6],
+      ["paragraph", 8, 8],
+    ],
+  );
+  const [, head, first, last] = blocks;
+  assert.equal(head.head, true);
+  assert.deepEqual(first.cells, ["daemon", "fine"]);
+  assert.equal(head.columns, last.columns);
+  assert.equal(head.columns, "minmax(3rem, 6fr) minmax(3rem, 24fr)");
+  assert.deepEqual([sameTable(blocks[0], head), sameTable(head, first), sameTable(first, last), sameTable(last, blocks[4])], [false, true, true, false]);
+});
+
+test("a table without a divider has no header, and short rows are padded", () => {
+  const [a, b] = tableRows(splitBlocks("| a | b |\n| c |"));
+  assert.deepEqual([a.head, a.from, a.to, b.cells], [false, 1, 1, ["c", ""]]);
+});
+
+test("two tables back to back stay apart", () => {
+  const blocks = tableRows(splitBlocks("| a |\n|---|\n| b |\n\n| c |\n|---|\n| d |"));
+  assert.deepEqual(blocks.map((b) => b.last), [false, true, false, true]);
+  assert.equal(sameTable(blocks[1], blocks[2]), false);
 });

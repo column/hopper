@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
-import { type Block, type Inline, parseInline, splitBlocks } from "./markdown";
+import { type Block, cells, type Inline, parseInline, splitBlocks } from "./markdown";
 
 const link = "text-blue-600 underline-offset-2 hover:underline dark:text-blue-300";
 
@@ -37,10 +37,6 @@ export function Text({ text }: { text: string }) {
 
 const headingSize = ["text-page", "text-heading", "text-body", "text-body", "text-note", "text-note"];
 
-function cells(row: string): string[] {
-  return row.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
-}
-
 function Table({ text }: { text: string }) {
   const rows = text.split("\n");
   const head = cells(rows[0]);
@@ -69,6 +65,20 @@ function Table({ text }: { text: string }) {
         ))}
       </tbody>
     </table>
+  );
+}
+
+// Row is one row of a doc's table, on its own so it can be commented on; the
+// rows of a table share its columns, so they line up as one table.
+function Row({ block }: { block: Extract<Block, { kind: "row" }> }) {
+  return (
+    <div className={cn("grid border-y border-l text-note", block.head && "font-medium")} style={{ gridTemplateColumns: block.columns }}>
+      {block.cells.map((c, i) => (
+        <div key={i} className="min-w-0 border-r px-2 py-1 [overflow-wrap:anywhere]">
+          <Text text={c} />
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -121,5 +131,7 @@ export function BlockView({ block }: { block: Block }) {
       return <hr className="my-1" />;
     case "table":
       return <Table text={block.text} />;
+    case "row":
+      return <Row block={block} />;
   }
 }

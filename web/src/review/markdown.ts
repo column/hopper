@@ -10,7 +10,8 @@ export type Block =
   | { kind: "quote"; from: number; to: number; text: string }
   | { kind: "item"; from: number; to: number; ordered: boolean; marker: string; depth: number; text: string }
   | { kind: "rule"; from: number; to: number }
-  | { kind: "table"; from: number; to: number; text: string };
+  | { kind: "table"; from: number; to: number; text: string }
+  | { kind: "row"; from: number; to: number; cells: string[]; head: boolean; last: boolean; columns: string };
 
 const fence = /^ {0,3}(`{3,}|~{3,})\s*([\w+-]*)/;
 const heading = /^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
@@ -98,6 +99,40 @@ export function splitBlocks(src: string): Block[] {
     blocks.push({ kind: "paragraph", from, to: i, text: text.join("\n") });
   }
   return blocks;
+}
+
+// cells reads a table row's cells.
+export function cells(row: string): string[] {
+  return row.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+}
+
+const divider = /^[\s|:-]+$/;
+
+// tableRows splits each table into one block per row, so each row can be
+// commented on by itself. The header takes the divider line under it, and
+// every row of a table shares its column widths, weighed by the longest cell
+// of each column.
+export function tableRows(blocks: Block[]): Block[] {
+  return blocks.flatMap((b): Block[] => {
+    if (b.kind !== "table") return [b];
+    const lines = b.text.split("\n");
+    const hasHead = lines.length > 1 && divider.test(lines[1]);
+    const rows: { from: number; to: number; cells: string[]; head: boolean }[] = [];
+    lines.forEach((line, i) => {
+      if (hasHead && i === 1) return;
+      const from = b.from + i;
+      rows.push({ from, to: hasHead && i === 0 ? from + 1 : from, cells: cells(line), head: hasHead && i === 0 });
+    });
+    const n = Math.max(...rows.map((r) => r.cells.length));
+    const weights = Array.from({ length: n }, (_, c) => Math.min(Math.max(...rows.map((r) => (r.cells[c] ?? "").length), 3), 40));
+    const columns = weights.map((w) => `minmax(3rem, ${w}fr)`).join(" ");
+    return rows.map((r, i) => ({ kind: "row", ...r, cells: [...r.cells, ...Array(n - r.cells.length).fill("")], last: i === rows.length - 1, columns }));
+  });
+}
+
+// sameTable reports whether row b follows row a in one table.
+export function sameTable(a: Block, b: Block): boolean {
+  return a.kind === "row" && b.kind === "row" && !a.last;
 }
 
 export type Inline =
