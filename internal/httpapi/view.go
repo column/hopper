@@ -3,6 +3,7 @@ package httpapi
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -257,6 +258,27 @@ func (srv *Server) setSetting(ctx context.Context, r *http.Request) (any, error)
 		return nil, &api.Error{Code: api.CodeInvalidParams, Message: err.Error()}
 	}
 	return srv.flow.SetSetting(ctx, workflow.SettingChange{TaskID: r.PathValue("id"), Setting: setting, On: *body.On})
+}
+
+// configSettings lists every setting of the daemon's config file.
+func (srv *Server) configSettings(ctx context.Context, _ *http.Request) (any, error) {
+	return srv.flow.ConfigSettings(ctx)
+}
+
+// setConfigSetting saves one setting of the config file; the body is
+// {"path": ["review", "auto"], "value": false}. It answers with every setting.
+func (srv *Server) setConfigSetting(ctx context.Context, r *http.Request) (any, error) {
+	var body struct {
+		Path  []string        `json:"path"`
+		Value json.RawMessage `json:"value"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		return nil, err
+	}
+	if len(body.Path) == 0 || len(body.Value) == 0 {
+		return nil, &api.Error{Code: api.CodeInvalidParams, Message: "invalid request body: needs path and value"}
+	}
+	return srv.flow.SetConfigSetting(ctx, body.Path, body.Value)
 }
 
 // Unpushed is the work closing the task by hand would delete with its

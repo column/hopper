@@ -508,3 +508,12 @@ func expandHome(path, home string) string {
 	}
 	return path
 }
+
+// ResolvePath is path with a leading "~/" expanded, as Load reads it.
+func ResolvePath(path string) (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("find the home directory: %w", err)
+	}
+	return expandHome(path, home), nil
+}

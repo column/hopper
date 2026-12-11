@@ -132,7 +132,7 @@ func (s *Service) PollStarts(ctx context.Context) error {
 	active := q.active
 	var errs []error
 	for _, t := range q.line {
-		if active >= s.cfg.Concurrency {
+		if active >= s.config().Concurrency {
 			break
 		}
 		started, err := s.maybeStart(ctx, t)
@@ -260,7 +260,7 @@ func (s *Service) startQueue(ctx context.Context) (startQueue, error) {
 			held[r.TaskID] = true
 		}
 	}
-	q := startQueue{place: map[string]int{}, cap: s.cfg.Concurrency}
+	q := startQueue{place: map[string]int{}, cap: s.config().Concurrency}
 	for _, t := range tasks {
 		if t.Kind != store.TaskKindTask {
 			continue
@@ -322,7 +322,7 @@ func (s *Service) start(ctx context.Context, t store.Task) error {
 	if err := worktree.Prepare(ctx, w, repo.Vendor); err != nil {
 		return err
 	}
-	if _, err := s.store.SetAgentsIfAbsent(ctx, agentsFor(t.ID, s.cfg.Agents)); err != nil {
+	if _, err := s.store.SetAgentsIfAbsent(ctx, agentsFor(t.ID, s.config().Agents)); err != nil {
 		return fmt.Errorf("record the task's coder and reviewer: %w", err)
 	}
 	_, err = s.store.ClaimTask(ctx, t.ID, holdsTask, func(cur *store.Task) error {
@@ -411,14 +411,14 @@ func agentsFor(taskID string, a config.Agents) []store.Agent {
 func (s *Service) worktreeFor(t store.Task) (config.Repo, worktree.Worktree, error) {
 	name := t.Repo
 	if name == "" {
-		name = s.cfg.DefaultRepo
+		name = s.config().DefaultRepo
 	}
 	if name == "" {
 		return config.Repo{}, worktree.Worktree{}, stuck{errors.New("the task has no repo and the config has no default_repo")}
 	}
-	repo, ok := s.cfg.Repo(name)
+	repo, ok := s.config().Repo(name)
 	if !ok {
-		return config.Repo{}, worktree.Worktree{}, stuck{fmt.Errorf("repo %q is not in the daemon's config (repos: %v)", name, s.cfg.RepoNames())}
+		return config.Repo{}, worktree.Worktree{}, stuck{fmt.Errorf("repo %q is not in the daemon's config (repos: %v)", name, s.config().RepoNames())}
 	}
 	dirName := t.Ticket
 	if dirName == "" {
@@ -430,7 +430,7 @@ func (s *Service) worktreeFor(t store.Task) (config.Repo, worktree.Worktree, err
 	}
 	return repo, worktree.Worktree{
 		Repo:   repo.Path,
-		Dir:    filepath.Join(s.cfg.WorktreesDir, repo.Name, dirName),
+		Dir:    filepath.Join(s.config().WorktreesDir, repo.Name, dirName),
 		Branch: branch,
 	}, nil
 }

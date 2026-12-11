@@ -47,7 +47,7 @@ func (s *Service) NewChat(ctx context.Context, repoName string) (*store.Task, er
 	if err != nil {
 		return nil, err
 	}
-	if slices.Contains(s.cfg.Spare.Repos, repo.Name) {
+	if slices.Contains(s.config().Spare.Repos, repo.Name) {
 		claimed, err := s.store.ClaimSpare(ctx, repo.Name)
 		if err == nil {
 			s.WakeSpare()
@@ -78,30 +78,30 @@ func (s *Service) NewChat(ctx context.Context, repoName string) (*store.Task, er
 func (s *Service) pickedRepo(name string) (config.Repo, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return config.Repo{}, validate.Errorf("pick a repo: one of %v", s.cfg.RepoNames())
+		return config.Repo{}, validate.Errorf("pick a repo: one of %v", s.config().RepoNames())
 	}
-	repo, ok := s.cfg.Repo(name)
+	repo, ok := s.config().Repo(name)
 	if !ok {
-		return config.Repo{}, validate.Errorf("repo %q is not in the daemon's config (repos: %v)", name, s.cfg.RepoNames())
+		return config.Repo{}, validate.Errorf("repo %q is not in the daemon's config (repos: %v)", name, s.config().RepoNames())
 	}
 	return repo, nil
 }
 
 // chatRepo is the named repo, or the default repo, or the first spare's.
 func (s *Service) chatRepo(name string) (config.Repo, error) {
-	name = cmp.Or(strings.TrimSpace(name), s.cfg.DefaultRepo, firstOr(s.cfg.Spare.Repos))
+	name = cmp.Or(strings.TrimSpace(name), s.config().DefaultRepo, firstOr(s.config().Spare.Repos))
 	if name == "" {
-		return config.Repo{}, validate.Errorf("repo is required: the daemon's config has no default_repo (repos: %v)", s.cfg.RepoNames())
+		return config.Repo{}, validate.Errorf("repo is required: the daemon's config has no default_repo (repos: %v)", s.config().RepoNames())
 	}
-	repo, ok := s.cfg.Repo(name)
+	repo, ok := s.config().Repo(name)
 	if !ok {
-		return config.Repo{}, validate.Errorf("repo %q is not in the daemon's config (repos: %v)", name, s.cfg.RepoNames())
+		return config.Repo{}, validate.Errorf("repo %q is not in the daemon's config (repos: %v)", name, s.config().RepoNames())
 	}
 	return repo, nil
 }
 
 func (s *Service) chatWorktree(repo config.Repo, taskID string) worktree.Worktree {
-	return worktree.Worktree{Repo: repo.Path, Dir: filepath.Join(s.cfg.WorktreesDir, repo.Name, taskID)}
+	return worktree.Worktree{Repo: repo.Path, Dir: filepath.Join(s.config().WorktreesDir, repo.Name, taskID)}
 }
 
 // prepareChat makes the chat's detached worktree at origin/HEAD, readies it
@@ -127,7 +127,7 @@ func (s *Service) prepareChat(ctx context.Context, t *store.Task) error {
 	}); err != nil {
 		return err
 	}
-	agent := store.Agent{TaskID: t.ID, Role: store.SessionRoleMain, Harness: s.cfg.Spare.Harness}
+	agent := store.Agent{TaskID: t.ID, Role: store.SessionRoleMain, Harness: s.config().Spare.Harness}
 	if _, err := s.store.SetAgentsIfAbsent(ctx, []store.Agent{agent}); err != nil {
 		return fmt.Errorf("record the chat's agent: %w", err)
 	}
@@ -218,7 +218,7 @@ func (s *Service) clearChat(ctx context.Context, t store.Task, reason string) er
 	if err != nil {
 		errs = append(errs, err)
 	}
-	if repo, ok := s.cfg.Repo(t.Repo); ok && len(errs) == 0 && !chat.KeepWorktree {
+	if repo, ok := s.config().Repo(t.Repo); ok && len(errs) == 0 && !chat.KeepWorktree {
 		if err := worktree.Remove(ctx, s.chatWorktree(repo, t.ID)); err != nil {
 			errs = append(errs, err)
 		}
@@ -355,7 +355,7 @@ func (s *Service) PollSpare(ctx context.Context) error {
 			keep[c.Repo] = c.TaskID
 		}
 	}
-	for _, repo := range s.cfg.Spare.Repos {
+	for _, repo := range s.config().Spare.Repos {
 		if keep[repo] != "" || !s.spareDue(repo) {
 			continue
 		}
@@ -384,7 +384,7 @@ func (s *Service) spareReady(ctx context.Context, c store.Chat) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if !slices.Contains(s.cfg.Spare.Repos, c.Repo) || t.Worktree == "" || !s.now().Before(t.CreatedAt.Add(s.cfg.Spare.MaxAge)) {
+	if !slices.Contains(s.config().Spare.Repos, c.Repo) || t.Worktree == "" || !s.now().Before(t.CreatedAt.Add(s.config().Spare.MaxAge)) {
 		return false, nil
 	}
 	sessions, err := s.store.ListSessions(ctx, store.SessionFilter{TaskID: c.TaskID})
@@ -592,11 +592,11 @@ func (s *Service) CreateQuickTask(ctx context.Context, q QuickTask) (*store.Task
 // repo label.
 func (s *Service) ticketRepo(name string) (repo, label string, err error) {
 	name = strings.TrimSpace(name)
-	if name == "" || name == s.cfg.DefaultRepo {
+	if name == "" || name == s.config().DefaultRepo {
 		return "", "", nil
 	}
-	if _, ok := s.cfg.Repo(name); !ok {
-		return "", "", validate.Errorf("repo %q is not in the daemon's config (repos: %v)", name, s.cfg.RepoNames())
+	if _, ok := s.config().Repo(name); !ok {
+		return "", "", validate.Errorf("repo %q is not in the daemon's config (repos: %v)", name, s.config().RepoNames())
 	}
 	return name, "repo:" + name, nil
 }
@@ -666,7 +666,7 @@ func (s *Service) Promote(ctx context.Context, p Promotion) (*store.Task, error)
 	if err != nil {
 		return nil, fmt.Errorf("%s was filed in Linear and branch %s checked out, but the chat is still a chat: %w", issue.Identifier, branch, err)
 	}
-	if _, err := s.store.SetAgentsIfAbsent(ctx, agentsFor(chat.ID, s.cfg.Agents)); err != nil {
+	if _, err := s.store.SetAgentsIfAbsent(ctx, agentsFor(chat.ID, s.config().Agents)); err != nil {
 		slog.Warn("record a promoted chat's reviewer", "task", chat.ID, "err", err)
 	}
 	slog.Info("promoted a chat", "task", chat.ID, "ticket", issue.Identifier, "branch", branch)
@@ -783,8 +783,8 @@ type ChatRepo struct {
 func (s *Service) ChatRepos() []ChatRepo {
 	def, _ := s.chatRepo("")
 	repos := []ChatRepo{}
-	for _, name := range s.cfg.RepoNames() {
-		repos = append(repos, ChatRepo{Name: name, Default: name == def.Name, Spare: slices.Contains(s.cfg.Spare.Repos, name)})
+	for _, name := range s.config().RepoNames() {
+		repos = append(repos, ChatRepo{Name: name, Default: name == def.Name, Spare: slices.Contains(s.config().Spare.Repos, name)})
 	}
 	rank := func(r ChatRepo) int {
 		switch {

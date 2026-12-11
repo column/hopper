@@ -46,7 +46,7 @@ func (s *Service) loopNext(ctx context.Context, sess *store.Session) (bool, erro
 		if busy, err = s.coderBusy(ctx, tx, sess); err != nil || busy != "" {
 			return err
 		}
-		if rounds := l.Round - 1; rounds >= s.cfg.Review.MaxRounds+l.Extended {
+		if rounds := l.Round - 1; rounds >= s.config().Review.MaxRounds+l.Extended {
 			events, err := tx.CurrentLoopEvents(ctx, sess.TaskID)
 			if err != nil {
 				return err

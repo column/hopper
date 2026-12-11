@@ -151,7 +151,7 @@ func (s *Service) CloseBlocked(ctx context.Context, t store.Task) (string, error
 // its ticket moves to, if any, and whether hopper removes a worktree it made.
 func (s *Service) ClosePlan(t store.Task) (ticketState string, removesWorktree bool) {
 	if t.Ticket != "" && s.linear != nil {
-		ticketState = s.cfg.Linear.CloseState
+		ticketState = s.config().Linear.CloseState
 	}
 	_, own := s.closeWorktree(t)
 	return ticketState, own
@@ -248,8 +248,8 @@ func (s *Service) closeTask(ctx context.Context, taskID string, o closeOptions) 
 	default:
 		ctx, cancel := context.WithTimeout(ctx, linearCallTimeout)
 		defer cancel()
-		if _, err := s.linear.Finish(ctx, t.Ticket, s.cfg.Linear.CloseState); err != nil {
-			return nil, fmt.Errorf("move %s to %s: %w", t.Ticket, s.cfg.Linear.CloseState, err)
+		if _, err := s.linear.Finish(ctx, t.Ticket, s.config().Linear.CloseState); err != nil {
+			return nil, fmt.Errorf("move %s to %s: %w", t.Ticket, s.config().Linear.CloseState, err)
 		}
 		if o.comment != "" {
 			posted, err := s.linear.CreateComment(ctx, t.Ticket, o.comment)
@@ -318,7 +318,7 @@ func sameForClose(from, now store.Stage) bool {
 // one, or the one hopper made for a task.
 func (s *Service) closeWorktree(t store.Task) (worktree.Worktree, bool) {
 	if t.Kind == store.TaskKindChat {
-		repo, ok := s.cfg.Repo(t.Repo)
+		repo, ok := s.config().Repo(t.Repo)
 		if !ok {
 			return worktree.Worktree{}, false
 		}
@@ -332,7 +332,7 @@ func (s *Service) closeWorktree(t store.Task) (worktree.Worktree, bool) {
 // it would make, under worktrees_dir. A task that works in a directory of
 // Ben's (`hopper task new --dir`) has none, even one inside worktrees_dir.
 func (s *Service) ownWorktree(t store.Task) (string, worktree.Worktree, bool) {
-	if t.Worktree == "" || !within(s.cfg.WorktreesDir, t.Worktree) {
+	if t.Worktree == "" || !within(s.config().WorktreesDir, t.Worktree) {
 		return "", worktree.Worktree{}, false
 	}
 	repo, wt, err := s.worktreeFor(t)

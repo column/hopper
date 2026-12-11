@@ -11,16 +11,17 @@ interface Props {
   onNewTask: () => void;
   onNewParent: () => void;
   onLater: () => void;
+  onSettings: () => void;
   // later counts the held tasks and the scheduled tickets.
   later: number;
 }
 
 // QueueActions starts a chat, or opens the quick-task form, the parents or
-// the Later pane. New
+// the Later pane or the settings. New
 // chat always asks which repo first: a row of the repos, picked by click or
 // by 1 to 9, which takes that repo's warm spare when one is ready. Its c, n,
-// p and l are fallbacks: a card or pane that uses the same key keeps it.
-export function QueueActions({ onChat, onNewTask, onNewParent, onLater, later }: Props) {
+// p, l and , are fallbacks: a card or pane that uses the same key keeps it.
+export function QueueActions({ onChat, onNewTask, onNewParent, onLater, onSettings, later }: Props) {
   const client = useQueryClient();
   const repos = useRepos().data ?? [];
   const [choosing, setChoosing] = useState(false);
@@ -31,6 +32,7 @@ export function QueueActions({ onChat, onNewTask, onNewParent, onLater, later }:
   const cardN = useClaimed("n");
   const cardP = useClaimed("p");
   const cardL = useClaimed("l");
+  const cardComma = useClaimed(",");
 
   const chat = async (repo: string) => {
     if (starting) return;
@@ -82,6 +84,10 @@ export function QueueActions({ onChat, onNewTask, onNewParent, onLater, later }:
       onLater();
       return true;
     }
+    if (e.key === ",") {
+      onSettings();
+      return true;
+    }
     return false;
   });
 
@@ -98,6 +104,7 @@ export function QueueActions({ onChat, onNewTask, onNewParent, onLater, later }:
         <Action keyLabel={cardN ? undefined : "n"} label="New task" onClick={onNewTask} />
         <Action keyLabel={cardP ? undefined : "p"} label="Parents" onClick={onNewParent} />
         <Action keyLabel={cardL ? undefined : "l"} label={later > 0 ? `Later · ${later}` : "Later"} onClick={onLater} />
+        <Action keyLabel={cardComma ? undefined : ","} label="Settings" onClick={onSettings} />
       </div>
       {choosing && (
         <div className="mt-2 flex flex-wrap items-center gap-2" role="group" aria-label="Repo for the new chat">

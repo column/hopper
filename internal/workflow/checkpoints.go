@@ -333,7 +333,7 @@ func (s *Service) redirect(taskID, text string) checkpointStep {
 		if err != nil {
 			return err
 		}
-		repo, _ := s.cfg.Repo(cmp.Or(t.Repo, s.cfg.DefaultRepo))
+		repo, _ := s.config().Repo(cmp.Or(t.Repo, s.config().DefaultRepo))
 		return s.backToCoder(taskID, MessageBenRedirect, benRedirect(s.ticketFor(ctx, *t), text, repo))(ctx, tx)
 	}
 }

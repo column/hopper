@@ -66,6 +66,9 @@ type Deps struct {
 	StopSessions StopFunc
 	// Config is the daemon's config; the zero value means config.Default.
 	Config config.Config
+	// ConfigPath is the file Config was read from, which the settings page
+	// edits; empty means there is none to edit.
+	ConfigPath string
 	// CritPort is the port of the task's open Crit review on this machine,
 	// or 0; the laptop may reach it as it reaches a linked port.
 	CritPort func(taskID string) int
@@ -88,10 +91,18 @@ type Service struct {
 	gh            gh.Runner
 	ghRead        gh.Runner
 	stopSessions  StopFunc
-	cfg           config.Config
-	now           func() time.Time
-	docsDir       string
-	stopSession   func(ctx context.Context, sessionID, reason string) error
+	// cfg is the config the daemon runs with; config() reads it. A saved
+	// live setting replaces it under cfgMu.
+	cfgMu sync.RWMutex
+	cfg   config.Config
+	// configPath is the daemon's config file, which the settings page
+	// edits; empty refuses the edits.
+	configPath string
+	// configWrite keeps two edits of the file from interleaving.
+	configWrite sync.Mutex
+	now         func() time.Time
+	docsDir     string
+	stopSession func(ctx context.Context, sessionID, reason string) error
 	// worktreeChanged reports whether a checkout changed at or after a time.
 	worktreeChanged func(ctx context.Context, dir string, since time.Time) (bool, error)
 
@@ -167,6 +178,7 @@ func New(d Deps) *Service {
 		idlePolls:       map[string]int{},
 		github:          map[string]githubProblem{},
 		cfg:             d.Config,
+		configPath:      d.ConfigPath,
 		docsDir:         d.DocsDir,
 		now:             d.Now,
 		deliveryWake:    make(chan struct{}, 1),
@@ -540,7 +552,7 @@ func (s *Service) prView(ctx context.Context, taskID string, waits []store.Wait)
 	if err != nil {
 		return nil, err
 	}
-	v := &PRView{PR: *p, Waits: []store.WaitKind{}, StaleAfter: p.CheckedAt.Add(max(prStalePolls*s.cfg.GitHub.Poll, prStaleMin))}
+	v := &PRView{PR: *p, Waits: []store.WaitKind{}, StaleAfter: p.CheckedAt.Add(max(prStalePolls*s.config().GitHub.Poll, prStaleMin))}
 	for _, w := range waits {
 		switch w.Kind {
 		case store.WaitCI, store.WaitReviewers, store.WaitMerge:

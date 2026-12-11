@@ -593,6 +593,31 @@ export interface ChatRepo {
   spare: boolean;
 }
 
+// ConfigSetting is one key of the daemon's config file. A live one applies
+// when saved; the rest at the daemon's next start, and running is the value
+// it runs with until then when that differs.
+export interface ConfigSetting {
+  path: string[];
+  group: string;
+  label: string;
+  help?: string;
+  kind: "bool" | "int" | "duration" | "choice" | "choices" | "text" | "list";
+  options?: string[];
+  min?: number;
+  live: boolean;
+  value: boolean | number | string | string[];
+  running?: boolean | number | string | string[];
+}
+
+export function getConfigSettings(signal?: AbortSignal): Promise<ConfigSetting[]> {
+  return call<ConfigSetting[]>("/api/settings", { signal });
+}
+
+// setConfigSetting saves one setting and answers with every setting.
+export function setConfigSetting(path: string[], value: ConfigSetting["value"]): Promise<ConfigSetting[]> {
+  return call<ConfigSetting[]>("/api/settings", { method: "POST", body: JSON.stringify({ path, value }) });
+}
+
 export function listRepos(signal?: AbortSignal): Promise<ChatRepo[]> {
   return call<ChatRepo[]>("/api/repos", { signal });
 }

@@ -42,9 +42,9 @@ func (s *Service) PRRepoOf(t store.Task) (PRRepo, bool) {
 	}
 	name := t.Repo
 	if name == "" {
-		name = s.cfg.DefaultRepo
+		name = s.config().DefaultRepo
 	}
-	repo, ok := s.cfg.Repo(name)
+	repo, ok := s.config().Repo(name)
 	if !ok || repo.GitHub == "" || t.Branch == "" {
 		return PRRepo{}, false
 	}
@@ -404,7 +404,7 @@ func (s *Service) prCards(
 				return nil, err
 			}
 			card := request.Close{PR: link, Ticket: t.Ticket, MergedAt: now.MergedAt, Key: st.Key,
-				Comment: closeComment(now, b), CloseState: s.cfg.Linear.CloseState}
+				Comment: closeComment(now, b), CloseState: s.config().Linear.CloseState}
 			cards = append(cards, raiseCard(t.ID, store.RequestClose, &card))
 		case pr.AskCIFailed:
 			key, notes := st.Key, checkNotes(now)
@@ -564,7 +564,7 @@ const teamReadEvery = 10 * time.Minute
 // teamChoices is the review team's list for a card, and false when the config
 // names no team or GitHub will not say who is on it.
 func (s *Service) teamChoices(ctx context.Context, now pr.Status, repo config.Repo) ([]string, bool) {
-	team := s.cfg.GitHub.ReviewTeam
+	team := s.config().GitHub.ReviewTeam
 	reads := s.ghRead
 	if reads == nil {
 		reads = s.gh
@@ -595,7 +595,7 @@ func (s *Service) teamChoices(ctx context.Context, now pr.Status, repo config.Re
 // refreshReviewersCard keeps an open reviewers card's list the review team's,
 // as the team or the config changes after the card is raised.
 func (s *Service) refreshReviewersCard(ctx context.Context, taskID string, now pr.Status, repo config.Repo) error {
-	if s.cfg.GitHub.ReviewTeam == "" || now.Number == 0 {
+	if s.config().GitHub.ReviewTeam == "" || now.Number == 0 {
 		return nil
 	}
 	open, err := s.store.ListRequests(ctx, store.RequestFilter{TaskID: taskID})
@@ -628,7 +628,7 @@ func (s *Service) refreshReviewersCard(ctx context.Context, taskID string, now p
 		}); err != nil {
 			return err
 		}
-		slog.Info("reviewers card lists the review team", "task", taskID, "request", r.ID, "team", s.cfg.GitHub.ReviewTeam)
+		slog.Info("reviewers card lists the review team", "task", taskID, "request", r.ID, "team", s.config().GitHub.ReviewTeam)
 	}
 	return nil
 }

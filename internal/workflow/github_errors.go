@@ -61,7 +61,7 @@ func (s *Service) GitHubFailed(ctx context.Context, taskID string, failure error
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return err
 	}
-	card := failedCard(number, message, s.cfg.GitHub.App)
+	card := failedCard(number, message, s.config().GitHub.App)
 	return s.store.InTx(ctx, func(tx store.Tx) error {
 		return s.raiseGitHubCard(ctx, tx, taskID, card)
 	})
@@ -76,7 +76,7 @@ func (s *Service) githubLooked(ctx context.Context, tx store.Tx, taskID string, 
 	s.mu.Unlock()
 	wanted := map[string]request.Problem{}
 	for _, u := range now.Unreadable {
-		card := unreadableCard(now.Number, u, s.cfg.GitHub.App)
+		card := unreadableCard(now.Number, u, s.config().GitHub.App)
 		wanted[card.Key] = card
 	}
 	cards, err := tx.ListRequests(ctx, store.RequestFilter{TaskID: taskID, Type: store.RequestProblem, IncludeClosed: true})

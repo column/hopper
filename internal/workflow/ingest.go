@@ -500,7 +500,7 @@ type TicketStateMove struct {
 // SetTicketState moves a ticket for an agent to one of the states the config
 // lets agents set, and records the move on the agent's task.
 func (s *Service) SetTicketState(ctx context.Context, m TicketStateMove) (*store.TicketMove, error) {
-	allowed := s.cfg.Linear.AgentStates
+	allowed := s.config().Linear.AgentStates
 	if !slices.ContainsFunc(allowed, func(a string) bool { return strings.EqualFold(a, strings.TrimSpace(m.State)) }) {
 		return nil, validate.Errorf("an agent can move a ticket only to %s, not %q (config linear.agent_states)",
 			strings.Join(allowed, " or "), m.State)

@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type Answer, answer, deleteComment, draftComment, editComment, getDocRaw, getGrants, getRun, getTask, getTaskRuns, getView, listParents, listRepos, listRuns, type Request, resolveThread } from "./client";
+import { type Answer, answer, deleteComment, draftComment, editComment, getConfigSettings, getDocRaw, getGrants, getRun, getTask, getTaskRuns, getView, listParents, listRepos, listRuns, type Request, resolveThread } from "./client";
 
 export const keys = {
+  settings: ["settings"] as const,
   view: ["view"] as const,
   tasks: ["task"] as const,
   task: (id: string) => ["task", id] as const,
@@ -38,6 +39,10 @@ export function useDocRaw(id: string | undefined) {
 
 export function useParents() {
   return useQuery({ queryKey: keys.parents, queryFn: ({ signal }) => listParents(signal) });
+}
+
+export function useConfigSettings() {
+  return useQuery({ queryKey: keys.settings, queryFn: ({ signal }) => getConfigSettings(signal), retry: false });
 }
 
 export function useRepos() {

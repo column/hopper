@@ -18,10 +18,10 @@ import (
 // and the checkpoints' policies from the config.
 func (s *Service) defaultSettings() task.Settings {
 	return task.Settings{
-		AgentReview:     s.cfg.Review.Auto,
-		BeforePR:        s.cfg.Checkpoints.BeforePR != config.CheckpointAuto,
-		BeforeReviewers: s.cfg.Checkpoints.BeforeReviewers != config.CheckpointAuto,
-		BeforeMerge:     s.cfg.Checkpoints.BeforeMerge != config.CheckpointAuto,
+		AgentReview:     s.config().Review.Auto,
+		BeforePR:        s.config().Checkpoints.BeforePR != config.CheckpointAuto,
+		BeforeReviewers: s.config().Checkpoints.BeforeReviewers != config.CheckpointAuto,
+		BeforeMerge:     s.config().Checkpoints.BeforeMerge != config.CheckpointAuto,
 	}
 }
 

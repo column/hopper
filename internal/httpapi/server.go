@@ -93,6 +93,8 @@ func (srv *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/tasks/{id}/actions/todo", serveJSON(srv.addTodo))
 	mux.HandleFunc("POST /v1/requests/{id}/answer", serveJSON(srv.answer))
 	mux.HandleFunc("POST /v1/tasks/{id}/settings", serveJSON(srv.setSetting))
+	mux.HandleFunc("GET /v1/settings", serveJSON(srv.configSettings))
+	mux.HandleFunc("POST /v1/settings", serveJSON(srv.setConfigSetting))
 	mux.HandleFunc("POST /v1/tasks/{id}/actions/diff", serveJSON(srv.snapshotDiff))
 	mux.HandleFunc("POST /v1/tasks/{id}/actions/close", serveJSON(srv.closeTask))
 	mux.HandleFunc("GET /v1/tasks/{id}/unpushed", serveJSON(srv.unpushed))

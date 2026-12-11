@@ -5,7 +5,6 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/componen
 import { type Answer, type ApiError, type Request, type Row, type TailnetView } from "~/api/client";
 import { useLive } from "~/api/live";
 import { useAnswer, useTask, useView } from "~/api/queries";
-import { Header } from "~/components/layout/Header";
 import { Mark } from "~/components/layout/Mark";
 import { LaterPane } from "~/chat/LaterPane";
 import { ParentForm } from "~/chat/ParentForm";
@@ -15,7 +14,9 @@ import { nextWaiting, openCards, orderTasks, queued } from "~/components/queue/o
 import { Appear } from "~/components/action/grow";
 import { QueueList } from "~/components/queue/QueueList";
 import { ErrorText } from "~/components/requests/common";
+import { SettingsPane } from "~/components/settings/SettingsPane";
 import { GrantsStrip } from "~/components/status/Grants";
+import { QueueStatus } from "~/components/status/QueueStatus";
 import { offHome, TailnetNotice } from "~/components/status/Tailnet";
 import { UpdateNotice } from "~/components/status/Update";
 import { TaskPane } from "~/components/task/TaskPane";
@@ -52,8 +53,9 @@ export function QueuePage({ review = false }: { review?: boolean }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [watched, setWatched] = useState<Request | null>(null);
   // composing is the pane open in place of the task: a new task, the
+  // settings,
   // parents, or what waits for later.
-  const [composing, setComposing] = useState<"task" | "parent" | "later" | null>(null);
+  const [composing, setComposing] = useState<"task" | "parent" | "later" | "settings" | null>(null);
   // movedTo is the task the page moved to by itself, which fades in.
   const [movedTo, setMovedTo] = useState<string | null>(null);
 
@@ -147,7 +149,6 @@ export function QueuePage({ review = false }: { review?: boolean }) {
 
   return (
     <div className="flex h-svh flex-col bg-background">
-      <Header now={now} />
       <UpdateNotice />
       <TailnetNotice view={tailnet} />
       <GrantsStrip now={now} />
@@ -165,14 +166,17 @@ export function QueuePage({ review = false }: { review?: boolean }) {
             onNewTask={() => setComposing("task")}
             onNewParent={() => setComposing("parent")}
             onLater={() => setComposing("later")}
+            onSettings={() => setComposing("settings")}
             later={held.length + laters.length}
           />
+          <QueueStatus now={now} />
           {view.data && <QueueList tasks={inQueue} selectedId={row?.id ?? null} sent={sent} now={now} onSelect={pick} />}
         </ResizablePanel>
         <ResizableHandle className={HANDLE} />
         <ResizablePanel id="task" defaultSize="78%" minSize="480px" className={PANE}>
           {composing === "task" && <QuickTaskForm selected={row} onFiled={(r) => pick(r.id)} onCancel={() => setComposing(null)} />}
           {composing === "parent" && <ParentForm onCancel={() => setComposing(null)} />}
+          {composing === "settings" && <SettingsPane now={now} onClose={() => setComposing(null)} />}
           {composing === "later" && <LaterPane held={held} laters={laters} now={now} onPick={pick} onClose={() => setComposing(null)} />}
           {row && !composing && review && <CritView key={row.id} row={row} detail={detail.data ?? null} />}
           {row && !composing && !review && (

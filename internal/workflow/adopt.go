@@ -80,13 +80,13 @@ func (s *Service) adoptLinkedPR(ctx context.Context, tx store.Tx, taskID string)
 // whose GitHub is the PR's, else the task's own repo.
 func (s *Service) prRepo(t store.Task) config.Repo {
 	if ref, ok := pr.ParseURL(t.PRURL); ok {
-		for _, name := range s.cfg.RepoNames() {
-			if r, _ := s.cfg.Repo(name); r.GitHub == ref.Repo {
+		for _, name := range s.config().RepoNames() {
+			if r, _ := s.config().Repo(name); r.GitHub == ref.Repo {
 				return r
 			}
 		}
 	}
-	repo, _ := s.cfg.Repo(cmp.Or(t.Repo, s.cfg.DefaultRepo))
+	repo, _ := s.config().Repo(cmp.Or(t.Repo, s.config().DefaultRepo))
 	return repo
 }
 

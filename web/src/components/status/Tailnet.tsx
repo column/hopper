@@ -75,22 +75,6 @@ export function TailnetNotice({ view }: { view: TailnetView | null }) {
   );
 }
 
-export function SwitchModeToggle({ view }: { view: TailnetView | null }) {
-  const [error, setError] = useState("");
-  if (!view) return null;
-  const next = view.mode === "ask" ? "auto" : "ask";
-  return (
-    <button
-      type="button"
-      className="cursor-pointer hover:text-foreground"
-      title={error || `Click to ${next === "auto" ? "switch tailnets without asking" : "ask before switching tailnets"}`}
-      onClick={() => setSwitchMode(next).catch((e) => setError(String(e)))}
-    >
-      {view.current ?? "no tailnet"} · {view.mode}
-    </button>
-  );
-}
-
 // Connection says why the daemon is unreachable: being on another tailnet is
 // not the daemon being down.
 export function Connection({ page, link, tailnet }: { page: PageLink; link: Link; tailnet: TailnetView | null }) {

@@ -115,7 +115,11 @@ started and idle, so 'hopper chat new' (or the page) opens it at once.`,
 		sessions := sessionConfig{tmuxServer: tmuxServer, commands: commands}
 		linearURL, _ := cmd.Flags().GetString("linear-url")
 		lin := linearClient(os.Getenv("LINEAR_API_KEY"), linearURL)
-		return runDaemon(ctx, cfg, addr, httpapi.Config{Dev: dev, Owner: owner, Build: api.Build{Version: version, Commit: commit}, LaptopBuild: laptopBuildPath()}, sessions, lin)
+		cfgFile, err := config.ResolvePath(configPath)
+		if err != nil {
+			return err
+		}
+		return runDaemon(ctx, cfg, cfgFile, addr, httpapi.Config{Dev: dev, Owner: owner, Build: api.Build{Version: version, Commit: commit}, LaptopBuild: laptopBuildPath()}, sessions, lin)
 	},
 }
 
@@ -228,6 +232,7 @@ func resolveTailnetHost(
 func runDaemon(
 	ctx context.Context,
 	cfg config.Config,
+	cfgFile string,
 	httpAddr string,
 	httpCfg httpapi.Config,
 	sessionCfg sessionConfig,
@@ -298,13 +303,14 @@ func runDaemon(
 		ReplaceSession: func(ctx context.Context, taskID string, role store.SessionRole, reason string) (*store.Session, error) {
 			return sessions.Replace(ctx, taskID, role, reason)
 		},
-		Linear:   lin,
-		GH:       gh.CLI{},
-		GHRead:   ghRead,
-		HTTPPort: portOf(httpAddr),
-		DocsDir:  filepath.Join(home, "docs"),
-		Config:   cfg,
-		CritPort: critics.Port,
+		Linear:     lin,
+		GH:         gh.CLI{},
+		GHRead:     ghRead,
+		HTTPPort:   portOf(httpAddr),
+		DocsDir:    filepath.Join(home, "docs"),
+		Config:     cfg,
+		ConfigPath: cfgFile,
+		CritPort:   critics.Port,
 	})
 	sessions = session.NewService(st, runner, flow).WithSupervision(flow, cfg.Supervisor).WithReplies(flow)
 

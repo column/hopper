@@ -253,7 +253,7 @@ func (s *Service) queueRereview(ctx context.Context, tx store.Tx, l *store.Loop)
 	}
 	return s.Queue(ctx, tx, store.Message{
 		TaskID: l.TaskID, Role: store.SessionRoleReview, Kind: MessageLoopRereview,
-		Body: loopRereview(s.ticketOf(ctx, tx, l.TaskID), l.Round, s.cfg.Review.MaxRounds+l.Extended, note),
+		Body: loopRereview(s.ticketOf(ctx, tx, l.TaskID), l.Round, s.config().Review.MaxRounds+l.Extended, note),
 	})
 }
 

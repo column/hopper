@@ -256,7 +256,7 @@ func (s *Service) readyCloseCard(ctx context.Context, t store.Task, summary stri
 		if repo.GitHub != "" {
 			landed.URL = "https://github.com/" + repo.GitHub + "/commit/" + t.LandedSHA
 		}
-		return &request.Close{Landed: &landed, Ticket: t.Ticket, Key: "close:landed:" + t.LandedSHA, CloseState: s.cfg.Linear.CloseState,
+		return &request.Close{Landed: &landed, Ticket: t.Ticket, Key: "close:landed:" + t.LandedSHA, CloseState: s.config().Linear.CloseState,
 			Comment: request.CommentWithin(fmt.Sprintf("Landed on main in %s.\n\n%s", cmp.Or(landed.URL, landed.SHA), summary))}, nil
 	}
 	p, err := s.store.GetPR(ctx, t.ID)
@@ -265,7 +265,7 @@ func (s *Service) readyCloseCard(ctx context.Context, t store.Task, summary stri
 	}
 	if p != nil && p.State == store.PRMerged {
 		return &request.Close{PR: request.PR{Number: p.Number, URL: p.URL}, Ticket: t.Ticket, Key: fmt.Sprintf("close:%d", p.Number),
-			Comment: request.CommentWithin(fmt.Sprintf("Merged in %s.\n\n%s", p.URL, summary)), CloseState: s.cfg.Linear.CloseState}, nil
+			Comment: request.CommentWithin(fmt.Sprintf("Merged in %s.\n\n%s", p.URL, summary)), CloseState: s.config().Linear.CloseState}, nil
 	}
 	return nil, validate.Errorf("%s has nothing merged or landed; Ben closes a task with no work by hand", t.ID)
 }

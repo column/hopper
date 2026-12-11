@@ -61,7 +61,7 @@ func (s *Service) Agents(ctx context.Context, taskID string) ([]AgentView, error
 	}
 	views := make([]AgentView, 0, len(agents))
 	for _, a := range agents {
-		views = append(views, agentView(a, sessions, s.cfg.Supervisor.MaxFailures))
+		views = append(views, agentView(a, sessions, s.config().Supervisor.MaxFailures))
 	}
 	return views, nil
 }
@@ -177,7 +177,7 @@ func (s *Service) seedAgents(ctx context.Context, taskID string) error {
 	if err != nil {
 		return err
 	}
-	agents := agentsFor(taskID, s.cfg.Agents)
+	agents := agentsFor(taskID, s.config().Agents)
 	for i := range agents {
 		for j := len(sessions) - 1; j >= 0; j-- {
 			if sessions[j].Role == agents[i].Role {
@@ -334,7 +334,7 @@ func (s *Service) SessionFailed(
 	role store.SessionRole,
 	what, tried string,
 ) (bool, error) {
-	limit := s.cfg.Supervisor.MaxFailures
+	limit := s.config().Supervisor.MaxFailures
 	_, raised, err := s.store.UpdateAgentRaising(ctx, taskID, role, func(a *store.Agent) (*store.Request, error) {
 		if a.FailCount >= limit {
 			return nil, nil
@@ -364,7 +364,7 @@ func (s *Service) SessionBlocked(
 	role store.SessionRole,
 	what, tried string,
 ) (bool, error) {
-	limit := s.cfg.Supervisor.MaxFailures
+	limit := s.config().Supervisor.MaxFailures
 	_, raised, err := s.store.UpdateAgentRaising(ctx, taskID, role, func(a *store.Agent) (*store.Request, error) {
 		if a.FailCount >= limit {
 			return nil, nil
@@ -414,7 +414,7 @@ func (s *Service) turnCompleted(ctx context.Context, sess *store.Session) error 
 		return err
 	}
 	_, err = s.store.UpdateAgent(ctx, sess.TaskID, sess.Role, func(a *store.Agent) error {
-		if a.FailCount < s.cfg.Supervisor.MaxFailures {
+		if a.FailCount < s.config().Supervisor.MaxFailures {
 			a.FailCount = 0
 		}
 		return nil
@@ -431,7 +431,7 @@ func (s *Service) answerError(ctx context.Context, req store.Request, e request.
 		case request.ErrorRetry:
 			a.FailCount = 0
 		case request.ErrorAbandon:
-			a.FailCount = max(a.FailCount, s.cfg.Supervisor.MaxFailures)
+			a.FailCount = max(a.FailCount, s.config().Supervisor.MaxFailures)
 		}
 		return nil
 	})
@@ -441,7 +441,7 @@ func (s *Service) answerError(ctx context.Context, req store.Request, e request.
 // Harnesses are the harnesses a role can be switched to.
 func (s *Service) Harnesses() []string {
 	return slices.DeleteFunc([]string{config.HarnessClaude, config.HarnessCodex}, func(name string) bool {
-		_, ok := s.cfg.Harness(name)
+		_, ok := s.config().Harness(name)
 		return !ok
 	})
 }

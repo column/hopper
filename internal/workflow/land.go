@@ -23,7 +23,7 @@ var commitID = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
 // landRepo is the task's repo when it lands on main rather than through a PR.
 // A task with a PR goes through it, whatever its repo.
 func (s *Service) landRepo(t store.Task) (config.Repo, bool) {
-	repo, ok := s.cfg.Repo(cmp.Or(t.Repo, s.cfg.DefaultRepo))
+	repo, ok := s.config().Repo(cmp.Or(t.Repo, s.config().DefaultRepo))
 	return repo, ok && repo.Land == config.LandMain && t.PRURL == ""
 }
 
@@ -249,7 +249,7 @@ func (s *Service) landingTask(ctx context.Context, sessionID, verb string) (*sto
 	if err != nil {
 		return nil, config.Repo{}, err
 	}
-	repo, ok := s.cfg.Repo(cmp.Or(t.Repo, s.cfg.DefaultRepo))
+	repo, ok := s.config().Repo(cmp.Or(t.Repo, s.config().DefaultRepo))
 	if !ok || repo.LandCommand == "" {
 		return nil, config.Repo{}, validate.Errorf("%s's repo has no land_command; it lands through a PR", t.ID)
 	}
@@ -268,7 +268,7 @@ func (s *Service) landedCloseCard(ctx context.Context, t store.Task, repo config
 		landed.URL = "https://github.com/" + repo.GitHub + "/commit/" + sha
 	}
 	card := request.Close{Landed: &landed, Ticket: t.Ticket, Key: "close:landed:" + sha,
-		Comment: landedComment(landed, b), CloseState: s.cfg.Linear.CloseState}
+		Comment: landedComment(landed, b), CloseState: s.config().Linear.CloseState}
 	return raiseCard(t.ID, store.RequestClose, &card), nil
 }
 

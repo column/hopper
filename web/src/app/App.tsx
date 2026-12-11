@@ -5,7 +5,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { LiveProvider, useLive } from "~/api/live";
 import { SignedOut } from "~/components/status/SignedOut";
 import { router } from "./router";
-import { useSystemTheme } from "./theme";
+import { useTheme } from "./theme";
 
 // The event stream says when data changes, so queries never go stale on a
 // timer or on focus, and a failed read shows at once instead of retrying.
@@ -16,7 +16,7 @@ const queryClient = new QueryClient({
 });
 
 export function App() {
-  useSystemTheme();
+  useTheme();
   return (
     <QueryClientProvider client={queryClient}>
       <LiveProvider>

@@ -43,7 +43,7 @@ function tasksRunning(runs: RunStatus[]): number {
   return new Set(runs.filter((r) => r.site === "bastion" && r.steps.some((s) => s.state === "running")).map((r) => r.task_id)).size;
 }
 
-// BastionClock is the header's status of the bastion, while hopper holds
+// BastionClock is the queue's status of the bastion, while hopper holds
 // one: minutes left in its hour, how many tasks run on it, and a stop. Each
 // task asks for the rest in its own bar.
 export function BastionClock({ status, now }: { status: BastionStatus; now: number }) {
@@ -73,7 +73,7 @@ export function BastionClock({ status, now }: { status: BastionStatus; now: numb
   }
 }
 
-const HEADER_BUTTON = "cursor-pointer hover:text-foreground disabled:cursor-default disabled:opacity-50";
+const STATUS_BUTTON = "cursor-pointer hover:text-foreground disabled:cursor-default disabled:opacity-50";
 
 // StopBastion stops the bastion now. A running step is cut off, so Ben
 // confirms that first.
@@ -86,7 +86,7 @@ function StopBastion({ running }: { running: number }) {
         a step is running; stopping cuts it off
         <button
           type="button"
-          className={cn(HEADER_BUTTON, "font-medium")}
+          className={cn(STATUS_BUTTON, "font-medium")}
           onClick={() => {
             setConfirming(false);
             void act("stop");
@@ -94,7 +94,7 @@ function StopBastion({ running }: { running: number }) {
         >
           Stop
         </button>
-        <button type="button" className={HEADER_BUTTON} onClick={() => setConfirming(false)}>
+        <button type="button" className={STATUS_BUTTON} onClick={() => setConfirming(false)}>
           Cancel
         </button>
       </span>
@@ -104,7 +104,7 @@ function StopBastion({ running }: { running: number }) {
     <>
       <button
         type="button"
-        className={HEADER_BUTTON}
+        className={STATUS_BUTTON}
         disabled={busy}
         onClick={() => (running > 0 ? setConfirming(true) : void act("stop"))}
       >
