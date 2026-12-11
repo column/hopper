@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
-import { type Block, cells, type Inline, parseInline, splitBlocks } from "./markdown";
+import { type Block, cells, type Inline, parseInline, splitBlocks, type Tone } from "./markdown";
 
 const link = "text-blue-600 underline-offset-2 hover:underline dark:text-blue-300";
 
@@ -82,6 +82,50 @@ function Row({ block }: { block: Extract<Block, { kind: "row" }> }) {
   );
 }
 
+const toneStyle: Record<Tone, { label: string; box: string; title: string }> = {
+  note: { label: "Note", box: "border-blue-500 bg-blue-500/8 dark:bg-blue-500/12", title: "text-blue-700 dark:text-blue-300" },
+  tip: { label: "Tip", box: "border-seafoam-500 bg-seafoam-500/8 dark:bg-seafoam-500/12", title: "text-seafoam-800 dark:text-seafoam-300" },
+  important: { label: "Important", box: "border-purple-500 bg-purple-500/8 dark:bg-purple-500/12", title: "text-purple-700 dark:text-purple-300" },
+  warning: { label: "Warning", box: "border-yellow-500 bg-yellow-500/10 dark:bg-yellow-500/12", title: "text-yellow-800 dark:text-yellow-300" },
+  caution: { label: "Caution", box: "border-red-500 bg-red-500/8 dark:bg-red-500/12", title: "text-red-700 dark:text-red-300" },
+};
+
+function CalloutLabel({ tone }: { tone: Tone }) {
+  return <p className={cn("text-note font-medium", toneStyle[tone].title)}>{toneStyle[tone].label}</p>;
+}
+
+// Callout is a GitHub alert (> [!NOTE] and the like): a tinted box whose body
+// is markdown of its own.
+function Callout({ block }: { block: Extract<Block, { kind: "callout" }> }) {
+  return (
+    <div className={cn("rounded-r border-l-4 px-3 py-2 [overflow-wrap:anywhere]", toneStyle[block.tone].box)}>
+      <CalloutLabel tone={block.tone} />
+      <div className="mt-1 grid gap-1">
+        {splitBlocks(block.text).map((b) => (
+          <BlockView key={b.from} block={b} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// Part is one line or block of a doc's callout, on its own so it can be
+// commented on; the parts of a callout join into one box.
+function Part({ block }: { block: Extract<Block, { kind: "part" }> }) {
+  return (
+    <div
+      className={cn(
+        "border-l-4 px-3 py-0.5 [overflow-wrap:anywhere]",
+        toneStyle[block.tone].box,
+        block.first && "rounded-tr pt-2",
+        block.last && "rounded-br pb-2",
+      )}
+    >
+      {block.inner ? <BlockView block={block.inner} /> : <CalloutLabel tone={block.tone} />}
+    </div>
+  );
+}
+
 // Markdown renders a short markdown text, such as a brief's bullets on a card,
 // as blocks.
 export function Markdown({ text, className }: { text: string; className?: string }) {
@@ -118,6 +162,10 @@ export function BlockView({ block }: { block: Block }) {
           <Text text={block.text} />
         </blockquote>
       );
+    case "callout":
+      return <Callout block={block} />;
+    case "part":
+      return <Part block={block} />;
     case "item":
       return (
         <div className="flex gap-2 [overflow-wrap:anywhere]" style={{ paddingLeft: `${block.depth * 1.25}rem` }}>

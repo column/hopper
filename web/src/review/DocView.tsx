@@ -9,7 +9,7 @@ import { ErrorText } from "~/components/requests/common";
 import { useKeys } from "~/lib/keys";
 import { type Anchor, blockFor, blockSelection, commentable, diffRowFor, diffSelection, parseDiff, type RowKind, type Selection } from "./anchors";
 import { BlockView } from "./Blocks";
-import { sameTable, splitBlocks, tableRows } from "./markdown";
+import { calloutParts, sameCallout, sameTable, splitBlocks, tableRows } from "./markdown";
 import { type Change, Editor, Thread } from "./Thread";
 
 interface Props {
@@ -146,15 +146,16 @@ interface BodyProps {
 }
 
 function MarkdownDoc({ doc, text, threads, change }: BodyProps) {
-  const { blocks, lines } = useMemo(() => ({ blocks: tableRows(splitBlocks(text)), lines: text.replace(/\r\n?/g, "\n").split("\n") }), [text]);
+  const { blocks, lines } = useMemo(() => ({ blocks: calloutParts(tableRows(splitBlocks(text))), lines: text.replace(/\r\n?/g, "\n").split("\n") }), [text]);
   const rows: Rows = {
     count: blocks.length,
     select: (s, e) => blockSelection(blocks, lines, s, e),
     rowFor: (a) => blockFor(blocks, a),
     canStart: () => true,
     // A table's rows sit against each other, their borders overlapping, so a
-    // row after a thread keeps its top border; other blocks are spaced apart.
-    rowClass: (i) => (i === 0 ? "" : sameTable(blocks[i - 1], blocks[i]) ? "-mt-px" : "mt-2"),
+    // row after a thread keeps its top border; a callout's parts join into one
+    // box; other blocks are spaced apart.
+    rowClass: (i) => (i === 0 ? "" : sameTable(blocks[i - 1], blocks[i]) ? "-mt-px" : sameCallout(blocks[i - 1], blocks[i]) ? "" : "mt-2"),
   };
   return (
     <Commentable doc={doc} rows={rows} threads={threads} change={change} className="text-body leading-relaxed">

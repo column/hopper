@@ -8,10 +8,14 @@ export type Block =
   | { kind: "paragraph"; from: number; to: number; text: string }
   | { kind: "code"; from: number; to: number; lang: string; text: string }
   | { kind: "quote"; from: number; to: number; text: string }
+  | { kind: "callout"; from: number; to: number; tone: Tone; text: string }
   | { kind: "item"; from: number; to: number; ordered: boolean; marker: string; depth: number; text: string }
   | { kind: "rule"; from: number; to: number }
   | { kind: "table"; from: number; to: number; text: string }
-  | { kind: "row"; from: number; to: number; cells: string[]; head: boolean; last: boolean; columns: string };
+  | { kind: "row"; from: number; to: number; cells: string[]; head: boolean; last: boolean; columns: string }
+  | { kind: "part"; from: number; to: number; tone: Tone; inner: Block | null; first: boolean; last: boolean };
+
+export type Tone = "note" | "tip" | "important" | "warning" | "caution";
 
 const fence = /^ {0,3}(`{3,}|~{3,})\s*([\w+-]*)/;
 const heading = /^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
@@ -19,6 +23,8 @@ const rule = /^ {0,3}([-*_])(\s*\1){2,}\s*$/;
 const item = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
 const quote = /^ {0,3}>\s?(.*)$/;
 const tableRow = /^\s*\|.*\|\s*$/;
+// A GitHub alert: a quote whose first line is only its marker.
+const alert = /^\s*\[!(note|tip|important|warning|caution)\]\s*$/i;
 
 function blank(line: string): boolean {
   return line.trim() === "";
@@ -84,7 +90,9 @@ export function splitBlocks(src: string): Block[] {
     if (quote.test(line)) {
       const text: string[] = [];
       while (i < lines.length && quote.test(lines[i])) text.push(quote.exec(lines[i++])![1]);
-      blocks.push({ kind: "quote", from, to: i, text: text.join("\n") });
+      const a = alert.exec(text[0]);
+      if (a) blocks.push({ kind: "callout", from, to: i, tone: a[1].toLowerCase() as Tone, text: text.slice(1).join("\n") });
+      else blocks.push({ kind: "quote", from, to: i, text: text.join("\n") });
       continue;
     }
     if (tableRow.test(line)) {
@@ -133,6 +141,34 @@ export function tableRows(blocks: Block[]): Block[] {
 // sameTable reports whether row b follows row a in one table.
 export function sameTable(a: Block, b: Block): boolean {
   return a.kind === "row" && b.kind === "row" && !a.last;
+}
+
+// calloutParts splits each callout into one block per line of its own: the
+// marker line, which carries the label, then each block of its body on its
+// source lines. Each can be commented on by itself, and they draw as one box.
+export function calloutParts(blocks: Block[]): Block[] {
+  return blocks.flatMap((b): Block[] => {
+    if (b.kind !== "callout") return [b];
+    const body = splitBlocks(b.text);
+    const head: Block = { kind: "part", from: b.from, to: b.from, tone: b.tone, inner: null, first: true, last: body.length === 0 };
+    return [
+      head,
+      ...body.map((x, i): Block => ({
+        kind: "part",
+        from: x.from + b.from,
+        to: x.to + b.from,
+        tone: b.tone,
+        inner: { ...x, from: x.from + b.from, to: x.to + b.from },
+        first: false,
+        last: i === body.length - 1,
+      })),
+    ];
+  });
+}
+
+// sameCallout reports whether part b follows part a in one callout.
+export function sameCallout(a: Block, b: Block): boolean {
+  return a.kind === "part" && b.kind === "part" && !a.last;
 }
 
 export type Inline =
