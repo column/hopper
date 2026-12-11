@@ -52,6 +52,10 @@ type Input struct {
 	// AgentReview, set while the reviewer agent has the task, says whose
 	// move it is.
 	AgentReview string
+	// Paused is why the task was paused, and PausedAt when; a paused task is
+	// held until it is resumed.
+	Paused   string
+	PausedAt time.Time
 }
 
 // Verdict is who has the next move, why, and since when.
@@ -84,6 +88,9 @@ func Reduce(in Input) Verdict {
 	running := slices.DeleteFunc(slices.Clone(in.Sessions), func(s Session) bool { return !s.Running })
 	if len(running) > 0 {
 		return Verdict{Working, workingReason(in.Stage, in.BriefTodo), lastEvent(in.CreatedAt, running)}
+	}
+	if in.Paused != "" {
+		return Verdict{Later, "Paused: " + in.Paused, in.PausedAt}
 	}
 	if len(in.Waits) > 0 {
 		oldest := slices.MinFunc(in.Waits, func(a, b Wait) int { return a.Since.Compare(b.Since) })

@@ -370,7 +370,7 @@ func (s *Service) PollReviewers(ctx context.Context) error {
 	}
 	var errs []error
 	for _, t := range tasks {
-		if t.Kind != store.TaskKindTask || t.Stage != store.StageReview {
+		if t.Kind != store.TaskKindTask || t.Stage != store.StageReview || t.Paused() {
 			continue
 		}
 		if err := s.maybeStartReviewer(ctx, t.ID); err != nil {
@@ -413,6 +413,9 @@ func (s *Service) maybeStartReviewer(ctx context.Context, taskID string) error {
 	// A daemon that stopped between launching a reviewer and recording it
 	// left one running.
 	if adopted, err := s.adoptUnrecorded(ctx, reviewers); err != nil || adopted {
+		return err
+	}
+	if t, err := s.store.GetTask(ctx, taskID); err != nil || t.Paused() {
 		return err
 	}
 	sess, startErr := s.startReviewer(ctx, taskID)

@@ -1,10 +1,10 @@
 import { FileText } from "lucide-react";
 import { Link } from "react-router";
 import { cn } from "@/lib/utils";
-import type { Doc, PlanTicket, PlanView } from "~/api/client";
+import type { Doc, PlanSuggestion, PlanTicket, PlanView } from "~/api/client";
 import { ErrorText } from "~/components/requests/common";
 import { age } from "~/lib/time";
-import { ticketCounts, ticketStatus } from "./plan";
+import { suggestionHeading, suggestionState, ticketCounts, ticketStatus } from "./plan";
 
 const toneText = { plain: "text-muted-foreground", good: "text-green-700 dark:text-green-400", warn: "text-amber-700 dark:text-amber-400", bad: "text-red-600" };
 
@@ -15,12 +15,15 @@ export function Plan({ taskId, plan, docs, now }: { taskId: string; plan: PlanVi
   const doc = (id?: string) => (id ? docs.find((d) => d.id === id) : undefined);
   const planDoc = doc(plan.doc_id);
   const ticketsDoc = doc(plan.tickets_doc_id);
+  const retroDoc = doc(plan.retro_doc_id);
+  const suggestions = plan.suggestions ?? [];
   return (
     <div className="grid gap-5">
-      {(planDoc || ticketsDoc) && (
+      {(planDoc || ticketsDoc || retroDoc) && (
         <ul className="grid gap-1 text-note">
           {planDoc && <DocLink taskId={taskId} doc={planDoc} label="Plan doc" />}
           {ticketsDoc && <DocLink taskId={taskId} doc={ticketsDoc} label="Tickets" />}
+          {retroDoc && <DocLink taskId={taskId} doc={retroDoc} label="Retro" />}
         </ul>
       )}
       {plan.filing_error && <ErrorText className="mt-0">Filing failed: {plan.filing_error}</ErrorText>}
@@ -30,6 +33,16 @@ export function Plan({ taskId, plan, docs, now }: { taskId: string; plan: PlanVi
           <ul className="grid gap-2.5 text-note">
             {plan.tickets.map((t) => (
               <Ticket key={t.identifier} t={t} />
+            ))}
+          </ul>
+        </div>
+      )}
+      {suggestions.length > 0 && (
+        <div>
+          <h3 className="mb-1.5 text-meta text-muted-foreground">Suggestions</h3>
+          <ul className="grid gap-2.5 text-note">
+            {suggestions.map((sg) => (
+              <Suggestion key={sg.id} sg={sg} now={now} />
             ))}
           </ul>
         </div>
@@ -99,6 +112,24 @@ function Ticket({ t }: { t: PlanTicket }) {
         )}
       </div>
       {order.length > 0 && <p className="text-meta text-muted-foreground">{order.join(" · ")}</p>}
+      {t.pause_reason && <p className="text-meta text-amber-700 [overflow-wrap:anywhere] dark:text-amber-400">Paused: {t.pause_reason}</p>}
+    </li>
+  );
+}
+
+// Suggestion is one ticket's proposal to the plan: what, why, and where it
+// stands with Ben.
+function Suggestion({ sg, now }: { sg: PlanSuggestion; now: number }) {
+  return (
+    <li className={cn("grid min-w-0 gap-0.5", sg.decided && "text-muted-foreground")}>
+      <div className="flex min-w-0 items-baseline gap-2 text-meta text-muted-foreground">
+        <span className="min-w-0 truncate">{suggestionHeading(sg)}</span>
+        <span className="ml-auto shrink-0">
+          {suggestionState(sg)} · {age(sg.at, now)}
+        </span>
+      </div>
+      <p className="[overflow-wrap:anywhere]">{sg.what}</p>
+      <p className="text-meta text-muted-foreground [overflow-wrap:anywhere]">Why: {sg.why}</p>
     </li>
   );
 }

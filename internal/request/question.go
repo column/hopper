@@ -42,6 +42,9 @@ const (
 	// ActionPlanFiling asks, when filing a plan's tickets failed, whether to
 	// file them again or send the plan back to slicing.
 	ActionPlanFiling Action = "plan_filing"
+	// ActionPlanPause asks whether to pause a plan's child, as its planner
+	// proposed.
+	ActionPlanPause Action = "plan_pause"
 )
 
 type Question struct {
@@ -71,7 +74,7 @@ func (q *Question) Validate() error {
 	}
 	switch q.Action {
 	case "", ActionStartFailed, ActionLoopCap, ActionReviewerSilent, ActionCIFailed, ActionPRComments, ActionConflict, ActionNoPR,
-		ActionLinearComment, ActionPlanFiling:
+		ActionLinearComment, ActionPlanFiling, ActionPlanPause:
 		return nil
 	default:
 		return validate.Errorf("unknown question action %q", q.Action)

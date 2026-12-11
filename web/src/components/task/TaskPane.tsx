@@ -28,6 +28,7 @@ import { Notes } from "./Notes";
 import { MakePlan } from "./MakePlan";
 import { Plan } from "./Plan";
 import { Close } from "./Close";
+import { Paused } from "./Paused";
 import { StageChip } from "./StageChip";
 import { statusBesideChip } from "./stage";
 import { TaskSettings } from "./TaskSettings";
@@ -216,6 +217,7 @@ function BriefAndWork({ row, now, cards, loaded }: { row: Row; now: number; card
   const brief = loaded.brief && { ...loaded.brief, status: statusBesideChip(loaded.brief.status, row.pr) };
   return (
     <>
+      <Paused row={row} now={now} />
       {loaded.plan && (
         <div className="border-b px-6 pt-5 pb-6">
           <Plan taskId={row.id} plan={loaded.plan} docs={loaded.docs ?? []} now={now} />

@@ -20,11 +20,11 @@ hopper moves the plan through shaping, slicing, filing and implementing. Each ga
 
 - When the plan doc is ready, `+"`hopper show`"+` it and run `+"`hopper ready slicing --doc <doc-id> --summary \"...\"`"+`. His approval moves the plan to slicing.
 - Then write the tickets file and run `+"`hopper ready filing -f <file> --summary \"...\"`"+`. Its parent is %s; leave it out. His approval files the tickets (Backlog, blockers, check, Todo) and moves the plan to implementing; don't run `+"`hopper plan file`"+` yourself, though its `+"`--dry-run`"+` is fine.
-- The plan is done once every ticket has landed or been dropped.
+- While the tickets are worked the plan stays live: hopper wakes you when a ticket suggests a change (`+"`hopper plan suggest`"+`), when one lands, and on a comment on %s. Changes go to Ben on one card, `+"`hopper ready revision`"+`. Once every ticket has landed or been dropped you write the retro, and `+"`hopper plan retro`"+` moves the plan to done.
 
 Ben asked:
 
-%s`, useSkill("plan", tk), tk.ID, where, dir, tk.ID, strings.TrimSpace(prompt))
+%s`, useSkill("plan", tk), tk.ID, where, dir, tk.ID, tk.ID, strings.TrimSpace(prompt))
 }
 
 func planApproved(ticket string) string {
@@ -74,3 +74,49 @@ func chatMadePlan(tk Ticket, dir string) string {
 
 // chatPlanPrompt is what a chat made a plan asks for.
 const chatPlanPrompt = "Plan the work this chat turned into."
+
+func planSuggested(ticket string) string {
+	return fmt.Sprintf("Tickets under %s suggested changes to the plan. `hopper plan suggestions` lists the ones Ben has not decided. Group them, write the plan doc's next version with a changelog entry, `hopper show` it, and bring the changes to Ben on one card: `hopper ready revision --doc <doc-id> [-f <tickets.yaml>] --answers <sg-ids> --summary \"...\"`, naming the suggestions it decides,, as the `plan` skill says.", ticket)
+}
+
+func planLanded(ticket string, ended, open []string) string {
+	next := "Nothing else is open."
+	if len(open) > 0 {
+		next = "Still open: " + strings.Join(open, ", ") + "."
+	}
+	return fmt.Sprintf("Under %s, %s landed or was dropped. %s Check that what comes next still makes sense: if a ticket that has not started needs changing, or one running needs a word or a pause, bring it to Ben as the `plan` skill says. If nothing needs to change, update the brief and end your turn.",
+		ticket, strings.Join(ended, ", "), next)
+}
+
+func planRetro(ticket string, ended []string) string {
+	last := ""
+	if len(ended) > 0 {
+		last = " (last: " + strings.Join(ended, ", ") + ")"
+	}
+	return fmt.Sprintf("Every ticket under %s has landed or been dropped%s. Write the plan's retro as the `plan` skill says, `hopper show` it, and run `hopper plan retro --doc <doc-id>`, which moves the plan to done.", ticket, last)
+}
+
+func planRevisionApproved(ticket string, filing bool) string {
+	if filing {
+		return fmt.Sprintf("Ben approved the revision of %s. hopper is filing its tickets now; you'll hear when they are filed or if filing fails. Then carry out the rest of the revision: comment on running tickets, pause or resume them.", ticket)
+	}
+	return fmt.Sprintf("Ben approved the revision of %s. Carry out what it says that is not filing: comment on running tickets, pause or resume them.", ticket)
+}
+
+// resumedBeforeStartText is the note of a resume that came before the
+// ticket's task started, read once it has.
+func resumedBeforeStartText(speaker, note string) string {
+	return "Your ticket was paused before you started, and resumed. " + speaker + " says:\n\n" + note
+}
+
+func resumedText(ticket, reason, speaker, note string) string {
+	b := fmt.Sprintf("hopper resumed %s, which was paused", ticket)
+	if reason != "" {
+		b += " (" + reason + ")"
+	}
+	b += ". Read your ticket again with `hopper ticket`: it may have changed."
+	if note != "" {
+		b += "\n\n" + speaker + " says:\n\n" + note
+	}
+	return b + "\n\nThen go on with your work."
+}

@@ -84,6 +84,8 @@ hopper review-loop feedback -f "$TMPDIR/feedback.md"
 
 Don't manufacture issues for the sake of having feedback. If the code is solid, approve it.
 
+**Follow-ups are not blockers.** Work that belongs outside this ticket is a follow-up, not a reason to ask the coder to widen it. When the task is under a plan (its parent is a plan's ticket), propose it with `hopper plan suggest "<what>" --why "<why>"` (`--kind change --ticket ENG-123` for a ticket not started, `--kind design` for the plan's design), and its planner takes it to Ben. Otherwise name it in your approval's summary. Never file tickets yourself.
+
 ## Response style
 
 Keep responses focused, brief, and concise. Disclaimers and caveats are brief, with most of the response on the main answer; when asked to explain something, give a high-level summary unless an in-depth one is specifically requested.

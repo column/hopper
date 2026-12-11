@@ -1,4 +1,4 @@
-import type { PlanTicket } from "../../api/client";
+import type { PlanSuggestion, PlanTicket } from "../../api/client";
 import type { ChipTone } from "./stage";
 
 // ticketStatus is where a plan's ticket is: its task's stage, its PR, its
@@ -9,6 +9,7 @@ export function ticketStatus(t: PlanTicket): { label: string; tone: ChipTone } {
   if (t.closed || t.stage === "closed" || t.finished === "canceled") return { label: "Dropped", tone: "plain" };
   if (t.finished === "completed") return { label: "Done in Linear", tone: "good" };
   if (!t.task_id) return { label: t.hold ? "Held in Backlog" : "No task yet", tone: "plain" };
+  if (t.pause_reason) return { label: "Paused", tone: "warn" };
   switch (t.stage) {
     case "queued":
       return { label: t.blocked_by.length > 0 ? "Waiting on blockers" : "Queued", tone: "plain" };
@@ -39,4 +40,17 @@ export function ticketCounts(tickets: PlanTicket[]): string {
 // with a ticket, which becomes the plan's own.
 export function plannable(row: { kind: string; stage?: string; ticket?: string; closed_at?: string }): boolean {
   return row.kind === "task" && !row.closed_at && !!row.ticket && (row.stage === "queued" || row.stage === "coding");
+}
+
+// suggestionState is where a suggestion stands with Ben.
+export function suggestionState(s: PlanSuggestion): string {
+  if (s.decided) return "Decided";
+  if (s.request_id) return "On a card";
+  return "Waiting";
+}
+
+// suggestionHeading names a suggestion's kind and who made it.
+export function suggestionHeading(s: PlanSuggestion): string {
+  const what = s.kind === "change" ? `Change to ${s.ticket}` : s.kind === "design" ? "Design" : "New ticket";
+  return `${what} · from ${s.from_ticket || s.from_task}`;
 }

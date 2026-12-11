@@ -16,7 +16,7 @@ A plan task (hopper's first message says so) has its own ticket, already tracked
 - **Shaping** is steps 1 to 3. When the plan doc is ready, `hopper show` it and run `hopper ready slicing --doc <doc-id> --summary "..."` instead of `hopper review`. Raise it again with a revised doc after Ben's comments. His approval moves the plan to slicing.
 - **Slicing** is step 4. Leave `parent` out of the file, or set it to the plan's ticket: step 5 is done. Check it with `--dry-run --parent <the plan's ticket>`, then run `hopper ready filing -f <file> --summary "..."`.
 - **Filing** is step 6, and hopper does it when Ben approves the tickets: don't run `hopper plan file` without `--dry-run` yourself. If filing fails and Ben sends the plan back, the error is in your next message: fix the file and run `hopper ready filing` again.
-- **Implementing:** the tickets are tasks now. The plan is done once each has landed or been dropped.
+- **Implementing:** the tickets are tasks now, and the plan stays live: see "The living plan" below. Once each has landed or been dropped, you write the retro and `hopper plan retro` moves the plan to done.
 
 A plan made from a task or a chat starts in shaping with what that work already found: start the plan doc from it rather than from nothing. A chat that turns into planning becomes a plan with `hopper chat promote --plan` when Ben asks.
 
@@ -93,3 +93,37 @@ Tell Ben what was filed: the parent, the tickets, and what starts first. In a ch
 To add tickets later, add them to the same file and file it again. Each ticket already filed is found by its id, whatever state it is in: one that is done or cancelled is left alone, and only the new tickets are filed, with their blockers. Keep the plan's name and every id the same between filings.
 
 To change a filed ticket, edit it in Linear itself (`linear-cli`), keeping its last line. Then comment on it, signed, so its coder hears about the change if it has started. If you change a ticket's blockers or repo, make the same change in the file too: filing again checks the tickets against the file, and refuses to move any of them to Todo while they differ.
+
+## The living plan
+
+While a plan task implements, a ticket starts as soon as its blockers land: there is no gate between tickets. You follow the work and change the plan when it needs changing. Only you file tickets under the plan; its tickets' agents propose with `hopper plan suggest`, and `hopper plan file` refuses anyone else under the plan's ticket.
+
+hopper wakes you:
+
+- **On a suggestion.** `hopper plan suggestions` lists the ones Ben has not decided. Suggestions that arrive before you read them come in one message.
+- **When a ticket lands or is dropped.** Check that what comes next still makes sense: a ticket that has not started may need changing, or one running may need a word.
+- **On a comment on the plan's ticket.** Read it with `hopper ticket`.
+- **When every ticket has landed or been dropped,** for the retro (below).
+
+When nothing needs to change, update the brief and end your turn. Never widen a ticket that is running to take in a suggestion.
+
+### A revision: one card for the changes
+
+Group what is waiting into one revision, and bring it to Ben on one card:
+
+1. Write the plan doc's next version. Add a **Changelog** entry at its end: the date, each suggestion you took (by its id, such as `sg-2`) and what changed, and each you turned down and why. A change to a D-n decision says so.
+2. If the revision adds tickets or changes one that has not started, edit the tickets file you filed: the same `name`, every filed ticket kept with its id. Add new tickets; a blocker on a ticket already filed can be its id or its identifier. Edit a ticket that has not started (in Backlog, or Todo with its task not started) in the file: filing gives it the file's text. A ticket that has started is its coder's: leave it, and message it instead. Check the file with `hopper plan file -f <file> --dry-run --parent <the plan's ticket>`.
+3. `hopper show` the doc, hide the old version (`hopper show rm`), and run `hopper ready revision --doc <doc-id> [-f <file>] --answers sg-1,sg-2 --summary "..."`. `--answers` names the suggestions the revision decides: approving the card marks those decided, and one that arrived after you listed them waits for the next card. The summary goes in the plan's changelog when Ben approves it.
+
+Approving files the tickets, as filing did, and brings the plan back to implementing; you hear when they are filed. Without tickets, the plan stays implementing. Ben's comments come back as your next message: revise and raise the card again.
+
+### Stepping in on running work
+
+A change to work in progress goes on the revision card too: say on it which tickets you will message or pause. Once Ben approves:
+
+- **Message a ticket:** comment on its ticket in Linear, signed as the `hopper` skill says ("X landed differently: do Y instead"). The signature wakes its agent.
+- **Pause a ticket:** `hopper plan pause <ticket> --reason "..."` asks Ben on a card of its own (use it alone when the work must stop before a revision is ready). A paused task stops at the end of its turn and keeps its worktree, and its reason shows on Ben's page. Revise its ticket, then `hopper plan resume <ticket> --note "<what changed>"`: its agent reads the note and the ticket again. To replace the ticket instead, file the new one in a revision and leave the paused one for Ben to close.
+
+### The retro
+
+When every ticket has landed or been dropped, and no card or suggestion waits on Ben, hopper asks for the retro. Write it as a short doc: what shipped (each ticket and where it landed), what the plan got wrong and when that showed, the suggestions and what came of them, and what would make the next plan go better. `hopper show` it and run `hopper plan retro --doc <doc-id>`, which moves the plan to done.

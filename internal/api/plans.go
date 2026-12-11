@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 
 	"github.com/column/hopper/internal/plan"
+	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/workflow"
 )
 
@@ -53,4 +54,86 @@ func (srv *Server) taskPlan(ctx context.Context, params json.RawMessage) (any, e
 		return nil, err
 	}
 	return srv.flow.MakePlan(ctx, p.TaskID, p.Note)
+}
+
+func (srv *Server) planSuggest(ctx context.Context, params json.RawMessage) (any, error) {
+	var p struct {
+		SessionID string               `json:"session_id"`
+		Kind      store.SuggestionKind `json:"kind"`
+		Ticket    string               `json:"ticket"`
+		What      string               `json:"what"`
+		Why       string               `json:"why"`
+	}
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	if err := required("session_id", p.SessionID); err != nil {
+		return nil, err
+	}
+	return srv.flow.Suggest(ctx, workflow.Suggestion{SessionID: p.SessionID, Kind: p.Kind, Ticket: p.Ticket, What: p.What, Why: p.Why})
+}
+
+func (srv *Server) planSuggestions(ctx context.Context, params json.RawMessage) (any, error) {
+	var p struct {
+		SessionID string `json:"session_id"`
+	}
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	if err := required("session_id", p.SessionID); err != nil {
+		return nil, err
+	}
+	return srv.flow.OpenSuggestions(ctx, p.SessionID)
+}
+
+type pauseParams struct {
+	SessionID string `json:"session_id"`
+	Ticket    string `json:"ticket"`
+	Reason    string `json:"reason"`
+}
+
+func (p pauseParams) call() workflow.PauseCall {
+	return workflow.PauseCall{SessionID: p.SessionID, Ticket: p.Ticket, Reason: p.Reason}
+}
+
+func (srv *Server) planPause(ctx context.Context, params json.RawMessage) (any, error) {
+	var p pauseParams
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	if err := required("ticket", p.Ticket); err != nil {
+		return nil, err
+	}
+	if err := required("reason", p.Reason); err != nil {
+		return nil, err
+	}
+	return srv.flow.PauseChild(ctx, p.call())
+}
+
+func (srv *Server) planResume(ctx context.Context, params json.RawMessage) (any, error) {
+	var p pauseParams
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	if err := required("ticket", p.Ticket); err != nil {
+		return nil, err
+	}
+	return srv.flow.ResumeChild(ctx, p.call())
+}
+
+func (srv *Server) planRetro(ctx context.Context, params json.RawMessage) (any, error) {
+	var p struct {
+		SessionID string `json:"session_id"`
+		DocID     string `json:"doc_id"`
+	}
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	if err := required("session_id", p.SessionID); err != nil {
+		return nil, err
+	}
+	if err := required("doc_id", p.DocID); err != nil {
+		return nil, err
+	}
+	return srv.flow.PlanRetro(ctx, p.SessionID, p.DocID)
 }

@@ -27,6 +27,8 @@ type ReadyCall struct {
 	// tickets file (YAML) its filing card files.
 	DocID   string
 	Tickets string
+	// Answers are the suggestions a revision decides.
+	Answers []string
 }
 
 // ReadyFor moves the coder's task to the stage it says it is ready for, and

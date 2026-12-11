@@ -91,6 +91,7 @@ func (srv *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/tasks/{id}/actions/agent", serveJSON(srv.switchAgent))
 	mux.HandleFunc("POST /v1/tasks/{id}/actions/restart", serveJSON(srv.restartTask))
 	mux.HandleFunc("POST /v1/tasks/{id}/actions/todo", serveJSON(srv.addTodo))
+	mux.HandleFunc("POST /v1/tasks/{id}/actions/resume", serveJSON(srv.resumeTask))
 	mux.HandleFunc("POST /v1/requests/{id}/answer", serveJSON(srv.answer))
 	mux.HandleFunc("POST /v1/tasks/{id}/settings", serveJSON(srv.setSetting))
 	mux.HandleFunc("GET /v1/settings", serveJSON(srv.configSettings))

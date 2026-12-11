@@ -31,9 +31,20 @@ type Plan struct {
 	Filed []PlanTicket `json:"filed"`
 	// FilingError is why the last filing failed; the plans loop files again
 	// only once it is cleared.
-	FilingError string    `json:"filing_error,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	FilingError string `json:"filing_error,omitempty"`
+	// Suggestions are what the plan's children proposed, decided or not.
+	Suggestions []PlanSuggestion `json:"suggestions"`
+	// Pauses are the pauses of children the planner asked Ben for.
+	Pauses []PlanPause `json:"pauses"`
+	// Heard are the tickets under the plan whose landing or drop its agent
+	// was told of.
+	Heard []string `json:"heard"`
+	// RetroAsked is set once the agent was asked for the retro, every ticket
+	// having landed or been dropped; RetroDocID is the retro it wrote.
+	RetroAsked bool      `json:"retro_asked,omitempty"`
+	RetroDocID string    `json:"retro_doc_id,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 // PlanTicket is a ticket a plan filed: its ID in the plan, its identifier in
@@ -51,13 +62,50 @@ type PlanTicket struct {
 	Finished string `json:"finished,omitempty"`
 }
 
+type SuggestionKind string
+
+const (
+	// SuggestTicket proposes a new ticket, SuggestChange a change to a ticket
+	// that has not started, and SuggestDesign a correction to the plan.
+	SuggestTicket SuggestionKind = "ticket"
+	SuggestChange SuggestionKind = "change"
+	SuggestDesign SuggestionKind = "design"
+)
+
+// PlanSuggestion is one child's proposal to the plan. RequestID is the
+// revision card it went to Ben on, and Decided is set when he approved that
+// card.
+type PlanSuggestion struct {
+	ID         string         `json:"id"`
+	Kind       SuggestionKind `json:"kind"`
+	FromTask   string         `json:"from_task"`
+	FromTicket string         `json:"from_ticket,omitempty"`
+	// Ticket is the ticket a change is to.
+	Ticket    string    `json:"ticket,omitempty"`
+	What      string    `json:"what"`
+	Why       string    `json:"why"`
+	At        time.Time `json:"at"`
+	RequestID string    `json:"request_id,omitempty"`
+	Decided   bool      `json:"decided,omitempty"`
+}
+
+// PlanPause is a pause of a child the planner asked Ben for, on the
+// question RequestID.
+type PlanPause struct {
+	TaskID    string `json:"task_id"`
+	Ticket    string `json:"ticket"`
+	Reason    string `json:"reason"`
+	RequestID string `json:"request_id"`
+}
+
 // PlanChange is a line of a plan's changelog.
 type PlanChange struct {
 	At   time.Time `json:"at"`
 	Note string    `json:"note"`
 }
 
-const planColumns = `task_id, prompt, doc_id, tickets, tickets_doc_id, filed, filing_error, created_at, updated_at`
+const planColumns = `task_id, prompt, doc_id, tickets, tickets_doc_id, filed, filing_error,
+suggestions, pauses, heard, retro_asked, retro_doc_id, created_at, updated_at`
 
 // CreatePlanTask creates a task of kind plan and its plan row in one
 // transaction.
@@ -86,13 +134,14 @@ func (tx Tx) CreatePlan(ctx context.Context, taskID, prompt, note string) error 
 
 func createPlan(ctx context.Context, tx *sql.Tx, now time.Time, taskID, prompt, note string) error {
 	p := Plan{TaskID: taskID, Prompt: prompt, CreatedAt: storedTime(now), UpdatedAt: storedTime(now)}
-	filed, err := json.Marshal(nonNilTickets(p.Filed))
+	lists, err := encodePlanLists(&p)
 	if err != nil {
-		return fmt.Errorf("encode filed tickets: %w", err)
+		return err
 	}
 	_, err = tx.ExecContext(ctx, `
 INSERT INTO plan (`+planColumns+`)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, p.TaskID, p.Prompt, p.DocID, p.Tickets, p.TicketsDocID, string(filed), p.FilingError,
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, p.TaskID, p.Prompt, p.DocID, p.Tickets, p.TicketsDocID, lists.filed, p.FilingError,
+		lists.suggestions, lists.pauses, lists.heard, p.RetroAsked, p.RetroDocID,
 		formatTime(p.CreatedAt), formatTime(p.UpdatedAt))
 	if err != nil {
 		return fmt.Errorf("insert plan: %w", err)
@@ -134,9 +183,9 @@ func updatePlan(ctx context.Context, tx *sql.Tx, now time.Time, taskID, note str
 	}
 	p.TaskID = taskID
 	p.UpdatedAt = storedTime(now)
-	filed, err := json.Marshal(nonNilTickets(p.Filed))
+	lists, err := encodePlanLists(p)
 	if err != nil {
-		return nil, fmt.Errorf("encode filed tickets: %w", err)
+		return nil, err
 	}
 	_, err = tx.ExecContext(ctx, `
 UPDATE plan
@@ -147,8 +196,14 @@ SET
     tickets_doc_id = ?,
     filed = ?,
     filing_error = ?,
+    suggestions = ?,
+    pauses = ?,
+    heard = ?,
+    retro_asked = ?,
+    retro_doc_id = ?,
     updated_at = ?
-WHERE task_id = ?`, p.Prompt, p.DocID, p.Tickets, p.TicketsDocID, string(filed), p.FilingError, formatTime(p.UpdatedAt), taskID)
+WHERE task_id = ?`, p.Prompt, p.DocID, p.Tickets, p.TicketsDocID, lists.filed, p.FilingError,
+		lists.suggestions, lists.pauses, lists.heard, p.RetroAsked, p.RetroDocID, formatTime(p.UpdatedAt), taskID)
 	if err != nil {
 		return nil, fmt.Errorf("update plan %s: %w", taskID, err)
 	}
@@ -197,14 +252,15 @@ ORDER BY seq`, taskID, EventPlanCreated, EventPlanUpdated)
 
 func getPlan(ctx context.Context, q querier, taskID string) (*Plan, error) {
 	var (
-		p                    Plan
-		filed                string
-		createdAt, updatedAt string
+		p                                 Plan
+		filed, suggestions, pauses, heard string
+		createdAt, updatedAt              string
 	)
 	err := q.QueryRowContext(ctx, `
 SELECT `+planColumns+`
 FROM plan
-WHERE task_id = ?`, taskID).Scan(&p.TaskID, &p.Prompt, &p.DocID, &p.Tickets, &p.TicketsDocID, &filed, &p.FilingError, &createdAt, &updatedAt)
+WHERE task_id = ?`, taskID).Scan(&p.TaskID, &p.Prompt, &p.DocID, &p.Tickets, &p.TicketsDocID, &filed, &p.FilingError,
+		&suggestions, &pauses, &heard, &p.RetroAsked, &p.RetroDocID, &createdAt, &updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("plan %s: %w", taskID, ErrNotFound)
 	}
@@ -215,6 +271,12 @@ WHERE task_id = ?`, taskID).Scan(&p.TaskID, &p.Prompt, &p.DocID, &p.Tickets, &p.
 		return nil, fmt.Errorf("plan %s filed tickets: %w", taskID, err)
 	}
 	p.Filed = nonNilTickets(p.Filed)
+	for col, dst := range map[string]any{suggestions: &p.Suggestions, pauses: &p.Pauses, heard: &p.Heard} {
+		if err := json.Unmarshal([]byte(col), dst); err != nil {
+			return nil, fmt.Errorf("plan %s: %w", taskID, err)
+		}
+	}
+	p.Suggestions, p.Pauses, p.Heard = nonNil(p.Suggestions), nonNil(p.Pauses), nonNil(p.Heard)
 	if p.CreatedAt, err = parseTime(createdAt); err != nil {
 		return nil, fmt.Errorf("plan %s created_at: %w", taskID, err)
 	}
@@ -224,11 +286,31 @@ WHERE task_id = ?`, taskID).Scan(&p.TaskID, &p.Prompt, &p.DocID, &p.Tickets, &p.
 	return &p, nil
 }
 
-func nonNilTickets(t []PlanTicket) []PlanTicket {
-	if t == nil {
-		return []PlanTicket{}
+func nonNilTickets(t []PlanTicket) []PlanTicket { return nonNil(t) }
+
+func nonNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
 	}
-	return t
+	return s
+}
+
+type planLists struct {
+	filed, suggestions, pauses, heard string
+}
+
+func encodePlanLists(p *Plan) (planLists, error) {
+	var out planLists
+	for dst, v := range map[*string]any{
+		&out.filed: nonNil(p.Filed), &out.suggestions: nonNil(p.Suggestions), &out.pauses: nonNil(p.Pauses), &out.heard: nonNil(p.Heard),
+	} {
+		b, err := json.Marshal(v)
+		if err != nil {
+			return planLists{}, fmt.Errorf("encode plan %s: %w", p.TaskID, err)
+		}
+		*dst = string(b)
+	}
+	return out, nil
 }
 
 func appendPlanEvent(ctx context.Context, q querier, now time.Time, eventType EventType, p *Plan, note string) error {

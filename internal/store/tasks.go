@@ -69,14 +69,23 @@ type Task struct {
 	// of the diff he saw, so the approval lapses when the diff changes.
 	ApprovalAction string `json:"approval_action,omitempty"`
 	ApprovalPatch  string `json:"approval_patch,omitempty"`
+	// PausedAt is when the task was paused, and PauseReason why: a paused
+	// task stops at the end of its turn, keeps its worktree, and is sent
+	// nothing and started by nothing until it is resumed.
+	PausedAt    time.Time `json:"paused_at,omitzero"`
+	PauseReason string    `json:"pause_reason,omitempty"`
 }
+
+// Paused reports whether the task is paused.
+func (t Task) Paused() bool { return !t.PausedAt.IsZero() }
 
 type TaskFilter struct {
 	IncludeClosed bool
 }
 
 const taskColumns = `id, kind, ticket, title, repo, parent_id, branch, worktree, stage, autonomy,
-pr_url, snooze_until, snooze_reason, created_at, closed_at, start_error, start_attempts, landed_sha, deployed_at, approval_action, approval_patch`
+pr_url, snooze_until, snooze_reason, created_at, closed_at, start_error, start_attempts, landed_sha, deployed_at, approval_action, approval_patch,
+paused_at, pause_reason`
 
 // CreateTask creates the task and the waits it starts with, which may leave
 // TaskID empty.
@@ -158,7 +167,7 @@ func (s *Store) createTaskTx(ctx context.Context, tx *sql.Tx, t Task) (*Task, er
 func insertTask(ctx context.Context, tx *sql.Tx, now time.Time, t *Task) error {
 	_, err := tx.ExecContext(ctx, `
 INSERT INTO task (`+taskColumns+`)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, taskValues(t)...)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, taskValues(t)...)
 	if err != nil {
 		return fmt.Errorf("insert task: %w", err)
 	}
@@ -318,7 +327,9 @@ SET
     landed_sha = ?,
     deployed_at = ?,
     approval_action = ?,
-    approval_patch = ?
+    approval_patch = ?,
+    paused_at = ?,
+    pause_reason = ?
 WHERE id = ?`, append(values[1:], id)...)
 	if err != nil {
 		return nil, fmt.Errorf("update task %s: %w", id, err)
@@ -356,12 +367,13 @@ func scanTask(row rowScanner) (*Task, error) {
 	var (
 		t                                Task
 		snoozeUntil, createdAt, closedAt string
-		deployedAt                       string
+		deployedAt, pausedAt             string
 	)
 	err := row.Scan(
 		&t.ID, &t.Kind, &t.Ticket, &t.Title, &t.Repo, &t.ParentID, &t.Branch, &t.Worktree, &t.Stage, &t.Autonomy,
 		&t.PRURL, &snoozeUntil, &t.SnoozeReason, &createdAt, &closedAt, &t.StartError, &t.StartAttempts,
 		&t.LandedSHA, &deployedAt, &t.ApprovalAction, &t.ApprovalPatch,
+		&pausedAt, &t.PauseReason,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, err
@@ -381,6 +393,9 @@ func scanTask(row rowScanner) (*Task, error) {
 	if t.DeployedAt, err = parseTime(deployedAt); err != nil {
 		return nil, fmt.Errorf("task %s deployed_at: %w", t.ID, err)
 	}
+	if t.PausedAt, err = parseTime(pausedAt); err != nil {
+		return nil, fmt.Errorf("task %s paused_at: %w", t.ID, err)
+	}
 	return &t, nil
 }
 
@@ -389,6 +404,7 @@ func normalizeTimes(t *Task) {
 	t.CreatedAt = storedTime(t.CreatedAt)
 	t.ClosedAt = storedTime(t.ClosedAt)
 	t.DeployedAt = storedTime(t.DeployedAt)
+	t.PausedAt = storedTime(t.PausedAt)
 }
 
 func taskValues(t *Task) []any {
@@ -397,6 +413,7 @@ func taskValues(t *Task) []any {
 		t.PRURL, formatTime(t.SnoozeUntil), t.SnoozeReason, formatTime(t.CreatedAt), formatTime(t.ClosedAt),
 		t.StartError, t.StartAttempts, t.LandedSHA, formatTime(t.DeployedAt),
 		t.ApprovalAction, t.ApprovalPatch,
+		formatTime(t.PausedAt), t.PauseReason,
 	}
 }
 

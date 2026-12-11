@@ -639,7 +639,7 @@ func (s *Service) taskView(ctx context.Context, t store.Task, q *startQueue) (Ta
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return TaskView{}, err
 	}
-	in := task.Input{Kind: string(t.Kind), Stage: string(t.Stage), CreatedAt: t.CreatedAt, BriefTodo: current.Todo}
+	in := task.Input{Kind: string(t.Kind), Stage: string(t.Stage), CreatedAt: t.CreatedAt, BriefTodo: current.Todo, Paused: t.PauseReason, PausedAt: t.PausedAt}
 	if loop != nil && loop.Phase == store.LoopPhaseAgent {
 		in.AgentReview = agentReviewReason(loop)
 	}

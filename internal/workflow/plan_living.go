@@ -1,0 +1,570 @@
+package workflow
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/column/hopper/internal/request"
+	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/validate"
+)
+
+const (
+	MessagePlanSuggested store.MessageKind = "plan_suggested"
+	MessagePlanLanded    store.MessageKind = "plan_landed"
+	MessagePlanRetro     store.MessageKind = "plan_retro"
+	MessageResumed       store.MessageKind = "resumed"
+
+	maxSuggestLength = 2000
+	maxReasonLength  = 400
+
+	optionPause = 1
+)
+
+// Suggestion is a child's proposal to its plan, as hopper plan suggest makes
+// it.
+type Suggestion struct {
+	SessionID string
+	Kind      store.SuggestionKind
+	Ticket    string
+	What      string
+	Why       string
+}
+
+// Suggest records a child's proposal on its plan and wakes the planner. One
+// wake waits for the planner at a time, so suggestions made before it reads
+// them arrive together.
+func (s *Service) Suggest(ctx context.Context, sg Suggestion) (*store.PlanSuggestion, error) {
+	sg.What, sg.Why, sg.Ticket = strings.TrimSpace(sg.What), strings.TrimSpace(sg.Why), strings.ToUpper(strings.TrimSpace(sg.Ticket))
+	if err := validate.Text("what", sg.What, maxSuggestLength); err != nil {
+		return nil, err
+	}
+	if err := validate.Text("why", sg.Why, maxSuggestLength); err != nil {
+		return nil, err
+	}
+	sg.Kind = cmp.Or(sg.Kind, store.SuggestTicket)
+	switch sg.Kind {
+	case store.SuggestTicket, store.SuggestDesign:
+		if sg.Ticket != "" {
+			return nil, validate.Errorf("--ticket names the ticket a change is to; a %s suggestion has none", sg.Kind)
+		}
+	case store.SuggestChange:
+		if !ticketPattern.MatchString(sg.Ticket) {
+			return nil, validate.Errorf("a change names the ticket it is to: --ticket ENG-123")
+		}
+	default:
+		return nil, validate.Errorf("unknown kind %q; use ticket, change or design", sg.Kind)
+	}
+	sess, err := s.liveSession(ctx, sg.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	child, err := s.store.GetTask(ctx, sess.TaskID)
+	if err != nil {
+		return nil, err
+	}
+	pl, err := s.planOf(ctx, *child)
+	if err != nil {
+		return nil, err
+	}
+	if pl == nil {
+		return nil, validate.Errorf("%s is not under a plan; hopper plan suggest is for a plan's tickets", cmp.Or(child.Ticket, child.ID))
+	}
+	var made store.PlanSuggestion
+	err = s.store.InTx(ctx, func(tx store.Tx) error {
+		p, err := tx.GetPlan(ctx, pl.ID)
+		if err != nil {
+			return err
+		}
+		made = store.PlanSuggestion{
+			ID: fmt.Sprintf("sg-%d", len(p.Suggestions)+1), Kind: sg.Kind, FromTask: child.ID, FromTicket: child.Ticket,
+			Ticket: sg.Ticket, What: sg.What, Why: sg.Why, At: s.now(),
+		}
+		note := fmt.Sprintf("%s suggested %s: %s", cmp.Or(child.Ticket, child.ID), suggestionNoun(made), summaryLine(sg.What))
+		if _, err := tx.UpdatePlan(ctx, pl.ID, note, func(p *store.Plan) error {
+			p.Suggestions = append(p.Suggestions, made)
+			return nil
+		}); err != nil {
+			return err
+		}
+		return s.wakePlanner(ctx, tx, pl.ID, MessagePlanSuggested, planSuggested(pl.Ticket))
+	})
+	if err != nil {
+		return nil, err
+	}
+	slog.Info("a plan's child made a suggestion", "plan", pl.ID, "from", child.ID, "suggestion", made.ID, "kind", made.Kind)
+	return &made, nil
+}
+
+func suggestionNoun(sg store.PlanSuggestion) string {
+	switch sg.Kind {
+	case store.SuggestChange:
+		return "a change to " + sg.Ticket
+	case store.SuggestDesign:
+		return "a design correction"
+	}
+	return "a new ticket"
+}
+
+func summaryLine(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > 120 {
+		return string(r[:119]) + "…"
+	}
+	return s
+}
+
+// wakePlanner queues a message of kind for the planner, unless one of that
+// kind is still waiting for it: the one waiting covers this occasion too.
+func (s *Service) wakePlanner(ctx context.Context, tx store.Tx, planID string, kind store.MessageKind, body string) error {
+	waiting, err := tx.ListMessages(ctx, store.MessageFilter{TaskID: planID, Role: store.SessionRoleMain, Kind: kind, State: store.MessagePending})
+	if err != nil || len(waiting) > 0 {
+		return err
+	}
+	return s.Queue(ctx, tx, store.Message{TaskID: planID, Role: store.SessionRoleMain, Kind: kind, Body: body})
+}
+
+// planOf is the open plan a task is a child of: the plan whose ticket is the
+// task's parent. It is nil for a task under no plan.
+func (s *Service) planOf(ctx context.Context, child store.Task) (*store.Task, error) {
+	if child.ParentID == "" || child.Kind != store.TaskKindTask {
+		return nil, nil
+	}
+	parent, err := s.store.GetParent(ctx, child.ParentID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if parent.Kind != store.ParentIssue || parent.Ticket == "" {
+		return nil, nil
+	}
+	return s.planByTicket(ctx, parent.Ticket)
+}
+
+func (s *Service) planByTicket(ctx context.Context, ticket string) (*store.Task, error) {
+	tasks, err := s.store.ListTasks(ctx, store.TaskFilter{})
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range tasks {
+		if t.Kind == store.TaskKindPlan && t.Ticket == ticket {
+			return &t, nil
+		}
+	}
+	return nil, nil
+}
+
+// planSession is the plan whose agent sess is.
+func (s *Service) planSession(ctx context.Context, sessionID, command string) (*store.Task, error) {
+	sess, err := s.liveSession(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	t, err := s.store.GetTask(ctx, sess.TaskID)
+	if err != nil {
+		return nil, err
+	}
+	if t.Kind != store.TaskKindPlan || sess.Role != store.SessionRoleMain {
+		return nil, validate.Errorf("hopper plan %s is the planner's; %s is not a plan's agent", command, sessionID)
+	}
+	return t, nil
+}
+
+// OpenSuggestions are the suggestions on the planner's plan that Ben has not
+// decided, oldest first.
+func (s *Service) OpenSuggestions(ctx context.Context, sessionID string) ([]store.PlanSuggestion, error) {
+	t, err := s.planSession(ctx, sessionID, "suggestions")
+	if err != nil {
+		return nil, err
+	}
+	p, err := s.store.GetPlan(ctx, t.ID)
+	if err != nil {
+		return nil, err
+	}
+	open := []store.PlanSuggestion{}
+	for _, sg := range p.Suggestions {
+		if !sg.Decided {
+			open = append(open, sg)
+		}
+	}
+	return open, nil
+}
+
+// followPlan tells the planner of the tickets under its plan that landed or
+// were dropped since it last heard, and once none is left open asks it for
+// the plan's retro. Only the done check waits for Linear to be read: a task
+// that settled is news at once.
+func (s *Service) followPlan(ctx context.Context, t store.Task) error {
+	p, err := s.store.GetPlan(ctx, t.ID)
+	if err != nil || len(p.Filed) == 0 {
+		return err
+	}
+	children, read, err := s.childrenInLinear(ctx, t)
+	if err != nil {
+		return err
+	}
+	if read {
+		if p, err = s.recordChildren(ctx, t.ID, p, children); err != nil {
+			return err
+		}
+	}
+	open, ended, err := s.planTicketsState(ctx, t, p)
+	if err != nil {
+		return err
+	}
+	var news []string
+	for _, id := range ended {
+		if !slices.Contains(p.Heard, id) {
+			news = append(news, id)
+		}
+	}
+	cards, err := s.store.ListRequests(ctx, store.RequestFilter{TaskID: t.ID, Type: store.RequestReview})
+	if err != nil {
+		return err
+	}
+	allEnded := len(open) == 0 && (read || s.linear == nil) && undecided(p, cards) == ""
+	if len(news) == 0 && (!allEnded || p.RetroAsked) {
+		return nil
+	}
+	err = s.store.InTx(ctx, func(tx store.Tx) error {
+		cur, err := tx.GetTask(ctx, t.ID)
+		if err != nil || cur.Stage != store.StageImplementing {
+			return err
+		}
+		retro := allEnded && !p.RetroAsked
+		note := ""
+		if retro {
+			note = "Every ticket landed or was dropped; the planner writes the retro"
+		}
+		if _, err := tx.UpdatePlan(ctx, t.ID, note, func(p *store.Plan) error {
+			for _, id := range news {
+				if !slices.Contains(p.Heard, id) {
+					p.Heard = append(p.Heard, id)
+				}
+			}
+			p.RetroAsked = p.RetroAsked || retro
+			return nil
+		}); err != nil {
+			return err
+		}
+		if retro {
+			return s.Queue(ctx, tx, store.Message{TaskID: t.ID, Role: store.SessionRoleMain, Kind: MessagePlanRetro, Body: planRetro(t.Ticket, news)})
+		}
+		return s.Queue(ctx, tx, store.Message{TaskID: t.ID, Role: store.SessionRoleMain, Kind: MessagePlanLanded, Body: planLanded(t.Ticket, news, open)})
+	})
+	if err != nil {
+		return err
+	}
+	slog.Info("told a planner of its tickets", "plan", t.ID, "ended", news, "open", len(open))
+	return nil
+}
+
+// PlanRetro records the retro the planner wrote and moves the plan to done.
+// The planner was asked for it once every ticket landed or was dropped.
+func (s *Service) PlanRetro(ctx context.Context, sessionID, docID string) (*store.Task, error) {
+	t, err := s.planSession(ctx, sessionID, "retro")
+	if err != nil {
+		return nil, err
+	}
+	item, err := s.planDocItem(ctx, *t, docID)
+	if err != nil {
+		return nil, err
+	}
+	p, err := s.store.GetPlan(ctx, t.ID)
+	if err != nil {
+		return nil, err
+	}
+	open, _, err := s.planTicketsState(ctx, *t, p)
+	if err != nil {
+		return nil, err
+	}
+	var done *store.Task
+	err = s.store.InTx(ctx, func(tx store.Tx) error {
+		cur, err := tx.GetTask(ctx, t.ID)
+		if err != nil {
+			return err
+		}
+		p, err := tx.GetPlan(ctx, t.ID)
+		if err != nil {
+			return err
+		}
+		if cur.Stage != store.StageImplementing || !p.RetroAsked || len(open) > 0 {
+			return validate.Errorf("%s is in stage %s with tickets still open; hopper asks for the retro once every ticket has landed or been dropped", t.ID, cur.Stage)
+		}
+		cards, err := tx.ListRequests(ctx, store.RequestFilter{TaskID: t.ID, Type: store.RequestReview})
+		if err != nil {
+			return err
+		}
+		if why := undecided(p, cards); why != "" {
+			return validate.Errorf("%s still waits on %s; the retro comes once Ben has decided it", t.ID, why)
+		}
+		if _, err := tx.UpdatePlan(ctx, t.ID, "Done: the retro is written", func(p *store.Plan) error {
+			p.RetroDocID = item.DocID
+			return nil
+		}); err != nil {
+			return err
+		}
+		if err := toStage(ctx, tx, t.ID, store.StageDone); err != nil {
+			return err
+		}
+		done, err = tx.GetTask(ctx, t.ID)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	slog.Info("plan done", "task", t.ID, "ticket", t.Ticket, "retro", item.DocID)
+	return done, nil
+}
+
+// undecided names what the plan still waits on Ben for, a revision on his
+// card or a suggestion, or is empty when nothing is.
+func undecided(p *store.Plan, cards []store.Request) string {
+	for _, r := range cards {
+		var rv request.Review
+		if json.Unmarshal(r.Payload, &rv) == nil && rv.Stage == request.StageRevision {
+			return "the revision on " + r.ID
+		}
+	}
+	for _, sg := range p.Suggestions {
+		if !sg.Decided {
+			return "suggestion " + sg.ID
+		}
+	}
+	return ""
+}
+
+// PauseCall is a pause or resume of a plan's child: by its planner, when
+// SessionID is set, or by Ben.
+type PauseCall struct {
+	SessionID string
+	Ticket    string
+	Reason    string
+}
+
+// PauseResult says what a pause did: paused the child, or, from the
+// planner, asked Ben on RequestID.
+type PauseResult struct {
+	Task      *store.Task `json:"task"`
+	RequestID string      `json:"request_id,omitempty"`
+}
+
+// PauseChild pauses a plan's child: at once for Ben, and on Ben's answer to
+// a card for its planner.
+func (s *Service) PauseChild(ctx context.Context, c PauseCall) (*PauseResult, error) {
+	c.Reason = strings.TrimSpace(c.Reason)
+	if err := validate.Text("reason", c.Reason, maxReasonLength); err != nil {
+		return nil, err
+	}
+	child, pl, err := s.pauseTarget(ctx, c, "pause")
+	if err != nil {
+		return nil, err
+	}
+	if child.Paused() {
+		return nil, validate.Errorf("%s is paused already: %s", child.Ticket, child.PauseReason)
+	}
+	if settled(*child, nil) || child.Stage == store.StageLanding {
+		return nil, validate.Errorf("%s is %s; there is no work left to pause", child.Ticket, child.Stage)
+	}
+	if c.SessionID == "" {
+		paused, err := s.pause(ctx, child.ID, pl, c.Reason, "Ben paused")
+		if err != nil {
+			return nil, err
+		}
+		return &PauseResult{Task: paused}, nil
+	}
+	q := request.Question{
+		Text:    request.QuestionWithin(fmt.Sprintf("Pause %s? %s", child.Ticket, c.Reason)),
+		Options: []string{"Pause", "Don't pause"},
+		Context: "The plan's agent asks. A paused task stops at the end of its turn and keeps its worktree; the planner resumes it once its ticket is revised.",
+		Action:  request.ActionPlanPause,
+	}
+	if err := q.Validate(); err != nil {
+		return nil, err
+	}
+	payload, err := json.Marshal(&q)
+	if err != nil {
+		return nil, fmt.Errorf("encode question: %w", err)
+	}
+	var id string
+	err = s.store.InTx(ctx, func(tx store.Tx) error {
+		req, err := tx.CreateRequest(ctx, store.Request{TaskID: pl.ID, SessionID: c.SessionID, Type: store.RequestQuestion, Payload: payload, RaisedBy: store.RaisedByDaemon})
+		if err != nil {
+			return err
+		}
+		id = req.ID
+		_, err = tx.UpdatePlan(ctx, pl.ID, fmt.Sprintf("Asked Ben to pause %s: %s", child.Ticket, c.Reason), func(p *store.Plan) error {
+			p.Pauses = append(p.Pauses, store.PlanPause{TaskID: child.ID, Ticket: child.Ticket, Reason: c.Reason, RequestID: id})
+			return nil
+		})
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &PauseResult{Task: child, RequestID: id}, nil
+}
+
+// pauseTarget is the child a pause or resume names and its plan: the
+// planner's own child, or for Ben any plan's.
+func (s *Service) pauseTarget(ctx context.Context, c PauseCall, verb string) (child, pl *store.Task, err error) {
+	ticket := strings.ToUpper(strings.TrimSpace(c.Ticket))
+	if !ticketPattern.MatchString(ticket) {
+		return nil, nil, validate.Errorf("%q is not a ticket such as ENG-123", c.Ticket)
+	}
+	tasks, err := s.store.ListTasks(ctx, store.TaskFilter{})
+	if err != nil {
+		return nil, nil, err
+	}
+	i := slices.IndexFunc(tasks, func(t store.Task) bool { return t.Ticket == ticket })
+	if i < 0 {
+		return nil, nil, validate.Errorf("%s has no open task", ticket)
+	}
+	child = &tasks[i]
+	if pl, err = s.planOf(ctx, *child); err != nil {
+		return nil, nil, err
+	}
+	if pl == nil {
+		return nil, nil, validate.Errorf("%s is not under a plan; hopper plan %s is for a plan's tickets", ticket, verb)
+	}
+	if c.SessionID != "" {
+		mine, err := s.planSession(ctx, c.SessionID, verb)
+		if err != nil {
+			return nil, nil, err
+		}
+		if mine.ID != pl.ID {
+			return nil, nil, validate.Errorf("%s is under %s, not your plan %s", ticket, pl.Ticket, mine.Ticket)
+		}
+	}
+	return child, pl, nil
+}
+
+// pause marks the child paused, notes it in its plan's changelog, and stops
+// nothing at once: a turn under way ends as usual, and the pause holds
+// whatever would start the next.
+func (s *Service) pause(ctx context.Context, childID string, pl *store.Task, reason, who string) (*store.Task, error) {
+	var paused *store.Task
+	err := s.store.InTx(ctx, func(tx store.Tx) error {
+		var err error
+		paused, err = tx.UpdateTask(ctx, childID, func(t *store.Task) error {
+			if t.Paused() {
+				return validate.Errorf("%s is paused already", t.Ticket)
+			}
+			t.PausedAt, t.PauseReason = s.now(), reason
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		_, err = tx.UpdatePlan(ctx, pl.ID, fmt.Sprintf("%s %s: %s", who, paused.Ticket, reason), func(*store.Plan) error { return nil })
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	slog.Info("paused a plan's child", "task", childID, "plan", pl.ID, "reason", reason)
+	return paused, nil
+}
+
+// answerPlanPause pauses the child on Pause, and tells the planner what Ben
+// chose either way.
+func (s *Service) answerPlanPause(ctx context.Context, req store.Request, option int) error {
+	p, err := s.store.GetPlan(ctx, req.TaskID)
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(p.Pauses, func(pp store.PlanPause) bool { return pp.RequestID == req.ID })
+	if i < 0 {
+		return fmt.Errorf("plan %s has no pause asked on %s", req.TaskID, req.ID)
+	}
+	pp := p.Pauses[i]
+	pl, err := s.store.GetTask(ctx, req.TaskID)
+	if err != nil {
+		return err
+	}
+	body := fmt.Sprintf("Ben chose not to pause %s.", pp.Ticket)
+	if option == optionPause {
+		child, err := s.store.GetTask(ctx, pp.TaskID)
+		if err != nil {
+			return err
+		}
+		body = fmt.Sprintf("Ben paused %s. It stops at the end of its turn and keeps its worktree. Revise its ticket, then run `hopper plan resume %s --note \"...\"`.", pp.Ticket, pp.Ticket)
+		if child.Paused() || !child.ClosedAt.IsZero() {
+			body = fmt.Sprintf("%s was already paused or closed when Ben answered.", pp.Ticket)
+		} else if _, err := s.pause(ctx, pp.TaskID, pl, pp.Reason, "Ben paused"); err != nil {
+			return err
+		}
+	}
+	return s.store.InTx(ctx, func(tx store.Tx) error {
+		return s.Queue(ctx, tx, store.Message{TaskID: pl.ID, Role: store.SessionRoleMain, Kind: MessageBenChose, Body: body})
+	})
+}
+
+// ResumeChild lifts a child's pause and tells its agent, whose next turn
+// starts with that note and whatever was held for it.
+func (s *Service) ResumeChild(ctx context.Context, c PauseCall) (*store.Task, error) {
+	c.Reason = strings.TrimSpace(c.Reason)
+	if err := validate.OptionalText("note", c.Reason, maxSuggestLength); err != nil {
+		return nil, err
+	}
+	child, pl, err := s.pauseTarget(ctx, c, "resume")
+	if err != nil {
+		return nil, err
+	}
+	if !child.Paused() {
+		return nil, validate.Errorf("%s is not paused", child.Ticket)
+	}
+	speaker := "Ben"
+	if c.SessionID != "" {
+		speaker = "The planner"
+	}
+	who := speaker + " resumed"
+	var resumed *store.Task
+	err = s.store.InTx(ctx, func(tx store.Tx) error {
+		var err error
+		resumed, err = tx.UpdateTask(ctx, child.ID, func(t *store.Task) error {
+			t.PausedAt, t.PauseReason = time.Time{}, ""
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		note := who + " " + child.Ticket
+		if c.Reason != "" {
+			note += ": " + summaryLine(c.Reason)
+		}
+		if _, err := tx.UpdatePlan(ctx, pl.ID, note, func(*store.Plan) error { return nil }); err != nil {
+			return err
+		}
+		body := resumedText(child.Ticket, child.PauseReason, speaker, c.Reason)
+		if child.Stage == store.StageQueued {
+			if c.Reason == "" {
+				return nil
+			}
+			body = resumedBeforeStartText(speaker, c.Reason)
+		}
+		return s.Queue(ctx, tx, store.Message{TaskID: child.ID, Role: store.SessionRoleMain, Kind: MessageResumed, Body: body})
+	})
+	if err != nil {
+		return nil, err
+	}
+	slog.Info("resumed a plan's child", "task", child.ID, "plan", pl.ID)
+	s.WakeStarts()
+	s.wakeOutbox()
+	return resumed, nil
+}
+
+// heldByPause reports whether a pause holds a message: everything but what
+// Ben types to the session himself.
+func heldByPause(t *store.Task, m *store.Message) bool {
+	return t.Paused() && m.Kind != MessageSend && m.Kind != MessageSay
+}

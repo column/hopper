@@ -43,6 +43,10 @@ export interface Row {
   landed_sha?: string;
   deployed_at?: string;
   settings?: TaskSettings;
+  // A paused ticket of a plan: when and why. It stops at the end of its
+  // turn, keeps its worktree, and waits to be resumed.
+  paused_at?: string;
+  pause_reason?: string;
 }
 
 // PRView is the task's PR as the GitHub watcher last read it, and what the
@@ -205,6 +209,25 @@ export interface PlanView {
   filing?: boolean;
   changes: PlanChange[];
   tickets: PlanTicket[];
+  // suggestions are what the plan's tickets proposed, newest first.
+  suggestions: PlanSuggestion[];
+  retro_doc_id?: string;
+}
+
+// PlanSuggestion is a ticket's proposal to its plan: a new ticket, a change
+// to one that has not started, or a design correction. request_id is the
+// revision card it went to Ben on, and decided is set once he approved it.
+export interface PlanSuggestion {
+  id: string;
+  kind: "ticket" | "change" | "design";
+  from_task: string;
+  from_ticket?: string;
+  ticket?: string;
+  what: string;
+  why: string;
+  at: string;
+  request_id?: string;
+  decided?: boolean;
 }
 
 export interface PlanChange {
@@ -234,6 +257,7 @@ export interface PlanTicket {
   // finished is the ticket's Linear state type, completed or canceled, once
   // Linear has it finished.
   finished?: string;
+  pause_reason?: string;
 }
 
 // Said is one entry of a chat's thread: a message Ben sent, queued until the
@@ -815,6 +839,11 @@ export function switchAgent(taskId: string, role: Role, harness: string, model: 
     method: "POST",
     body: JSON.stringify({ role, harness, model }),
   });
+}
+
+// resumeTask lifts a paused ticket's pause; its agent reads the note first.
+export function resumeTask(taskId: string, note: string): Promise<unknown> {
+  return call(`/api/tasks/${encodeURIComponent(taskId)}/actions/resume`, { method: "POST", body: JSON.stringify({ note }) });
 }
 
 export function restartTask(taskId: string): Promise<unknown> {

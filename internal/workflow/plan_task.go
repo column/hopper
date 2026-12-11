@@ -42,6 +42,9 @@ var planOptions = []request.Option{
 var planReadyFrom = map[request.ReadyStage][]store.Stage{
 	request.StageSlicing: {store.StageShaping, store.StageSlicing},
 	request.StageFiling:  {store.StageSlicing, store.StageFiling},
+	// A revision is raised while the plan's tickets are being worked;
+	// approving one with tickets files them, and the plan comes back.
+	request.StageRevision: {store.StageImplementing},
 }
 
 // NewPlan is a plan Ben starts: its title and prompt, the tracked parent or
@@ -107,7 +110,7 @@ func (s *Service) CreatePlan(ctx context.Context, n NewPlan) (*store.Task, error
 }
 
 // RunPlans starts plans, files the tickets of the ones Ben approved, and
-// marks a plan done once its tickets are, when woken and on a timer.
+// tells a planner when its tickets land, when woken and on a timer.
 func (s *Service) RunPlans(ctx context.Context) error {
 	ticker := time.NewTicker(s.startEvery)
 	defer ticker.Stop()
@@ -164,7 +167,7 @@ func (s *Service) pollPlan(ctx context.Context, t store.Task) error {
 	case store.StageFiling:
 		return s.maybeFilePlan(ctx, t)
 	case store.StageImplementing:
-		return s.maybePlanDone(ctx, t)
+		return s.followPlan(ctx, t)
 	}
 	return nil
 }
@@ -317,25 +320,14 @@ func (s *Service) readyPlan(ctx context.Context, c ReadyCall) (string, error) {
 	if s.isFiling(t.ID) {
 		return "", validate.Errorf("hopper is filing %s's tickets now; wait for the result", t.ID)
 	}
-	var (
-		item    request.Item
-		tickets *ticketsDoc
-	)
-	switch c.Stage {
-	case request.StageSlicing:
-		if item, err = s.planDocItem(ctx, *t, c.DocID); err != nil {
-			return "", err
-		}
-	case request.StageFiling:
-		if c.DocID != "" {
-			return "", validate.Errorf("hopper ready filing takes the tickets file (-f), not a doc")
-		}
-		if tickets, err = s.writeTicketsDoc(*t, c.Tickets); err != nil {
-			return "", err
-		}
-		item = request.Item{Kind: request.ItemDoc, Title: tickets.title, DocID: tickets.id}
+	if err := s.checkAnswers(ctx, *t, c); err != nil {
+		return "", err
 	}
-	review := request.Review{Summary: c.Summary, Stage: c.Stage, Options: planOptions, Items: []request.Item{item}}
+	items, tickets, err := s.planCardItems(ctx, *t, c)
+	if err != nil {
+		return "", err
+	}
+	review := request.Review{Summary: c.Summary, Stage: c.Stage, Options: planOptions, Items: items}
 	if err := review.Validate(); err != nil {
 		tickets.remove()
 		return "", err
@@ -374,10 +366,23 @@ func (s *Service) readyPlan(ctx context.Context, c ReadyCall) (string, error) {
 		}
 		id = req.ID
 		var hide string
-		_, err = tx.UpdatePlan(ctx, t.ID, planCardNote(tickets), func(p *store.Plan) error {
+		_, err = tx.UpdatePlan(ctx, t.ID, planCardNote(c.Stage, tickets), func(p *store.Plan) error {
 			p.FilingError = ""
+			if c.Stage == request.StageRevision {
+				for i, sg := range p.Suggestions {
+					switch {
+					case sg.Decided:
+					case slices.Contains(c.Answers, sg.ID):
+						p.Suggestions[i].RequestID = id
+					default:
+						p.Suggestions[i].RequestID = ""
+					}
+				}
+			}
+			if c.Stage == request.StageSlicing {
+				p.DocID = items[0].DocID
+			}
 			if tickets == nil {
-				p.DocID = item.DocID
 				return nil
 			}
 			hide = p.TicketsDocID
@@ -407,11 +412,91 @@ func (s *Service) readyPlan(ctx context.Context, c ReadyCall) (string, error) {
 	return id, nil
 }
 
-func planCardNote(tickets *ticketsDoc) string {
-	if tickets == nil {
+// checkAnswers holds a revision's --answers to suggestions still waiting,
+// so a suggestion that arrived after the planner drafted the revision waits
+// for the next card instead of being decided unseen.
+func (s *Service) checkAnswers(ctx context.Context, t store.Task, c ReadyCall) error {
+	if len(c.Answers) == 0 {
+		return nil
+	}
+	if c.Stage != request.StageRevision {
+		return validate.Errorf("--answers is for a revision")
+	}
+	p, err := s.store.GetPlan(ctx, t.ID)
+	if err != nil {
+		return err
+	}
+	for _, id := range c.Answers {
+		i := slices.IndexFunc(p.Suggestions, func(sg store.PlanSuggestion) bool { return sg.ID == id })
+		if i < 0 || p.Suggestions[i].Decided {
+			return validate.Errorf("%s is not a suggestion waiting on %s; hopper plan suggestions lists them", id, t.Ticket)
+		}
+	}
+	return nil
+}
+
+func planCardNote(stage request.ReadyStage, tickets *ticketsDoc) string {
+	switch {
+	case stage == request.StageRevision && tickets != nil:
+		return "Revision sent to Ben, with " + plural(tickets.count, "1 ticket", "tickets")
+	case stage == request.StageRevision:
+		return "Revision sent to Ben"
+	case tickets == nil:
 		return "Plan doc sent to Ben"
 	}
 	return plural(tickets.count, "1 ticket", "tickets") + " sent to Ben"
+}
+
+// planCardItems are what a plan's card shows: the plan doc for slicing, the
+// tickets for filing, and for a revision the plan doc's new version and the
+// tickets, if it files or changes any. tickets is the doc written for them.
+func (s *Service) planCardItems(ctx context.Context, t store.Task, c ReadyCall) (items []request.Item, tickets *ticketsDoc, err error) {
+	if c.Stage == request.StageFiling && c.DocID != "" {
+		return nil, nil, validate.Errorf("hopper ready filing takes the tickets file (-f), not a doc")
+	}
+	if c.Stage == request.StageSlicing && strings.TrimSpace(c.Tickets) != "" {
+		return nil, nil, validate.Errorf("hopper ready slicing takes the plan doc (--doc); the tickets come with hopper ready filing")
+	}
+	if c.Stage != request.StageFiling {
+		item, err := s.planDocItem(ctx, t, c.DocID)
+		if err != nil {
+			return nil, nil, err
+		}
+		items = append(items, item)
+	}
+	if c.Stage == request.StageFiling || strings.TrimSpace(c.Tickets) != "" {
+		if c.Stage == request.StageRevision {
+			if err := s.sameTicketsName(ctx, t, c.Tickets); err != nil {
+				return nil, nil, err
+			}
+		}
+		if tickets, err = s.writeTicketsDoc(t, c.Tickets); err != nil {
+			return nil, nil, err
+		}
+		items = append(items, request.Item{Kind: request.ItemDoc, Title: tickets.title, DocID: tickets.id})
+	}
+	return items, tickets, nil
+}
+
+// sameTicketsName holds a revision's tickets to the plan's name, which is
+// how filing finds the tickets the plan filed before.
+func (s *Service) sameTicketsName(ctx context.Context, t store.Task, yaml string) error {
+	p, err := s.store.GetPlan(ctx, t.ID)
+	if err != nil || p.Tickets == "" {
+		return err
+	}
+	was, err := plan.Parse([]byte(p.Tickets))
+	if err != nil {
+		return nil
+	}
+	now, err := plan.Parse([]byte(yaml))
+	if err != nil {
+		return validate.Errorf("%s", err)
+	}
+	if now.Name != was.Name {
+		return validate.Errorf("the tickets file is named %q, but the plan's tickets were filed as %q; keep the name, so filing finds them", now.Name, was.Name)
+	}
+	return nil
 }
 
 // planDocItem is the card's item for the plan doc: a markdown doc the plan
@@ -556,8 +641,13 @@ func (s *Service) answerPlanApproval(ctx context.Context, id string, rv request.
 		return nil, fmt.Errorf("encode answer: %w", err)
 	}
 	next, note := store.StageSlicing, "Ben approved the plan"
-	if rv.Stage == request.StageFiling {
+	switch {
+	case rv.Stage == request.StageFiling:
 		next, note = store.StageFiling, "Ben approved the tickets; filing them"
+	case rv.Stage == request.StageRevision && len(rv.Items) > 1:
+		next, note = store.StageFiling, "Ben approved the revision; filing its tickets: "+rv.Summary
+	case rv.Stage == request.StageRevision:
+		next, note = store.StageImplementing, "Ben approved the revision: "+rv.Summary
 	}
 	var answered *store.Request
 	err = s.store.InTx(ctx, func(tx store.Tx) error {
@@ -575,17 +665,36 @@ func (s *Service) answerPlanApproval(ctx context.Context, id string, rv request.
 		if !slices.Contains(planReadyFrom[rv.Stage], t.Stage) || !t.ClosedAt.IsZero() {
 			return validate.Errorf("%s is in stage %s now; this card no longer applies", t.ID, t.Stage)
 		}
-		if err := toStage(ctx, tx, t.ID, next); err != nil {
-			return err
+		if next != t.Stage {
+			if err := toStage(ctx, tx, t.ID, next); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.UpdatePlan(ctx, t.ID, note, func(p *store.Plan) error {
 			p.FilingError = ""
+			if rv.Stage == request.StageRevision {
+				p.DocID = rv.Items[0].DocID
+				p.RetroAsked = p.RetroAsked && next != store.StageFiling
+				for i := range p.Suggestions {
+					if p.Suggestions[i].RequestID == id {
+						p.Suggestions[i].Decided = true
+					}
+				}
+			}
 			return nil
 		}); err != nil {
 			return err
 		}
-		body := planApproved(t.Ticket)
 		if next == store.StageFiling {
+			if _, err := tx.DropPending(ctx, t.ID, store.SessionRoleMain, "the revision files more tickets", MessagePlanRetro); err != nil {
+				return err
+			}
+		}
+		body := planApproved(t.Ticket)
+		switch {
+		case rv.Stage == request.StageRevision:
+			body = planRevisionApproved(t.Ticket, next == store.StageFiling)
+		case next == store.StageFiling:
 			body = planFilingApproved(t.Ticket)
 		}
 		if err := s.Queue(ctx, tx, store.Message{TaskID: t.ID, Role: store.SessionRoleMain, Kind: MessageBenChose, Body: body}); err != nil {
@@ -636,7 +745,7 @@ func (s *Service) maybeFilePlan(ctx context.Context, t store.Task) error {
 	var filed *FiledPlan
 	if err == nil {
 		f.Parent = t.Ticket
-		filed, err = s.FilePlan(ctx, PlanFiling{File: f})
+		filed, err = s.FilePlan(ctx, PlanFiling{File: f, ByPlan: true})
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -814,66 +923,42 @@ func (s *Service) answerPlanFiling(ctx context.Context, taskID string, option in
 	return nil
 }
 
-// maybePlanDone moves an implementing plan to done once every ticket under
-// its ticket has landed or been dropped: the plan's own, those a failed
-// filing left, and any other child: its task landed, merged or was closed,
-// or the ticket is done or cancelled in Linear. Every check reads the
-// children from Linear, at most once a Linear poll, so a child hopper has not
-// seen yet keeps the plan open.
-func (s *Service) maybePlanDone(ctx context.Context, t store.Task) error {
-	p, err := s.store.GetPlan(ctx, t.ID)
-	if err != nil || len(p.Filed) == 0 {
-		return err
-	}
-	children, read, err := s.childrenInLinear(ctx, t)
-	if err != nil {
-		return err
-	}
-	if !read && s.linear != nil {
-		return nil
-	}
-	if read {
-		if p, err = s.recordChildren(ctx, t.ID, p, children); err != nil {
-			return err
-		}
-	}
-	if open, err := s.openPlanTickets(ctx, t, p); err != nil || len(open) > 0 {
-		return err
-	}
-	return s.planDone(ctx, t)
-}
-
-// openPlanTickets are the tickets under the plan not yet landed or dropped:
-// its recorded tickets not finished in Linear whose task has not settled,
-// and every unsettled child task.
-func (s *Service) openPlanTickets(ctx context.Context, t store.Task, p *store.Plan) ([]string, error) {
+// planTicketsState splits the tickets under the plan into those still open
+// and those that ended, landed or dropped: its recorded tickets, finished in
+// Linear or whose task settled, and every child task (landed, merged or
+// closed).
+func (s *Service) planTicketsState(ctx context.Context, t store.Task, p *store.Plan) (open, ended []string, err error) {
 	children, err := s.planChildren(ctx, t)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	merged, err := s.mergedTasks(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	finished := map[string]bool{}
 	for _, ft := range p.Filed {
 		finished[ft.Identifier] = ft.Finished != ""
 	}
-	settledTicket := map[string]bool{}
-	var open []string
 	for _, c := range children {
+		id := cmp.Or(c.task.Ticket, c.task.ID)
 		if settled(c.task, merged) || finished[c.task.Ticket] {
-			settledTicket[c.task.Ticket] = true
-			continue
+			ended = append(ended, id)
+		} else {
+			open = append(open, id)
 		}
-		open = append(open, cmp.Or(c.task.Ticket, c.task.ID))
 	}
 	for _, ft := range p.Filed {
-		if !finished[ft.Identifier] && !settledTicket[ft.Identifier] && !slices.Contains(open, ft.Identifier) {
+		if slices.Contains(open, ft.Identifier) || slices.Contains(ended, ft.Identifier) {
+			continue
+		}
+		if finished[ft.Identifier] {
+			ended = append(ended, ft.Identifier)
+		} else {
 			open = append(open, ft.Identifier)
 		}
 	}
-	return open, nil
+	return open, ended, nil
 }
 
 // recordChildren keeps what Linear has under the plan's ticket: which of
@@ -905,25 +990,6 @@ func finishedType(stateType string) string {
 		return stateType
 	}
 	return ""
-}
-
-func (s *Service) planDone(ctx context.Context, t store.Task) error {
-	err := s.store.InTx(ctx, func(tx store.Tx) error {
-		cur, err := tx.GetTask(ctx, t.ID)
-		if err != nil || cur.Stage != store.StageImplementing {
-			return err
-		}
-		if err := toStage(ctx, tx, t.ID, store.StageDone); err != nil {
-			return err
-		}
-		_, err = tx.UpdatePlan(ctx, t.ID, "Done: every ticket landed or was dropped", func(*store.Plan) error { return nil })
-		return err
-	})
-	if err != nil {
-		return err
-	}
-	slog.Info("plan done", "task", t.ID, "ticket", t.Ticket)
-	return nil
 }
 
 func (s *Service) mergedTasks(ctx context.Context) (map[string]bool, error) {
@@ -979,6 +1045,9 @@ type PlanView struct {
 	Filing       bool               `json:"filing,omitempty"`
 	Changes      []store.PlanChange `json:"changes"`
 	Tickets      []PlanTicketView   `json:"tickets"`
+	// Suggestions are what the plan's tickets proposed, newest first.
+	Suggestions []store.PlanSuggestion `json:"suggestions"`
+	RetroDocID  string                 `json:"retro_doc_id,omitempty"`
 }
 
 // PlanTicketView is a ticket under the plan: one it filed, or one filed
@@ -1001,6 +1070,8 @@ type PlanTicketView struct {
 	LandedSHA  string   `json:"landed_sha,omitempty"`
 	Closed     bool     `json:"closed,omitempty"`
 	Finished   string   `json:"finished,omitempty"`
+	// PauseReason is set while the ticket's task is paused.
+	PauseReason string `json:"pause_reason,omitempty"`
 }
 
 // PlanView reads the plan's row, its changelog and the tasks under its
@@ -1014,7 +1085,10 @@ func (s *Service) PlanView(ctx context.Context, t store.Task) (*PlanView, error)
 	if err != nil {
 		return nil, err
 	}
-	v := &PlanView{Prompt: p.Prompt, DocID: p.DocID, TicketsDocID: p.TicketsDocID, FilingError: p.FilingError, Filing: s.isFiling(t.ID), Changes: changes, Tickets: []PlanTicketView{}}
+	v := &PlanView{
+		Prompt: p.Prompt, DocID: p.DocID, TicketsDocID: p.TicketsDocID, FilingError: p.FilingError, Filing: s.isFiling(t.ID), Changes: changes,
+		Tickets: []PlanTicketView{}, Suggestions: newestFirst(p.Suggestions), RetroDocID: p.RetroDocID,
+	}
 	for _, ft := range p.Filed {
 		v.Tickets = append(v.Tickets, PlanTicketView{ID: ft.ID, Identifier: ft.Identifier, Title: ft.Title, URL: ft.URL, Repo: ft.Repo, Hold: ft.Hold, BlockedBy: nonNilStrings(ft.BlockedBy), Finished: ft.Finished})
 	}
@@ -1030,6 +1104,7 @@ func (s *Service) PlanView(ctx context.Context, t store.Task) (*PlanView, error)
 		}
 		tv := &v.Tickets[i]
 		tv.TaskID, tv.Stage, tv.PRURL, tv.LandedSHA, tv.Closed = c.task.ID, string(c.task.Stage), c.task.PRURL, c.task.LandedSHA, !c.task.ClosedAt.IsZero()
+		tv.PauseReason = c.task.PauseReason
 		if c.pr != nil {
 			tv.PRURL, tv.PRNumber, tv.PRState = c.pr.URL, c.pr.Number, string(c.pr.State)
 		}
@@ -1098,6 +1173,19 @@ func (s *Service) planChildren(ctx context.Context, t store.Task) ([]planChild, 
 func nonNilStrings(s []string) []string {
 	if s == nil {
 		return []string{}
+	}
+	return s
+}
+
+func newestFirst(sgs []store.PlanSuggestion) []store.PlanSuggestion {
+	out := slices.Clone(sgs)
+	slices.Reverse(out)
+	return nonNil(out)
+}
+
+func nonNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
 	}
 	return s
 }

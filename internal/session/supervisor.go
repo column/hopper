@@ -139,10 +139,11 @@ func (s *Service) Supervise(ctx context.Context) error {
 
 // wanted reports whether role on the task should have a session: the coder
 // while the task is in coding, review, pr, landing or landed, and in a chat;
-// the reviewer while the review loop is in its agent phase. The supervisor
+// the reviewer while the review loop is in its agent phase. A paused task
+// wants none: one that died while paused is replaced once it is resumed. The supervisor
 // only stops a stuck reviewer; Replace starts one.
 func (s *Service) wanted(ctx context.Context, t store.Task, role store.SessionRole) (bool, error) {
-	if t.Worktree == "" || !t.ClosedAt.IsZero() || s.isClosing(t.ID) {
+	if t.Worktree == "" || !t.ClosedAt.IsZero() || s.isClosing(t.ID) || t.Paused() {
 		return false, nil
 	}
 	switch role {

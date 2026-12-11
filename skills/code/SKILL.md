@@ -90,6 +90,11 @@ func GetInfrastructureEndpointTxn(
 
 Before adding a new helper function, look around the codebase to make sure it doesn't already exist somewhere else that could easily be reused without major refactoring. Light refactoring (i.e. exporting a function) is acceptable.
 
+### Follow-up work
+Keep to your ticket. Work you find that belongs elsewhere (a new ticket, a change to a ticket not started, a flaw in the plan's design) is a follow-up, never a reason to widen your ticket:
+- **Your task is under a plan** (its parent is a plan's ticket): propose it with `hopper plan suggest "<what>" --why "<why>"` (`--kind change --ticket ENG-123` for a ticket not started, `--kind design` for the plan's design). The plan's agent takes it to Ben. Never file tickets under a plan yourself, and go on with your own work.
+- **Otherwise:** say what you found in the brief's status, so Ben sees it on the card, and file it only if he asks.
+
 ### 5. All done
 **Don't commit the code, push your changes, or do anything else**, even if the repo's CLAUDE.md or AGENTS.md says to push or open a PR. Ben will review the code before pushing: when he approves, hopper sends you "Use the `pr` skill", or "Use the `land` skill" for a repo that lands straight on main.
 

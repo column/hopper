@@ -255,7 +255,7 @@ func (s *Service) ApplyIssues(ctx context.Context, seen Seen) error {
 		switch {
 		case !ok:
 			return linear.WorkNone
-		case merged[t.ID]:
+		case merged[t.ID] || t.Stage == store.StageLanded:
 			return linear.WorkMerged
 		case t.Stage != store.StageClosed:
 			return linear.WorkOpen

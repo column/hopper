@@ -56,6 +56,17 @@ func TestReduce(t *testing.T) {
 			wantState: Working, wantReason: "coding", wantSince: t0.Add(time.Minute),
 		},
 		{
+			rule: 3, name: "a paused task whose turn is still running works until it ends",
+			in:        Input{Stage: "coding", Sessions: running, Paused: "the schema changed", PausedAt: t0},
+			wantState: Working, wantReason: "coding", wantSince: t0.Add(time.Minute),
+		},
+		{
+			rule: 4, name: "a paused task waits to be resumed, before its other waits",
+			in: Input{Stage: "coding", Sessions: idle, Paused: "the schema changed", PausedAt: t0.Add(4 * time.Minute),
+				Waits: []Wait{{Reason: "CI", Since: t0}}},
+			wantState: Later, wantReason: "Paused: the schema changed", wantSince: t0.Add(4 * time.Minute),
+		},
+		{
 			rule: 4, name: "a wait shows its reason and since when",
 			in:        Input{Stage: "coding", Sessions: idle, Waits: []Wait{{Reason: "Run on laptop: list clusters", Since: t0.Add(5 * time.Minute)}}},
 			wantState: Later, wantReason: "Run on laptop: list clusters", wantSince: t0.Add(5 * time.Minute),

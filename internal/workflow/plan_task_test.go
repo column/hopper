@@ -203,9 +203,7 @@ func TestAPlanMovesFromShapingThroughFilingToDone(t *testing.T) {
 	}
 	r.now = r.now.Add(r.flow.config().Linear.Poll)
 	r.pollPlans()
-	if st := r.task(p.ID).Stage; st != store.StageDone {
-		t.Fatalf("with every ticket landed or dropped: %s", st)
-	}
+	r.writeRetro(sess, p.ID)
 	view, _ = r.flow.PlanView(r.ctx, *r.task(p.ID))
 	if view.Tickets[1].Finished != "canceled" {
 		t.Errorf("the ticket cancelled in Linear shows %+v", view.Tickets[1])
@@ -384,9 +382,7 @@ func TestRefilingRevisesWhatAFailedFilingLeftAndThePlanWaitsOnEveryChild(t *test
 	fake.SetState("ENG-50", "Canceled")
 	r.now = r.now.Add(r.flow.config().Linear.Poll)
 	r.pollPlans()
-	if st := r.task(p.ID).Stage; st != store.StageDone {
-		t.Fatalf("with every child finished: %s", st)
-	}
+	r.writeRetro(sess, p.ID)
 }
 
 func lastReady(t *testing.T, r *startRig, taskID string) string {
@@ -435,7 +431,36 @@ func TestAPlanWithEveryKnownTaskLandedWaitsOnAChildOnlyLinearHas(t *testing.T) {
 	fake.SetState("ENG-50", "Canceled")
 	r.now = r.now.Add(r.flow.config().Linear.Poll)
 	r.pollPlans()
-	if st := r.task(p.ID).Stage; st != store.StageDone {
-		t.Fatalf("with every child landed or dropped: %s", st)
+	r.writeRetro(sess, p.ID)
+}
+
+// writeRetro checks that the plan's agent was asked for the retro, once,
+// writes it, and checks that it moved the plan to done.
+func (r *startRig) writeRetro(sess *store.Session, planID string) {
+	r.t.Helper()
+	if st := r.task(planID).Stage; st != store.StageImplementing {
+		r.t.Fatalf("before the retro: %s", st)
+	}
+	if body := r.lastPending(planID); !strings.Contains(body, "hopper plan retro --doc") {
+		r.t.Fatalf("the agent was not asked for the retro: %q", body)
+	}
+	retros, err := r.store.ListMessages(r.ctx, store.MessageFilter{TaskID: planID, Kind: MessagePlanRetro})
+	if err != nil || len(retros) != 1 {
+		r.t.Fatalf("retro messages = %+v, %v", retros, err)
+	}
+	path := filepath.Join(r.t.TempDir(), "RETRO.md")
+	if err := os.WriteFile(path, []byte("# Retro\n\nIt went fine.\n"), 0o600); err != nil {
+		r.t.Fatal(err)
+	}
+	doc, err := r.flow.Show(r.ctx, sess.ID, path, "")
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	done, err := r.flow.PlanRetro(r.ctx, sess.ID, doc.ID)
+	if err != nil || done.Stage != store.StageDone {
+		r.t.Fatalf("retro: %+v, %v", done, err)
+	}
+	if view, err := r.flow.PlanView(r.ctx, *done); err != nil || view.RetroDocID != doc.ID {
+		r.t.Errorf("the page's retro = %+v, %v", view, err)
 	}
 }

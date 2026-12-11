@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -93,6 +94,9 @@ func (s *Service) Deliver(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if pending, err = s.unpaused(ctx, pending); err != nil {
+		return err
+	}
 	var (
 		wg   sync.WaitGroup
 		mu   sync.Mutex
@@ -116,9 +120,32 @@ func (s *Service) Deliver(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+// unpaused leaves out the messages a pause holds back.
+func (s *Service) unpaused(ctx context.Context, pending []store.Message) ([]store.Message, error) {
+	if len(pending) == 0 {
+		return pending, nil
+	}
+	tasks, err := s.store.ListTasks(ctx, store.TaskFilter{})
+	if err != nil {
+		return nil, err
+	}
+	paused := map[string]*store.Task{}
+	for i := range tasks {
+		if tasks[i].Paused() {
+			paused[tasks[i].ID] = &tasks[i]
+		}
+	}
+	return slices.DeleteFunc(pending, func(m store.Message) bool {
+		t, ok := paused[m.TaskID]
+		return ok && heldByPause(t, &m)
+	}), nil
+}
+
 // nextMessages is the message each task's role reads next: its oldest
 // pending one, or the handoff or interrupted note a replacement session
-// reads before anything queued for its predecessor.
+// reads before anything queued for its predecessor, the kickoff a task
+// starts with, or the resume note a paused task reads before what its
+// pause held back.
 func nextMessages(pending []store.Message) []store.Message {
 	next := map[outboxKey]int{}
 	var out []store.Message
@@ -129,15 +156,47 @@ func nextMessages(pending []store.Message) []store.Message {
 		case !ok:
 			next[key] = len(out)
 			out = append(out, m)
-		case !opensSession(out[i]) && opensSession(m):
+		case readsFirst(m) > readsFirst(out[i]):
 			out[i] = m
 		}
 	}
 	return out
 }
 
-func opensSession(m store.Message) bool {
-	return m.Kind == MessageHandoff || m.Kind == MessageInterrupted
+// readsFirst ranks the messages that go ahead of older ones.
+func readsFirst(m store.Message) int {
+	switch m.Kind {
+	case MessageHandoff, MessageInterrupted:
+		return 3
+	case store.MessageKickoff:
+		return 2
+	case MessageResumed:
+		return 1
+	}
+	return 0
+}
+
+// stillNext reports whether m is still what its task's role reads next,
+// read again under the role's claim: a pass that listed the messages before
+// a resume must not send what the pause held ahead of the resume note. The
+// task is read before its messages, and a resume writes both at once, so a
+// task seen unpaused comes with its resume note.
+func (s *Service) stillNext(ctx context.Context, m *store.Message) (bool, error) {
+	t, err := s.store.GetTask(ctx, m.TaskID)
+	if err != nil || heldByPause(t, m) {
+		return false, err
+	}
+	pending, err := s.store.ListMessages(ctx, store.MessageFilter{TaskID: m.TaskID, Role: m.Role, State: store.MessagePending})
+	if err != nil {
+		return false, err
+	}
+	pending = slices.DeleteFunc(pending, func(p store.Message) bool { return heldByPause(t, &p) })
+	next := nextMessages(pending)
+	if len(next) == 1 && next[0].ID == m.ID {
+		return true, nil
+	}
+	s.wakeOutbox()
+	return false, nil
 }
 
 func (s *Service) deliverMessage(ctx context.Context, id string) error {
@@ -157,6 +216,9 @@ func (s *Service) deliverMessage(ctx context.Context, id string) error {
 	}
 	if m.State != store.MessagePending || m.Attempts >= maxSendAttempts {
 		return nil
+	}
+	if next, err := s.stillNext(ctx, m); err != nil || !next {
+		return err
 	}
 	sess, err := s.idleSession(ctx, m.TaskID, m.Role)
 	if err != nil || sess == nil {

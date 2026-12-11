@@ -1,7 +1,7 @@
 // Run with `npm test`, which compiles plan.ts first.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { plannable, ticketCounts, ticketStatus } from "../../../.test-out/components/task/plan.js";
+import { plannable, suggestionHeading, suggestionState, ticketCounts, ticketStatus } from "../../../.test-out/components/task/plan.js";
 
 const ticket = (over = {}) => ({ identifier: "ENG-8", title: "Schema", blocked_by: [], blocks: [], ...over });
 const label = (t) => ticketStatus(t).label;
@@ -43,4 +43,19 @@ test("only a queued or coding task with a ticket can be made a plan", () => {
   assert.ok(!plannable(task({ kind: "chat" })));
   assert.ok(!plannable(task({ kind: "plan", stage: "shaping" })));
   assert.ok(!plannable(task({ closed_at: "2026-12-11T00:00:00Z" })));
+});
+
+test("a paused ticket says so until it lands", () => {
+  assert.deepEqual(ticketStatus(ticket({ task_id: "t", stage: "coding", pause_reason: "the schema changed" })), { label: "Paused", tone: "warn" });
+  assert.equal(label(ticket({ task_id: "t", stage: "landed", landed_sha: "abc", pause_reason: "late" })), "Landed");
+});
+
+test("a suggestion says what it is, who made it and where it stands", () => {
+  const sg = (over = {}) => ({ id: "sg-1", kind: "ticket", from_task: "task_1", from_ticket: "ENG-8", what: "w", why: "y", at: "", ...over });
+  assert.equal(suggestionHeading(sg()), "New ticket · from ENG-8");
+  assert.equal(suggestionHeading(sg({ kind: "change", ticket: "ENG-9" })), "Change to ENG-9 · from ENG-8");
+  assert.equal(suggestionHeading(sg({ kind: "design", from_ticket: "" })), "Design · from task_1");
+  assert.equal(suggestionState(sg()), "Waiting");
+  assert.equal(suggestionState(sg({ request_id: "req_1" })), "On a card");
+  assert.equal(suggestionState(sg({ request_id: "req_1", decided: true })), "Decided");
 });

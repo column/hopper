@@ -37,6 +37,10 @@ var errNotQueued = errors.New("the task is no longer queued")
 
 // errMoved means the task's repo or branch changed after its worktree was
 // prepared; the next look at the queue prepares the right one.
+// errWaits is a start that waits for its next chance: the task was paused,
+// or its plan is filing and may revise its ticket.
+var errWaits = errors.New("the task waits to start")
+
 var errMoved = errors.New("the task's repo or branch changed while it was being started")
 
 // stuck is a start error that trying again does not fix, such as a repo the
@@ -269,7 +273,7 @@ func (s *Service) startQueue(ctx context.Context) (startQueue, error) {
 		case store.StageCoding, store.StageReview:
 			q.active++
 		case store.StageQueued:
-			if !held[t.ID] && !gaveUp(t) {
+			if !held[t.ID] && !gaveUp(t) && !t.Paused() {
 				q.place[t.ID] = len(q.line)
 				q.line = append(q.line, t)
 			}
@@ -297,7 +301,7 @@ func (s *Service) maybeStart(ctx context.Context, t store.Task) (bool, error) {
 		return false, nil
 	}
 	err := s.start(ctx, t)
-	if errors.Is(err, errNotQueued) || errors.Is(err, store.ErrHeld) || errors.Is(err, errMoved) {
+	if errors.Is(err, errNotQueued) || errors.Is(err, store.ErrHeld) || errors.Is(err, errMoved) || errors.Is(err, errWaits) {
 		return false, nil
 	}
 	if err != nil {
@@ -325,9 +329,16 @@ func (s *Service) start(ctx context.Context, t store.Task) error {
 	if _, err := s.store.SetAgentsIfAbsent(ctx, agentsFor(t.ID, s.config().Agents)); err != nil {
 		return fmt.Errorf("record the task's coder and reviewer: %w", err)
 	}
+	pl, err := s.planOf(ctx, t)
+	if err != nil {
+		return err
+	}
 	_, err = s.store.ClaimTask(ctx, t.ID, holdsTask, func(cur *store.Task) error {
 		if cur.Stage != store.StageQueued {
 			return errNotQueued
+		}
+		if cur.Paused() || pl != nil && s.isFiling(pl.ID) {
+			return errWaits
 		}
 		if cur.Repo != t.Repo || cur.Branch != t.Branch {
 			return errMoved
@@ -536,6 +547,8 @@ func (s *Service) act(ctx context.Context, req store.Request, action request.Act
 		return s.answerNoPR(ctx, req.TaskID, a.Option)
 	case request.ActionPlanFiling:
 		return s.answerPlanFiling(ctx, req.TaskID, a.Option)
+	case request.ActionPlanPause:
+		return s.answerPlanPause(ctx, req, a.Option)
 	default:
 		return fmt.Errorf("no handler for question action %q", action)
 	}

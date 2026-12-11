@@ -144,6 +144,157 @@ The file is YAML:
 	},
 }
 
+var planSuggestCmd = &cobra.Command{
+	Use:   `suggest "<what>" --why "<why>" [--kind ticket|change|design] [--ticket ENG-123]`,
+	Short: "Propose a follow-up to your task's plan: a new ticket, a change to one not started, or a design correction",
+	Long: `Propose a change to the plan your task is a ticket of, rather than widen
+your own ticket or file one. Only the plan's agent files tickets under the
+plan: your suggestion wakes it, it groups the suggestions waiting, and it
+brings them to Ben on one card. Your own work goes on meanwhile.
+
+  --kind ticket   a new ticket (the default)
+  --kind change   a change to a ticket that has not started: name it with --ticket
+  --kind design   a correction to the plan's design`,
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		why, _ := cmd.Flags().GetString("why")
+		kind, _ := cmd.Flags().GetString("kind")
+		ticket, _ := cmd.Flags().GetString("ticket")
+		if strings.TrimSpace(why) == "" {
+			return errors.New("say why with --why")
+		}
+		sessionID, err := agentSession("plan suggest")
+		if err != nil {
+			return err
+		}
+		c, err := daemonClient()
+		if err != nil {
+			return err
+		}
+		var sg store.PlanSuggestion
+		params := map[string]any{"session_id": sessionID, "what": args[0], "why": why, "kind": kind, "ticket": ticket}
+		if err := c.Call(cmd.Context(), "plan.suggest", params, &sg); err != nil {
+			return err
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "Suggested %s to the plan (%s). Its agent takes it to Ben; go on with your own ticket.\n", sg.Kind, sg.ID)
+		return nil
+	},
+}
+
+var planSuggestionsCmd = &cobra.Command{
+	Use:   "suggestions",
+	Short: "List the suggestions on your plan that Ben has not decided",
+	Args:  cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		sessionID, err := agentSession("plan suggestions")
+		if err != nil {
+			return err
+		}
+		c, err := daemonClient()
+		if err != nil {
+			return err
+		}
+		var open []store.PlanSuggestion
+		if err := c.Call(cmd.Context(), "plan.suggestions", map[string]any{"session_id": sessionID}, &open); err != nil {
+			return err
+		}
+		out := cmd.OutOrStdout()
+		if len(open) == 0 {
+			fmt.Fprintln(out, "No suggestions are waiting.")
+			return nil
+		}
+		for _, sg := range open {
+			on := ""
+			if sg.Ticket != "" {
+				on = " to " + sg.Ticket
+			}
+			state := "waiting"
+			if sg.RequestID != "" {
+				state = "on card " + sg.RequestID
+			}
+			fmt.Fprintf(out, "%s  %s%s, from %s (%s)\n  What: %s\n  Why: %s\n\n", sg.ID, sg.Kind, on, cmp.Or(sg.FromTicket, sg.FromTask), state, sg.What, sg.Why)
+		}
+		return nil
+	},
+}
+
+var planPauseCmd = &cobra.Command{
+	Use:   `pause <ticket> --reason "..."`,
+	Short: "Pause a ticket of a plan: it stops at the end of its turn and keeps its worktree",
+	Long: `Pause a ticket of a plan. Its task stops at the end of its turn, keeps its
+worktree, and is sent nothing and started by nothing until it is resumed; the
+pause and its reason show on the page. From the plan's agent this asks Ben
+first, on a card; run by Ben it pauses at once.`,
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		reason, _ := cmd.Flags().GetString("reason")
+		if strings.TrimSpace(reason) == "" {
+			return errors.New("say why with --reason")
+		}
+		c, err := daemonClient()
+		if err != nil {
+			return err
+		}
+		var res workflow.PauseResult
+		params := map[string]any{"session_id": os.Getenv("HOPPER_SESSION"), "ticket": args[0], "reason": reason}
+		if err := c.Call(cmd.Context(), "plan.pause", params, &res); err != nil {
+			return err
+		}
+		if res.RequestID != "" {
+			fmt.Fprintf(cmd.OutOrStdout(), "Asked Ben to pause %s (%s). End your turn; his answer arrives as your next message.\n", res.Task.Ticket, res.RequestID)
+			return nil
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "Paused %s: it stops at the end of its turn.\n", res.Task.Ticket)
+		return nil
+	},
+}
+
+var planResumeCmd = &cobra.Command{
+	Use:   `resume <ticket> [--note "..."]`,
+	Short: "Resume a paused ticket of a plan; its agent reads the note and its ticket again",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		note, _ := cmd.Flags().GetString("note")
+		c, err := daemonClient()
+		if err != nil {
+			return err
+		}
+		var t store.Task
+		params := map[string]any{"session_id": os.Getenv("HOPPER_SESSION"), "ticket": args[0], "reason": note}
+		if err := c.Call(cmd.Context(), "plan.resume", params, &t); err != nil {
+			return err
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "Resumed %s.\n", t.Ticket)
+		return nil
+	},
+}
+
+var planRetroCmd = &cobra.Command{
+	Use:   "retro --doc <doc-id>",
+	Short: "Record the plan's retro, once every ticket has landed or been dropped, and move the plan to done",
+	Args:  cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		docID, _ := cmd.Flags().GetString("doc")
+		if docID == "" {
+			return errors.New("give the retro with --doc <doc-id>; hopper show it first")
+		}
+		sessionID, err := agentSession("plan retro")
+		if err != nil {
+			return err
+		}
+		c, err := daemonClient()
+		if err != nil {
+			return err
+		}
+		var t store.Task
+		if err := c.Call(cmd.Context(), "plan.retro", map[string]any{"session_id": sessionID, "doc_id": docID}, &t); err != nil {
+			return err
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "Plan %s is done.\n", t.Ticket)
+		return nil
+	},
+}
+
 func readPlanFile(path string) (plan.File, error) {
 	data, err := readFileOrStdin(path)
 	if err != nil {
@@ -193,6 +344,12 @@ func init() {
 	planNewCmd.Flags().String("repo", "", "The repo the plan's agent works in (default: a scratch directory)")
 	planNewCmd.Flags().String("prompt", "", "What the plan is for")
 	planNewCmd.Flags().String("prompt-file", "", "A file holding the prompt (- reads standard input)")
-	planCmd.AddCommand(planFileCmd, planNewCmd)
+	planSuggestCmd.Flags().String("why", "", "Why the plan should change")
+	planSuggestCmd.Flags().String("kind", "ticket", "ticket, change or design")
+	planSuggestCmd.Flags().String("ticket", "", "change: the ticket the change is to")
+	planPauseCmd.Flags().String("reason", "", "Why it pauses; Ben sees it on the page")
+	planResumeCmd.Flags().String("note", "", "What its agent should know: what changed in its ticket")
+	planRetroCmd.Flags().String("doc", "", "The retro's doc ID, from hopper show")
+	planCmd.AddCommand(planFileCmd, planNewCmd, planSuggestCmd, planSuggestionsCmd, planPauseCmd, planResumeCmd, planRetroCmd)
 	rootCmd.AddCommand(planCmd)
 }

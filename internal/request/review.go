@@ -81,19 +81,22 @@ const (
 	// its tickets are.
 	StageSlicing ReadyStage = "slicing"
 	StageFiling  ReadyStage = "filing"
+	// StageRevision is a revision of an implementing plan: a new plan doc,
+	// and the tickets to file or change, for the suggestions it answers.
+	StageRevision ReadyStage = "revision"
 )
 
 func (st ReadyStage) validate() error {
 	switch st {
-	case StageCoding, StageReview, StageBen, StageMerge, StageClose, StageSlicing, StageFiling:
+	case StageCoding, StageReview, StageBen, StageMerge, StageClose, StageSlicing, StageFiling, StageRevision:
 		return nil
 	}
-	return validate.Errorf("unknown stage %q; use coding, review, ben, merge or close, or slicing or filing for a plan", st)
+	return validate.Errorf("unknown stage %q; use coding, review, ben, merge or close, or slicing, filing or revision for a plan", st)
 }
 
 // ForPlan reports whether the stage is a plan's.
 func (st ReadyStage) ForPlan() bool {
-	return st == StageSlicing || st == StageFiling
+	return st == StageSlicing || st == StageFiling || st == StageRevision
 }
 
 // OptionAction is what choosing an option does. land and pr approve that step

@@ -19,6 +19,10 @@ import (
 type PlanFiling struct {
 	File   plan.File
 	DryRun bool
+	// ByPlan marks the filing a plan task's approved card runs. Only that
+	// one files under a plan's own ticket: the plan's tickets go through
+	// its planner and Ben.
+	ByPlan bool
 }
 
 // FiledTicket is one ticket of a plan as filing left it. Reused marks one an
@@ -76,6 +80,15 @@ func (s *Service) FilePlan(ctx context.Context, f PlanFiling) (*FiledPlan, error
 		return nil, err
 	}
 	out.Parent = parent.Ticket
+	if !f.ByPlan {
+		pl, err := s.planByTicket(ctx, parent.Ticket)
+		if err != nil {
+			return nil, err
+		}
+		if pl != nil {
+			return nil, validate.Errorf("%s is the ticket of plan %s, and only its planner files under it, on a card Ben approves; from a ticket of the plan, propose it with hopper plan suggest", parent.Ticket, pl.ID)
+		}
+	}
 	if err := s.checkLabels(ctx, parent.Ticket, out.Tickets); err != nil {
 		return nil, err
 	}
@@ -185,6 +198,9 @@ type planFiler struct {
 	// waiting are the plan IDs of tickets in Backlog or Triage, the only
 	// ones release moves.
 	waiting map[string]bool
+	// started are the identifiers of tickets whose task left the queue,
+	// which hopper started whatever Linear's state says.
+	started map[string]bool
 }
 
 func (p *planFiler) file(ctx context.Context) error {
@@ -248,6 +264,9 @@ func (p *planFiler) fileInBacklog(ctx context.Context) error {
 		return err
 	}
 	p.ids, p.finished, p.waiting = map[string]string{}, map[string]bool{}, map[string]bool{}
+	if p.started, err = p.s.startedTickets(ctx); err != nil {
+		return err
+	}
 	for i, t := range p.order {
 		ft := &p.out.Tickets[i]
 		if c, ok := existing[t.ID]; ok {
@@ -274,11 +293,14 @@ func (p *planFiler) fileInBacklog(ctx context.Context) error {
 	return nil
 }
 
-// revise gives a ticket still waiting in Backlog the title and description
-// of the plan being filed, so an earlier attempt's text never reaches Todo.
-// A ticket already released is the work's now, and is left as it is.
+// revise gives a ticket that has not started (in Backlog, or in Todo with
+// its task still queued) the title and description of the plan being filed:
+// an earlier attempt's text never reaches Todo, and a revision of the plan
+// changes a ticket still waiting. A ticket started is the work's now, and is
+// left as it is. Its task cannot start meanwhile: a start waits out its
+// plan's filing.
 func (p *planFiler) revise(ctx context.Context, c linear.Child, title, body string) error {
-	if c.StateType != "backlog" && c.StateType != "triage" {
+	if c.StateType != "backlog" && c.StateType != "triage" && c.StateType != "unstarted" || p.started[c.Identifier] {
 		return nil
 	}
 	if c.Title == title && strings.TrimSpace(c.Description) == strings.TrimSpace(body) {
@@ -290,6 +312,21 @@ func (p *planFiler) revise(ctx context.Context, c linear.Child, title, body stri
 	}
 	slog.Info("revised a plan ticket", "parent", p.parent, "ticket", c.Identifier)
 	return nil
+}
+
+// startedTickets are the tickets whose task has left the queue.
+func (s *Service) startedTickets(ctx context.Context) (map[string]bool, error) {
+	tasks, err := s.store.ListTasks(ctx, store.TaskFilter{IncludeClosed: true})
+	if err != nil {
+		return nil, err
+	}
+	started := map[string]bool{}
+	for _, t := range tasks {
+		if t.Ticket != "" && t.Kind == store.TaskKindTask && t.Stage != store.StageQueued {
+			started[t.Ticket] = true
+		}
+	}
+	return started, nil
 }
 
 // block adds each blocking relation the plan wants and Linear lacks, and
