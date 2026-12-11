@@ -22,6 +22,13 @@ base=$(git rev-parse --verify "origin/main^{commit}")
 git merge-base --is-ancestor "$base" HEAD ||
 	refuse "HEAD is not on top of origin/main; run git rebase origin/main first"
 
+# In a hopper session, hopper says whether this is the change that was
+# approved: the guard is here, not only in the land skill, so a refusal hidden
+# by a pipe or a chain still stops the land.
+if [ -n "${HOPPER_SESSION:-}" ]; then
+	hopper land check || refuse "hopper land check refused; do not land or deploy, and end your turn"
+fi
+
 # make test skips -race for speed, so the race detector runs here, on what
 # lands. On macOS its runtime crashes or spins in forked children, so it runs
 # there only with RACE=1.

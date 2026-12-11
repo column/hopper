@@ -16,6 +16,9 @@ type Answer struct {
 	Option int      `json:"option,omitempty"`
 	Text   string   `json:"text,omitempty"`
 	Picks  []string `json:"picks,omitempty"`
+	// By is the session of the agent that answered, from `hopper answer`
+	// in a hopper session; empty is Ben, on his page or his own terminal.
+	By string `json:"by,omitempty"`
 }
 
 func (a Answer) validate(options []string) error {

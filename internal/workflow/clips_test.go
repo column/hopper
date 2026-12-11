@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/column/hopper/internal/brief"
 	"github.com/column/hopper/internal/task"
 	"github.com/column/hopper/internal/validate"
 )
@@ -81,5 +82,22 @@ func TestClipRefusals(t *testing.T) {
 	}
 	if got := h.clips(); len(got) != 0 {
 		t.Errorf("clips = %+v, want none", got)
+	}
+}
+
+// A clip shows in the brief's Clipboard as it is set, so a turn that only
+// clips does not hold for a brief rewrite.
+func TestAClipLeavesTheBriefCurrent(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	if _, err := h.flow.SetBrief(h.ctx, h.sess.ID, brief.Fields{Goal: "- Draft the reply", Status: "- s"}); err != nil {
+		t.Fatal(err)
+	}
+	h.startTurn(h.sess.ID)
+	if _, err := h.flow.SetClip(h.ctx, h.sess.ID, "Slack reply", "hi"); err != nil {
+		t.Fatal(err)
+	}
+	if block := h.beforeTurnEnd(); block != "" {
+		t.Errorf("before turn end after a clip: %q; want the turn let go", block)
 	}
 }

@@ -469,7 +469,7 @@ func TestRequestAndBriefMethods(t *testing.T) {
 	}
 
 	var answered api.AnswerResult
-	if err := c.Call(ctx, "request.answer", map[string]any{"request_id": asked.ID, "option": 2}, &answered); err != nil {
+	if err := c.Call(ctx, "request.answer", map[string]any{"request_id": asked.ID, "option": 2, "by": "sess_driver"}, &answered); err != nil {
 		t.Fatalf("request.answer: %v", err)
 	}
 	sessions.mu.Lock()
@@ -477,6 +477,9 @@ func TestRequestAndBriefMethods(t *testing.T) {
 	sessions.mu.Unlock()
 	if answered.Request.State != store.RequestAnswered || len(sends) != 1 || !strings.HasSuffix(sends[0], ": 2. Spaces") {
 		t.Errorf("answered = %+v, sends = %q", answered.Request, sends)
+	}
+	if !strings.Contains(string(answered.Request.Answer), `"by":"sess_driver"`) {
+		t.Errorf("answer = %s; want the agent that answered recorded", answered.Request.Answer)
 	}
 	invalid("request.answer", map[string]any{"request_id": asked.ID, "option": 1}, "already answered")
 

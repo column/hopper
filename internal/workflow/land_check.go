@@ -24,6 +24,20 @@ type LandCheck struct {
 	Message  string `json:"message"`
 }
 
+// sessionInChat is whether sessionID is a live session of a chat, whose work
+// lands without an approval, so the land command's own check passes it.
+func (s *Service) sessionInChat(ctx context.Context, sessionID string) (bool, error) {
+	sess, err := s.liveSession(ctx, sessionID)
+	if err != nil {
+		return false, err
+	}
+	t, err := s.store.GetTask(ctx, sess.TaskID)
+	if err != nil {
+		return false, err
+	}
+	return t.Kind == store.TaskKindChat, nil
+}
+
 // rebase is what rebasing the approved change onto main did to it: was is
 // the approved change, found in the reflog, now the rebased one with patch
 // ID patch, and landed the commit it is on main as, when the coder landed it
@@ -51,6 +65,9 @@ type rebaseRound struct {
 // goes back to the reviewer agent with what changed, or to Ben with the agent
 // review off, and the coder is sent the land skill again once it is approved.
 func (s *Service) LandCheck(ctx context.Context, sessionID string) (*LandCheck, error) {
+	if chat, err := s.sessionInChat(ctx, sessionID); err != nil || chat {
+		return &LandCheck{Approved: true, Message: "A chat's work needs no approval: land it."}, err
+	}
 	t, _, err := s.landingTask(ctx, sessionID, "land check")
 	if err != nil {
 		return nil, err

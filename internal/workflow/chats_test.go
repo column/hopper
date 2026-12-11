@@ -238,6 +238,21 @@ func TestAChatKeepsABriefButIsNotReviewed(t *testing.T) {
 	}
 }
 
+// The land command runs hopper land check in every hopper session; a chat has
+// nothing to approve, so its check passes.
+func TestAChatPassesTheLandCheck(t *testing.T) {
+	t.Parallel()
+	r := newChatRig(t, "default_repo: hopper\n")
+	chat, err := r.flow.NewChat(r.ctx, "hopper")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check, err := r.flow.LandCheck(r.ctx, r.liveSession(chat.ID).ID)
+	if err != nil || !check.Approved {
+		t.Errorf("land check in a chat = %+v, %v; want approved", check, err)
+	}
+}
+
 // briefTitled is a valid brief that names the chat title.
 func briefTitled(title string) brief.Fields {
 	return brief.Fields{Title: title, Goal: "- g", Status: "- s"}

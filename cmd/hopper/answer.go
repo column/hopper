@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strconv"
 	"time"
 
@@ -41,6 +42,9 @@ comment or option 2 with --text as the reason.`,
 		}
 		if len(picks) > 0 {
 			params["picks"] = picks
+		}
+		if by := os.Getenv("HOPPER_SESSION"); by != "" {
+			params["by"] = by
 		}
 		if len(args) < 2 && text == "" {
 			return errors.New("give an option number or --text")

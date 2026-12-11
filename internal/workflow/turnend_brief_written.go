@@ -9,7 +9,8 @@ import (
 
 // briefChanges are the events that leave a written brief out of date: work
 // the agent put in front of Ben, his answers and comments, runs, and the PR.
-// A chat's reply is not one: it records every turn's last message.
+// A chat's reply is not one: it records every turn's last message. Nor is
+// a clip: the brief's Clipboard shows it already.
 // Sessions, messages and the brief's own events are not among them.
 var briefChanges = []store.EventType{
 	store.EventRequestRaised,
@@ -20,7 +21,6 @@ var briefChanges = []store.EventType{
 	store.EventWaitEnded,
 	store.EventDocAdded,
 	store.EventLinkSet,
-	store.EventClipSet,
 	store.EventNoteCreated,
 	store.EventCommentCreated,
 	store.EventCommentPosted,

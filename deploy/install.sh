@@ -87,12 +87,19 @@ systemctl --user daemon-reload
 systemctl --user stop hopper
 # A daemon started by hand, or by the tmux session the old deploy script used,
 # still holds the home. The tmux server on -L hopper, with the agents, stays.
-if pkill -TERM -f '^([^ ]*/)?hopper daemon'; then
+# Scratch daemons (--dev, under their own HOPPER_HOME) are agents' tests in
+# progress and keep running.
+stale=$(pgrep -af '^([^ ]*/)?hopper daemon' | grep -v -e ' --dev' | cut -d' ' -f1 || true)
+if [ -n "$stale" ]; then
+	# shellcheck disable=SC2086 # one PID a word
+	kill -TERM $stale 2>/dev/null || true
 	i=0
-	while pgrep -f '^([^ ]*/)?hopper daemon' >/dev/null; do
-		i=$((i + 1))
-		[ "$i" -le 100 ] || { echo "a hopper daemon outside systemd did not stop" >&2; exit 1; }
-		sleep 0.1
+	for pid in $stale; do
+		while kill -0 "$pid" 2>/dev/null; do
+			i=$((i + 1))
+			[ "$i" -le 100 ] || { echo "a hopper daemon outside systemd did not stop" >&2; exit 1; }
+			sleep 0.1
+		done
 	done
 fi
 tmux kill-session -t =hopperd 2>/dev/null || true
