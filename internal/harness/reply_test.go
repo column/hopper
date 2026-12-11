@@ -61,6 +61,12 @@ func TestTurnEndsCarryTheReplyOrTheTranscript(t *testing.T) {
 	if err != nil || sig.Transcript != "/h/.claude/projects/-w/n.jsonl" || sig.Reply != "" {
 		t.Errorf("Claude Stop = %+v, %v", sig, err)
 	}
+	// Claude Code writes the turn's final entry after Stop, so the hook's own
+	// last message is the reply, not the transcript's last text.
+	sig, err = ParseClaudeHook("Stop", []byte(`{"session_id":"n","transcript_path":"/h/.claude/projects/-w/n.jsonl","last_assistant_message":"FINAL ANSWER"}`))
+	if err != nil || sig.Reply != "FINAL ANSWER" {
+		t.Errorf("Claude Stop with a message = %+v, %v", sig, err)
+	}
 	if sig, err := ParseClaudeHook("UserPromptSubmit", []byte(`{"transcript_path":"/x.jsonl","prompt":"hi"}`)); err != nil || sig.Transcript != "" {
 		t.Errorf("Claude prompt = %+v, %v; want no transcript", sig, err)
 	}

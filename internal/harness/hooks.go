@@ -59,6 +59,9 @@ func ParseClaudeHook(event string, payload []byte) (Signal, error) {
 		Prompt         string `json:"prompt"`
 		Reason         string `json:"reason"`
 		TranscriptPath string `json:"transcript_path"`
+		// LastMessage is the turn's final reply. The transcript is read only
+		// when it is missing: Claude Code writes the final entry after Stop.
+		LastMessage string `json:"last_assistant_message"`
 	}
 	if len(payload) > 0 {
 		if err := json.Unmarshal(payload, &p); err != nil {
@@ -78,6 +81,7 @@ func ParseClaudeHook(event string, payload []byte) (Signal, error) {
 		CanBlock: event == "Stop",
 	}
 	if kind == SignalTurnEnded {
+		sig.Reply = strings.TrimSpace(p.LastMessage)
 		sig.Transcript = p.TranscriptPath
 	}
 	return sig, nil
