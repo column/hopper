@@ -97,6 +97,13 @@ type agent struct {
 	reply string
 }
 
+// CodexCatalog is what `codex debug models` prints, cut to what hopper reads.
+const CodexCatalog = `{"models":[` +
+	`{"slug":"gpt-6.3-astra","visibility":"list","priority":2},` +
+	`{"slug":"gpt-6.2-sol","visibility":"list","priority":1},` +
+	`{"slug":"gpt-6.2-astra","visibility":"list","priority":3},` +
+	`{"slug":"codex-auto-review","visibility":"hide","priority":13}]}`
+
 // Main runs the fake agent until its input ends or a rule exits it, and
 // returns the exit code.
 func Main(
@@ -104,6 +111,11 @@ func Main(
 	stdin io.Reader,
 	stdout, stderr io.Writer,
 ) int {
+	if len(argv) >= 2 && argv[0] == "debug" && argv[1] == "models" {
+		// Codex's model catalog, which hopper's settings page lists.
+		fmt.Fprintln(stdout, CodexCatalog)
+		return 0
+	}
 	if err := run(argv, stdin, stdout, stderr); err != nil {
 		fmt.Fprintln(stderr, "fakeagent:", err)
 		return 1

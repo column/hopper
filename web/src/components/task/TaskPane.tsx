@@ -229,6 +229,7 @@ export function Terminals({ row, loaded, term, tabs, focus }: { row: Row; loaded
             role={role}
             agent={loaded.agents?.find((a) => a.role === role)}
             harnesses={loaded.harnesses ?? []}
+            models={loaded.models ?? {}}
           />
         );
       }}

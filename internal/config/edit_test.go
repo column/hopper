@@ -87,7 +87,7 @@ func TestSettingsShowARestartSettingSavedSinceTheStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	byKey := map[string]Setting{}
-	for _, s := range Settings(file, running) {
+	for _, s := range Settings(file, running, nil) {
 		byKey[strings.Join(s.Path, ".")] = s
 	}
 	if s := byKey["github.poll"]; s.Value != "1m" || s.Running != "30s" || s.Live {
@@ -124,7 +124,7 @@ func TestTheBasicSettingsAreTheFewChangedDayToDay(t *testing.T) {
 		t.Fatal(err)
 	}
 	var basic []string
-	for _, s := range Settings(c, c) {
+	for _, s := range Settings(c, c, nil) {
 		if !s.Basic {
 			continue
 		}

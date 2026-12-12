@@ -279,7 +279,9 @@ function Control({ setting, saving, onSave }: { setting: ConfigSetting; saving: 
 }
 
 function unsetLabel(s: ConfigSetting): string {
-  if (settingKey(s) === "agents.reviewer.harness") return "not the coder's";
+  const key = settingKey(s);
+  if (key === "agents.reviewer.harness") return "not the coder's";
+  if (key.startsWith("agents.") && key.endsWith(".model")) return "default";
   return "none";
 }
 

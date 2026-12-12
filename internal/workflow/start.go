@@ -621,12 +621,7 @@ func (s *Service) dropClosedStartWorktree(ctx context.Context, taskID string, w 
 // with no harness set uses the harness the coder is not using.
 func agentsFor(taskID string, a config.Agents) []store.Agent {
 	reviewer := a.Reviewer
-	if reviewer.Harness == "" {
-		reviewer.Harness = config.HarnessCodex
-		if a.Coder.Harness == config.HarnessCodex {
-			reviewer.Harness = config.HarnessClaude
-		}
-	}
+	reviewer.Harness = a.ReviewerHarness()
 	return []store.Agent{
 		{TaskID: taskID, Role: store.SessionRoleMain, Harness: a.Coder.Harness, Model: a.Coder.Model},
 		{TaskID: taskID, Role: store.SessionRoleReview, Harness: reviewer.Harness, Model: reviewer.Model},

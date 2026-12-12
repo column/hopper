@@ -311,6 +311,7 @@ func runDaemon(
 		RunsDir:    filepath.Join(home, "runs"),
 		Config:     cfg,
 		ConfigPath: cfgFile,
+		ListModels: harness.Models,
 		CritPort:   critics.Port,
 	})
 	sessions = session.NewService(st, runner, flow).WithSupervision(flow, cfg.Supervisor).WithReplies(flow)

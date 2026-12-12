@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/column/hopper/internal/api"
+	"github.com/column/hopper/internal/config"
 	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/task"
@@ -63,9 +64,10 @@ type TaskDetail struct {
 	// empty when it can.
 	CloseBlocked string `json:"close_blocked,omitempty"`
 	// Agents is who holds each role, and its session's state. Harnesses are
-	// the ones a role can be switched to.
+	// the ones a role can be switched to, and Models the models each lists.
 	Agents    []workflow.AgentView `json:"agents"`
 	Harnesses []string             `json:"harnesses"`
+	Models    config.Models        `json:"models,omitempty"`
 	// HadReviewer says the task has had a reviewer session, live or ended.
 	HadReviewer bool `json:"had_reviewer"`
 	// CritPort is the box port of the task's open Crit review, or 0.
@@ -219,7 +221,7 @@ func (srv *Server) taskDetail(ctx context.Context, r *http.Request) (any, error)
 	}
 	return TaskDetail{
 		Seq: seq, Task: row, Brief: b, Todos: todos, Sessions: sessions, Links: links, Clips: clips, Notes: notes, Docs: docs, Threads: threads, PR: p, Waits: waits,
-		CloseState: closeState, CloseRemoves: closeRemoves, CloseBlocked: closeBlocked, Agents: agents, Harnesses: srv.flow.Harnesses(),
+		CloseState: closeState, CloseRemoves: closeRemoves, CloseBlocked: closeBlocked, Agents: agents, Harnesses: srv.flow.Harnesses(), Models: srv.flow.Models(ctx),
 		CritPort: srv.flow.CritPort(t.ID), HadReviewer: hadReviewer, Conversation: conversation, Plan: planView,
 		ParentPlan: parentPlan,
 	}, nil

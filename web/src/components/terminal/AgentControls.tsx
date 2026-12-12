@@ -2,9 +2,13 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { type Agent, type AgentState, type Role, restartTask, switchAgent } from "~/api/client";
 import { keys } from "~/api/queries";
+import { modelOptions } from "./models";
+
+const DEFAULT = "__default";
 
 const stateWords: Record<AgentState, string> = {
   starting: "starting",
@@ -19,11 +23,12 @@ interface Props {
   role: Role;
   agent: Agent | undefined;
   harnesses: string[];
+  models: Record<string, string[]>;
 }
 
 // AgentControls sits beside an agent's terminal tab: who the agent is, and
 // switching it to another harness or model, or restarting the task's agents.
-export function AgentControls({ taskId, role, agent, harnesses }: Props) {
+export function AgentControls({ taskId, role, agent, harnesses, models }: Props) {
   const client = useQueryClient();
   const [mode, setMode] = useState<"switch" | "restart" | null>(null);
   const [harness, setHarness] = useState(agent?.harness ?? harnesses[0] ?? "");
@@ -91,7 +96,7 @@ export function AgentControls({ taskId, role, agent, harnesses }: Props) {
               {h}
             </Button>
           ))}
-          <Input inputSize="sm" className="h-6 w-36 px-2 text-xs" placeholder="default model" value={model} onChange={(e) => setModel(e.target.value)} />
+          <ModelPicker options={modelOptions(models[harness], model)} value={model} onChange={setModel} />
           <Button type="submit" size="xs" disabled={sending || !harness}>
             Switch
           </Button>
@@ -113,5 +118,25 @@ export function AgentControls({ taskId, role, agent, harnesses }: Props) {
       )}
       {error && <span className="truncate text-red-600 dark:text-red-400">{error}</span>}
     </div>
+  );
+}
+
+function ModelPicker({ options, value, onChange }: { options: string[] | null; value: string; onChange: (model: string) => void }) {
+  if (!options) {
+    return <Input inputSize="sm" className="h-6 w-36 px-2 text-xs" placeholder="default model" value={value} onChange={(e) => onChange(e.target.value)} />;
+  }
+  return (
+    <Select value={value || DEFAULT} onValueChange={(v) => onChange(v === DEFAULT ? "" : v)}>
+      <SelectTrigger size="sm" variant="outline" aria-label="Model" className="h-6 min-w-36 px-2 text-xs font-normal">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {options.map((o) => (
+          <SelectItem key={o || DEFAULT} value={o || DEFAULT}>
+            {o || "default model"}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   );
 }

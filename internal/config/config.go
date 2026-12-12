@@ -99,6 +99,18 @@ type Agent struct {
 	Model   string
 }
 
+// ReviewerHarness is the harness the reviewer runs: its own, or when that is
+// unset the harness the coder is not using.
+func (a Agents) ReviewerHarness() string {
+	if a.Reviewer.Harness != "" {
+		return a.Reviewer.Harness
+	}
+	if a.Coder.Harness == HarnessCodex {
+		return HarnessClaude
+	}
+	return HarnessCodex
+}
+
 type Review struct {
 	Auto      bool
 	MaxRounds int

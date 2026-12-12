@@ -72,6 +72,9 @@ type Deps struct {
 	// ConfigPath is the file Config was read from, which the settings page
 	// edits; empty means there is none to edit.
 	ConfigPath string
+	// ListModels lists a harness's models for the settings page. Without
+	// it, a model is set as text.
+	ListModels func(ctx context.Context, harness string, command []string) ([]string, error)
 	// CritPort is the port of the task's open Crit review on this machine,
 	// or 0; the laptop may reach it as it reaches a linked port.
 	CritPort func(taskID string) int
@@ -113,6 +116,10 @@ type Service struct {
 	configPath string
 	// configWrite keeps two edits of the file from interleaving.
 	configWrite sync.Mutex
+	// listModels lists a harness's models; models caches its answers.
+	listModels  func(ctx context.Context, harness string, command []string) ([]string, error)
+	modelsMu    sync.Mutex
+	models      map[string]modelList
 	now         func() time.Time
 	docsDir     string
 	runsDir     string
@@ -229,6 +236,8 @@ func New(d Deps) *Service {
 		github:          map[string]githubProblem{},
 		cfg:             d.Config,
 		configPath:      d.ConfigPath,
+		listModels:      d.ListModels,
+		models:          map[string]modelList{},
 		docsDir:         d.DocsDir,
 		runsDir:         d.RunsDir,
 		now:             d.Now,

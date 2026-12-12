@@ -283,6 +283,8 @@ export interface TaskDetail {
   threads?: Thread[];
   agents?: Agent[];
   harnesses?: string[];
+  // models are the models each harness lists; a harness absent takes text.
+  models?: Record<string, string[]>;
   // had_reviewer says the task has had a reviewer session, live or ended.
   had_reviewer?: boolean;
   // crit_port is the box port of the task's open Crit review.

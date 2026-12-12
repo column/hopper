@@ -30,7 +30,7 @@ func (s *Service) ConfigSettings(ctx context.Context) ([]config.Setting, error) 
 	if err != nil {
 		return nil, err
 	}
-	return config.Settings(file, s.config()), nil
+	return config.Settings(file, s.config(), s.Models(ctx)), nil
 }
 
 // SetConfigSetting writes one setting into the config file, keeping its
@@ -41,13 +41,14 @@ func (s *Service) SetConfigSetting(ctx context.Context, path []string, raw json.
 	if s.configPath == "" {
 		return nil, validate.Errorf("this daemon was started without a config file to edit")
 	}
+	models := s.Models(ctx)
 	s.configWrite.Lock()
 	defer s.configWrite.Unlock()
 	data, file, err := s.readConfigFile(ctx)
 	if err != nil {
 		return nil, err
 	}
-	setting, ok := config.FindSetting(file, path)
+	setting, ok := config.FindSetting(file, models, path)
 	if !ok {
 		return nil, validate.Errorf("%s is not a setting", strings.Join(path, "."))
 	}
@@ -63,6 +64,9 @@ func (s *Service) SetConfigSetting(ctx context.Context, path []string, raw json.
 	if err != nil {
 		return nil, validate.Errorf("%s", err.Error())
 	}
+	if edited, next, err = clearStrandedModels(edited, file, next, models); err != nil {
+		return nil, err
+	}
 	if err := writeConfigFile(s.configPath, edited); err != nil {
 		return nil, err
 	}
@@ -74,7 +78,87 @@ func (s *Service) SetConfigSetting(ctx context.Context, path []string, raw json.
 		s.WakeSpare()
 	}
 	slog.Info("config setting saved", "key", strings.Join(path, "."), "live", setting.Live)
-	return config.Settings(next, s.config()), nil
+	return config.Settings(next, s.config(), models), nil
+}
+
+// clearStrandedModels empties the model of a role whose harness the edit
+// changed, when the new harness does not list it: opus left on a coder
+// moved to Codex would stop it starting. A role whose harness stayed keeps
+// its model, listed or not.
+func clearStrandedModels(edited []byte, before, after config.Config, models config.Models) ([]byte, config.Config, error) {
+	roles := []struct {
+		role         string
+		before, next string
+		model        string
+	}{
+		{"coder", before.Agents.Coder.Harness, after.Agents.Coder.Harness, after.Agents.Coder.Model},
+		{"reviewer", before.Agents.ReviewerHarness(), after.Agents.ReviewerHarness(), after.Agents.Reviewer.Model},
+	}
+	changed := false
+	for _, r := range roles {
+		list := models[r.next]
+		if r.before == r.next || r.model == "" || len(list) == 0 || slices.Contains(list, r.model) {
+			continue
+		}
+		var err error
+		if edited, err = config.Edit(edited, []string{"agents", r.role, "model"}, ""); err != nil {
+			return nil, config.Config{}, err
+		}
+		changed = true
+		slog.Info("cleared a model its role's new harness does not run", "role", r.role, "harness", r.next, "model", r.model)
+	}
+	if !changed {
+		return edited, after, nil
+	}
+	next, err := config.Parse(edited)
+	if err != nil {
+		return nil, config.Config{}, validate.Errorf("%s", err.Error())
+	}
+	return edited, next, nil
+}
+
+// modelsFresh is how long a harness's model list is kept before it is
+// asked again; a new model shows within it.
+const modelsFresh = time.Hour
+
+type modelList struct {
+	names []string
+	at    time.Time
+}
+
+// Models are the models each configured harness offers, kept for
+// modelsFresh. A harness that cannot list them is left out, so its model is
+// set as text, and is asked again a minute later.
+func (s *Service) Models(ctx context.Context) config.Models {
+	if s.listModels == nil {
+		return nil
+	}
+	cfg := s.config()
+	s.modelsMu.Lock()
+	defer s.modelsMu.Unlock()
+	out := config.Models{}
+	for _, name := range s.Harnesses() {
+		cached, ok := s.models[name]
+		if !ok || s.now().Sub(cached.at) >= modelsFresh {
+			h, _ := cfg.Harness(name)
+			names, err := s.listModels(ctx, name, h.Command())
+			if err != nil {
+				// Keep what was listed before, and ask again in a minute
+				// rather than on every page load.
+				slog.Warn("list a harness's models", "harness", name, "err", err)
+				names = cached.names
+				cached.at = s.now().Add(time.Minute - modelsFresh)
+			} else {
+				cached.at = s.now()
+			}
+			cached.names = names
+			s.models[name] = cached
+		}
+		if len(cached.names) > 0 {
+			out[name] = slices.Clone(cached.names)
+		}
+	}
+	return out
 }
 
 // readConfigFile is the file's bytes and the config they give; a missing
@@ -117,6 +201,17 @@ func writeConfigFile(path string, data []byte) error {
 	return nil
 }
 
+// optionWords are a choice's options as an error names them, "" as unset.
+func optionWords(options []string) []string {
+	out := slices.Clone(options)
+	for i, o := range out {
+		if o == "" {
+			out[i] = "unset"
+		}
+	}
+	return out
+}
+
 // settingValue decodes the page's value for setting into what config.Edit
 // writes, and checks it is one the setting takes.
 func settingValue(setting config.Setting, raw json.RawMessage) (any, error) {
@@ -148,7 +243,7 @@ func settingValue(setting config.Setting, raw json.RawMessage) (any, error) {
 	case config.KindChoice:
 		var v string
 		if json.Unmarshal(raw, &v) != nil || !slices.Contains(setting.Options, v) {
-			return nil, bad("one of " + strings.Join(setting.Options, ", "))
+			return nil, bad("one of " + strings.Join(optionWords(setting.Options), ", "))
 		}
 		return v, nil
 	case config.KindChoices:
