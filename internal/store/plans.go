@@ -342,3 +342,34 @@ func appendPlanEvent(ctx context.Context, q querier, now time.Time, eventType Ev
 	_, err = appendEvent(ctx, q, now, Event{TaskID: p.TaskID, Type: eventType, Payload: payload})
 	return err
 }
+
+// AutoPlan is the open plan in auto mode that runs the task: the plan itself,
+// or the plan whose ticket is the task's parent. It is "" when the task is
+// under no plan, or its plan is closed or not in auto mode.
+func (s *Store) AutoPlan(ctx context.Context, taskID string) (string, error) {
+	return autoPlan(ctx, s.db, taskID)
+}
+
+func (tx Tx) AutoPlan(ctx context.Context, taskID string) (string, error) {
+	return autoPlan(ctx, tx.tx, taskID)
+}
+
+func autoPlan(ctx context.Context, q querier, taskID string) (string, error) {
+	var planID string
+	err := q.QueryRowContext(ctx, `
+SELECT p.id
+FROM task t
+LEFT JOIN parent par ON par.id = t.parent_id AND par.kind = 'issue' AND par.ticket <> ''
+JOIN task p ON p.kind = 'plan' AND p.closed_at = '' AND p.stage <> 'done'
+  AND (p.id = t.id OR (t.kind = 'task' AND p.ticket = par.ticket))
+JOIN plan pl ON pl.task_id = p.id AND pl.auto
+WHERE t.id = ?
+LIMIT 1`, taskID).Scan(&planID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read the auto plan of %s: %w", taskID, err)
+	}
+	return planID, nil
+}

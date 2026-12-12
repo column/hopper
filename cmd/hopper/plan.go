@@ -36,7 +36,12 @@ the plan files under it become tasks. Its agent runs the plan skill with your
 prompt, in a worktree of --repo or, with none, a scratch directory. Each gate
 is a card you approve: the plan doc moves it to slicing, the tickets to
 filing, which files them and moves it to implementing. It is done once every
-ticket has landed or been dropped.`,
+ticket has landed or been dropped.
+
+With --auto the plan runs without you: hopper answers its gates and its
+tickets' cards for you after a minute, and the tickets skip the checkpoints.
+Runs, grants, a revision that changes a recorded decision, and a checkpoint
+you turned on for a task still wait for you.`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		under, _ := cmd.Flags().GetString("under")
@@ -58,7 +63,8 @@ ticket has landed or been dropped.`,
 			return err
 		}
 		var t store.Task
-		params := map[string]string{"title": args[0], "prompt": prompt, "under": under, "repo": repo}
+		auto, _ := cmd.Flags().GetBool("auto")
+		params := map[string]any{"title": args[0], "prompt": prompt, "under": under, "repo": repo, "auto": auto}
 		if err := c.Call(cmd.Context(), "plan.create", params, &t); err != nil {
 			return err
 		}
@@ -370,6 +376,7 @@ func init() {
 	planNewCmd.Flags().String("repo", "", "The repo the plan's agent works in (default: a scratch directory)")
 	planNewCmd.Flags().String("prompt", "", "What the plan is for")
 	planNewCmd.Flags().String("prompt-file", "", "A file holding the prompt (- reads standard input)")
+	planNewCmd.Flags().Bool("auto", false, "Start it in auto mode, only when Ben asked for a plan that runs without him: its gates and its tickets' cards are answered for him, except runs, grants and changed decisions")
 	planSuggestCmd.Flags().String("why", "", "Why the plan should change")
 	planSuggestCmd.Flags().String("kind", "ticket", "ticket, change or design")
 	planSuggestCmd.Flags().String("ticket", "", "change: the ticket the change is to")

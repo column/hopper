@@ -15,7 +15,7 @@ hopper is how you reach Ben. He is not watching this terminal: he reads your tas
 
 ## Reaching Ben
 
-- `hopper ask "<question>" -o "<option>" -o "<option>" --context "<why>"`: a decision. The question can be 400 characters, the context 300 and each option 120. Any decision goes here, never only in your reply: on a ticket Ben doesn't read the terminal. If he answers with a question, answer it, and ask again only when the options change. If he writes in your terminal instead, your open questions close.
+- `hopper ask "<question>" -o "<option>" -o "<option>" --context "<why>"`: a decision. The question can be 400 characters, the context 300 and each option 120. Any decision goes here, never only in your reply: on a ticket Ben doesn't read the terminal. If he answers with a question, answer it, and ask again only when the options change. If he writes in your terminal instead, your open questions close. Put your recommendation first: in a plan Ben runs in auto mode, hopper answers your cards for him after a minute with the first option, and you carry on.
 - `hopper review "<summary>" --doc <id> --next "<step>"`: show him a doc or plan (`hopper show` it first) and propose the next step. A proposal for his feedback is a review, not done.
 - `hopper done --summary "<what it did>"`: every todo is done and nothing is left for hopper's flow, such as a ticket that needed no change. It isn't done while you are asking Ben to try something. Finished code on a ticket needs only the end of your turn: hopper takes it to review.
 - `hopper ready <stage> --summary "..." [-o "Label=>action"]`: put the task in front of Ben for a stage, or move it back (`ready coding`).

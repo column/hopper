@@ -26,6 +26,7 @@ func (srv *Server) planCreate(ctx context.Context, params json.RawMessage) (any,
 		Prompt string `json:"prompt"`
 		Under  string `json:"under"`
 		Repo   string `json:"repo"`
+		Auto   bool   `json:"auto"`
 	}
 	if err := decode(params, &p); err != nil {
 		return nil, err
@@ -39,7 +40,7 @@ func (srv *Server) planCreate(ctx context.Context, params json.RawMessage) (any,
 	if err := required("under", p.Under); err != nil {
 		return nil, err
 	}
-	return srv.flow.CreatePlan(ctx, workflow.NewPlan{Title: p.Title, Prompt: p.Prompt, Under: p.Under, Repo: p.Repo})
+	return srv.flow.CreatePlan(ctx, workflow.NewPlan{Title: p.Title, Prompt: p.Prompt, Under: p.Under, Repo: p.Repo, Auto: p.Auto})
 }
 
 func (srv *Server) taskPlan(ctx context.Context, params json.RawMessage) (any, error) {

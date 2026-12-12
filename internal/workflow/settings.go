@@ -25,12 +25,22 @@ func (s *Service) defaultSettings() task.Settings {
 	}
 }
 
-func (s *Service) foldSettings(changes []store.SettingChange) task.Settings {
+// unattendedSettings are the defaults of a task its plan runs in auto mode:
+// the agent review stands in for Ben, and no checkpoint asks him.
+func unattendedSettings() task.Settings {
+	return task.Settings{AgentReview: true}
+}
+
+func (s *Service) foldSettings(changes []store.SettingChange, auto bool) task.Settings {
 	folded := make([]task.SettingChange, len(changes))
 	for i, c := range changes {
 		folded[i] = task.SettingChange{Setting: task.Setting(c.Setting), On: c.On}
 	}
-	return task.FoldSettings(s.defaultSettings(), folded)
+	defaults := s.defaultSettings()
+	if auto {
+		defaults = unattendedSettings()
+	}
+	return task.FoldSettings(defaults, folded)
 }
 
 // Settings are the task's settings now.
@@ -39,7 +49,11 @@ func (s *Service) Settings(ctx context.Context, taskID string) (task.Settings, e
 	if err != nil {
 		return task.Settings{}, err
 	}
-	return s.foldSettings(changes), nil
+	plan, err := s.store.AutoPlan(ctx, taskID)
+	if err != nil {
+		return task.Settings{}, err
+	}
+	return s.foldSettings(changes, plan != ""), nil
 }
 
 func (s *Service) settingsIn(ctx context.Context, tx store.Tx, taskID string) (task.Settings, error) {
@@ -47,7 +61,11 @@ func (s *Service) settingsIn(ctx context.Context, tx store.Tx, taskID string) (t
 	if err != nil {
 		return task.Settings{}, err
 	}
-	return s.foldSettings(changes), nil
+	plan, err := tx.AutoPlan(ctx, taskID)
+	if err != nil {
+		return task.Settings{}, err
+	}
+	return s.foldSettings(changes, plan != ""), nil
 }
 
 // checkpointSetting is the setting that says whether Ben is asked at cp.

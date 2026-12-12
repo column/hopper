@@ -131,6 +131,13 @@ type Service struct {
 
 	mu        sync.Mutex
 	answering map[string]bool
+	// autoFailed is when hopper last failed to answer a card for Ben in an
+	// auto plan, by request ID.
+	autoFailed map[string]time.Time
+	// autoAnswers is when hopper answered each task's cards for Ben, and
+	// autoLoopLogged the tasks it stopped for, having answered too often.
+	autoAnswers    map[string][]time.Time
+	autoLoopLogged map[string]bool
 	// sending holds the outbox messages whose send has not been recorded.
 	sending map[string]sending
 	// delivering counts each session's sends under way, so a turn one of
@@ -470,6 +477,9 @@ func answerMessage(
 	shape request.Shape,
 	a request.Answer,
 ) string {
+	if a.By == AnswerByAuto {
+		return autoAnswered(id, shape, a)
+	}
 	switch shape := shape.(type) {
 	case *request.Review:
 		if shape.Approved(a) {

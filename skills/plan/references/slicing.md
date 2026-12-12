@@ -14,7 +14,8 @@ These rules apply unless the user explicitly overrides them:
 2. **One API endpoint per task.** When multiple endpoints are affected, default to one task per endpoint (e.g., separate tasks for activate, deactivate, renew, replace) unless the change is trivially mechanical across all of them.
 3. **Prefer smaller tickets over fewer tickets.** A plan with 15 focused tickets is better than 5 sprawling ones. Each ticket should be reviewable in a single PR.
 4. **Block only on real dependencies.** hopper starts every ticket whose blockers have landed, in parallel up to its coding cap. A blocked_by that isn't needed serializes work for nothing; a missing one lets a ticket start against code that doesn't exist yet.
-5. **A ticket that touches another repo is its own ticket,** with that repo set on it.
+5. **Chain tickets that change the same place.** Two tickets that edit the same files, terraform root or service conflict on rebase and fight over apply order, so chain them with blocked_by, each starting from main once the one before has shipped. Two that would each need their own apply of the same root are usually one ticket. Say in the plan doc's ticket shape what runs together and why: Ben reads it to judge how many tickets he'll have open at once.
+6. **A ticket that touches another repo is its own ticket,** with that repo set on it.
 
 ## Slicing Strategies
 

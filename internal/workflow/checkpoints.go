@@ -118,12 +118,20 @@ func (s *Service) benReview(
 	review.Stage = request.StageBen
 	review.Options = s.defaultOptions(*t, request.StageBen)
 	if !always {
-		// A rebase that changed approved work is never approved unseen.
-		events, err := tx.CurrentLoopEvents(ctx, taskID)
+		// A rebase that changed approved work is never approved unseen,
+		// except in a plan Ben runs in auto mode, where the agent review of
+		// the rebase stands in for him.
+		auto, err := tx.AutoPlan(ctx, taskID)
 		if err != nil {
 			return err
 		}
-		_, always = lastRebaseRound(events)
+		if auto == "" {
+			events, err := tx.CurrentLoopEvents(ctx, taskID)
+			if err != nil {
+				return err
+			}
+			_, always = lastRebaseRound(events)
+		}
 	}
 	if always {
 		return raiseBeforePR(ctx, tx, taskID, coder, review, diff)

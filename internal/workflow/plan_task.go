@@ -54,6 +54,9 @@ type NewPlan struct {
 	Prompt string
 	Under  string
 	Repo   string
+	// Auto starts the plan in auto mode, when Ben asked for a plan that runs
+	// without him.
+	Auto bool
 }
 
 // CreatePlan files the plan's own ticket in Backlog under the tracked parent
@@ -104,7 +107,15 @@ func (s *Service) CreatePlan(ctx context.Context, n NewPlan) (*store.Task, error
 	if err != nil {
 		return nil, fmt.Errorf("%s was filed in Linear and tracked, but its plan was not made: %w", created.Identifier, err)
 	}
-	slog.Info("plan made", "task", t.ID, "ticket", t.Ticket, "under", under.ID, "repo", t.Repo)
+	if n.Auto {
+		if _, err := s.store.UpdatePlan(ctx, t.ID, "Started in auto mode, as Ben asked: the planner and hopper decide for him, and his cards are only what they cannot", func(p *store.Plan) error {
+			p.Auto = true
+			return nil
+		}); err != nil {
+			return nil, fmt.Errorf("%s was made, but not in auto mode: %w", t.ID, err)
+		}
+	}
+	slog.Info("plan made", "task", t.ID, "ticket", t.Ticket, "under", under.ID, "repo", t.Repo, "auto", n.Auto)
 	s.WakePlans()
 	return t, nil
 }
@@ -151,6 +162,9 @@ func (s *Service) PollPlans(ctx context.Context) error {
 		if err := s.pollPlan(ctx, t); err != nil {
 			errs = append(errs, fmt.Errorf("plan %s: %w", t.ID, err))
 		}
+	}
+	if err := s.autoAnswer(ctx); err != nil {
+		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
 }
