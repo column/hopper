@@ -73,6 +73,9 @@ type Start struct {
 // StartForTask starts the task's main session in its worktree, on the
 // coder's harness and model. A task with no coder row runs Claude.
 func (s *Service) StartForTask(ctx context.Context, taskID string) (*store.Session, error) {
+	// A closed ticket reopened to run a later check, or sent back from one,
+	// has a coder again: the supervisor looks after it as before the close.
+	s.setClosing(taskID, false)
 	return s.startInWorktree(ctx, taskID, store.SessionRoleMain)
 }
 
@@ -98,6 +101,17 @@ func (s *Service) startInWorktree(
 	task, err := s.store.GetTask(ctx, taskID)
 	if err != nil {
 		return nil, err
+	}
+	// The supervisor may have replaced a checker while the start loop's
+	// start of one waited for the claim.
+	if task.Stage == store.StageChecking {
+		sessions, err := s.roleSessions(ctx, taskID, role)
+		if err != nil {
+			return nil, err
+		}
+		if live := liveOnly(sessions); len(live) > 0 {
+			return nil, fmt.Errorf("start the %s of %s: %s is running: %w", roleName(role), taskID, live[0].ID, store.ErrSessionLive)
+		}
 	}
 	spec := Start{TaskID: task.ID, Role: role, Harness: harness.Claude, Dir: task.Worktree}
 	agent, err := s.store.GetAgent(ctx, task.ID, role)

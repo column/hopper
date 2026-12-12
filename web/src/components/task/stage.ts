@@ -1,4 +1,5 @@
 import type { PRView, Row } from "../../api/client";
+import { dueLine, waitingDue } from "./checks.js";
 
 export type ChipTone = "plain" | "good" | "warn" | "bad";
 
@@ -17,8 +18,16 @@ const minute = 60_000;
 const openingGrace = 10 * minute;
 
 // stageChip is the task's chip, from what hopper already holds: the stage,
-// the stored PR and the PR waits. A chat has none; a plan's is its stage.
+// the stored PR and the PR waits. A chat has none; a plan's is its stage. A
+// done ticket with later checks says when they come due.
 export function stageChip(row: Row, now: number): Chip | null {
+  const chip = baseChip(row, now);
+  if (!chip || row.step !== "done") return chip;
+  const due = dueLine(waitingDue(row.checks), now);
+  return due ? { ...chip, label: `${chip.label} · ${due}` } : chip;
+}
+
+function baseChip(row: Row, now: number): Chip | null {
   if (row.kind === "chat") return null;
   if (row.kind === "plan") return planChip(row);
   const pr = row.pr;

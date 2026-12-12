@@ -378,6 +378,12 @@ func (s *Service) followPlan(ctx context.Context, t store.Task) error {
 	if len(news) == 0 && (!allEnded || p.RetroAsked) {
 		return nil
 	}
+	pending := ""
+	if allEnded && !p.RetroAsked {
+		if pending, err = s.planPendingChecks(ctx, t); err != nil {
+			return err
+		}
+	}
 	err = s.store.InTx(ctx, func(tx store.Tx) error {
 		cur, err := tx.GetTask(ctx, t.ID)
 		if err != nil || cur.Stage != store.StageImplementing {
@@ -400,7 +406,7 @@ func (s *Service) followPlan(ctx context.Context, t store.Task) error {
 			return err
 		}
 		if retro {
-			return s.Queue(ctx, tx, store.Message{TaskID: t.ID, Role: store.SessionRoleMain, Kind: MessagePlanRetro, Body: planRetro(t.Ticket, news)})
+			return s.Queue(ctx, tx, store.Message{TaskID: t.ID, Role: store.SessionRoleMain, Kind: MessagePlanRetro, Body: planRetro(t.Ticket, news, pending)})
 		}
 		return s.Queue(ctx, tx, store.Message{TaskID: t.ID, Role: store.SessionRoleMain, Kind: MessagePlanLanded, Body: planLanded(t.Ticket, news, open, p.Auto)})
 	})
@@ -830,4 +836,18 @@ func (s *Service) ResumeChild(ctx context.Context, c PauseCall) (*store.Task, er
 // Ben types to the session himself.
 func heldByPause(t *store.Task, m *store.Message) bool {
 	return t.Paused() && m.Kind != MessageSend && m.Kind != MessageSay
+}
+
+// planPendingChecks says how many later checks the plan's tickets still
+// have to run, and when the last comes due, or "" for none.
+func (s *Service) planPendingChecks(ctx context.Context, t store.Task) (string, error) {
+	children, err := s.planChildren(ctx, t)
+	if err != nil {
+		return "", err
+	}
+	var due []time.Time
+	for _, c := range children {
+		due = append(due, c.pendingChecks...)
+	}
+	return pendingChecksText(due), nil
 }

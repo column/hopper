@@ -71,12 +71,16 @@ type Verdict struct {
 }
 
 const (
-	kindChat    = "chat"
-	kindPlan    = "plan"
-	stageQueued = "queued"
+	kindChat      = "chat"
+	kindPlan      = "plan"
+	stageQueued   = "queued"
+	stageChecking = "checking"
 
 	ReasonInLine   = "In line to start"
 	ReasonStarting = "Starting"
+	// ReasonChecking is a closed ticket reopened to run a later check whose
+	// checker has not started yet.
+	ReasonChecking = "Starting the checker"
 	// ReasonYourTurn is a chat whose agent ended its turn with every todo
 	// finished and nothing asked: Ben replies, or closes it.
 	ReasonYourTurn = "Your turn"
@@ -120,6 +124,12 @@ func Reduce(in Input) Verdict {
 			return Verdict{Waiting, ReasonInLine, in.CreatedAt}
 		}
 		return Verdict{Working, ReasonStarting, in.CreatedAt}
+	}
+	if in.Stage == stageChecking && len(in.Sessions) == 0 {
+		if in.StartFailed != "" {
+			return Verdict{NeedsYou, "Checker not started: " + in.StartFailed, in.CreatedAt}
+		}
+		return Verdict{Working, ReasonChecking, in.CreatedAt}
 	}
 	if in.Kind == kindChat {
 		return Verdict{NeedsYou, chatIdle(len(in.BriefTodo)), lastEvent(in.CreatedAt, in.Sessions)}

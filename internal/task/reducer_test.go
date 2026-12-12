@@ -179,6 +179,16 @@ func TestReduce(t *testing.T) {
 			wantState: Working, wantReason: ReasonStarting, wantSince: created,
 		},
 		{
+			rule: 6, name: "a closed ticket reopened for a later check, its checker not started",
+			in:        Input{Kind: "task", Stage: "checking", CreatedAt: created},
+			wantState: Working, wantReason: ReasonChecking, wantSince: created,
+		},
+		{
+			rule: 6, name: "a checker hopper stopped trying to start",
+			in:        Input{Kind: "task", Stage: "checking", CreatedAt: created, StartFailed: "no repo"},
+			wantState: NeedsYou, wantReason: "Checker not started: no repo", wantSince: created,
+		},
+		{
 			rule: 6, name: "a plan hopper stopped trying to start",
 			in:        Input{Kind: "plan", Stage: "shaping", CreatedAt: created, StartFailed: "no repo"},
 			wantState: NeedsYou, wantReason: "Not started: no repo", wantSince: created,

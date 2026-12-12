@@ -20,6 +20,7 @@ hopper tells you what happened. What to do next is your call; these are the usua
 | `Ben approved your review` · `Ben replied to your review` | Carry on from his reply. |
 | `Your run` · `Ben denied your run` · `Ben stopped your run` | See `runs.md`: a denied run needs a change before you raise it again; an unknown step needs a read of the real state first. |
 | `Validating:` | The deploy is recorded and these checks are due: run each against what is live, then `hopper validate pass` or `fail` with the evidence. |
+| `Checking:` | A done ticket's later check came due: you are its checker, in a scratch worktree at origin/main. Run each check against what is live and report it; change no code. hopper closes the ticket again once they pass. |
 | `Ben sent back the failed check` | Back in coding: fix it and ship the fix again; the check runs again after its deploy. |
 | `Wait over:` | Your `hopper wait --until` came: do what you waited for, then wait again or carry on. |
 | `This chat is now` | The chat is a ticket now; the `code` skill is a good default. |

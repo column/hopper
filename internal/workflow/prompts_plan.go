@@ -104,12 +104,16 @@ func planLanded(ticket string, ended, open []string, auto bool) string {
 		ticket, strings.Join(ended, ", "), next, who)
 }
 
-func planRetro(ticket string, ended []string) string {
+func planRetro(ticket string, ended []string, pendingChecks string) string {
 	last := ""
 	if len(ended) > 0 {
 		last = " (last: " + strings.Join(ended, ", ") + ")"
 	}
-	return fmt.Sprintf("Every ticket under %s has landed or been dropped%s. Write the plan's retro as the `plan` skill says, `hopper show` it, and run `hopper plan retro --doc <doc-id>`, which moves the plan to done.", ticket, last)
+	checks := ""
+	if pendingChecks != "" {
+		checks = fmt.Sprintf(" Its tickets have later checks still to run (%s): the plan does not wait for them, so list them in the retro as pending. A check that fails reopens its ticket and brings Ben a card.", pendingChecks)
+	}
+	return fmt.Sprintf("Every ticket under %s has landed or been dropped%s.%s Write the plan's retro as the `plan` skill says, `hopper show` it, and run `hopper plan retro --doc <doc-id>`, which moves the plan to done.", ticket, last, checks)
 }
 
 func planRevisionApproved(ticket string, filing bool) string {

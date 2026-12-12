@@ -1,7 +1,7 @@
 // Run with `npm test`, which compiles checks.ts first.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { atText, checkLine, checksSummary } from "../../../.test-out/components/task/checks.js";
+import { atText, checkLine, checksSummary, dueLine, pendingLine, waitingDue } from "../../../.test-out/components/task/checks.js";
 
 const hour = 3_600_000_000_000;
 const now = Date.parse("2026-12-12T12:00:00");
@@ -26,4 +26,22 @@ test("a check's line says its state and when", () => {
 test("the heading counts the open checks", () => {
   assert.equal(checksSummary([check(), check({ state: "passed" })]), "Checks · 1 of 2 open");
   assert.equal(checksSummary([check({ state: "passed" })]), "Checks");
+});
+
+test("a done ticket's due line counts its later checks and says when", () => {
+  assert.equal(dueLine([], now), "");
+  assert.equal(dueLine(["2026-12-19T10:00:00"], now), "1 check on Dec 19");
+  assert.equal(dueLine(["2026-12-12T15:00:00"], now), "1 check at 3:00 PM");
+  assert.equal(dueLine(["2026-12-19T10:00:00", "2027-01-02T10:00:00"], now), "2 checks, last on Jan 2, 2027");
+  assert.equal(pendingLine(["2026-12-19T10:00:00", "2026-12-30T10:00:00"], now), "2 checks pending, last on Dec 30");
+  assert.equal(pendingLine(["2026-12-19T10:00:00"], now), "1 check pending, on Dec 19");
+});
+
+test("only the checks waiting with a time are due", () => {
+  const due = waitingDue([
+    check({ due_at: "2026-12-19T10:00:00" }),
+    check(),
+    check({ state: "passed", due_at: "2026-12-12T10:00:00" }),
+  ]);
+  assert.deepEqual(due, ["2026-12-19T10:00:00"]);
 });

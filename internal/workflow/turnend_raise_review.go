@@ -19,7 +19,8 @@ import (
 // finished there is nothing to approve: the task shows as finished, for
 // Ben to close or to type to its agent, unless the agent raised its own card
 // (hopper done, ready or review). A task
-// Ben has passed to the PR or to landing is left alone: there an idle coder
+// Ben has passed to the PR or to landing, or one reopened to run a later
+// check, is left alone: there an idle coder
 // is normal, as is an idle plan once Ben has approved its tickets. A chat's
 // turn ending is Ben's to read, not a review.
 func (s *Service) raiseReview(ctx context.Context, sess *store.Session) (bool, error) {
@@ -34,7 +35,7 @@ func (s *Service) raiseReview(ctx context.Context, sess *store.Session) (bool, e
 		return false, err
 	}
 	switch t.Stage {
-	case store.StagePR, store.StageLanding, store.StageLanded, store.StageClosed,
+	case store.StagePR, store.StageLanding, store.StageLanded, store.StageClosed, store.StageChecking,
 		store.StageFiling, store.StageImplementing, store.StageDone:
 		return false, nil
 	}

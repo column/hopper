@@ -139,6 +139,44 @@ WHERE id = ?`, next.State, next.Evidence, next.DeployID, formatTime(next.Decided
 	return &next, appendJSONEvent(ctx, tx.tx, tx.now, next.TaskID, EventCheckUpdated, &next)
 }
 
+// RearmCheck puts running check id back to waiting with a new timer: it
+// was sent to a coder that was then stopped, so it runs again. A timer with
+// DueAt runs it then, counted from the same deploy; one without waits
+// c.Offset after the task's next deploy, which DateChecks records.
+func (tx Tx) RearmCheck(ctx context.Context, id string, timer Timer) (*Check, error) {
+	c, err := getCheck(ctx, tx.tx, id)
+	if err != nil {
+		return nil, err
+	}
+	if c.State != checks.Running {
+		return nil, fmt.Errorf("rearm check %s: it is %s, not running", id, c.State)
+	}
+	payload, err := json.Marshal(CheckTimer{CheckID: c.ID})
+	if err != nil {
+		return nil, fmt.Errorf("encode check timer: %w", err)
+	}
+	timer.OwnerKind, timer.OwnerID, timer.Kind, timer.Payload, timer.Reason = TimerOwnerTask, c.TaskID, TimerCheck, payload, c.What
+	if timer.DueAt.IsZero() {
+		timer.AfterOffset = c.Offset
+		c.DeployID = ""
+	}
+	created, err := createTimer(ctx, tx.tx, tx.now, timer)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.tx.ExecContext(ctx, `
+UPDATE checks
+SET
+    state = ?,
+    timer_id = ?,
+    deploy_id = ?
+WHERE id = ?`, checks.Waiting, created.ID, c.DeployID, id); err != nil {
+		return nil, fmt.Errorf("rearm check %s: %w", id, err)
+	}
+	c.State, c.TimerID, c.DueAt = checks.Waiting, created.ID, created.DueAt
+	return c, appendJSONEvent(ctx, tx.tx, tx.now, c.TaskID, EventCheckUpdated, c)
+}
+
 // DateChecks records deployID as the deploy the task's waiting checks that
 // had none count from: the deploy that just dated their timers.
 func (tx Tx) DateChecks(ctx context.Context, taskID, deployID string) error {

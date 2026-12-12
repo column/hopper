@@ -9,8 +9,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
+	"github.com/column/hopper/internal/checks"
 	"github.com/column/hopper/internal/config"
 	"github.com/column/hopper/internal/git"
 	"github.com/column/hopper/internal/request"
@@ -141,6 +143,11 @@ func (s *Service) PollStarts(ctx context.Context) error {
 	}
 	active := q.active
 	var errs []error
+	for _, t := range q.checking {
+		if _, err := s.maybeStartWith(ctx, t, s.startChecking); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	for _, t := range q.line {
 		if active >= s.config().Concurrency {
 			break
@@ -208,14 +215,34 @@ func (s *Service) recoverStart(ctx context.Context, t store.Task) error {
 // sessionLaunched reports whether one of the task's sessions launched in
 // tmux, adopting one whose launch was never recorded.
 func (s *Service) sessionLaunched(ctx context.Context, taskID string) (bool, error) {
+	return s.launchedSince(ctx, taskID, nil)
+}
+
+// launchedSince is sessionLaunched for the task's sessions not in before:
+// those of one start, not of a coder that ran before it.
+func (s *Service) launchedSince(ctx context.Context, taskID string, before map[string]bool) (bool, error) {
 	sessions, err := s.store.ListSessions(ctx, store.SessionFilter{TaskID: taskID, IncludeEnded: true})
 	if err != nil {
 		return false, fmt.Errorf("list the task's sessions: %w", err)
 	}
+	sessions = slices.DeleteFunc(sessions, func(sess store.Session) bool { return before[sess.ID] })
 	if slices.ContainsFunc(sessions, func(sess store.Session) bool { return sess.TmuxName != "" }) {
 		return true, nil
 	}
 	return s.adoptUnrecorded(ctx, sessions)
+}
+
+// sessionIDs are the IDs of the task's sessions, ended ones too.
+func (s *Service) sessionIDs(ctx context.Context, taskID string) (map[string]bool, error) {
+	sessions, err := s.store.ListSessions(ctx, store.SessionFilter{TaskID: taskID, IncludeEnded: true})
+	if err != nil {
+		return nil, fmt.Errorf("list the task's sessions: %w", err)
+	}
+	ids := make(map[string]bool, len(sessions))
+	for _, sess := range sessions {
+		ids[sess.ID] = true
+	}
+	return ids, nil
 }
 
 // adoptUnrecorded adopts the first live session among sessions whose tmux
@@ -246,6 +273,10 @@ type startQueue struct {
 	line   []store.Task
 	place  map[string]int
 	cap    int
+	// checking are the tickets reopened to run a later check that have a
+	// check running and no coder: they start outside the cap, since checks
+	// are short and rare.
+	checking []store.Task
 }
 
 func (s *Service) startQueue(ctx context.Context) (startQueue, error) {
@@ -277,6 +308,10 @@ func (s *Service) startQueue(ctx context.Context) (startQueue, error) {
 			held[r.TaskID] = true
 		}
 	}
+	checkers, err := s.checkersWanted(ctx)
+	if err != nil {
+		return startQueue{}, err
+	}
 	q := startQueue{place: map[string]int{}, cap: s.config().Concurrency}
 	for _, t := range tasks {
 		if t.Kind != store.TaskKindTask {
@@ -290,9 +325,60 @@ func (s *Service) startQueue(ctx context.Context) (startQueue, error) {
 				q.place[t.ID] = len(q.line)
 				q.line = append(q.line, t)
 			}
+		case store.StageChecking:
+			if !checkers[t.ID] || gaveUp(t) || t.Paused() {
+				continue
+			}
+			owned, err := s.checkerOwned(ctx, t)
+			if err != nil {
+				return startQueue{}, err
+			}
+			if owned {
+				q.checking = append(q.checking, t)
+			}
 		}
 	}
 	return q, nil
+}
+
+// checkersWanted are the tasks with a check running: those of them in
+// checking with no coder get a checker from the start loop.
+func (s *Service) checkersWanted(ctx context.Context) (map[string]bool, error) {
+	running, err := s.store.ListChecks(ctx, store.CheckFilter{States: []checks.State{checks.Running}})
+	if err != nil {
+		return nil, err
+	}
+	wanted := map[string]bool{}
+	for _, c := range running {
+		wanted[c.TaskID] = true
+	}
+	return wanted, nil
+}
+
+// checkerOwned reports whether checking task t is the start loop's to give
+// a checker: it has no live coder, and no worktree or no checker launched
+// in tmux since it was reopened. Once a checker has launched in its
+// worktree, the supervisor replaces it when it dies, as it does any coder
+// (session's fromBeforeChecking is its side of this rule).
+func (s *Service) checkerOwned(ctx context.Context, t store.Task) (bool, error) {
+	sessions, err := s.store.ListSessions(ctx, store.SessionFilter{TaskID: t.ID, IncludeEnded: true})
+	if err != nil {
+		return false, err
+	}
+	sessions = slices.DeleteFunc(sessions, func(sess store.Session) bool { return sess.Role != store.SessionRoleMain })
+	if slices.ContainsFunc(sessions, func(sess store.Session) bool { return !sess.Ended() }) {
+		return false, nil
+	}
+	if t.Worktree == "" {
+		return true, nil
+	}
+	since, err := s.store.StageSince(ctx, t.ID, store.StageChecking)
+	if err != nil {
+		return false, err
+	}
+	return !slices.ContainsFunc(sessions, func(sess store.Session) bool {
+		return sess.TmuxName != "" && !sess.CreatedAt.Before(since)
+	}), nil
 }
 
 // overCap reports whether a queued task is past the cap: the tasks in coding
@@ -310,10 +396,16 @@ func gaveUp(t store.Task) bool {
 // session. It reports whether the task started. A task that failed recently
 // waits out its backoff first.
 func (s *Service) maybeStart(ctx context.Context, t store.Task) (bool, error) {
+	return s.maybeStartWith(ctx, t, s.start)
+}
+
+// maybeStartWith is maybeStart through start, the queued start or the
+// checking one.
+func (s *Service) maybeStartWith(ctx context.Context, t store.Task, start func(context.Context, store.Task) error) (bool, error) {
 	if !s.startDue(t) {
 		return false, nil
 	}
-	err := s.start(ctx, t)
+	err := start(ctx, t)
 	if errors.Is(err, errNotQueued) || errors.Is(err, store.ErrHeld) || errors.Is(err, errMoved) || errors.Is(err, errWaits) {
 		return false, nil
 	}
@@ -369,10 +461,16 @@ func (s *Service) start(ctx context.Context, t store.Task) error {
 	if err := s.queueKickoff(ctx, t); err != nil {
 		return err
 	}
+	// A ticket sent back after a later check failed has its old coders'
+	// sessions: only this start's count as launched.
+	before, err := s.sessionIDs(ctx, t.ID)
+	if err != nil {
+		return err
+	}
 	if _, err := s.startSession(ctx, t.ID); err != nil {
 		// tmux may have launched the agent before the error; starting again
 		// would put a second agent in the worktree.
-		launched, lerr := s.sessionLaunched(ctx, t.ID)
+		launched, lerr := s.launchedSince(ctx, t.ID, before)
 		if lerr != nil {
 			return errors.Join(fmt.Errorf("start the session: %w", err), lerr)
 		}
@@ -394,6 +492,91 @@ func (s *Service) start(ctx context.Context, t store.Task) error {
 	}
 	s.ticketStarted(ctx, t)
 	return nil
+}
+
+// errNotChecking means the task left checking while its checker was being
+// started.
+var errNotChecking = errors.New("the task is no longer checking")
+
+// startChecking gives a closed ticket reopened to run a later check a coder:
+// in a scratch worktree, detached at origin's head where the ticket's work
+// has landed, with no kickoff, since the check's message is its first, and
+// no move in Linear, since the ticket stays done unless the check fails.
+func (s *Service) startChecking(ctx context.Context, t store.Task) error {
+	if s.startSession == nil {
+		return errors.New("this daemon cannot start sessions")
+	}
+	repo, w, err := s.worktreeFor(t)
+	if err != nil {
+		return err
+	}
+	w.Branch = ""
+	if err := worktree.CreateDetached(ctx, w); err != nil {
+		return err
+	}
+	if err := worktree.Prepare(ctx, w, repo.Vendor); err != nil {
+		return err
+	}
+	if _, err := s.store.SetAgentsIfAbsent(ctx, agentsFor(t.ID, s.config().Agents)); err != nil {
+		return fmt.Errorf("record the task's coder and reviewer: %w", err)
+	}
+	_, err = s.store.ClaimTask(ctx, t.ID, holdsChecker, func(cur *store.Task) error {
+		if cur.Stage != store.StageChecking {
+			return errNotChecking
+		}
+		if cur.Paused() {
+			return errWaits
+		}
+		cur.Repo, cur.Worktree = repo.Name, w.Dir
+		return nil
+	})
+	if errors.Is(err, errNotChecking) {
+		// Left checking meanwhile: closed again, which removed no worktree
+		// it did not know of, or sent back, whose start makes its own.
+		if rerr := worktree.Remove(ctx, w); rerr != nil {
+			slog.Warn("remove the scratch worktree of a task that left checking", "task", t.ID, "dir", w.Dir, "err", rerr)
+		}
+		return errNotQueued
+	}
+	if err != nil {
+		return err
+	}
+	before, err := s.sessionIDs(ctx, t.ID)
+	if err != nil {
+		return err
+	}
+	if _, err := s.startSession(ctx, t.ID); errors.Is(err, store.ErrSessionLive) {
+		// The supervisor replaced a checker meanwhile.
+		return errNotQueued
+	} else if err != nil {
+		launched, lerr := s.launchedSince(ctx, t.ID, before)
+		if lerr != nil {
+			return errors.Join(fmt.Errorf("start the checker: %w", err), lerr)
+		}
+		if !launched {
+			return fmt.Errorf("start the checker: %w", err)
+		}
+		slog.Warn("the checker launched though its start failed", "task", t.ID, "err", err)
+	}
+	if _, err := s.store.UpdateTask(ctx, t.ID, func(t *store.Task) error {
+		t.StartError, t.StartAttempts = "", 0
+		return nil
+	}); err != nil {
+		slog.Warn("clear the start errors of a started checker", "task", t.ID, "err", err)
+	}
+	slog.Info("started a checker for a later check", "task", t.ID, "ticket", t.Ticket, "dir", w.Dir)
+	return nil
+}
+
+// holdsChecker is what keeps a checking task's coder from starting: what
+// holds a queued one, but not the card of a check that failed, which is
+// Ben's whatever the other checks do.
+func holdsChecker(r store.Request) bool {
+	if !holdsTask(r) {
+		return false
+	}
+	q, err := questionOf(r)
+	return err != nil || !strings.HasPrefix(q.Key, checkCardKey)
 }
 
 // dropClosedStartWorktree removes the worktree a start made for a task that
@@ -573,7 +756,7 @@ func (s *Service) act(ctx context.Context, req store.Request, action request.Act
 // or left the same way.
 func (s *Service) answerStartFailed(ctx context.Context, taskID string, option int) error {
 	_, err := s.store.UpdateTask(ctx, taskID, func(t *store.Task) error {
-		if t.Stage != store.StageQueued && t.Kind != store.TaskKindPlan {
+		if t.Stage != store.StageQueued && t.Stage != store.StageChecking && t.Kind != store.TaskKindPlan {
 			return nil
 		}
 		switch option {

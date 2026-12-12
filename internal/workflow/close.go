@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/column/hopper/internal/pr"
 	"github.com/column/hopper/internal/store"
@@ -314,9 +315,21 @@ func (s *Service) closeTask(ctx context.Context, taskID string, o closeOptions) 
 		if !sameForClose(t.Stage, cur.Stage) || cur.Worktree != t.Worktree {
 			return validate.Errorf("%s moved to %s while it was closing; close it again", taskID, cur.Stage)
 		}
+		var keep map[string]bool
+		stays := false
+		if !o.byHand {
+			if keep, stays, err = s.closeRace(ctx, tx, taskID); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.UpdateTask(ctx, taskID, func(t *store.Task) error {
-			t.Stage = store.StageClosed
-			t.ClosedAt = now
+			t.Stage, t.ClosedAt = store.StageClosed, now
+			if stays {
+				t.Stage, t.ClosedAt = store.StageChecking, time.Time{}
+				if !o.KeepWorktree {
+					t.Worktree = ""
+				}
+			}
 			return nil
 		}); err != nil {
 			return err
@@ -341,7 +354,7 @@ func (s *Service) closeTask(ctx context.Context, taskID string, o closeOptions) 
 			return err
 		}
 		for _, r := range open {
-			if r.ID == o.card {
+			if r.ID == o.card || keptCard(r, keep) {
 				continue
 			}
 			if _, err := tx.UpdateRequest(ctx, r.ID, store.EventRequestCancelled, func(r *store.Request) error {
@@ -350,6 +363,10 @@ func (s *Service) closeTask(ctx context.Context, taskID string, o closeOptions) 
 			}); err != nil {
 				return err
 			}
+		}
+		if stays {
+			slog.Info("a check failed while the task closed; it stays open, checking, for Ben's card", "task", taskID)
+			return nil
 		}
 		slog.Info("closed a task", "task", taskID, "ticket", t.Ticket, "comment", commentID, "kept_worktree", o.KeepWorktree, "discarded", o.Discard, "linear", !o.NoLinear)
 		return nil

@@ -715,7 +715,7 @@ func (s *Service) taskView(ctx context.Context, t store.Task, q *startQueue) (Ta
 	if t.Stage == store.StageQueued {
 		in.OverCap = q.overCap(t.ID)
 	}
-	if (t.Stage == store.StageQueued || t.Kind == store.TaskKindPlan) && gaveUp(t) {
+	if (t.Stage == store.StageQueued || t.Stage == store.StageChecking || t.Kind == store.TaskKindPlan) && gaveUp(t) {
 		in.StartFailed = t.StartError
 	}
 	timers, err := s.pendingWaits(ctx, t.ID)

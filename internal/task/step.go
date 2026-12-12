@@ -18,7 +18,8 @@ var Steps = []Step{StepTodo, StepCoding, StepShipping, StepValidating, StepDone}
 
 // StepOf is the step of a task in stage, deployed when its current ship
 // attempt has a deploy, and validating when a check runs or failed or one
-// due at that deploy is still to run. It is "" for a plan or a chat.
+// due at that deploy is still to run. A closed ticket reopened to run a later
+// check (checking) is validating. It is "" for a plan or a chat.
 func StepOf(kind, stage string, deployed, validating bool) Step {
 	if kind != "task" {
 		return ""
@@ -28,6 +29,8 @@ func StepOf(kind, stage string, deployed, validating bool) Step {
 		return StepTodo
 	case "coding", "review":
 		return StepCoding
+	case "checking":
+		return StepValidating
 	}
 	if validating {
 		return StepValidating

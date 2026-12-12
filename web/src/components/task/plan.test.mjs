@@ -1,8 +1,9 @@
 // Run with `npm test`, which compiles plan.ts first.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { decidedCard, decidedWhere, plannable, suggestionHeading, stepCounts, suggestionState, ticketLine, ticketStatus, verdictLabel } from "../../../.test-out/components/task/plan.js";
+import { decidedCard, decidedWhere, plannable, suggestionHeading, stepCounts, planPending, suggestionState, ticketLine, ticketStatus, verdictLabel } from "../../../.test-out/components/task/plan.js";
 
+const now = Date.parse("2026-12-12T12:00:00");
 const ticket = (over = {}) => ({ identifier: "ENG-8", title: "Schema", blocked_by: [], blocks: [], ...over });
 const label = (t) => ticketStatus(t).label;
 
@@ -33,10 +34,12 @@ test("the count is of the tickets at each step", () => {
 });
 
 test("a ticket's line gives its step unless its status says it", () => {
-  assert.equal(ticketLine(ticket({ task_id: "t", stage: "coding", step: "coding" })), "Coding");
-  assert.equal(ticketLine(ticket({ task_id: "t", stage: "landed", landed_sha: "abc", step: "shipping" })), "Shipping · Landed");
-  assert.equal(ticketLine(ticket({ task_id: "t", stage: "pr", pr_number: 4, pr_state: "merged", step: "done" })), "Done · Merged #4");
-  assert.equal(ticketLine(ticket()), "No task yet");
+  assert.equal(ticketLine(ticket({ task_id: "t", stage: "coding", step: "coding" }), now), "Coding");
+  assert.equal(ticketLine(ticket({ task_id: "t", stage: "landed", landed_sha: "abc", step: "shipping" }), now), "Shipping · Landed");
+  assert.equal(ticketLine(ticket({ task_id: "t", stage: "pr", pr_number: 4, pr_state: "merged", step: "done" }), now), "Done · Merged #4");
+  assert.equal(ticketLine(ticket(), now), "No task yet");
+  assert.equal(ticketLine(ticket({ task_id: "t", stage: "closed", step: "done", pending_checks: ["2026-12-19T10:00:00"] }), now), "Done · Dropped · 1 check on Dec 19");
+  assert.equal(ticketLine(ticket({ task_id: "t", stage: "checking", step: "validating", pending_checks: ["2026-12-19T10:00:00"] }), now), "Validating · Checking");
 });
 
 test("only a queued or coding task with a ticket can be made a plan", () => {
@@ -80,4 +83,9 @@ test("a decision names its card and where it was made", () => {
   assert.equal(decidedCard(d({ card: "someday" })), "Someday");
   assert.equal(decidedWhere(d({ ticket: "ENG-8" })), "ENG-8");
   assert.equal(decidedWhere(d()), "task_1");
+});
+
+test("the plan lists its tickets' later checks, which it does not wait for", () => {
+  assert.equal(planPending([ticket(), ticket({ pending_checks: ["2026-12-19T10:00:00"] }), ticket({ pending_checks: ["2026-12-30T10:00:00"] })], now), "2 checks pending, last on Dec 30");
+  assert.equal(planPending([ticket()], now), "");
 });

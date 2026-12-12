@@ -149,7 +149,8 @@ func (s *Service) WakePlans() {
 
 // PollPlans is one look at every open plan: it starts one whose session
 // never launched, files the tickets of one in filing, and checks whether one
-// implementing is done.
+// implementing is done. It first closes the tickets whose work is done: a
+// plan's, and one reopened to run a later check that passed.
 func (s *Service) PollPlans(ctx context.Context) error {
 	tasks, err := s.store.ListTasks(ctx, store.TaskFilter{})
 	if err != nil {
@@ -159,6 +160,9 @@ func (s *Service) PollPlans(ctx context.Context) error {
 	// Plan tickets close first, so a plan whose last ticket closes now sees
 	// it closed.
 	if err := s.closePlanTickets(ctx); err != nil {
+		errs = append(errs, err)
+	}
+	if err := s.closeCheckedTickets(ctx); err != nil {
 		errs = append(errs, err)
 	}
 	for _, t := range tasks {
@@ -1118,6 +1122,9 @@ type PlanTicketView struct {
 	// Step is its task's step; a ticket with no task is todo, or done once
 	// Linear has it finished.
 	Step task.Step `json:"step"`
+	// PendingChecks are when its task's later checks come due, soonest
+	// first: those waiting with a time, which the plan does not wait for.
+	PendingChecks []time.Time `json:"pending_checks,omitempty"`
 }
 
 // PlanView reads the plan's row, its changelog and the tasks under its
@@ -1153,7 +1160,7 @@ func (s *Service) PlanView(ctx context.Context, t store.Task) (*PlanView, error)
 		}
 		tv := &v.Tickets[i]
 		tv.TaskID, tv.Stage, tv.PRURL, tv.LandedSHA, tv.Closed = c.task.ID, string(c.task.Stage), c.task.PRURL, c.task.LandedSHA, !c.task.ClosedAt.IsZero()
-		tv.PauseReason, tv.Step = c.task.PauseReason, c.step
+		tv.PauseReason, tv.Step, tv.PendingChecks = c.task.PauseReason, c.step, c.pendingChecks
 		if c.pr != nil {
 			tv.PRURL, tv.PRNumber, tv.PRState = c.pr.URL, c.pr.Number, string(c.pr.State)
 		}
@@ -1182,10 +1189,11 @@ func (s *Service) PlanView(ctx context.Context, t store.Task) (*PlanView, error)
 }
 
 type planChild struct {
-	task      store.Task
-	pr        *store.PR
-	step      task.Step
-	blockedBy []string
+	task          store.Task
+	pr            *store.PR
+	step          task.Step
+	blockedBy     []string
+	pendingChecks []time.Time
 }
 
 // stepCounts counts tickets by step, in step order, leaving out steps no
@@ -1235,7 +1243,8 @@ func (s *Service) planChildren(ctx context.Context, t store.Task) ([]planChild, 
 		if tk.ParentID != parentID || tk.ID == t.ID {
 			continue
 		}
-		c := planChild{task: tk, step: stepOf(tk, deploys, checksOf(open, tk.ID))}
+		own := checksOf(open, tk.ID)
+		c := planChild{task: tk, step: stepOf(tk, deploys, own), pendingChecks: pendingChecks(own)}
 		if p, ok := prs[tk.ID]; ok {
 			c.pr = &p
 		}

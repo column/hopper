@@ -52,3 +52,36 @@ export function checksSummary(checks: Check[]): string {
   const open = checks.filter((c) => c.state === "waiting" || c.state === "running" || c.state === "failed").length;
   return open > 0 ? `Checks · ${open} of ${checks.length} open` : "Checks";
 }
+
+// dueLine says when a done ticket's later checks come due, from the due
+// times of those waiting: "1 check on Dec 19", "2 checks, last on Jan 2", or
+// "1 check at 3:00 PM" today. It is "" when none waits with a time.
+export function dueLine(due: string[], now: number): string {
+  const times = due.map((d) => Date.parse(d)).filter((t) => !Number.isNaN(t));
+  if (times.length === 0) return "";
+  const last = onDay(Math.max(...times), now);
+  return times.length === 1 ? `1 check ${last}` : `${times.length} checks, last ${last}`;
+}
+
+// pendingLine is the plan's line for its tickets' later checks: "2 checks
+// pending, last on Jan 2", or "" for none.
+export function pendingLine(due: string[], now: number): string {
+  const times = due.map((d) => Date.parse(d)).filter((t) => !Number.isNaN(t));
+  if (times.length === 0) return "";
+  const last = onDay(Math.max(...times), now);
+  return times.length === 1 ? `1 check pending, ${last}` : `${times.length} checks pending, last ${last}`;
+}
+
+// waitingDue are the due times of the checks that wait with one.
+export function waitingDue(checks: Check[] | undefined): string[] {
+  return (checks ?? []).filter((c) => c.state === "waiting" && c.due_at).map((c) => c.due_at as string);
+}
+
+// onDay is "on Dec 19", or "at 3:00 PM" for a time today.
+function onDay(at: number, now: number): string {
+  const d = new Date(at);
+  const today = new Date(now);
+  if (d.toDateString() === today.toDateString()) return "at " + d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  const sameYear = d.getFullYear() === today.getFullYear();
+  return "on " + d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(!sameYear && { year: "numeric" }) });
+}

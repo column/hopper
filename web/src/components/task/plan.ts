@@ -1,4 +1,5 @@
 import type { Decided, PlanSuggestion, PlanTicket, Step } from "../../api/client";
+import { dueLine, pendingLine } from "./checks.js";
 import type { ChipTone } from "./stage";
 
 // ticketStatus is where a plan's ticket is: its task's stage, its PR, its
@@ -37,10 +38,20 @@ export function stepCounts(steps: { step: Step; count: number }[] | undefined): 
 
 // ticketLine is a ticket's step and where its work is, the step left out
 // when the status says the same.
-export function ticketLine(t: PlanTicket): string {
+export function ticketLine(t: PlanTicket, now: number): string {
   const status = ticketStatus(t).label;
-  if (!t.step || t.step === status.toLowerCase()) return status;
-  return `${t.step.charAt(0).toUpperCase()}${t.step.slice(1)} · ${status}`;
+  const due = t.step === "done" ? dueLine(t.pending_checks ?? [], now) : "";
+  const line = !t.step || t.step === status.toLowerCase() ? status : `${t.step.charAt(0).toUpperCase()}${t.step.slice(1)} · ${status}`;
+  return due ? `${line} · ${due}` : line;
+}
+
+// planPending is the plan's line for its tickets' later checks, which it
+// does not wait for: "2 checks pending, last on Jan 2", or "".
+export function planPending(tickets: PlanTicket[], now: number): string {
+  return pendingLine(
+    tickets.flatMap((t) => t.pending_checks ?? []),
+    now,
+  );
 }
 
 // plannable says whether a task can be made a plan: a queued or coding task

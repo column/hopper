@@ -7,7 +7,7 @@ import { type Decided, type Doc, type PlanSuggestion, type PlanTicket, type Plan
 import { keys } from "~/api/queries";
 import { ErrorText } from "~/components/requests/common";
 import { age } from "~/lib/time";
-import { decidedCard, decidedWhere, stepCounts, suggestionHeading, suggestionState, ticketLine, ticketStatus, verdictLabel } from "./plan";
+import { decidedCard, decidedWhere, planPending, stepCounts, suggestionHeading, suggestionState, ticketLine, ticketStatus, verdictLabel } from "./plan";
 
 const toneText = { plain: "text-muted-foreground", good: "text-green-700 dark:text-green-400", warn: "text-amber-700 dark:text-amber-400", bad: "text-red-600" };
 
@@ -33,10 +33,12 @@ export function Plan({ taskId, plan, docs, now, open }: { taskId: string; plan: 
       {plan.filing_error && <ErrorText className="mt-0">Filing failed: {plan.filing_error}</ErrorText>}
       {plan.tickets.length > 0 && (
         <div>
-          <h3 className="mb-1.5 text-meta text-muted-foreground">Tickets · {stepCounts(plan.steps)}</h3>
+          <h3 className="mb-1.5 text-meta text-muted-foreground">
+            Tickets · {[stepCounts(plan.steps), planPending(plan.tickets, now)].filter(Boolean).join(" · ")}
+          </h3>
           <ul className="grid gap-2.5 text-note">
             {plan.tickets.map((t) => (
-              <Ticket key={t.identifier} t={t} />
+              <Ticket key={t.identifier} t={t} now={now} />
             ))}
           </ul>
         </div>
@@ -130,7 +132,7 @@ function DocLink({ taskId, doc, label }: { taskId: string; doc: Doc; label: stri
 
 // Ticket is one ticket under the plan: its identifier, opening its task once
 // it has one, its title, where its work is, and how it is ordered.
-function Ticket({ t }: { t: PlanTicket }) {
+function Ticket({ t, now }: { t: PlanTicket; now: number }) {
   const status = ticketStatus(t);
   const order = [
     ...(t.blocked_by.length > 0 ? [`Blocked by ${t.blocked_by.join(", ")}`] : []),
@@ -154,10 +156,10 @@ function Ticket({ t }: { t: PlanTicket }) {
         <span className="min-w-0 truncate">{t.title}</span>
         {t.pr_url ? (
           <a href={t.pr_url} target="_blank" rel="noreferrer" className={cn("ml-auto shrink-0 text-meta", toneText[status.tone])}>
-            {ticketLine(t)}
+            {ticketLine(t, now)}
           </a>
         ) : (
-          <span className={cn("ml-auto shrink-0 text-meta", toneText[status.tone])}>{ticketLine(t)}</span>
+          <span className={cn("ml-auto shrink-0 text-meta", toneText[status.tone])}>{ticketLine(t, now)}</span>
         )}
       </div>
       {order.length > 0 && <p className="text-meta text-muted-foreground">{order.join(" · ")}</p>}

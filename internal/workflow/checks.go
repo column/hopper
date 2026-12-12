@@ -176,6 +176,8 @@ func (s *Service) ReportCheck(ctx context.Context, sessionID, id string, passed 
 		return nil, err
 	}
 	slog.Info("check reported", "task", c.TaskID, "check", id, "state", reported.State)
+	// A ticket reopened to run the check closes again once its checks pass.
+	s.WakePlans()
 	return reported, nil
 }
 
@@ -198,8 +200,10 @@ func reportable(c store.Check) error {
 
 // fireCheck sends the coder the check that came due, with every other of
 // the task's checks due now that counts from the same deploy, in one
-// message listing all the running checks of that deploy. A closed task's
-// check waits; so does one whose coder is gone, as when a close stopped it,
+// message listing all the running checks of that deploy. A closed ticket is
+// reopened to checking, for the start loop to give it a coder that reads the
+// message first, as is one already checking whose coder is gone. Another
+// open task's check whose coder is gone, as when a close stopped it, waits
 // until the task is closed or has a coder.
 func (s *Service) fireCheck(ctx context.Context, tx store.Tx, ft firedTimer) (bool, error) {
 	var p store.CheckTimer
@@ -214,15 +218,24 @@ func (s *Service) fireCheck(ctx context.Context, tx store.Tx, ft firedTimer) (bo
 	if err != nil {
 		return false, err
 	}
-	if !t.ClosedAt.IsZero() {
+	switch {
+	case t.Stage == store.StageClosed:
+		if t, err = reopenToCheck(ctx, tx, *t); err != nil {
+			return false, err
+		}
+	case !t.ClosedAt.IsZero():
 		return false, errNotDue
 	}
-	live, err := hasLiveCoder(ctx, tx, t.ID)
-	if err != nil {
-		return false, err
-	}
-	if !live {
-		return false, errNotDue
+	// A checking ticket's check fires with no coder: the start loop gives
+	// it a checker once a check runs.
+	if t.Stage != store.StageChecking {
+		live, err := hasLiveCoder(ctx, tx, t.ID)
+		if err != nil {
+			return false, err
+		}
+		if !live {
+			return false, errNotDue
+		}
 	}
 	var d *store.Deploy
 	if c.DeployID != "" {
@@ -268,17 +281,39 @@ func (s *Service) fireCheck(ctx context.Context, tx store.Tx, ft firedTimer) (bo
 		return false, err
 	}
 	running = slices.DeleteFunc(running, func(r store.Check) bool { return r.DeployID != c.DeployID })
-	if c.Offset == 0 {
+	checking := t.Stage == store.StageChecking
+	if c.Offset == 0 && !checking {
 		if err := holdOpenCloseCard(ctx, tx, t.ID); err != nil {
 			return false, err
 		}
 	}
-	if err := s.Queue(ctx, tx, store.Message{TaskID: t.ID, Role: store.SessionRoleMain, Kind: MessageChecks,
-		Body: checksMessage(s.ticketFor(ctx, *t), d, running)}); err != nil {
+	body := checksMessage(s.ticketFor(ctx, *t), d, running)
+	if checking {
+		body = checkingMessage(s.ticketFor(ctx, *t), d, running)
+	}
+	if err := s.Queue(ctx, tx, store.Message{TaskID: t.ID, Role: store.SessionRoleMain, Kind: MessageChecks, Body: body}); err != nil {
 		return false, err
+	}
+	if checking {
+		s.WakeStarts()
 	}
 	slog.Info("checks came due; sent them to the coder", "task", t.ID, "deploy", c.DeployID, "checks", ids, "running", len(running))
 	return true, nil
+}
+
+// reopenToCheck reopens closed ticket t to run a later check that came due:
+// it is checking, no longer closed, until its checks are resolved.
+func reopenToCheck(ctx context.Context, tx store.Tx, t store.Task) (*store.Task, error) {
+	reopened, err := tx.UpdateTask(ctx, t.ID, func(t *store.Task) error {
+		// The close removed its worktree; the checker gets its own.
+		t.Stage, t.ClosedAt, t.Worktree = store.StageChecking, time.Time{}, ""
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("reopen %s to run its check: %w", t.ID, err)
+	}
+	slog.Info("a later check came due on a closed ticket; reopened it to run it", "task", t.ID, "ticket", t.Ticket)
+	return reopened, nil
 }
 
 // deferUnsentRetro takes back the retro prompt of t not yet sent when a
@@ -487,6 +522,12 @@ func (s *Service) answerCheckFailed(ctx context.Context, req store.Request, a re
 		if resume, err = s.prepareResumeClose(ctx, req.TaskID); err != nil {
 			return nil, err
 		}
+	} else {
+		release, err := s.prepareCheckingSendBack(ctx, req.TaskID)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
 	}
 	answered, err := s.recordAnswer(ctx, req.ID, a, func(ctx context.Context, tx store.Tx) error {
 		c, err := tx.GetCheck(ctx, id)
@@ -511,6 +552,8 @@ func (s *Service) answerCheckFailed(ctx context.Context, req store.Request, a re
 		return nil, err
 	}
 	slog.Info("Ben answered a failed check", "task", req.TaskID, "check", id, "accepted", accept)
+	s.WakePlans()
+	s.WakeStarts()
 	return answered, nil
 }
 
@@ -539,9 +582,6 @@ func (s *Service) sendCheckBack(ctx context.Context, tx store.Tx, c store.Check)
 	if err := cancelReadyCards(ctx, tx, t.ID); err != nil {
 		return err
 	}
-	if err := toStage(ctx, tx, t.ID, store.StageCoding); err != nil {
-		return err
-	}
 	if err := cancelLoopQuestions(ctx, tx, t.ID); err != nil {
 		return err
 	}
@@ -551,8 +591,37 @@ func (s *Service) sendCheckBack(ctx context.Context, tx store.Tx, c store.Check)
 	if err := setApproval(t.ID, "", "")(ctx, tx); err != nil {
 		return err
 	}
+	if t.Stage == store.StageChecking {
+		return s.sendCheckingBack(ctx, tx, *t, c, again.ID)
+	}
+	if err := toStage(ctx, tx, t.ID, store.StageCoding); err != nil {
+		return err
+	}
 	return s.Queue(ctx, tx, store.Message{TaskID: t.ID, Role: store.SessionRoleMain, Kind: MessageCheckSentBack,
 		Body: checkSentBackMessage(c, again.ID)})
+}
+
+// sendCheckingBack sends a ticket reopened to run a later check back to be
+// fixed: its checker is gone and its scratch worktree removed
+// (prepareCheckingSendBack), so it is queued, with the failure in its first
+// message, and the ordinary start makes its branch and worktree and moves
+// the ticket to In Progress.
+func (s *Service) sendCheckingBack(ctx context.Context, tx store.Tx, t store.Task, c store.Check, again string) error {
+	others, err := s.rearmRunning(ctx, tx, t.ID, store.Timer{AfterEvent: eventDeploy},
+		"the ticket was sent back to be fixed; the check runs again after the fix's deploy")
+	if err != nil {
+		return err
+	}
+	if _, err := tx.UpdateTask(ctx, t.ID, func(t *store.Task) error {
+		t.Stage, t.Worktree = store.StageQueued, ""
+		t.StartError, t.StartAttempts = "", 0
+		return nil
+	}); err != nil {
+		return err
+	}
+	slog.Info("Ben sent a ticket's failed later check back; it is queued to be fixed", "task", t.ID, "check", c.ID, "rearmed", len(others))
+	return s.Queue(ctx, tx, store.Message{TaskID: t.ID, Role: store.SessionRoleMain, Kind: MessageCheckSentBack,
+		Body: coderKickoff(s.ticketFor(ctx, t)) + "\n\n" + checkingSentBackMessage(c, again, others)})
 }
 
 // cancelChecks cancels the task's unresolved checks, and closes the cards

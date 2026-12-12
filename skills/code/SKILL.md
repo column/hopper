@@ -28,7 +28,7 @@ Implement the issue hopper named, complete, tested and linted.
 ### Checks
 - For any change Ben would notice in production, add at least one check of the live work: `hopper validate add "<what proves it works>" [--at deploy+0|deploy+2h|deploy+7d]` (deploy+0 is the default). Name something you can run and see once it is deployed: a page or endpoint, a command's output, a log line, a metric. `hopper validate ls` lists them.
 - When the deploy is recorded, hopper sends you the checks due at deploy+0 (`Validating: ...`). Run each against what is live, then `hopper validate pass <id> --evidence "<what you ran and what it showed>"`, or `hopper validate fail <id> --evidence "..."`. The retro and Ben's close card wait for them. A failure goes to Ben, who sends the work back to you or accepts it; after `fail`, end your turn.
-- A later check (deploy+2h, deploy+7d) does not hold the close: hopper sends it when it comes due.
+- A later check (deploy+2h, deploy+7d) does not hold the close: the ticket is done, showing "1 check on Dec 19". When it comes due, hopper reopens the ticket and starts a checker to run it; a failure brings Ben a card that can send the ticket back to be fixed.
 
 ### Column repo gotchas
 - Tests that call `test.TruncateTables`/`TruncateAPIDBTables` or `test.SetEnv` assert `TEST_TYPE != "parallel"`. A **new package** with such tests goes in one of the `SERIAL_TESTS_*` groups in the `Makefile`, or CI's `golang_test_parallelizable_light` fails with `Should not be: "parallel"`. Local `scripts/go-test` won't catch this.

@@ -138,7 +138,7 @@ func (s *Service) Supervise(ctx context.Context) error {
 }
 
 // wanted reports whether role on the task should have a session: the coder
-// while the task is in coding, review, pr, landing or landed, and in a chat;
+// while the task is in coding, review, pr, landing, landed or checking, and in a chat;
 // the reviewer while the review loop is in its agent phase. A paused task
 // wants none: one that died while paused is replaced once it is resumed. The supervisor
 // only stops a stuck reviewer; Replace starts one.
@@ -152,7 +152,7 @@ func (s *Service) wanted(ctx context.Context, t store.Task, role store.SessionRo
 			return true, nil
 		}
 		switch t.Stage {
-		case store.StageCoding, store.StageReview, store.StagePR, store.StageRollout, store.StageLanding, store.StageLanded:
+		case store.StageCoding, store.StageReview, store.StagePR, store.StageRollout, store.StageLanding, store.StageLanded, store.StageChecking:
 			return true, nil
 		}
 		return false, nil
@@ -179,6 +179,9 @@ func (s *Service) superviseRole(ctx context.Context, t store.Task, role store.Se
 		return err
 	}
 	dead := sessions[len(sessions)-1]
+	if fromBefore, err := s.fromBeforeChecking(ctx, t, sessions); err != nil || fromBefore {
+		return err
+	}
 	stuck := false
 	if live := liveOnly(sessions); len(live) > 0 {
 		if stuck, err = s.sup.Stuck(ctx, t.ID, role); err != nil {
@@ -588,4 +591,24 @@ func roleName(role store.SessionRole) string {
 		return "reviewer"
 	}
 	return "coder"
+}
+
+// fromBeforeChecking reports whether a checking task with no live coder has
+// had no checker launched in tmux since it was reopened to run a later
+// check. The start loop starts that first checker (and one after a close
+// removed the worktree, which wanted already leaves), so the supervisor
+// neither brings back the coder the close stopped nor races the start
+// loop's launch; once a checker has launched, it replaces it like any coder.
+// workflow's checkerOwned is the start loop's side of this rule.
+func (s *Service) fromBeforeChecking(ctx context.Context, t store.Task, sessions []store.Session) (bool, error) {
+	if t.Stage != store.StageChecking || len(liveOnly(sessions)) > 0 {
+		return false, nil
+	}
+	since, err := s.store.StageSince(ctx, t.ID, store.StageChecking)
+	if err != nil {
+		return false, err
+	}
+	return !slices.ContainsFunc(sessions, func(sess store.Session) bool {
+		return sess.TmuxName != "" && !sess.CreatedAt.Before(since)
+	}), nil
 }

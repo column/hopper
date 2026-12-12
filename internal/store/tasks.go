@@ -35,6 +35,10 @@ const (
 	StageLanding Stage = "landing"
 	StageLanded  Stage = "landed"
 	StageClosed  Stage = "closed"
+	// StageChecking is a closed ticket reopened to run a later check that
+	// came due: a coder in a scratch worktree runs it, and the task closes
+	// again quietly once its checks pass.
+	StageChecking Stage = "checking"
 
 	// A plan's stages, in order; a plan closed by hand is StageClosed.
 	StageShaping      Stage = "shaping"
@@ -245,6 +249,10 @@ func (s *Store) UpdateTask(
 // ErrHeld is ClaimTask's answer for a task that has a wait or an open
 // request.
 var ErrHeld = errors.New("the task is held")
+
+// ErrSessionLive is a checker's start's answer when the task's coder already
+// runs: starting another would put two agents in one worktree.
+var ErrSessionLive = errors.New("the role already has a live session")
 
 // ClaimTask updates the task as UpdateTask does, but only while it has no
 // wait and no open request that holds it, checked in the same transaction: a

@@ -335,6 +335,8 @@ export interface PlanTicket {
   finished?: string;
   pause_reason?: string;
   step?: Step;
+  // pending_checks are when its later checks come due, soonest first.
+  pending_checks?: string[];
 }
 
 // Said is one entry of a chat's thread: a message Ben sent, queued until the

@@ -22,6 +22,7 @@ func TestStepOf(t *testing.T) {
 		{"task", "pr", false, true, StepValidating},
 		{"task", "closed", false, true, StepValidating},
 		{"task", "coding", false, true, StepCoding},
+		{"task", "checking", true, false, StepValidating},
 		{"plan", "implementing", false, false, ""},
 		{"chat", "", false, false, ""},
 	} {

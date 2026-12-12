@@ -340,6 +340,46 @@ func TestACoderLandingOnMainIsReplaced(t *testing.T) {
 	}
 }
 
+// TestACheckerIsTheStartLoopsToStart: a ticket reopened to run a later
+// check does not get back the coder its close stopped; the checker the
+// start loop starts is replaced like any coder once it dies.
+func TestACheckerIsTheStartLoopsToStart(t *testing.T) {
+	r := newSuperviseRig(t)
+	task := r.task(store.StageLanded)
+	r.die(r.session(task.ID, "n-1").ID, time.Hour)
+	if _, err := r.st.UpdateTask(r.ctx, task.ID, func(t *store.Task) error {
+		t.Stage = store.StageChecking
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	starts := len(r.runner.started)
+
+	r.supervise()
+	if len(r.runner.started) != starts {
+		t.Fatalf("started %+v: the coder the close stopped came back", r.runner.started[starts:])
+	}
+
+	r.die(r.session(task.ID, "n-2").ID, time.Hour)
+	starts = len(r.runner.started)
+	r.supervise()
+	if got := len(r.runner.started) - starts; got != 1 || r.runner.started[starts].ResumeID != "n-2" {
+		t.Errorf("starts after the checker died = %+v, want it resumed", r.runner.started[starts:])
+	}
+}
+
+// TestASecondCheckerIsRefused: a checker's start, from the start loop,
+// while the supervisor's replacement runs is refused, not a second agent in
+// the worktree.
+func TestASecondCheckerIsRefused(t *testing.T) {
+	r := newSuperviseRig(t)
+	task := r.task(store.StageChecking)
+	r.session(task.ID, "n-1")
+	if _, err := r.svc.StartForTask(r.ctx, task.ID); !errors.Is(err, store.ErrSessionLive) {
+		t.Errorf("a second checker's start = %v, want ErrSessionLive", err)
+	}
+}
+
 func TestRolesThatNeedNoReplacementAreLeft(t *testing.T) {
 	r := newSuperviseRig(t)
 	queued := r.task(store.StageQueued)
