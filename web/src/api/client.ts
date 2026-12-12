@@ -403,6 +403,9 @@ export interface Review {
   checkpoint?: "before_pr";
   // Set on a before_pr card of a repo that lands on main with no PR.
   lands?: boolean;
+  // Set on a before_pr card of a plan's look ticket: Ben looks at its dev
+  // server, among the task's links, before it ships.
+  look?: boolean;
   // stage and options are set on a card the agent raised with hopper ready:
   // the stage the task is ready for, and the choices Ben sees.
   stage?: "coding" | "review" | "ben" | "merge" | "close";

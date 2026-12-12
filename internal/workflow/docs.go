@@ -39,7 +39,11 @@ type diffSnapshot struct {
 // takeDiff snapshots the task's diff for a review card. A task with no
 // worktree or no changes, or a daemon with no docs directory, has none; a
 // failure is logged and the card goes out without one.
+//
+// It also dials the box ports the task links, outside any transaction, so a
+// look card raised with the snapshot knows which dev servers answer.
 func (s *Service) takeDiff(ctx context.Context, taskID string) *diffSnapshot {
+	s.probeBox(ctx, taskID)
 	snap, err := s.snapshotDiff(ctx, taskID)
 	if err != nil {
 		slog.Warn("could not snapshot the diff; the review card goes out without it", "task", taskID, "err", err)

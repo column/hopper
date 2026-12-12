@@ -639,6 +639,9 @@ func ticketsMarkdown(f plan.File, order []plan.Ticket) string {
 		if t.Hold {
 			facts = append(facts, "held in Backlog")
 		}
+		if t.Look {
+			facts = append(facts, "you look before it ships")
+		}
 		b.WriteString(strings.Join(facts, " · ") + "\n\n")
 		body := f.Body(t)
 		if i := strings.LastIndex(body, "---\n"); i >= 0 {

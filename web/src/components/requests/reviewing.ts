@@ -4,6 +4,7 @@ export interface ReviewLike {
   next?: string;
   checkpoint?: string;
   lands?: boolean;
+  look?: boolean;
   stage?: string;
   options?: ReadyOption[];
 }
@@ -74,6 +75,12 @@ export function stageTitle(stage?: string): string | null {
     default:
       return null;
   }
+}
+
+// reviewTitle is what a review card is for: a look at a plan ticket's dev
+// server before it ships, or its stage's title.
+export function reviewTitle(r: ReviewLike): string | null {
+  return r.look ? "Look before it ships" : stageTitle(r.stage);
 }
 
 // A next step addressed to Ben ("Ben: move ENG-1 to Done") is his to do;

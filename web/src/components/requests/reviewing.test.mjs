@@ -1,7 +1,7 @@
 // Run with `npm test`, which compiles reviewing.ts first.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { approval, commentsChoice, diffDoc, draftCount, forBenText, nextIsForBen, readyOptions, redirect, stageTitle } from "../../../.test-out/components/requests/reviewing.js";
+import { approval, commentsChoice, diffDoc, draftCount, forBenText, nextIsForBen, readyOptions, redirect, reviewTitle, stageTitle } from "../../../.test-out/components/requests/reviewing.js";
 
 test("a next step addressed to Ben is his", () => {
   for (const next of ["Ben: Move ENG-39152 to Done in Linear with the summary given", "ben, merge it", "For Ben: run it", "Ben — check"]) {
@@ -85,4 +85,9 @@ test("a ready card's buttons are the agent's options", () => {
   assert.equal(stageTitle("merge"), "Ready to merge");
   assert.equal(stageTitle(undefined), null);
   assert.equal(redirect({ stage: "ben", checkpoint: "before_pr" }).label, "Write a note");
+});
+
+test("a plan's look ticket's card is titled as a look, whatever its stage", () => {
+  assert.equal(reviewTitle({ checkpoint: "before_pr", stage: "ben", look: true }), "Look before it ships");
+  assert.equal(reviewTitle({ checkpoint: "before_pr", stage: "ben" }), "Ready for your review");
 });

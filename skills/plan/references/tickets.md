@@ -27,9 +27,12 @@ The ticket template and API field spec from henry's plan step, as fields of the 
     - {path: path/to/file.go, change: what changes}
     - {path: path/to/new_file.go, change: new, and its purpose}
   hold: true                # optional: file it, but leave it in Backlog
+  look: true                # optional: Ben looks at it on its dev server before it ships
 ```
 
 `hopper plan file` writes `context`, `acceptance_criteria`, `api_fields`, `approach` and `files` into the Linear description as sections, after the `description`.
+
+`look: true` is for a ticket whose result Ben should see running, such as a UI or an internal app. Its task has before_pr on, whether it was filed by a plan or with `hopper plan file`, though a plan's other tickets ship without a card. When the agent review approves, hopper asks the coder to start the dev server and `hopper link http://localhost:<port>` it, and only once the linked port answers does it raise Ben's look card ("Look before it ships") with the link. Auto mode never answers that card. Its description gets a Look section saying so.
 
 The file has a `name`, such as `widgets`, which stays the same every time you file it. The description's last line, `hopper plan ticket: <name>/<id>`, is how filing again recognises the ticket, in any state and whatever its title. Another plan under the same parent has another name, so its ticket IDs can repeat this one's without clashing. Leave that line alone, as the last line, when you edit the ticket in Linear.
 

@@ -350,13 +350,17 @@ func printFiledPlan(out io.Writer, filed workflow.FiledPlan) error {
 		fmt.Fprintf(out, "Filed under %s:\n", filed.Parent)
 	}
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "ID\tTICKET\tSTATE\tREPO\tBLOCKED BY\tTITLE")
+	fmt.Fprintln(w, "ID\tTICKET\tSTATE\tREPO\tBLOCKED BY\tLOOK\tTITLE")
 	for _, t := range filed.Tickets {
 		ticket := t.Identifier
 		if t.Reused {
 			ticket += " (found)"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", t.ID, dash(ticket), dash(t.State), t.Repo, dash(strings.Join(t.BlockedBy, ", ")), t.Title)
+		look := "-"
+		if t.Look {
+			look = "yes"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", t.ID, dash(ticket), dash(t.State), t.Repo, dash(strings.Join(t.BlockedBy, ", ")), look, t.Title)
 	}
 	return w.Flush()
 }

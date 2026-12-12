@@ -36,6 +36,7 @@ type FiledTicket struct {
 	State      string   `json:"state,omitempty"`
 	BlockedBy  []string `json:"blocked_by,omitempty"`
 	Reused     bool     `json:"reused,omitempty"`
+	Look       bool     `json:"look,omitempty"`
 }
 
 // FiledPlan is what filing a plan did, ticket by ticket, blockers first.
@@ -67,7 +68,7 @@ func (s *Service) FilePlan(ctx context.Context, f PlanFiling) (*FiledPlan, error
 		if err != nil {
 			return nil, fmt.Errorf("ticket %s: %w", t.ID, err)
 		}
-		out.Tickets = append(out.Tickets, FiledTicket{ID: t.ID, Title: strings.TrimSpace(t.Title), Repo: repo, BlockedBy: t.BlockedBy})
+		out.Tickets = append(out.Tickets, FiledTicket{ID: t.ID, Title: strings.TrimSpace(t.Title), Repo: repo, BlockedBy: t.BlockedBy, Look: t.Look})
 	}
 	if f.DryRun {
 		return out, s.checkPlanInLinear(ctx, f.File.Parent, out)
@@ -207,6 +208,9 @@ func (p *planFiler) file(ctx context.Context) error {
 	if err := p.fileInBacklog(ctx); err != nil {
 		return err
 	}
+	if err := p.markLook(ctx); err != nil {
+		return err
+	}
 	if err := p.block(ctx); err != nil {
 		return err
 	}
@@ -289,6 +293,21 @@ func (p *planFiler) fileInBacklog(ctx context.Context) error {
 		p.ids[t.ID] = created.ID
 		p.waiting[t.ID] = true
 		slog.Info("filed a plan ticket", "parent", p.parent, "ticket", created.Identifier, "plan_id", t.ID)
+	}
+	return nil
+}
+
+// markLook records which of the filed tickets are look tickets, before any
+// reaches Todo, so a ticket filed with or without a plan's card has its look
+// when it becomes a task. Filing again sets or clears it.
+func (p *planFiler) markLook(ctx context.Context) error {
+	for _, ft := range p.out.Tickets {
+		if ft.Identifier == "" {
+			continue
+		}
+		if err := p.s.store.SetTicketLook(ctx, store.TicketLook{Ticket: ft.Identifier, Look: ft.Look}); err != nil {
+			return err
+		}
 	}
 	return nil
 }

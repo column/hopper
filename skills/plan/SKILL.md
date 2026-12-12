@@ -64,6 +64,7 @@ Follow `references/slicing.md`. Write the tickets to a YAML file in your scratch
 - **blocked_by names only real dependencies.** hopper starts every ticket whose blockers have landed, in parallel.
 - **Its repo is set** when it is not the file's repo.
 - **hold: true** if Ben wants it filed but left in Backlog.
+- **look: true** for a ticket Ben should see running before it ships, such as a UI or an internal app. Once the agent review approves, he gets a look card with the ticket's dev server, even in auto mode; the card waits until the coder links one on the box (`hopper link http://localhost:<port>`) and it answers.
 
 Run `hopper plan file -f <file> --dry-run`, and fix what it reports until it checks out. It doesn't need a parent yet. Once a parent is picked, run it with `--parent` as well, which also checks that every repo's label exists in Linear.
 

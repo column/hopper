@@ -32,16 +32,54 @@ func planSettings() task.Settings {
 	return task.Settings{AgentReview: true}
 }
 
-func (s *Service) foldSettings(changes []store.SettingChange, inPlan bool) task.Settings {
+// taskPlace is where a task sits for its settings: under a plan or not, and
+// whether filing marked its ticket look, which Ben looks at on its dev
+// server before it ships, plan or no plan.
+type taskPlace struct {
+	inPlan bool
+	look   bool
+}
+
+func (s *Service) foldSettings(changes []store.SettingChange, at taskPlace) task.Settings {
 	folded := make([]task.SettingChange, len(changes))
 	for i, c := range changes {
 		folded[i] = task.SettingChange{Setting: task.Setting(c.Setting), On: c.On}
 	}
 	defaults := s.defaultSettings()
-	if inPlan {
+	if at.inPlan {
 		defaults = planSettings()
 	}
+	if at.look {
+		defaults.BeforePR = true
+	}
 	return task.FoldSettings(defaults, folded)
+}
+
+// placeReader reads where a task sits, in a transaction or not.
+type placeReader interface {
+	GetTask(ctx context.Context, id string) (*store.Task, error)
+	PlanFor(ctx context.Context, taskID string) (string, error)
+	IsLookTicket(ctx context.Context, ticket string) (bool, error)
+}
+
+// placeOf is where the task sits: under an open plan or not, and whether
+// filing marked its ticket look.
+func placeOf(ctx context.Context, r placeReader, taskID string) (taskPlace, error) {
+	planID, err := r.PlanFor(ctx, taskID)
+	if err != nil {
+		return taskPlace{}, err
+	}
+	t, err := r.GetTask(ctx, taskID)
+	if err != nil {
+		return taskPlace{}, err
+	}
+	look := false
+	if t.Kind == store.TaskKindTask {
+		if look, err = r.IsLookTicket(ctx, t.Ticket); err != nil {
+			return taskPlace{}, err
+		}
+	}
+	return taskPlace{inPlan: planID != "", look: look}, nil
 }
 
 // Settings are the task's settings now.
@@ -50,11 +88,11 @@ func (s *Service) Settings(ctx context.Context, taskID string) (task.Settings, e
 	if err != nil {
 		return task.Settings{}, err
 	}
-	plan, err := s.store.PlanFor(ctx, taskID)
+	at, err := placeOf(ctx, s.store, taskID)
 	if err != nil {
 		return task.Settings{}, err
 	}
-	return s.foldSettings(changes, plan != ""), nil
+	return s.foldSettings(changes, at), nil
 }
 
 func (s *Service) settingsIn(ctx context.Context, tx store.Tx, taskID string) (task.Settings, error) {
@@ -62,11 +100,11 @@ func (s *Service) settingsIn(ctx context.Context, tx store.Tx, taskID string) (t
 	if err != nil {
 		return task.Settings{}, err
 	}
-	plan, err := tx.PlanFor(ctx, taskID)
+	at, err := placeOf(ctx, tx, taskID)
 	if err != nil {
 		return task.Settings{}, err
 	}
-	return s.foldSettings(changes, plan != ""), nil
+	return s.foldSettings(changes, at), nil
 }
 
 // SettingChange is a change to one of a task's settings. TaskID names the

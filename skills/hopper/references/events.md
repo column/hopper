@@ -14,6 +14,7 @@ hopper tells you what happened. What to do next is your call; these are the usua
 | `Ben sent you … from Linear` · `There is a new comment on` | Read it (`hopper ticket`) and weigh it by who wrote it. |
 | `Ben reviewed your work` · `Ben commented on your review` · `Ben commented on your docs` | Make the changes he asks for and reply to each thread. |
 | `Ben reviewed the diff and sent comments` | Do what he asks. Usually that's changes, then end your turn and hopper reviews again. If he asks for something else, like a commit, push or merge, do that. |
+| `The agent review approved, and Ben looks at this ticket on a running dev server` | Start the dev server on the box, leave it running, `hopper link http://localhost:<port>` it, and end your turn: hopper raises Ben's look card. If it can't run, `hopper ask` why. |
 | `Ben answered your question` | Do what the answer says. |
 | `Ben chose` | Act on the option and his words; usually `hopper ready` again once it's done. |
 | `Ben approved your review` · `Ben replied to your review` | Carry on from his reply. |

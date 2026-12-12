@@ -95,7 +95,9 @@ func (s *Service) autoAnswerFor(ctx context.Context, r store.Request) (request.A
 	case *request.Review:
 		// A revision reaches Ben only when it changes a recorded decision,
 		// which is his to make even in auto mode.
-		if shape.Stage == request.StageRevision || (shape.Checkpoint != "" && settings.BeforePR) {
+		// A look card is Ben's whatever the setting says now: he looks at
+		// the dev server himself.
+		if shape.Stage == request.StageRevision || shape.Look || (shape.Checkpoint != "" && settings.BeforePR) {
 			return request.Answer{}, false, nil
 		}
 		if shape.Checkpoint != "" {

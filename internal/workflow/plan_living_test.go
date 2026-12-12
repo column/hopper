@@ -30,11 +30,17 @@ type livingPlan struct {
 
 func newLivingPlan(t *testing.T) *livingPlan {
 	t.Helper()
+	return newLivingPlanOf(t, twoTickets)
+}
+
+// newLivingPlanOf is a living plan that filed tickets, a ticket file.
+func newLivingPlanOf(t *testing.T, tickets string) *livingPlan {
+	t.Helper()
 	r, fake, p := newPlanTaskRig(t)
 	r.pollPlans()
 	sess := r.liveSession(p.ID)
 	r.approve(r.raiseSlicing(sess))
-	id, err := r.flow.ReadyFor(r.ctx, ReadyCall{SessionID: sess.ID, Stage: request.StageFiling, Summary: "Two tickets", Tickets: twoTickets})
+	id, err := r.flow.ReadyFor(r.ctx, ReadyCall{SessionID: sess.ID, Stage: request.StageFiling, Summary: "Two tickets", Tickets: tickets})
 	if err != nil {
 		t.Fatal(err)
 	}

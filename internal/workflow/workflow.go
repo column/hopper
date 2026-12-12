@@ -91,9 +91,11 @@ type Service struct {
 	critPort      func(taskID string) int
 	lookupIP      func(ctx context.Context, host string) ([]net.IPAddr, error)
 	localAddrs    func() ([]net.Addr, error)
-	gh            gh.Runner
-	ghRead        gh.Runner
-	stopSessions  StopFunc
+	// dialBox reports whether a server answers on port on this machine.
+	dialBox      func(ctx context.Context, port int) error
+	gh           gh.Runner
+	ghRead       gh.Runner
+	stopSessions StopFunc
 	// cfg is the config the daemon runs with; config() reads it. A saved
 	// live setting replaces it under cfgMu.
 	cfgMu sync.RWMutex
@@ -138,6 +140,9 @@ type Service struct {
 	// autoLoopLogged the tasks it stopped for, having answered too often.
 	autoAnswers    map[string][]time.Time
 	autoLoopLogged map[string]bool
+	// boxProbes are the box ports that answered for each task when its
+	// review card was last prepared, outside any transaction.
+	boxProbes map[string]boxProbe
 	// sending holds the outbox messages whose send has not been recorded.
 	sending map[string]sending
 	// delivering counts each session's sends under way, so a turn one of
@@ -198,6 +203,7 @@ func New(d Deps) *Service {
 		critPort:        d.CritPort,
 		lookupIP:        net.DefaultResolver.LookupIPAddr,
 		localAddrs:      net.InterfaceAddrs,
+		dialBox:         dialLocalPort,
 		worktreeChanged: git.ChangedSince,
 		gh:              d.GH,
 		ghRead:          d.GHRead,

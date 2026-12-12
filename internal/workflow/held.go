@@ -130,6 +130,15 @@ func (s *Service) releaseHeld(ctx context.Context, taskID string, now *pr.Status
 				continue
 			}
 			if verdict == heldBack && r.Type == store.RequestReview {
+				gone, err := s.lookServerGone(ctx, tx, r)
+				if err != nil {
+					return err
+				}
+				if gone {
+					continue
+				}
+			}
+			if verdict == heldBack && r.Type == store.RequestReview {
 				if err := refreshDiff(ctx, tx, r, diff); err != nil {
 					return err
 				}
@@ -150,6 +159,32 @@ func (s *Service) releaseHeld(ctx context.Context, taskID string, now *pr.Status
 	})
 	diff.settle(err)
 	return err
+}
+
+// lookServerGone takes back held look card r when no dev server it links
+// answered the probe taken for its release: the card is cancelled and the
+// coder asked for one, and the end of its turn with one live raises a new
+// card.
+func (s *Service) lookServerGone(ctx context.Context, tx store.Tx, r store.Request) (bool, error) {
+	var rv request.Review
+	if err := json.Unmarshal(r.Payload, &rv); err != nil {
+		return false, fmt.Errorf("read held review %s: %w", r.ID, err)
+	}
+	if !rv.Look {
+		return false, nil
+	}
+	live, dead, err := s.liveBoxLink(ctx, tx, r.TaskID)
+	if err != nil || live {
+		return false, err
+	}
+	if _, err := tx.UpdateRequest(ctx, r.ID, store.EventRequestCancelled, func(r *store.Request) error {
+		r.State = store.RequestCancelled
+		return nil
+	}); err != nil {
+		return false, err
+	}
+	slog.Info("a held look card's dev server stopped answering; took it back", "task", r.TaskID, "request", r.ID, "dead", dead)
+	return true, s.askForDevServer(ctx, tx, r.TaskID, dead)
 }
 
 func hasHeld(rs []store.Request) bool {

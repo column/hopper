@@ -24,7 +24,8 @@ type File struct {
 
 // Ticket is one ticket of a plan. ID is its name within the file; BlockedBy
 // names other tickets of the file by ID, or tickets already in Linear by
-// identifier (ENG-123). Hold keeps it in Backlog after filing.
+// identifier (ENG-123). Hold keeps it in Backlog after filing. Look brings
+// it to Ben on a running dev server before it ships.
 type Ticket struct {
 	ID                 string     `yaml:"id" json:"id"`
 	Title              string     `yaml:"title" json:"title"`
@@ -37,6 +38,7 @@ type Ticket struct {
 	Approach           string     `yaml:"approach" json:"approach,omitempty"`
 	Files              []FileNote `yaml:"files" json:"files,omitempty"`
 	Hold               bool       `yaml:"hold" json:"hold,omitempty"`
+	Look               bool       `yaml:"look" json:"look,omitempty"`
 }
 
 // FileNote is a file a ticket expects to change, and how.
@@ -244,9 +246,16 @@ func (f File) Body(t Ticket) string {
 		files = append(files, "`"+f.Path+"`: "+f.Change)
 	}
 	section("Files", bullets(files))
+	if t.Look {
+		section("Look", lookNote)
+	}
 	b.WriteString("---\n\n" + markerPrefix + f.Name + "/" + t.ID + "\n")
 	return b.String()
 }
+
+// lookNote tells a look ticket's coder, from the start, what its review
+// needs.
+const lookNote = "Ben looks at this on a running dev server before it ships. Start the dev server on the box and `hopper link http://localhost:<port>` it: his look card waits for that link."
 
 func (a *APIFields) markdown() string {
 	if a == nil {

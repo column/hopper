@@ -46,7 +46,7 @@ func (s *Service) beforePR(
 		return err
 	}
 	if settings.BeforePR {
-		return raiseBeforePR(ctx, tx, taskID, coder, review, diff)
+		return s.raiseBeforePR(ctx, tx, taskID, coder, review, diff)
 	}
 	id, err := raiseBenCard(ctx, tx, taskID, coder, review, diff)
 	if err != nil {
@@ -144,14 +144,17 @@ func (s *Service) benReview(
 		_, always = lastRebaseRound(events)
 	}
 	if always {
-		return raiseBeforePR(ctx, tx, taskID, coder, review, diff)
+		return s.raiseBeforePR(ctx, tx, taskID, coder, review, diff)
 	}
 	return s.beforePR(ctx, tx, taskID, coder, review, diff)
 }
 
 // raiseBeforePR raises Ben's review card for round n of his review, where n
-// counts the before_pr cards the task has had.
-func raiseBeforePR(
+// counts the before_pr cards the task has had. A plan's look ticket gets a
+// look card, and only once the task links a dev server on the box: until
+// then its coder is asked to start one, and the card comes at the end of
+// that turn.
+func (s *Service) raiseBeforePR(
 	ctx context.Context,
 	tx store.Tx,
 	taskID string,
@@ -159,6 +162,20 @@ func raiseBeforePR(
 	review request.Review,
 	diff *diffSnapshot,
 ) error {
+	at, err := placeOf(ctx, tx, taskID)
+	if err != nil {
+		return err
+	}
+	if at.look {
+		live, dead, err := s.liveBoxLink(ctx, tx, taskID)
+		if err != nil {
+			return err
+		}
+		if !live {
+			return s.askForDevServer(ctx, tx, taskID, dead)
+		}
+		review.Look = true
+	}
 	id, err := raiseBenCard(ctx, tx, taskID, coder, review, diff)
 	if err != nil {
 		return err

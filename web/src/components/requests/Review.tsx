@@ -9,7 +9,7 @@ import { AppLinks } from "~/components/task/Links";
 import { useKeys } from "~/lib/keys";
 import { Markdown } from "~/review/Blocks";
 import { Action, BarActions, optionClass, Status, type Submit, TextBox, useSend } from "./common";
-import { approval, commentsChoice, diffDoc, draftCount, forBenText, nextIsForBen, readyOptions, redirect, stageTitle } from "./reviewing";
+import { approval, commentsChoice, diffDoc, draftCount, forBenText, nextIsForBen, readyOptions, redirect, reviewTitle } from "./reviewing";
 
 interface Props {
   request: Request;
@@ -143,7 +143,7 @@ export function Review({ request, active, submit }: Props) {
 
 function overview(r: ReviewShape, raisedBy: Request["raised_by"]): string {
   const parts: string[] = [];
-  const staged = stageTitle(r.stage);
+  const staged = reviewTitle(r);
   if (staged) {
     parts.push(staged);
     if (r.round) parts.push(`round ${r.round} of your review`);

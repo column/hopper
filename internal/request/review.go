@@ -59,6 +59,9 @@ type Review struct {
 	// approving lands the work rather than opening a PR. Cards raised with
 	// Options say so in their approve option instead.
 	Lands bool `json:"lands,omitempty"`
+	// Look is set on a before_pr card of a plan's look ticket: Ben looks at
+	// it on its dev server, which the task links, before it ships.
+	Look bool `json:"look,omitempty"`
 	// Stage is what the task is ready for; Options are Ben's choices on it.
 	// A card with no options offers Approve and Send comments.
 	Stage   ReadyStage `json:"stage,omitempty"`

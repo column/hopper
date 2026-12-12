@@ -151,3 +151,33 @@ tickets:
 		t.Errorf("body = %s", body)
 	}
 }
+
+func TestALookTicketParsesAndItsBodyTellsTheCoderBeforeTheMarker(t *testing.T) {
+	f, err := Parse([]byte(`
+name: widgets
+tickets:
+  - id: page
+    title: The page
+    look: true
+    acceptance_criteria: [it shows]
+  - id: api
+    title: The API
+    acceptance_criteria: [it serves]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !f.Tickets[0].Look || f.Tickets[1].Look {
+		t.Fatalf("tickets = %+v; want only the page marked look", f.Tickets)
+	}
+	body := f.Body(f.Tickets[0])
+	if !strings.Contains(body, "## Look\n\nBen looks at this on a running dev server") {
+		t.Errorf("body = %s", body)
+	}
+	if name, id, ok := Marker(body); !ok || name != "widgets" || id != "page" {
+		t.Errorf("marker = %q %q %v; the look section goes before it", name, id, ok)
+	}
+	if strings.Contains(f.Body(f.Tickets[1]), "## Look") {
+		t.Error("a plain ticket's body has the look section")
+	}
+}

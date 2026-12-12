@@ -259,3 +259,15 @@ func benRedirect(tk Ticket, text string, repo config.Repo) string {
 func prAdoptedMessage(tk Ticket, url string) string {
 	return fmt.Sprintf("hopper took %s as the PR of %s and moved the task to stage pr. hopper now watches it and brings Ben its CI, reviewers and merge cards, so stop polling it yourself. Fix what hopper sends you about it, such as failing CI or review comments.", url, tk.name())
 }
+
+// lookNeedsServer asks a look ticket's coder for the dev server Ben looks at
+// before it ships.
+func lookNeedsServer(dead string) string {
+	msg := "The agent review approved, and Ben looks at this ticket on a running dev server before it ships. "
+	if dead != "" {
+		msg += "Nothing answers at " + dead + ". "
+	}
+	return msg +
+		"Start the dev server on the box, leave it running, and link it: `hopper link http://localhost:<port> --label \"Dev server\"`. " +
+		"Then end your turn: hopper raises Ben's look card with the link. If it cannot run, say why with `hopper ask`."
+}
