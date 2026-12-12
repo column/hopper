@@ -171,13 +171,13 @@ func (b *Bastion) Ready(context.Context) (Status, error) {
 }
 
 // Resolve uses the bastion's own targets, from its last report, since on the
-// bastion the laptop's profile names mean admin. A script has no target.
+// bastion the laptop's profile names mean admin. A script or terraform step has no target.
 func (b *Bastion) Resolve(
 	_ context.Context,
 	step run.Step,
 	cmd run.Command,
 ) (run.Resolved, error) {
-	if step.Tool == run.ToolScript {
+	if step.Tool == run.ToolScript || step.Tool == run.ToolTerraform {
 		return run.Resolved{}, nil
 	}
 	b.mu.Lock()
@@ -265,10 +265,12 @@ func (b *Bastion) Warning(remaining []run.Command) string {
 }
 
 // longStep names a step that can outlast the bastion's hour: a kubectl or
-// aws step that waits on the cluster or a stack, or a script, such as a
-// terraform apply creating a CloudFormation stack.
+// aws step that waits on the cluster or a stack, a terraform apply, or a
+// script, such as one creating a CloudFormation stack.
 func longStep(c run.Command) string {
 	switch {
+	case c.Tool == run.ToolTerraform && c.Action.Verb == run.TerraformApply:
+		return "terraform apply"
 	case c.Tool == run.ToolKubectl && longVerbs[c.Action.Verb]:
 		return "kubectl " + c.Action.Verb
 	case c.Tool == run.ToolAWS && c.Action.Operation == "wait":

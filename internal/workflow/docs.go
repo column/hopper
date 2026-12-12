@@ -32,6 +32,8 @@ type diffSnapshot struct {
 	title string
 	patch string
 	used  bool
+	// plan is the terraform plan of the diff's HEAD, shown beside it.
+	plan *diffSnapshot
 }
 
 // takeDiff snapshots the task's diff for a review card. A task with no
@@ -43,7 +45,27 @@ func (s *Service) takeDiff(ctx context.Context, taskID string) *diffSnapshot {
 		slog.Warn("could not snapshot the diff; the review card goes out without it", "task", taskID, "err", err)
 		return nil
 	}
+	if snap != nil && snap.path != "" {
+		if snap.plan, err = s.snapshotPlan(ctx, taskID); err != nil {
+			slog.Warn("could not snapshot the terraform plan; the review card goes out without it", "task", taskID, "err", err)
+		}
+	}
 	return snap
+}
+
+// snapshotPlan writes the terraform plan of the task's HEAD as a doc, if its
+// diff needs one and has one.
+func (s *Service) snapshotPlan(ctx context.Context, taskID string) (*diffSnapshot, error) {
+	c, err := s.taskPlan(ctx, taskID)
+	if err != nil || len(c.Plans) == 0 {
+		return nil, err
+	}
+	id := store.NewDocID()
+	path := filepath.Join(s.docsDir, taskID, id+".md")
+	if err := writeFileAtomic(path, []byte(c.planMarkdown())); err != nil {
+		return nil, err
+	}
+	return &diffSnapshot{id: id, path: path, title: "Terraform plan of " + c.roots()}, nil
 }
 
 func (s *Service) snapshotDiff(ctx context.Context, taskID string) (*diffSnapshot, error) {
@@ -103,7 +125,11 @@ func (s *Service) snapshot(ctx context.Context, t store.Task, diff []byte) (*dif
 
 // settle removes the snapshot's file unless a doc row that committed uses it.
 func (d *diffSnapshot) settle(err error) {
-	if d == nil || d.path == "" || (d.used && err == nil) {
+	if d == nil {
+		return
+	}
+	d.plan.settle(err)
+	if d.path == "" || (d.used && err == nil) {
 		return
 	}
 	if rmErr := os.Remove(d.path); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {

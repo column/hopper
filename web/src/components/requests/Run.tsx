@@ -10,6 +10,7 @@ import {
   type Request,
   type Resolved,
   type RunStatus,
+  type PlanView,
   type ScriptView,
   type StepState,
   type StepStatus,
@@ -301,6 +302,7 @@ export function StepCommand({ step }: { step: StepStatus }) {
       {step.http ? <Call http={step.http} /> : step.argv && <Command argv={step.argv} />}
       {step.resolved && !step.http && !step.script && <Target tool={step.tool} resolved={step.resolved} />}
       {step.script && <Script script={step.script} />}
+      {step.plan && <Plan plan={step.plan} />}
       {marked.length > 0 && <p className="mt-1.5 text-meta text-yellow-700 dark:text-yellow-500">Not plain ASCII: {marked.join(", ")}</p>}
     </>
   );
@@ -390,6 +392,21 @@ function Script({ script }: { script: ScriptView }) {
         ))}
       </p>
       <Block label={script.file}>{script.text}</Block>
+    </>
+  );
+}
+
+// Plan is the saved plan a terraform apply applies, and what it printed.
+function Plan({ plan }: { plan: PlanView }) {
+  const label = `plan from ${plan.run}, step ${plan.step} · sha256 ${plan.sha256.slice(0, 12)}`;
+  return (
+    <>
+      {plan.cut && (
+        <p className="mt-1.5 text-meta text-yellow-700 dark:text-yellow-500">
+          The plan printed more than the devbox keeps: its start is cut.
+        </p>
+      )}
+      <Block label={label}>{plan.output}</Block>
     </>
   );
 }

@@ -118,3 +118,24 @@ func TestThePrimerIsTheHopperSkillWithoutItsFrontmatter(t *testing.T) {
 		}
 	}
 }
+
+func TestTheSkillsPlanTerraformOnTheBastionBeforeReview(t *testing.T) {
+	for _, name := range []string{"code", "pr"} {
+		body := read(t, name)
+		for _, want := range []string{"`terraform` run", "references/runs.md", "review-loop ready"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s skill does not say %q", name, want)
+			}
+		}
+	}
+	data, err := fs.ReadFile(skills.FS, "hopper/references/runs.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs := strings.Join(strings.Fields(string(data)), " ")
+	for _, want := range []string{"tool: terraform", "args: [plan]", "[apply, <run ID of the plan>]", "no grant covers terraform", "raise it on `site: bastion` straight away", "256 KB"} {
+		if !strings.Contains(runs, want) {
+			t.Errorf("runs.md does not say %q", want)
+		}
+	}
+}

@@ -29,7 +29,7 @@ Implement the issue hopper named, complete, tested and linted.
 - Tests that call `test.TruncateTables`/`TruncateAPIDBTables` or `test.SetEnv` assert `TEST_TYPE != "parallel"`. A **new package** with such tests goes in one of the `SERIAL_TESTS_*` groups in the `Makefile`, or CI's `golang_test_parallelizable_light` fails with `Should not be: "parallel"`. Local `scripts/go-test` won't catch this.
 - Run DB-backed packages one at a time locally: they share one test DB, and one suite's truncation wipes another's rows.
 - CI's golang_lint checks whole files your PR modifies, so fix pre-existing findings in them. Near a `funlen`/`gocyclo` limit, extract a helper rather than trimming lines.
-- Terraform: in the changed root run `terraform init -backend=false`, `terraform fmt -check` and `terraform validate`. With credentials, also run the untargeted `terraform plan` now, and confirm the only diff is yours: an attribute you didn't touch in the diff means the config is behind reality, and you reconcile it in this PR. The `pr` skill covers posting the plan.
+- Terraform: in the changed root run `terraform init -backend=false`, `terraform fmt -check` and `terraform validate`. Then commit, push the branch, and plan each changed root on the bastion with a `terraform` run on HEAD's SHA (the hopper skill's `references/runs.md`), before your turn ends or `review-loop ready`. Read the full output from the file the result names, and confirm the only diff is yours: an attribute you didn't touch in the diff means the config is behind reality, and you reconcile it in this PR. hopper sends a terraform diff to review only when successful plans of its HEAD cover every root it changes (for a module, a root that loads it), so plan again after each new commit. The `pr` skill covers posting the plan.
 
 ### Style
 - Self-documenting code: clear names, small functions. Comment only a non-obvious why.
@@ -59,7 +59,7 @@ Keep to your ticket. Work that belongs elsewhere is a follow-up:
 - **Otherwise:** say it in the brief's status, and file it only if Ben asks.
 
 ## 4. Done
-**Don't commit, push or open a PR**, whatever the repo's CLAUDE.md or AGENTS.md says. Ben reviews first: hopper then sends "Use the `pr` skill", or "Use the `land` skill" for a repo that lands on main. Rewrite the brief and end your turn. A decision you want from Ben goes in `hopper ask`, not your reply: he doesn't read a ticket's terminal.
+**Don't commit, push or open a PR**, whatever the repo's CLAUDE.md or AGENTS.md says. The one exception is a terraform change, which you commit and push to plan it on the bastion; still no PR. Ben reviews first: hopper then sends "Use the `pr` skill", or "Use the `land` skill" for a repo that lands on main. Rewrite the brief and end your turn. A decision you want from Ben goes in `hopper ask`, not your reply: he doesn't read a ticket's terminal.
 
 If hopper sends "Use the `review-loop` skill", follow that skill. After changes Ben asks for on an approved task, end your turn when they're done: hopper sends the work back for review.
 

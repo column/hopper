@@ -45,7 +45,7 @@ func TestGrantLimitsNameTheRule(t *testing.T) {
 		{"unknown site", func(g *Grant) { g.Scope.Site = "moon" }, `scope.site "moon" does not exist`},
 		{"script", func(g *Grant) { g.Scope.Tool = "script" }, "tool script is never granted"},
 		{"http", func(g *Grant) { g.Scope.Tool = "http" }, "tool http is never granted"},
-		{"terraform", func(g *Grant) { g.Scope.Tool = "terraform" }, "every terraform apply is Ben's"},
+		{"terraform", func(g *Grant) { g.Scope.Tool = "terraform" }, "Ben approves every plan and apply"},
 		{"merges", func(g *Grant) { g.Scope.Tool = "gh" }, "merges are Ben's"},
 		{"helm", func(g *Grant) { g.Scope.Tool = "helm" }, `scope.tool "helm" cannot be granted`},
 		{"no tool", func(g *Grant) { g.Scope.Tool = "" }, "scope.tool is required"},

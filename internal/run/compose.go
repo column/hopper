@@ -101,10 +101,12 @@ func (s Step) compose(site Site, files map[string][]byte) (Command, error) {
 		return composeHTTP(site, s)
 	case ToolGH, ToolDepot:
 		return s.composeCI(site)
+	case ToolTerraform:
+		return s.composeTerraform(site)
 	case "":
-		return Command{}, validate.Errorf("tool is required: aws, kubectl, script, http, gh or depot")
+		return Command{}, validate.Errorf("tool is required: aws, kubectl, script, http, gh, depot or terraform")
 	default:
-		return Command{}, validate.Errorf("tool %q is not supported yet; use aws, kubectl, script, http, gh or depot", s.Tool)
+		return Command{}, validate.Errorf("tool %q is not supported yet; use aws, kubectl, script, http, gh, depot or terraform", s.Tool)
 	}
 }
 
@@ -182,7 +184,7 @@ func (s Step) onlyFields(allowed ...string) error {
 }
 
 func composeAWS(t Target, args Args) (Command, error) {
-	if err := requireEmpty(ToolAWS, map[string]string{"context": t.Context, "namespace": t.Namespace, "repo": t.Repo, "org": t.Org}); err != nil {
+	if err := requireEmpty(ToolAWS, map[string]string{"context": t.Context, "namespace": t.Namespace, "repo": t.Repo, "org": t.Org, "ref": t.Ref, "root": t.Root}); err != nil {
 		return Command{}, err
 	}
 	if err := checkTargetValue("profile", t.Profile, profilePattern, 128, "an AWS profile name"); err != nil {
@@ -224,7 +226,7 @@ func checkAWSArg(i int, arg string) error {
 }
 
 func composeKubectl(t Target, args Args) (Command, error) {
-	if err := requireEmpty(ToolKubectl, map[string]string{"profile": t.Profile, "region": t.Region, "repo": t.Repo, "org": t.Org}); err != nil {
+	if err := requireEmpty(ToolKubectl, map[string]string{"profile": t.Profile, "region": t.Region, "repo": t.Repo, "org": t.Org, "ref": t.Ref, "root": t.Root}); err != nil {
 		return Command{}, err
 	}
 	if err := checkTargetValue("context", t.Context, contextPattern, 253, "a kube context name"); err != nil {

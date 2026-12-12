@@ -53,7 +53,7 @@ steps:
 	if v.Method != "POST" || v.URL != "https://proxy/resources/datadog/api/v1/monitor/123/mute?scope=env%3Astaging" || v.Body != c.HTTP.Body {
 		t.Errorf("view = %+v", v)
 	}
-	if !ToolHTTP.Grantable() {
+	if !(Step{Tool: ToolHTTP}).Grantable() {
 		t.Error("an http step is never grantable; only scripts are")
 	}
 }

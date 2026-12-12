@@ -55,7 +55,7 @@ type Scope struct {
 var neverGranted = map[Tool]string{
 	"script":    "a script is shown in full and approved each time",
 	"http":      "an http step is approved each time",
-	"terraform": "every terraform apply is Ben's",
+	"terraform": "a plan runs the commit's providers with the bastion's admin roles, so Ben approves every plan and apply",
 	"gh":        "merges are Ben's",
 }
 

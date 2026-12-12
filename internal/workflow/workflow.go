@@ -55,6 +55,9 @@ type Deps struct {
 	// DocsDir holds the docs the daemon keeps, one directory per task. Empty
 	// means none are kept: review cards go out without a diff.
 	DocsDir string
+	// RunsDir keeps each run step's full output and a terraform plan's plan
+	// file, one directory per run. Empty means none are kept.
+	RunsDir string
 	// GH runs gh for the answers to PR cards: requesting reviewers and
 	// merging. Nil refuses them.
 	GH gh.Runner
@@ -105,6 +108,7 @@ type Service struct {
 	configWrite sync.Mutex
 	now         func() time.Time
 	docsDir     string
+	runsDir     string
 	stopSession func(ctx context.Context, sessionID, reason string) error
 	// worktreeChanged reports whether a checkout changed at or after a time.
 	worktreeChanged func(ctx context.Context, dir string, since time.Time) (bool, error)
@@ -141,7 +145,10 @@ type Service struct {
 	lastStart map[string]time.Time
 	// reviewerStarts counts each task's failed reviewer starts in a row.
 	reviewerStarts map[string]int
-	spareRetry     map[string]spareRetry
+	// planNudges is, per task, the problem the coder was last told stops
+	// its terraform change going to review.
+	planNudges map[string]string
+	spareRetry map[string]spareRetry
 	// started is when this daemon started; RecoverChats looks only at chats
 	// made before it.
 	started time.Time
@@ -173,6 +180,7 @@ func New(d Deps) *Service {
 		startSession:    d.StartSession,
 		startReviewer:   d.StartReviewer,
 		reviewerStarts:  map[string]int{},
+		planNudges:      map[string]string{},
 		replacing:       map[string]int{},
 		closing:         map[string]int{},
 		adoptSession:    d.AdoptSession,
@@ -192,6 +200,7 @@ func New(d Deps) *Service {
 		cfg:             d.Config,
 		configPath:      d.ConfigPath,
 		docsDir:         d.DocsDir,
+		runsDir:         d.RunsDir,
 		now:             d.Now,
 		deliveryWake:    make(chan struct{}, 1),
 		startWake:       make(chan struct{}, 1),
@@ -272,6 +281,9 @@ func (s *Service) RaiseRun(
 	sessionID string,
 	r run.Request,
 ) (*store.Request, error) {
+	if err := s.pinPlans(ctx, sessionID, &r); err != nil {
+		return nil, err
+	}
 	commands, err := r.Compose()
 	if err != nil {
 		return nil, err

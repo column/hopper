@@ -56,6 +56,8 @@ type fakeSite struct {
 	// different server, as if the kubeconfig changed between reads.
 	drift    bool
 	resolves int
+	// unresolvable, when set, is why no step resolves on the site.
+	unresolvable string
 }
 
 func (f *fakeSite) Name() run.Site { return f.name }
@@ -69,8 +71,11 @@ func (f *fakeSite) Resolve(
 ) (run.Resolved, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.unresolvable != "" {
+		return run.Resolved{}, errors.New(f.unresolvable)
+	}
 	switch step.Tool {
-	case run.ToolScript:
+	case run.ToolScript, run.ToolTerraform:
 		return run.Resolved{}, nil
 	case run.ToolHTTP:
 		return run.Resolved{URL: "https://internalappsproxy-service-live." + f.suffix + cmd.HTTP.ProxyPath()}, nil
@@ -264,6 +269,30 @@ type fakeDaemon struct {
 	// agent that is mid-turn does.
 	decideBlocks map[string]chan struct{}
 	decideCalls  map[string]int
+	// plans are the sealed plan files the devbox keeps, and outputs the
+	// outputs, by request ID.
+	plans   map[string][]byte
+	outputs map[string][]byte
+}
+
+func (d *fakeDaemon) PlanFile(_ context.Context, requestID string, _ int) ([]byte, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	data, ok := d.plans[requestID]
+	if !ok {
+		return nil, fmt.Errorf("plan of %s: %w", requestID, store.ErrNotFound)
+	}
+	return data, nil
+}
+
+func (d *fakeDaemon) RunOutput(_ context.Context, requestID string, _ int) ([]byte, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	data, ok := d.outputs[requestID]
+	if !ok {
+		return nil, fmt.Errorf("output of %s: %w", requestID, store.ErrNotFound)
+	}
+	return data, nil
 }
 
 func (d *fakeDaemon) UnfinishedRuns(context.Context) ([]workflow.RunView, error) {
@@ -308,19 +337,21 @@ func (d *fakeDaemon) DecideGrant(_ context.Context, requestID string, decision w
 }
 
 type harness struct {
-	t      *testing.T
-	ctx    context.Context
-	db     *sql.DB
-	log    *runlog.Log
-	site   *fakeSite
-	pci    *fakeSite
-	proxy  *fakeSite
-	ts     *fakeTailscale
-	daemon *fakeDaemon
-	svc    *Service
-	dir    string
-	stop   context.CancelFunc
-	done   chan struct{}
+	t     *testing.T
+	ctx   context.Context
+	db    *sql.DB
+	log   *runlog.Log
+	site  *fakeSite
+	pci   *fakeSite
+	proxy *fakeSite
+	// bastion is on no tailnet of the laptop's, as the real one.
+	bastion *fakeSite
+	ts      *fakeTailscale
+	daemon  *fakeDaemon
+	svc     *Service
+	dir     string
+	stop    context.CancelFunc
+	done    chan struct{}
 	// clock is the time a grant test moves, if it uses one.
 	clock *fakeClock
 }
@@ -340,20 +371,30 @@ func newHarness(t *testing.T, script ...scripted) *harness {
 	db := cursors.DB()
 	ts := &fakeTailscale{current: tailnet.Main, state: "Running"}
 	h := &harness{
-		t:      t,
-		ctx:    context.Background(),
-		db:     db,
-		ts:     ts,
-		site:   &fakeSite{name: run.SiteLaptop, tailnet: tailnet.Main, suffix: "tail3d4e4.ts.net", ts: ts, script: script, account: "111111111111", started: make(chan struct{}, 1)},
-		pci:    &fakeSite{name: run.SitePCI, tailnet: tailnet.PCI, suffix: "tail95b85b.ts.net", ts: ts, account: "767828725818", started: make(chan struct{}, 1)},
-		proxy:  &fakeSite{name: run.SiteProxy, tailnet: tailnet.Main, suffix: "tail3d4e4.ts.net", ts: ts, started: make(chan struct{}, 1)},
-		daemon: &fakeDaemon{},
-		dir:    dir,
-		log:    runlog.New(db),
+		t:       t,
+		ctx:     context.Background(),
+		db:      db,
+		ts:      ts,
+		site:    &fakeSite{name: run.SiteLaptop, tailnet: tailnet.Main, suffix: "tail3d4e4.ts.net", ts: ts, script: script, account: "111111111111", started: make(chan struct{}, 1)},
+		pci:     &fakeSite{name: run.SitePCI, tailnet: tailnet.PCI, suffix: "tail95b85b.ts.net", ts: ts, account: "767828725818", started: make(chan struct{}, 1)},
+		proxy:   &fakeSite{name: run.SiteProxy, tailnet: tailnet.Main, suffix: "tail3d4e4.ts.net", ts: ts, started: make(chan struct{}, 1)},
+		bastion: &fakeSite{name: run.SiteBastion, ts: ts, script: script, started: make(chan struct{}, 1)},
+		daemon:  &fakeDaemon{},
+		dir:     dir,
+		log:     runlog.New(db),
 	}
 	h.svc = h.newService()
 	h.start()
 	return h
+}
+
+func testPlans(t *testing.T) *run.PlanSealer {
+	t.Helper()
+	plans, err := run.NewPlanSealer([]byte("0123456789abcdef0123456789abcdef"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return plans
 }
 
 func (h *harness) newService() *Service {
@@ -362,13 +403,14 @@ func (h *harness) newService() *Service {
 		DB:             h.db,
 		Log:            h.log,
 		Daemon:         h.daemon,
-		Sites:          []site.Site{h.site, h.pci, h.proxy},
+		Sites:          []site.Site{h.site, h.pci, h.proxy, h.bastion},
 		RunsDir:        filepath.Join(h.dir, "runs"),
 		Changed:        func() {},
 		Tailscale:      h.ts,
 		SwitchRecord:   h.recordPath(),
 		Settings:       filepath.Join(h.dir, "settings.json"),
 		TailnetChanged: func(TailnetView) {},
+		Plans:          testPlans(h.t),
 	})
 	svc.progress = 10 * time.Millisecond
 	svc.switcher.poll = 5 * time.Millisecond
@@ -760,6 +802,9 @@ func TestDenyRecordsTheReasonAndRunsNothing(t *testing.T) {
 
 func TestARunThisLaptopCannotResolveCanOnlyBeDenied(t *testing.T) {
 	h := newHarness(t)
+	h.bastion.mu.Lock()
+	h.bastion.unresolvable = "hopper has not read the bastion's accounts and contexts yet"
+	h.bastion.mu.Unlock()
 	r := clustersThenNodes()
 	r.Site = run.SiteBastion
 	v := h.offer(r)

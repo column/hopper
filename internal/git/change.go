@@ -148,3 +148,29 @@ func Uncommitted(ctx context.Context, dir string) (bool, error) {
 	status, err := Output(ctx, dir, "status", "--porcelain", "--untracked-files=all")
 	return status != "", err
 }
+
+// UncommittedFiles are the changed and untracked files of the checkout at
+// dir, with a rename's both paths.
+func UncommittedFiles(ctx context.Context, dir string) ([]string, error) {
+	out, err := Run(ctx, dir, "status", "--porcelain", "-z", "--untracked-files=all")
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	fields := strings.Split(string(out), "\x00")
+	for i := 0; i < len(fields); i++ {
+		f := fields[i]
+		if len(f) < 4 {
+			continue
+		}
+		files = append(files, f[3:])
+		// A rename or copy is followed by the path it came from.
+		if f[0] == 'R' || f[0] == 'C' {
+			i++
+			if i < len(fields) && fields[i] != "" {
+				files = append(files, fields[i])
+			}
+		}
+	}
+	return files, nil
+}

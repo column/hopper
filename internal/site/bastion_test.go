@@ -560,6 +560,8 @@ func TestBastionWarnsWhenTimeIsShortOrAStepIsLong(t *testing.T) {
 	get := run.Command{Tool: run.ToolKubectl, Action: run.Action{Verb: "get"}}
 	script := run.Command{Tool: run.ToolScript, Argv: []string{"bash", "apply-all.sh"}}
 	stackWait := run.Command{Tool: run.ToolAWS, Action: run.Action{Service: "cloudformation", Operation: "wait"}}
+	apply := run.Command{Tool: run.ToolTerraform, Action: run.Action{Verb: run.TerraformApply}}
+	plan := run.Command{Tool: run.ToolTerraform, Action: run.Action{Verb: run.TerraformPlan}}
 	set := func(state BastionState, left time.Duration) {
 		h.b.mu.Lock()
 		h.b.state, h.b.expiresAt = state, h.clock().Add(left)
@@ -578,6 +580,8 @@ func TestBastionWarnsWhenTimeIsShortOrAStepIsLong(t *testing.T) {
 		{"a long step with time to spare", BastionUp, 30 * time.Minute, []run.Command{get, rollout}, ""},
 		{"a script (a terraform apply) near the end", BastionUp, 8 * time.Minute, []run.Command{script}, "A script can run long; the bastion stops in 8 minutes"},
 		{"a stack wait near the end", BastionUp, 10 * time.Minute, []run.Command{stackWait}, "aws cloudformation wait can run long"},
+		{"a terraform apply near the end", BastionUp, 14 * time.Minute, []run.Command{plan, apply}, "terraform apply can run long; the bastion stops in 14 minutes"},
+		{"a terraform plan near the end", BastionUp, 14 * time.Minute, []run.Command{plan}, ""},
 		{"a long step, no bastion up", BastionDown, 0, []run.Command{rollout}, ""},
 	}
 	for _, tt := range tests {

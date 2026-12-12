@@ -21,7 +21,7 @@ import (
 
 var runCmd = &cobra.Command{
 	Use:   "run -f <run.yaml>",
-	Short: "Ask Ben to run aws, kubectl, script, http, gh or depot steps for you, then end your turn",
+	Short: "Ask Ben to run aws, kubectl, script, http, gh, depot or terraform steps for you, then end your turn",
 	Long: `Ask Ben to run commands. The run is a YAML file of steps; see the hopper
 skill for the format. An aws or kubectl step is a tool, a target and an
 argument list: hopper turns it into an exact argument list with no shell, and
@@ -34,6 +34,10 @@ gh and depot run on the laptop only, and only rerun CI: gh takes
 [run, rerun, <run-id>] with an optional --failed and target.repo; depot takes
 [ci, retry, <run-id>, --failed, --workflow, <workflow-id>] with target.org,
 and [ci, workflow, show, <workflow-id>, --output, json] to find the run ID.
+
+terraform runs on the bastion only, with target repo (column/column), ref (a
+pushed commit's full SHA) and root: [plan] plans it and keeps the plan file on
+the devbox; [apply, <plan run ID>] applies exactly that saved plan.
 
 Limits: reason 300 characters, evidence 600, expected 160; 1 to 10 steps; 100
 arguments a step, 4096 bytes each; 5 attached files, 256 KB in total; an http

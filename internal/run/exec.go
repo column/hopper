@@ -74,6 +74,8 @@ type StepFiles struct {
 	Stdout string
 	Stderr string
 	Output string
+	// Plan is where a terraform plan step's plan file is kept.
+	Plan string
 }
 
 // Execution is how one step ran: its result, the end of its output, and the
@@ -123,6 +125,20 @@ func Execute(
 	close(done)
 	watching.Wait()
 	return Execution{Result: result, Tail: Tail(tail.String(), TailLimit), Err: err}
+}
+
+// SavePlan runs a terraform plan step, whose stdout is the saved plan file:
+// that goes to plan, and what terraform prints, on stderr, is the step's
+// output.
+func SavePlan(exec ExecFunc, plan io.Writer) ExecFunc {
+	return func(ctx context.Context, cmd Command, out Output) (ExecResult, error) {
+		return exec(ctx, cmd, Output{Stdout: plan, Stderr: out.Stdout})
+	}
+}
+
+// CreatePlanFile creates the file a plan step's plan file is written to.
+func CreatePlanFile(path string) (*os.File, error) {
+	return createOutputFile(path)
 }
 
 func createOutputFile(path string) (*os.File, error) {

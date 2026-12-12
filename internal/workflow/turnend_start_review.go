@@ -36,6 +36,14 @@ func (s *Service) startReview(ctx context.Context, sess *store.Session) (bool, e
 	if !changed {
 		return false, nil
 	}
+	plan, err := s.checkPlan(ctx, *t)
+	if err != nil {
+		slog.Warn("could not tell whether the diff needs a terraform plan; going on without one", "task", t.ID, "err", err)
+		plan = planCheck{}
+	}
+	if held, err := s.holdForPlan(ctx, *t, plan); err != nil || held {
+		return held, err
+	}
 	review, err := s.briefReview(ctx, t.ID)
 	if err != nil {
 		return false, err
@@ -87,7 +95,7 @@ func (s *Service) startReview(ctx context.Context, sess *store.Session) (bool, e
 			return err
 		}
 		return s.Queue(ctx, tx, store.Message{
-			TaskID: t.ID, Role: store.SessionRoleReview, Kind: MessageReviewKickoff, Body: reviewerKickoff(tk),
+			TaskID: t.ID, Role: store.SessionRoleReview, Kind: MessageReviewKickoff, Body: reviewerKickoff(tk) + plan.forReviewer(),
 		})
 	})
 	diff.settle(err)

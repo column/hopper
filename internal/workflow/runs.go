@@ -369,7 +369,7 @@ func (s *Service) deliverRun(ctx context.Context, requestID string) error {
 	if !waiting || !finished(v.Steps) {
 		return nil
 	}
-	msg := runFinished(v)
+	msg := runFinished(v, s.outputFiles(v))
 	if waiter, awaitingAck := s.takeWaiter(requestID); waiter != nil {
 		waiter <- msg
 		slog.Info("run result handed to hopper run --wait", "request", requestID, "session", v.SessionID)

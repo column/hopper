@@ -30,11 +30,15 @@ const (
 	// ToolGH and ToolDepot only rerun CI, and only on the laptop.
 	ToolGH    Tool = "gh"
 	ToolDepot Tool = "depot"
+	// ToolTerraform plans or applies one root of column/column on the
+	// bastion, at a pushed commit.
+	ToolTerraform Tool = "terraform"
 )
 
-// Grantable is whether a grant can ever cover a step of this tool. A script
-// is shown in full and approved every time.
-func (t Tool) Grantable() bool { return t != ToolScript }
+// Grantable is whether a grant can ever cover this step. A script is shown
+// in full and approved every time. So is every terraform step: a plan runs
+// the commit's providers and data sources with the bastion's admin roles.
+func (s Step) Grantable() bool { return s.Tool != ToolScript && s.Tool != ToolTerraform }
 
 type Request struct {
 	Site Site `json:"site" yaml:"site"`
@@ -64,6 +68,9 @@ type Step struct {
 	Resource string `json:"resource,omitempty" yaml:"resource"`
 	Path     string `json:"path,omitempty" yaml:"path"`
 	Body     Body   `json:"body,omitempty" yaml:"body"`
+	// Plan is the saved plan a terraform apply step applies. The daemon
+	// fills it in when the run is raised; a run file cannot set it.
+	Plan *PlanRef `json:"plan,omitempty" yaml:"-"`
 }
 
 type Target struct {
@@ -75,6 +82,10 @@ type Target struct {
 	Repo string `json:"repo,omitempty" yaml:"repo"`
 	// Org is depot's organization ID.
 	Org string `json:"org,omitempty" yaml:"org"`
+	// Ref is the pushed commit a terraform step plans or applies, and Root
+	// the directory in the repo it runs in.
+	Ref  string `json:"ref,omitempty" yaml:"ref"`
+	Root string `json:"root,omitempty" yaml:"root"`
 }
 
 type Args []string

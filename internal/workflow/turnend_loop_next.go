@@ -34,6 +34,14 @@ func (s *Service) loopNext(ctx context.Context, sess *store.Session) (bool, erro
 		return true, err
 	}
 	tk := s.ticketFor(ctx, *t)
+	plan, err := s.checkPlan(ctx, *t)
+	if err != nil {
+		slog.Warn("could not tell whether the diff needs a terraform plan; going on without one", "task", t.ID, "err", err)
+		plan = planCheck{}
+	}
+	if held, err := s.holdForPlan(ctx, *t, plan); err != nil || held {
+		return true, err
+	}
 	capped, busy := false, ""
 	err = s.store.InTx(ctx, func(tx store.Tx) error {
 		l, err := tx.GetLoop(ctx, sess.TaskID)
@@ -54,7 +62,7 @@ func (s *Service) loopNext(ctx context.Context, sess *store.Session) (bool, erro
 			capped, err = raiseOnce(ctx, tx, sess.TaskID, loopCapQuestion(tk, rounds, lastFeedback(events)))
 			return err
 		}
-		return s.queueRereview(ctx, tx, l)
+		return s.queueRereview(ctx, tx, l, plan)
 	})
 	if err != nil {
 		return true, err

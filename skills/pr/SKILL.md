@@ -26,12 +26,12 @@ Push with an upstream. After force-pushing, rebasing, or retargeting a PR, verif
 If the PR includes Terraform changes:
 - Fresh worktrees have no `.terraform` in the changed root. Instead of a full provider download, seed a cache from the main checkout: `export TF_PLUGIN_CACHE_DIR=$(mktemp -d) && cp -R <main-checkout>/<root>/.terraform/providers/registry.terraform.io "$TF_PLUGIN_CACHE_DIR/"`, then run `terraform init -backend=false` for validate-only work or a full `terraform init` when a plan is needed; only missing/newer providers from the lock file get downloaded. Do not symlink or reuse the main checkout's `.terraform` directly — its module/provider metadata can be stale for the worktree's config.
 - Run `terraform fmt -check` and `terraform validate` for the changed Terraform root.
-- Run `terraform plan -no-color` for the changed Terraform root when credentials/backend access are available. Always run the regular untargeted plan first; do not open with `-target`. Only fall back to a targeted plan if the untargeted plan surfaces unrelated drift or cannot cleanly complete (see below).
-- Add a PR comment with the `terraform plan -no-color` resource-level diff for the changed resources.
+- Push, then plan each changed root on the bastion with a `terraform` run on the pushed HEAD's SHA (the hopper skill's `references/runs.md`), before `review-loop ready`: hopper refuses review of a terraform diff without a successful plan of its HEAD. Plan again after every push.
+- Add a PR comment with the plan's resource-level diff for the changed resources, from the full-output file the run's result names.
 - If the full plan is very large, include the `Plan: ...` summary, every changed resource address, and the relevant attribute-level diff for each changed resource; do not post only the summary and resource list.
 - If a plan cannot be run, state the blocker explicitly in the PR body.
-- If an untargeted Terraform plan includes unrelated drift or cannot cleanly complete because of unrelated provider/profile access, run and post a supplemental targeted plan for only the changed resources. Clearly label it as targeted and keep the full-plan blocker or unrelated drift documented.
-- When giving apply guidance after targeted planning, prefer saving plan files with `terraform plan -out=...` and applying the saved plan file instead of recommending `terraform apply -target=...`.
+- If the plan includes unrelated drift, document it in the PR body beside the changed resources' diff.
+- An apply is a `terraform` run with `args: [apply, <the plan's run ID>]`: it applies exactly the saved plan Ben approves, never a new one.
 
 If the PR includes deploy Helm config changes in the column monorepo (any `deploy/<service>/helm/config/**`, `secrets.yaml`, or `values-*.yaml`):
 - Regenerate the checked-in K8s manifests with `columnctl releases generate-k8s-manifests --skip-confirmation` and commit the result.

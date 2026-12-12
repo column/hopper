@@ -188,6 +188,17 @@ func (s *Service) Ready(ctx context.Context, sessionID, note string) (*store.Loo
 	if err != nil {
 		return nil, err
 	}
+	t, err := s.store.GetTask(ctx, sess.TaskID)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := s.checkPlan(ctx, *t)
+	if err != nil {
+		return nil, err
+	}
+	if plan.Problem != "" {
+		return nil, validate.Errorf("%s", plan.Problem)
+	}
 	candidate, err := s.noteRebaseCandidate(ctx, sess.TaskID)
 	if err != nil {
 		return nil, err
@@ -264,7 +275,12 @@ func reviewersMove(ctx context.Context, tx store.Tx, taskID string) (*store.Loop
 
 // queueRereview sends the work back to the reviewer with the coder's note on
 // the round's feedback.
-func (s *Service) queueRereview(ctx context.Context, tx store.Tx, l *store.Loop) error {
+func (s *Service) queueRereview(
+	ctx context.Context,
+	tx store.Tx,
+	l *store.Loop,
+	plan planCheck,
+) error {
 	events, err := tx.CurrentLoopEvents(ctx, l.TaskID)
 	if err != nil {
 		return err
@@ -284,7 +300,7 @@ func (s *Service) queueRereview(ctx context.Context, tx store.Tx, l *store.Loop)
 	}
 	return s.Queue(ctx, tx, store.Message{
 		TaskID: l.TaskID, Role: store.SessionRoleReview, Kind: MessageLoopRereview,
-		Body: loopRereview(s.ticketOf(ctx, tx, l.TaskID), l.Round, s.config().Review.MaxRounds+l.Extended, note),
+		Body: loopRereview(s.ticketOf(ctx, tx, l.TaskID), l.Round, s.config().Review.MaxRounds+l.Extended, note) + plan.forReviewer(),
 	})
 }
 
@@ -333,8 +349,11 @@ func (s *Service) answerLoopCap(ctx context.Context, taskID string, option int) 
 		return err
 	}
 	var diff *diffSnapshot
+	var plan planCheck
 	if option != optionOneMore {
 		diff = s.takeDiff(ctx, taskID)
+	} else if plan, err = s.taskPlan(ctx, taskID); err != nil {
+		return err
 	}
 	err = s.store.InTx(ctx, func(tx store.Tx) error {
 		l, err := tx.GetLoop(ctx, taskID)
@@ -343,7 +362,7 @@ func (s *Service) answerLoopCap(ctx context.Context, taskID string, option int) 
 		}
 		if option == optionOneMore {
 			l.Extended++
-			return s.queueRereview(ctx, tx, l)
+			return s.queueRereview(ctx, tx, l, plan)
 		}
 		events, err := tx.CurrentLoopEvents(ctx, taskID)
 		if err != nil {

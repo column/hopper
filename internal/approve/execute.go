@@ -290,6 +290,14 @@ func (s *Service) runStep(
 		s.fail(record, job, "hopper: "+err.Error())
 		return
 	}
+	var plan io.WriteCloser
+	if step.TerraformMode() == run.TerraformPlan {
+		if plan, err = run.CreatePlanFile(files.Plan); err != nil {
+			s.fail(record, job, "hopper: "+err.Error())
+			return
+		}
+		defer plan.Close()
+	}
 	started := s.update(record, job.runID, func(e *runlog.Entry) {
 		e.State, e.StartedAt, e.Summary = store.RunRunning, s.now(), ""
 		e.Argv, e.Target, e.StdoutPath, e.StderrPath = cmd.Argv, target, files.Stdout, files.Stderr
@@ -303,6 +311,9 @@ func (s *Service) runStep(
 	if v.Run.Site == run.SitePCI {
 		scan = &tripwire{}
 		exec = scan.watch(site.Exec)
+	}
+	if plan != nil {
+		exec = run.SavePlan(exec, plan)
 	}
 	exe := run.Execute(ctx, exec, cmd, files, s.progress, func(tail string) {
 		s.update(record, job.runID, func(e *runlog.Entry) { e.Summary = screened(tail, scan) })
@@ -399,6 +410,9 @@ func (s *Service) prepare(
 	}
 	if v := v.Run.Steps[i].Classify(cmd); job.allowlisted && v.Class != pci.Allow {
 		return run.Command{}, nil, run.StepFiles{}, fmt.Errorf("the step started with no card but is no longer on the allow table: %s", v)
+	}
+	if cmd, err = s.attachPlan(ctx, v.Run.Steps[i], cmd); err != nil {
+		return run.Command{}, nil, run.StepFiles{}, err
 	}
 	target, err := s.sites[v.Run.Site].Resolve(ctx, v.Run.Steps[i], cmd)
 	if err != nil {
@@ -536,7 +550,7 @@ func (s *Service) update(
 
 func stepFiles(dir string, step int) run.StepFiles {
 	name := filepath.Join(dir, fmt.Sprintf("step-%d", step))
-	return run.StepFiles{Stdout: name + ".stdout", Stderr: name + ".stderr", Output: name + ".output"}
+	return run.StepFiles{Stdout: name + ".stdout", Stderr: name + ".stderr", Output: name + ".output", Plan: name + ".tfplan"}
 }
 
 func (s *Service) runDir(requestID string) string {
@@ -556,4 +570,28 @@ func resolvedJSON(r *run.Resolved) json.RawMessage {
 		return json.RawMessage("{}")
 	}
 	return data
+}
+
+// attachPlan sends a terraform apply step the plan file Ben approved: the
+// sealed file from the devbox, whose sha256 is in the step's arguments,
+// opened with this laptop's key.
+func (s *Service) attachPlan(
+	ctx context.Context,
+	step run.Step,
+	cmd run.Command,
+) (run.Command, error) {
+	if step.TerraformMode() != run.TerraformApply {
+		return cmd, nil
+	}
+	if step.Plan == nil {
+		return run.Command{}, errors.New("the daemon gave this apply no plan file")
+	}
+	sealed, err := s.openPlan(ctx, *step.Plan)
+	if err != nil {
+		return run.Command{}, err
+	}
+	files := maps.Clone(cmd.Files)
+	files[run.PlanFile] = sealed.Plan
+	cmd.Files = files
+	return cmd, nil
 }

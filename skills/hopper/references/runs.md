@@ -28,7 +28,7 @@ hopper validates the file and its error names the step, argument and rule; fix i
 
 - **`site`**: `laptop` (Ben's laptop), `bastion` (admin roles; waits for Ben to start the bastion), `pci` (the PCI account and `eks-pci-*` clusters; PCI targets must use it) or `proxy` (an internalappsproxy write as Ben). A profile can mean a different role per site: `staging` is read-only on the laptop and admin on the bastion.
 - **`summary`** (two or three short lines, 240 characters) heads Ben's card: what it does, why it is safe, what success looks like. Each step's **`title`** (60 characters) says in plain words what it does.
-- **`tool`** is `aws`, `kubectl`, `script` or `http`. `target` sets the profile and region, or the context and namespace; never set them in `args`. `args` is one list item per argument, with no shell: no quoting, pipes or `$(...)`.
+- **`tool`** is `aws`, `kubectl`, `script`, `http` or `terraform`. `target` sets the profile and region, or the context and namespace; never set them in `args`. `args` is one list item per argument, with no shell: no quoting, pipes or `$(...)`.
 - **`capture`** names a value in a step's JSON output (`kubectl` needs `[-o, json]`); later steps use it in `args` as `{{name}}`.
 - Steps run in order and stop at the first failure. Ben may leave steps out.
 - On `pci`, hopper refuses anything that reads card data, secrets or credentials or runs code in the cluster. Do not look for another way to read the same thing.
@@ -36,11 +36,29 @@ hopper validates the file and its error names the step, argument and rule; fix i
 
 **Script steps** are the escape hatch for loops and heredocs: list the files under `files:` and name the one to run in the step's `file:`. It runs as `bash <file>` in an empty directory with the files, on `laptop` or `bastion`. Ben reads every line and must approve every script run, so prefer plain steps and set profiles inside the script.
 
+**Terraform steps** (`site: bastion`) plan or apply one root of column/column at a pushed commit. The bastion checks the commit out in a worktree of `~/column`, runs `terraform init`, then:
+
+```yaml
+site: bastion
+summary: Plan the WAF rule change in prodv2.
+steps:
+  - title: Plan prodv2
+    tool: terraform
+    target: {repo: column/column, ref: <the full SHA of pushed HEAD>, root: terraform/prodv2}
+    args: [plan]
+```
+
+- `args: [plan]` runs `terraform plan -lock=false`. The devbox keeps the plan file sealed: it holds state you must not read. Ben approves every plan, since a plan runs the commit's providers with the bastion's admin roles; no grant covers terraform.
+- `args: [apply, <run ID of the plan>]`, with the same `target`, applies exactly that saved plan, after Ben reads its output on the card. The root needs a remote backend: the bastion lasts an hour, so local state would be lost. If the state moved since the plan, terraform refuses it; plan again.
+- Push first: the bastion fetches the commit from GitHub. The plan's full output is in the file the result names.
+
+A read the devbox role is denied, such as `wafv2 get-web-acl` or `check-capacity`, is denied on the laptop's ReadOnly SSO too: raise it on `site: bastion` straight away.
+
 **http steps** (`site: proxy`) are for writes: `method` (`POST`, `PUT`, `PATCH` or `DELETE`), `resource`, `path` and an optional JSON `body` as a quoted string. Read through internalappsproxy yourself.
 
 ## The result
 
-Each step's exit code, duration and the end of its output. The full output stays on Ben's laptop: to see more, raise a run that narrows it (a `--query`, a selector, `-o jsonpath`).
+Each step's exit code, duration and the end of its output. Its full output, up to 256 KB, is in the file on the devbox that the result names (a `pci` step's stays on Ben's laptop); to see more than that, raise a run that narrows it (a `--query`, a selector, `-o jsonpath`).
 
 - **Denied:** nothing ran. Don't raise the same run again without changing what he objected to.
 - **Unknown:** the laptop stopped mid-step, so it may have taken effect. Check the real state with a read before you propose it again.

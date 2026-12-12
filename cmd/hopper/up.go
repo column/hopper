@@ -39,6 +39,7 @@ const (
 	upStateFile      = "up.json"
 	cursorsFile      = "client.db"
 	runsDir          = "runs"
+	planKeyFile      = "plan.key"
 	bastionDir       = "bastion"
 	switchRecordFile = "tailnet-switch.json"
 	settingsFile     = "settings.json"
@@ -295,13 +296,18 @@ func openRuns(
 	changed func(),
 ) (*approve.Service, *runlog.Reporter, error) {
 	log := runlog.New(db)
-	reporter := runlog.NewReporter(log, daemon.ReportStep)
+	plans, err := run.LoadPlanSealer(filepath.Join(home, planKeyFile))
+	if err != nil {
+		return nil, nil, err
+	}
+	reporter := runlog.NewReporter(log, daemon.ReportStep, daemon.SaveRunFile, plans)
 	runs := approve.New(approve.Config{
 		DB:      db,
 		Log:     log,
 		Daemon:  daemon,
 		Sites:   sites,
 		RunsDir: filepath.Join(home, runsDir),
+		Plans:   plans,
 		Changed: func() {
 			reporter.Wake()
 			hub.RunsChanged()

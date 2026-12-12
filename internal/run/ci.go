@@ -33,7 +33,7 @@ var depotTargetFlags = map[string]string{
 }
 
 func composeGH(t Target, args Args) (Command, error) {
-	if err := requireEmpty(ToolGH, map[string]string{"profile": t.Profile, "region": t.Region, "context": t.Context, "namespace": t.Namespace, "org": t.Org}); err != nil {
+	if err := requireEmpty(ToolGH, map[string]string{"profile": t.Profile, "region": t.Region, "context": t.Context, "namespace": t.Namespace, "org": t.Org, "ref": t.Ref, "root": t.Root}); err != nil {
 		return Command{}, err
 	}
 	if err := checkTargetValue("repo", t.Repo, repoPattern, 200, "a GitHub repo like owner/name"); err != nil {
@@ -58,7 +58,7 @@ func composeGH(t Target, args Args) (Command, error) {
 }
 
 func composeDepot(t Target, args Args) (Command, error) {
-	if err := requireEmpty(ToolDepot, map[string]string{"profile": t.Profile, "region": t.Region, "context": t.Context, "namespace": t.Namespace, "repo": t.Repo}); err != nil {
+	if err := requireEmpty(ToolDepot, map[string]string{"profile": t.Profile, "region": t.Region, "context": t.Context, "namespace": t.Namespace, "repo": t.Repo, "ref": t.Ref, "root": t.Root}); err != nil {
 		return Command{}, err
 	}
 	if err := checkTargetValue("org", t.Org, depotOrg, 40, "a Depot organization ID"); err != nil {

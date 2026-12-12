@@ -163,7 +163,7 @@ func checkArgLimits(args Args) error {
 }
 
 func requireEmpty(tool Tool, fields map[string]string) error {
-	for _, name := range []string{"profile", "region", "context", "namespace", "repo", "org"} {
+	for _, name := range []string{"profile", "region", "context", "namespace", "repo", "org", "ref", "root"} {
 		if fields[name] != "" {
 			return validate.Errorf("target.%s does not apply to %s", name, tool)
 		}

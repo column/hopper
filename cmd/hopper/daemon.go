@@ -308,6 +308,7 @@ func runDaemon(
 		GHRead:     ghRead,
 		HTTPPort:   portOf(httpAddr),
 		DocsDir:    filepath.Join(home, "docs"),
+		RunsDir:    filepath.Join(home, "runs"),
 		Config:     cfg,
 		ConfigPath: cfgFile,
 		CritPort:   critics.Port,

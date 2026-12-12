@@ -69,7 +69,7 @@ steps:
 	if !slices.Equal(v.Files, want) {
 		t.Errorf("files = %v; want %v", v.Files, want)
 	}
-	if ToolScript.Grantable() {
+	if (Step{Tool: ToolScript}).Grantable() {
 		t.Error("a script step is grantable")
 	}
 }

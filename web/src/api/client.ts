@@ -465,6 +465,18 @@ export interface StepStatus {
   withheld?: boolean;
   // The grant that approved the step, if one did.
   run_grant_id?: string;
+  // The saved plan a terraform apply applies.
+  plan?: PlanView;
+}
+
+// PlanView is the plan a terraform apply applies, with what the plan
+// printed, as the devbox keeps it. cut is set when its start is gone.
+export interface PlanView {
+  run: string;
+  step: number;
+  sha256: string;
+  output: string;
+  cut?: boolean;
 }
 
 // RunStatus is a run as this laptop composed and resolved it.

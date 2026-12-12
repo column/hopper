@@ -71,8 +71,8 @@ const (
 
 // runFinished is the result of a run as the agent receives it: the outcome,
 // each step's exit code, duration and the end of its output, and where the
-// rest is.
-func runFinished(v RunView) string {
+// rest is: outputs are the files on the devbox that hold it, by step.
+func runFinished(v RunView, outputs map[int]string) string {
 	var b strings.Builder
 	b.WriteString(runHeadline(v))
 	b.WriteString("\n")
@@ -86,8 +86,11 @@ func runFinished(v RunView) string {
 		if tail := run.Tail(st.Summary, limit); tail != "" && !st.StartedAt.IsZero() {
 			b.WriteString("\n" + indent(tail))
 		}
+		if path := outputs[st.Step]; path != "" {
+			b.WriteString("\n" + indent("Full output: "+path))
+		}
 	}
-	b.WriteString("\n\n" + runFooter(v))
+	b.WriteString("\n\n" + runFooter(v, len(outputs) > 0))
 	return b.String()
 }
 
@@ -137,7 +140,7 @@ func stepOutcomeLine(st store.Run) string {
 	}
 }
 
-func runFooter(v RunView) string {
+func runFooter(v RunView, onDevbox bool) string {
 	ref := ""
 	for _, st := range v.Steps {
 		if st.OutputRef != "" {
@@ -145,7 +148,7 @@ func runFooter(v RunView) string {
 		}
 	}
 	text := fmt.Sprintf("`hopper runs show %s` prints these summaries again.", v.ID)
-	if ref == "" {
+	if ref == "" || onDevbox {
 		return text
 	}
 	return fmt.Sprintf("The full output is on Ben's laptop in %s, out of your reach. %s", ref, text)

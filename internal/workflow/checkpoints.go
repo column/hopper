@@ -170,7 +170,16 @@ func raiseBenCard(
 		if err != nil {
 			return "", err
 		}
-		review.Items = append([]request.Item{{Kind: request.ItemDiff, Title: doc.Title, DocID: doc.ID}}, review.Items...)
+		items := []request.Item{{Kind: request.ItemDiff, Title: doc.Title, DocID: doc.ID}}
+		if diff.plan != nil {
+			plan, err := tx.CreateDoc(ctx, store.Doc{ID: diff.plan.id, TaskID: taskID, Kind: store.DocMarkdown, Title: diff.plan.title, Path: diff.plan.path, Round: round})
+			if err != nil {
+				return "", err
+			}
+			diff.plan.used = true
+			items = append(items, request.Item{Kind: request.ItemDoc, Title: plan.Title, DocID: plan.ID})
+		}
+		review.Items = append(items, review.Items...)
 	}
 	if err := review.Validate(); err != nil {
 		return "", err

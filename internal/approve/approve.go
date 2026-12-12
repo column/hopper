@@ -7,7 +7,9 @@ package approve
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -51,6 +53,8 @@ func refused(format string, args ...any) error {
 
 type Daemon interface {
 	UnfinishedRuns(ctx context.Context) ([]workflow.RunView, error)
+	PlanFile(ctx context.Context, requestID string, step int) ([]byte, error)
+	RunOutput(ctx context.Context, requestID string, step int) ([]byte, error)
 	OpenGrants(ctx context.Context) ([]workflow.GrantView, error)
 	DecideGrant(ctx context.Context, requestID string, d workflow.GrantDecision) error
 }
@@ -75,6 +79,9 @@ type Config struct {
 	PCIAllowlist bool
 	// GrantsChanged is called whenever a grant or grant request changes.
 	GrantsChanged func()
+	// Plans seals terraform plan files for the devbox to keep, and opens
+	// them for an apply.
+	Plans *run.PlanSealer
 }
 
 type StepState string
@@ -149,6 +156,19 @@ type StepStatus struct {
 	Withheld bool `json:"withheld,omitempty"`
 	// RunGrantID is the grant that approved the step, if one did.
 	RunGrantID string `json:"run_grant_id,omitempty"`
+	// Plan is the saved plan a terraform apply applies, with the end of
+	// the plan's output.
+	Plan *PlanView `json:"plan,omitempty"`
+}
+
+type PlanView struct {
+	Run    string `json:"run"`
+	Step   int    `json:"step"`
+	SHA256 string `json:"sha256"`
+	// Output is what the plan printed, as the devbox keeps it. Cut is
+	// whether its start is gone, the output being over the devbox's limit.
+	Output string `json:"output"`
+	Cut    bool   `json:"cut,omitempty"`
 }
 
 type Service struct {
@@ -170,6 +190,12 @@ type Service struct {
 	grantReports  chan struct{}
 
 	executions sync.WaitGroup
+	refreshMu  sync.Mutex
+
+	plans       *run.PlanSealer
+	pmu         sync.Mutex
+	planOutputs map[run.PlanRef]string
+	planErrors  map[run.PlanRef]string
 
 	gmu           sync.Mutex
 	grantRequests map[string]workflow.GrantView
@@ -209,6 +235,9 @@ func New(cfg Config) *Service {
 		grantReports:  make(chan struct{}, 1),
 		grantRequests: map[string]workflow.GrantView{},
 		reporting:     map[string]*grantReport{},
+		plans:         cfg.Plans,
+		planOutputs:   map[run.PlanRef]string{},
+		planErrors:    map[run.PlanRef]string{},
 	}
 }
 
@@ -280,10 +309,15 @@ func (s *Service) Run(ctx context.Context) error {
 // he was shown it, whatever the daemon sends later. A run a live grant
 // covers is approved and started here.
 func (s *Service) Refresh(ctx context.Context) error {
+	// One refresh at a time, so an older read of the daemon's runs never
+	// replaces a newer one.
+	s.refreshMu.Lock()
+	defer s.refreshMu.Unlock()
 	runs, err := s.daemon.UnfinishedRuns(ctx)
 	if err != nil {
 		return err
 	}
+	s.fetchPlanOutputs(ctx, runs)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	candidates := maps.Clone(s.held)
@@ -713,6 +747,7 @@ func (s *Service) status(ctx context.Context, v workflow.RunView) (RunStatus, er
 		if i < len(commands) {
 			ss.describe(commands[i])
 		}
+		ss.Plan = s.planView(step)
 		e, ran := logged[i+1]
 		stoppedBy := firstUnsucceeded(st.Steps)
 		switch {
@@ -747,7 +782,7 @@ func newStepStatus(i int, step run.Step, state StepState) StepStatus {
 		Tool:           step.Tool,
 		Capture:        step.Capture,
 		Uses:           step.Uses(),
-		NeverGrantable: !step.Tool.Grantable(),
+		NeverGrantable: !step.Grantable(),
 		State:          state,
 	}
 }
@@ -788,6 +823,18 @@ func (s *Service) compose(ctx context.Context, v workflow.RunView) ([]run.Comman
 	if err != nil {
 		return nil, nil, err.Error()
 	}
+	for i, step := range v.Run.Steps {
+		if step.TerraformMode() != run.TerraformApply {
+			continue
+		}
+		if step.Plan == nil {
+			return commands, nil, fmt.Sprintf("step %d: the daemon gave this apply no plan file", i+1)
+		}
+		if _, ok := s.planOutput(*step.Plan); !ok {
+			return commands, nil, fmt.Sprintf("step %d: there is no verified output of plan %s to read of what it applies: %s",
+				i+1, step.Plan.Run, s.planProblem(*step.Plan))
+		}
+	}
 	st, ok := s.sites[v.Run.Site]
 	if !ok {
 		return commands, nil, fmt.Sprintf("site %s cannot run on this laptop yet", v.Run.Site)
@@ -827,4 +874,91 @@ func nextDecision(steps []StepStatus) int {
 		}
 	}
 	return 0
+}
+
+// planView shows the plan an apply step applies, with what the plan
+// printed as the devbox keeps it.
+func (s *Service) planView(step run.Step) *PlanView {
+	if step.TerraformMode() != run.TerraformApply || step.Plan == nil {
+		return nil
+	}
+	p := step.Plan
+	output, _ := s.planOutput(*p)
+	return &PlanView{Run: p.Run, Step: p.Step, SHA256: p.SHA256, Output: output, Cut: run.OutputWasCut([]byte(output))}
+}
+
+func (s *Service) planOutput(p run.PlanRef) (string, bool) {
+	s.pmu.Lock()
+	defer s.pmu.Unlock()
+	output, ok := s.planOutputs[p]
+	return output, ok
+}
+
+// planProblem is why the card of an apply of p has no plan output to show.
+func (s *Service) planProblem(p run.PlanRef) string {
+	s.pmu.Lock()
+	defer s.pmu.Unlock()
+	return cmp.Or(s.planErrors[p], "hopper has not fetched it from the devbox yet")
+}
+
+// fetchPlanOutputs reads from the devbox the output of each plan an apply
+// in runs applies, outside s.mu, and keeps it once the sealed plan Ben
+// would approve vouches for it: a card shows it, and cannot be approved
+// without it.
+func (s *Service) fetchPlanOutputs(ctx context.Context, runs []workflow.RunView) {
+	for _, v := range runs {
+		for _, step := range v.Run.Steps {
+			if step.TerraformMode() != run.TerraformApply || step.Plan == nil {
+				continue
+			}
+			p := *step.Plan
+			if _, ok := s.planOutput(p); ok {
+				continue
+			}
+			output, err := s.verifiedPlanOutput(ctx, p)
+			s.pmu.Lock()
+			if err != nil {
+				s.planErrors[p] = err.Error()
+			} else {
+				s.planOutputs[p] = string(output)
+				delete(s.planErrors, p)
+			}
+			s.pmu.Unlock()
+			if err != nil {
+				slog.Warn("no verified plan output for an apply's card; will retry", "request", v.ID, "plan", p.Run, "err", err)
+			}
+		}
+	}
+}
+
+func (s *Service) verifiedPlanOutput(ctx context.Context, p run.PlanRef) ([]byte, error) {
+	sealed, err := s.openPlan(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	output, err := s.daemon.RunOutput(ctx, p.Run, p.Step)
+	if err != nil {
+		return nil, fmt.Errorf("fetch the plan's output from the devbox: %w", err)
+	}
+	if err := sealed.CheckOutput(output); err != nil {
+		return nil, err
+	}
+	return output, nil
+}
+
+// openPlan fetches the sealed plan file p names from the devbox, checks it
+// is the one p pins, and opens it with this laptop's key.
+func (s *Service) openPlan(ctx context.Context, p run.PlanRef) (run.SealedPlan, error) {
+	data, err := s.daemon.PlanFile(ctx, p.Run, p.Step)
+	if err != nil {
+		return run.SealedPlan{}, fmt.Errorf("fetch the plan file of %s from the devbox: %w", p.Run, err)
+	}
+	sum := sha256.Sum256(data)
+	if got := hex.EncodeToString(sum[:]); got != p.SHA256 {
+		return run.SealedPlan{}, fmt.Errorf("the devbox's plan file of %s has sha256 %s, not %s, which Ben approved", p.Run, got, p.SHA256)
+	}
+	if s.plans == nil {
+		return run.SealedPlan{}, errors.New("this laptop has no plan key to open the plan file")
+	}
+	return s.plans.Open(p.Run, p.Step, data)
 }
