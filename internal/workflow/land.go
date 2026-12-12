@@ -104,8 +104,9 @@ func (s *Service) land(taskID string, repo config.Repo, chose string) checkpoint
 
 // Landed records that the coder landed the task's work on main as commit
 // rev, once origin's default branch has it. Without a deploy command that
-// ends the work, and Ben's close card is raised; with one, Deployed does,
-// and until then a fix landed after is recorded in its place.
+// ends the work, and Ben's close card is raised; with one, Deployed does. A
+// fix to work that landed is a change of its own: it goes back through
+// approval with hopper ready, and lands from stage landing again.
 func (s *Service) Landed(ctx context.Context, sessionID, rev string) (*store.Task, error) {
 	rev = strings.ToLower(strings.TrimSpace(rev))
 	if !commitID.MatchString(rev) {
@@ -118,9 +119,10 @@ func (s *Service) Landed(ctx context.Context, sessionID, rev string) (*store.Tas
 	switch {
 	case t.Stage == store.StageLanded && strings.HasPrefix(t.LandedSHA, rev):
 		return t, nil
-	case t.Stage == store.StageClosed || t.Stage == store.StageLanded && !relandable(*t, repo):
-		return nil, validate.Errorf("%s is in stage %s; hopper landed is for open work, "+
-			"or work landed and not yet deployed", t.ID, t.Stage)
+	case t.Stage == store.StageLanded:
+		return nil, validate.Errorf("%s", landedFixMessage(t.ID))
+	case t.Stage == store.StageClosed:
+		return nil, validate.Errorf("%s is in stage %s; hopper landed is for open work", t.ID, t.Stage)
 	case t.Worktree == "":
 		return nil, validate.Errorf("%s has no worktree to check the commit in", t.ID)
 	}
@@ -140,10 +142,8 @@ func (s *Service) Landed(ctx context.Context, sessionID, rev string) (*store.Tas
 			return nil, validate.Errorf("%s", landedInReview(sha))
 		}
 	}
-	if !relandable(*t, repo) {
-		if t, err = s.approvedToLand(ctx, *t, sha); err != nil {
-			return nil, err
-		}
+	if t, err = s.approvedToLand(ctx, *t, sha); err != nil {
+		return nil, err
 	}
 	closeCard, err := s.landedCloseCard(ctx, *t, repo, sha, repo.DeployCommand == "")
 	if err != nil {
@@ -175,13 +175,6 @@ func (s *Service) Landed(ctx context.Context, sessionID, rev string) (*store.Tas
 	}
 	slog.Info("task landed on main", "task", t.ID, "sha", sha, "deploys", repo.DeployCommand != "")
 	return landed, nil
-}
-
-// relandable is a task that landed and is to be deployed but is not yet,
-// whose coder landed a fix: its work is on main already, so the fix needs
-// no approval of its own.
-func relandable(t store.Task, repo config.Repo) bool {
-	return t.Stage == store.StageLanded && repo.DeployCommand != "" && t.DeployedAt.IsZero()
 }
 
 // approvedToLand refuses commit unless it is the change approved, and returns

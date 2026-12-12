@@ -40,7 +40,7 @@ hopper land check
 - Run the land command from the worktree's root, exactly as given. Check how it quotes the title first: a `"`, `` ` `` or `$` needs escaping, and make wants `$` written as `$$`.
 - It lists the files the commit changes, which should be only your ticket's, and prints the commit it landed (`landed <commit>`).
 - **If it refuses** (uncommitted files, HEAD not on top of origin/main, a push rejected because main moved): fix that and go back to step 2. A rebase onto a main that moved needs `hopper land check` again.
-- **If something you landed breaks:** it is on main already, so fix forward: commit the fix, then steps 2 to 4 again. The fix's commit is the one you report.
+- **If something you landed breaks:** it is on main already, so fix forward, but the fix is a new change, deployed or not. Commit it on top of what landed, run `hopper ready ben --summary "<what broke and what the fix does>"` (or `hopper ready review` for the agent review first), and end your turn. `hopper land check`, the land command and `hopper landed` all refuse a fix in stage landed until it is approved. Ben approving it sends you this skill again, and the fix lands from step 1 like any approved change. Never unset `HOPPER_SESSION` to get past the land command's check.
 - **If you're stuck after two tries:** ask Ben with `hopper ask`, with what you ran and what it printed, and end your turn.
 
 ### 5. Tell hopper it landed
@@ -60,7 +60,7 @@ hopper landed <commit>
   ```
 - Run the deploy command from the worktree's root. It may restart hopper's daemon; your session keeps running.
 - **If it succeeds:** rewrite the brief (step 7), then run `hopper deployed`, which ends the work. hopper then asks you for a retro, and raises Ben's close card after it.
-- **If it fails because of your change:** fix forward as in step 4, run `hopper landed <commit>` with the fix's commit, and deploy again.
+- **If it fails because of your change:** fix forward as in step 4: the fix goes to Ben with `hopper ready ben` before it lands. Don't run `hopper deployed` for the broken land.
 - **If it fails for anything else:** ask Ben with `hopper ask`, with what it printed, and end your turn.
 
 ### 7. All done

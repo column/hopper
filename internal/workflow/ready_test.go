@@ -178,7 +178,7 @@ func TestReadyMergeAndCloseRaiseBensCards(t *testing.T) {
 	_, err = h.readyFor(request.StageClose, "Done.")
 	wantInvalid(t, err, "nothing merged or landed")
 	_, err = h.readyFor(request.StageBen, "Done.")
-	wantInvalid(t, err, "hopper ready ben is for a task in stage coding or review")
+	wantInvalid(t, err, "hopper ready ben is for a task in stage coding, review or landed")
 
 	save := func(state store.PRState) {
 		t.Helper()
@@ -259,6 +259,21 @@ func TestReadyCloseAfterLanding(t *testing.T) {
 	if c.Landed == nil || c.Landed.SHA != sha || !c.Landed.Deployed ||
 		c.Comment != "Landed on main in https://github.com/column/hopper/commit/"+sha+".\n\nLanded the rename." {
 		t.Errorf("close card = %+v", c)
+	}
+	task, err := h.store.GetTask(h.ctx, h.task.ID)
+	if err != nil || task.Stage != store.StageLanded || task.LandedSHA != sha || task.DeployedAt.IsZero() {
+		t.Fatalf("task after ready close = %+v, %v; want it still landed and deployed", task, err)
+	}
+	again, err := h.readyFor(request.StageClose, "Landed the rename, again.")
+	if err != nil {
+		t.Fatalf("ready close again: %v", err)
+	}
+	open := h.open()
+	if len(open) != 1 || open[0].ID != again {
+		t.Fatalf("open = %+v, want only the second close card", open)
+	}
+	if c := payloadOf[request.Close](t, open[0]); c.Landed == nil || c.Landed.SHA != sha {
+		t.Errorf("second close card = %+v, want it for %s", c.Landed, sha)
 	}
 }
 

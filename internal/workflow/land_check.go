@@ -73,6 +73,8 @@ func (s *Service) LandCheck(ctx context.Context, sessionID string) (*LandCheck, 
 		return nil, err
 	}
 	switch {
+	case t.Stage == store.StageLanded:
+		return nil, validate.Errorf("%s", landedFixMessage(t.ID))
 	case t.Stage != store.StageLanding:
 		return nil, validate.Errorf("%s is in stage %s; hopper land check is for work sent to land", t.ID, t.Stage)
 	case t.Worktree == "":
@@ -93,6 +95,15 @@ func (s *Service) LandCheck(ctx context.Context, sessionID string) (*LandCheck, 
 		return nil, validate.Errorf("HEAD carries no change from origin's default branch; there is nothing to land")
 	}
 	return s.checkLanding(ctx, *t, now, "")
+}
+
+// landedFixMessage refuses a fix to work that landed, deployed or not: it is
+// a change of its own, which Ben or the reviewer approves before it lands.
+func landedFixMessage(taskID string) string {
+	return taskID + " already landed, so a fix forward is a new change to approve. " +
+		"Commit it, run `hopper ready ben --summary \"<what the fix does and why>\"` " +
+		"(or `hopper ready review` for the agent review first), and end your turn: " +
+		"hopper sends you the land skill again once the fix is approved. Do not land or deploy it before then."
 }
 
 // checkLanding compares the change now with the task's approval, and starts

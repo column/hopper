@@ -154,10 +154,8 @@ func TestLandedThenDeployedRaisesTheCloseCard(t *testing.T) {
 		t.Errorf("landed again = %v, %v; want the same task", again, err)
 	}
 	fix := o.Commit("main", "ENG-1: fix the deploy", map[string]string{"feature.txt": "y\n"})
-	if refixed, err := h.flow.Landed(h.ctx, h.sess.ID, fix); err != nil || refixed.LandedSHA != fix {
-		t.Fatalf("a fix landed before the deploy = %v, %v; want it recorded", refixed, err)
-	}
-	sha = fix
+	_, err = h.flow.Landed(h.ctx, h.sess.ID, fix)
+	wantInvalid(t, err, "a fix forward is a new change to approve")
 
 	deployed, err := h.flow.Deployed(h.ctx, h.sess.ID)
 	if err != nil {
@@ -187,7 +185,7 @@ func TestLandedThenDeployedRaisesTheCloseCard(t *testing.T) {
 	}
 	later := o.Commit("main", "ENG-1: after the deploy", nil)
 	_, err = h.flow.Landed(h.ctx, h.sess.ID, later)
-	wantInvalid(t, err, "or work landed and not yet deployed")
+	wantInvalid(t, err, "a fix forward is a new change to approve")
 }
 
 func TestLandedWithoutADeployCommandRaisesTheCloseCard(t *testing.T) {
@@ -216,7 +214,7 @@ func TestLandedWithoutADeployCommandRaisesTheCloseCard(t *testing.T) {
 	wantInvalid(t, err, "has no deploy command")
 	fix := o.Commit("main", "ENG-1: fix", nil)
 	_, err = h.flow.Landed(h.ctx, h.sess.ID, fix)
-	wantInvalid(t, err, "is in stage landed")
+	wantInvalid(t, err, "a fix forward is a new change to approve")
 	if stage := h.stage(); stage != store.StageLanded {
 		t.Errorf("stage = %s, want landed", stage)
 	}

@@ -23,6 +23,9 @@ your last one raised.
   merge    raises the card where Ben merges the open PR
   close    raises the card where Ben closes the task, once it merged or landed
 
+For work that already landed on main, coding, review and ben send a fix
+forward back through approval; it lands as its own commit once approved.
+
 ben, merge and close need --summary (at most 400 characters). Options are for
 ben, at most 4, each "Label=>action": the label is what Ben clicks (at most 40
 characters), the action a lowercase word. land and pr let you land on main or

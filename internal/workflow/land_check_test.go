@@ -399,3 +399,144 @@ func runGit(dir string, args ...string) (string, error) {
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
+
+// landedAndDeployed lands the approved edit and deploys it, with its retro
+// taken, as a task whose fix forward is found after the deploy.
+func (h *harness) landedAndDeployed(o *gitorigin.Origin) string {
+	h.t.Helper()
+	h.approvedEdit(o, "5\n", "five\n")
+	h.rebase(o, "")
+	h.landCheck()
+	sha := h.landHead(o)
+	if _, err := h.flow.Landed(h.ctx, h.sess.ID, sha); err != nil {
+		h.t.Fatalf("landed: %v", err)
+	}
+	if _, err := h.flow.Deployed(h.ctx, h.sess.ID); err != nil {
+		h.t.Fatalf("deployed: %v", err)
+	}
+	takeRetro(h.t, h.store, h.flow, h.task.ID, nil)
+	return sha
+}
+
+func (h *harness) commitFix(o *gitorigin.Origin) {
+	h.t.Helper()
+	h.write(o, "fix.txt", "fixed\n")
+	o.Git(o.Clone, "add", "--all")
+	o.Git(o.Clone, "commit", "--quiet", "-m", "ENG-1: fix")
+}
+
+func TestAFixToDeployedWorkLandsOnceBenApprovesIt(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	o := h.landsOnMain(landsAndDeploys)
+	first := h.landedAndDeployed(o)
+	h.commitFix(o)
+
+	_, err := h.flow.LandCheck(h.ctx, h.sess.ID)
+	wantInvalid(t, err, "already landed, so a fix forward is a new change to approve")
+
+	id, err := h.readyFor(request.StageBen, "The deploy broke the bastion run; this fixes it.")
+	if err != nil {
+		t.Fatalf("ready ben from stage landed: %v", err)
+	}
+	task, err := h.store.GetTask(h.ctx, h.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task.Stage != store.StageReview || task.LandedSHA != "" || !task.DeployedAt.IsZero() || task.HeldClose != "" {
+		t.Errorf("task = %s landed %q deployed %v held %q; want review with the first land forgotten",
+			task.Stage, task.LandedSHA, task.DeployedAt, task.HeldClose)
+	}
+	if open := h.open(); len(open) != 1 || open[0].ID != id {
+		t.Errorf("open = %+v, want only the fix's card, the first land's close card cancelled", open)
+	}
+	if r := payloadOf[request.Review](t, h.open()[0]); !r.Lands {
+		t.Errorf("fix card = %+v, want it to land on main", r)
+	}
+
+	h.answer(id, 1)
+	if pending := h.pending(store.SessionRoleMain); len(pending) == 0 || pending[len(pending)-1].Kind != MessageLand ||
+		strings.Contains(pending[len(pending)-1].Body, first) {
+		t.Errorf("pending = %+v, want the land skill for the fix", pending)
+	}
+	if check := h.landCheck(); !check.Approved || check.Message != landApproved {
+		t.Fatalf("check = %+v, want the fix approved to land", check)
+	}
+	fix := h.landHead(o)
+	landed, err := h.flow.Landed(h.ctx, h.sess.ID, fix)
+	if err != nil || landed.Stage != store.StageLanded || landed.LandedSHA != fix {
+		t.Fatalf("landed the fix = %+v, %v", landed, err)
+	}
+	if _, err := h.flow.Deployed(h.ctx, h.sess.ID); err != nil {
+		t.Fatalf("deployed the fix: %v", err)
+	}
+	h.coderTurn()
+	open := h.open()
+	if len(open) != 1 || open[0].Type != store.RequestClose {
+		t.Fatalf("open = %+v, want the fix's close card, without a second retro", open)
+	}
+	if c := payloadOf[request.Close](t, open[0]); c.Landed == nil || c.Landed.SHA != fix {
+		t.Errorf("close card = %+v, want it for the fix %s", c.Landed, fix)
+	}
+}
+
+func TestAFixToWorkNotYetDeployedLandsOnlyOnceApproved(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	o := h.landsOnMain(landsAndDeploys)
+	h.approvedEdit(o, "5\n", "five\n")
+	h.rebase(o, "")
+	h.landCheck()
+	if _, err := h.flow.Landed(h.ctx, h.sess.ID, h.landHead(o)); err != nil {
+		t.Fatalf("landed: %v", err)
+	}
+
+	h.commitFix(o)
+	_, err := h.flow.LandCheck(h.ctx, h.sess.ID)
+	wantInvalid(t, err, "a fix forward is a new change to approve")
+	unapproved := h.landHead(o)
+	_, err = h.flow.Landed(h.ctx, h.sess.ID, unapproved)
+	wantInvalid(t, err, "a fix forward is a new change to approve")
+	if task, err := h.store.GetTask(h.ctx, h.task.ID); err != nil || task.LandedSHA == unapproved {
+		t.Fatalf("task = %+v, %v; want the unapproved fix not recorded", task, err)
+	}
+
+	h.write(o, "fix.txt", "fixed again\n")
+	o.Git(o.Clone, "commit", "--quiet", "--all", "-m", "ENG-1: fix again")
+	id, err := h.readyFor(request.StageBen, "The deploy failed; this fixes it.")
+	if err != nil {
+		t.Fatalf("ready ben: %v", err)
+	}
+	h.answer(id, 1)
+	if check := h.landCheck(); !check.Approved || check.Message != landApproved {
+		t.Fatalf("check = %+v, want the approved fix to land", check)
+	}
+	fix := h.landHead(o)
+	if landed, err := h.flow.Landed(h.ctx, h.sess.ID, fix); err != nil || landed.LandedSHA != fix {
+		t.Fatalf("landed the approved fix = %+v, %v", landed, err)
+	}
+	if _, err := h.flow.Deployed(h.ctx, h.sess.ID); err != nil {
+		t.Fatalf("deployed: %v", err)
+	}
+}
+
+func TestAFixToLandedWorkWithNoDeployGoesToBen(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	o := h.landsOnMain(landsOnly)
+	h.approvedEdit(o, "5\n", "five\n")
+	h.rebase(o, "")
+	h.landCheck()
+	if _, err := h.flow.Landed(h.ctx, h.sess.ID, h.landHead(o)); err != nil {
+		t.Fatalf("landed: %v", err)
+	}
+	h.commitFix(o)
+	_, err := h.flow.LandCheck(h.ctx, h.sess.ID)
+	wantInvalid(t, err, "hopper ready ben")
+	if _, err := h.readyFor(request.StageReview, ""); err != nil {
+		t.Fatalf("ready review from stage landed: %v", err)
+	}
+	if stage := h.stage(); stage != store.StageReview {
+		t.Errorf("stage = %s, want review", stage)
+	}
+}

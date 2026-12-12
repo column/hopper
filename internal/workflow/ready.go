@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/column/hopper/internal/git"
 	"github.com/column/hopper/internal/request"
@@ -119,6 +120,11 @@ func (s *Service) readyFor(ctx context.Context, c ReadyCall) (string, error) {
 		}
 		if err := cancelReadyCards(ctx, tx, t.ID); err != nil {
 			return err
+		}
+		if c.Stage == request.StageCoding || c.Stage == request.StageReview || c.Stage == request.StageBen {
+			if err := reopenLanded(ctx, tx, *cur); err != nil {
+				return err
+			}
 		}
 		l, err := tx.GetLoop(ctx, t.ID)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -254,11 +260,12 @@ func (s *Service) readyTask(ctx context.Context, c ReadyCall) (*store.Task, *sto
 }
 
 // readyFrom is the task stages each ready stage may be called from. Changes
-// to a PR are pushed to it in stage pr; landed work is fixed by landing again.
+// to a PR are pushed to it in stage pr. A fix to landed work goes through
+// review again, and lands once it is approved.
 var readyFrom = map[request.ReadyStage][]store.Stage{
-	request.StageCoding: {store.StageCoding, store.StageReview, store.StageLanding},
-	request.StageReview: {store.StageCoding, store.StageReview},
-	request.StageBen:    {store.StageCoding, store.StageReview},
+	request.StageCoding: {store.StageCoding, store.StageReview, store.StageLanding, store.StageLanded},
+	request.StageReview: {store.StageCoding, store.StageReview, store.StageLanded},
+	request.StageBen:    {store.StageCoding, store.StageReview, store.StageLanded},
 	request.StageMerge:  {store.StagePR},
 	request.StageClose:  {store.StagePR, store.StageLanded},
 }
@@ -348,6 +355,25 @@ func cancelReadyCards(ctx context.Context, tx store.Tx, taskID string) error {
 		slog.Info("a ready card was replaced", "task", taskID, "request", r.ID, "type", r.Type)
 	}
 	return nil
+}
+
+// reopenLanded forgets that task t landed, when its coder sends a fix to
+// landed work back through review: the fix lands, and is deployed, as its own
+// commit, and the close card held for the landed commit no longer applies.
+func reopenLanded(ctx context.Context, tx store.Tx, t store.Task) error {
+	if t.Stage != store.StageLanded {
+		return nil
+	}
+	_, err := tx.UpdateTask(ctx, t.ID, func(t *store.Task) error {
+		t.LandedSHA = ""
+		t.DeployedAt = time.Time{}
+		t.HeldClose = ""
+		return nil
+	})
+	if err == nil {
+		slog.Info("the coder sent a fix to landed work back through review", "task", t.ID, "was", t.LandedSHA)
+	}
+	return err
 }
 
 func toStage(ctx context.Context, tx store.Tx, taskID string, stage store.Stage) error {
