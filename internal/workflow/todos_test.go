@@ -45,15 +45,17 @@ func TestAnAgentKeepsItsTodosThroughTheirStates(t *testing.T) {
 		"start a started todo": func() error { _, err := h.flow.StartTodo(h.ctx, h.sess.ID, page.ID); return err }(),
 		"drop without reason":  func() error { _, err := h.flow.DropTodo(h.ctx, h.sess.ID, page.ID, " "); return err }(),
 		"two lines":            func() error { _, err := h.flow.AddTodo(h.ctx, h.sess.ID, "a\nb", ""); return err }(),
-		"too long": func() error {
-			_, err := h.flow.AddTodo(h.ctx, h.sess.ID, strings.Repeat("x", TodoLimit+1), "")
-			return err
-		}(),
-		"dropped on add": func() error { _, err := h.flow.AddTodo(h.ctx, h.sess.ID, "x", store.TodoDropped); return err }(),
+		"empty":                func() error { _, err := h.flow.AddTodo(h.ctx, h.sess.ID, " ", ""); return err }(),
+		"dropped on add":       func() error { _, err := h.flow.AddTodo(h.ctx, h.sess.ID, "x", store.TodoDropped); return err }(),
 	} {
 		if !errors.Is(err, validate.ErrInvalid) {
 			t.Errorf("%s: %v, want refused", name, err)
 		}
+	}
+
+	long := strings.Repeat("x", 500)
+	if got, err := h.flow.AddTodo(h.ctx, h.sess.ID, long, ""); err != nil || got.Text != long {
+		t.Errorf("long todo: %v, want it kept whole", err)
 	}
 
 	reviewer := h.newSession(store.SessionRoleReview)

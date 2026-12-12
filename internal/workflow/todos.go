@@ -13,8 +13,6 @@ import (
 const MessageTodoAdded store.MessageKind = "todo_added"
 
 const (
-	// TodoLimit is a todo's length: one product-level step, on one line.
-	TodoLimit = 120
 	// NoteLimit is the length of what finishing a todo showed, or why it was
 	// dropped.
 	NoteLimit = 300
@@ -55,7 +53,7 @@ func (s *Service) AddBensTodo(ctx context.Context, taskID, text string) (*store.
 
 func (s *Service) addTodo(ctx context.Context, taskID, text string, by store.TodoBy, state store.TodoState) (*store.Todo, error) {
 	text = strings.TrimSpace(text)
-	if err := oneLine("todo", text, TodoLimit); err != nil {
+	if err := oneLine("todo", text, 0); err != nil {
 		return nil, err
 	}
 	var added *store.Todo
@@ -174,9 +172,16 @@ func openTodos(todos []store.Todo) int {
 	return n
 }
 
+// oneLine checks value is set and on one line, and within limit characters
+// when limit is above 0.
 func oneLine(name, value string, limit int) error {
-	if err := validate.Text(name, value, limit); err != nil {
-		return err
+	if strings.TrimSpace(value) == "" {
+		return validate.Errorf("%s is required", name)
+	}
+	if limit > 0 {
+		if err := validate.OptionalText(name, value, limit); err != nil {
+			return err
+		}
 	}
 	if strings.ContainsAny(value, "\r\n") {
 		return validate.Errorf("%s is one line; put detail in the brief's status", name)
