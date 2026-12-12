@@ -1,6 +1,9 @@
-// Package fakelinear is an in-process Linear GraphQL server that answers the
-// operations hopper's client sends, by operation name, from issues and
-// projects a test sets up. It records every operation and every state move.
+// Package fakelinear is a Linear GraphQL server that answers the operations
+// hopper's client sends, by operation name, from issues and projects a test
+// sets up. It records every operation and every state move. New runs it
+// in-process for a test; Open runs it over a JSON state file, as the
+// fakelinear command does for a scratch daemon, with a control API under
+// /fake/ for adding issues, moving them and commenting.
 package fakelinear
 
 import (
@@ -24,42 +27,42 @@ import (
 // block it, and Related those related to it in some other way. NotMine marks
 // an issue assigned to someone other than the key's user.
 type Issue struct {
-	ID          string
-	Identifier  string
-	Title       string
-	Description string
-	State       string
-	Labels      []string
-	Parent      string
-	Project     string
-	BlockedBy   []string
-	Related     []string
-	NotMine     bool
+	ID          string   `json:"id"`
+	Identifier  string   `json:"identifier"`
+	Title       string   `json:"title"`
+	Description string   `json:"description,omitempty"`
+	State       string   `json:"state"`
+	Labels      []string `json:"labels,omitempty"`
+	Parent      string   `json:"parent,omitempty"`
+	Project     string   `json:"project,omitempty"`
+	BlockedBy   []string `json:"blocked_by,omitempty"`
+	Related     []string `json:"related,omitempty"`
+	NotMine     bool     `json:"not_mine,omitempty"`
 	// DueDate is the YYYY-MM-DD day the issue is due, if it has one.
-	DueDate  string
-	Comments []Comment
+	DueDate  string    `json:"due_date,omitempty"`
+	Comments []Comment `json:"comments,omitempty"`
 }
 
 // Comment is a comment on an issue. Mine marks one written by the key's own
 // user, Viewer; Author names anyone else.
 type Comment struct {
-	ID     string
-	Author string
+	ID     string `json:"id"`
+	Author string `json:"author,omitempty"`
 	// UserID is the author's user ID; empty is one made from Author.
-	UserID    string
-	Body      string
-	Bot       bool
-	Mine      bool
-	CreatedAt time.Time
+	UserID    string    `json:"user_id,omitempty"`
+	Body      string    `json:"body"`
+	Bot       bool      `json:"bot,omitempty"`
+	Mine      bool      `json:"mine,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // Viewer is the user the fake's API key belongs to.
 var Viewer = struct{ ID, Name string }{ID: "user-me", Name: "Ben Doyle"}
 
 type Project struct {
-	ID     string
-	SlugID string
-	Name   string
+	ID     string `json:"id"`
+	SlugID string `json:"slug_id"`
+	Name   string `json:"name"`
 }
 
 // Move is one state change a client asked for.
@@ -90,11 +93,19 @@ var stateTypes = map[string]string{
 	"Validation":  "completed",
 	"Done":        "completed",
 	"Canceled":    "canceled",
+	"Duplicate":   "canceled",
 }
 
 type Server struct {
-	t   testing.TB
-	srv *httptest.Server
+	// fatalf fails the test on a setup mistake; Open's server has none, and
+	// its control API returns the error instead.
+	fatalf func(format string, args ...any)
+	srv    *httptest.Server
+	// path is the state file Open loads and every change is saved to.
+	path string
+	// saved is the state file's last contents, which a failed change goes
+	// back to.
+	saved []byte
 
 	mu          sync.Mutex
 	issues      []*Issue
@@ -119,26 +130,47 @@ const (
 
 // New starts a fake that stops when the test ends.
 func New(t testing.TB) *Server {
-	s := &Server{t: t}
-	s.srv = httptest.NewServer(http.HandlerFunc(s.serve))
+	s := &Server{fatalf: t.Fatalf}
+	s.srv = httptest.NewServer(s)
 	t.Cleanup(s.srv.Close)
 	return s
 }
 
+// URL is New's server's base URL.
 func (s *Server) URL() string { return s.srv.URL }
+
+func (s *Server) must(err error) {
+	if err != nil {
+		s.fatalf("%v", err)
+	}
+}
 
 // AddIssue adds an issue, giving it an ID and Todo when they are empty.
 func (s *Server) AddIssue(i Issue) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	_, err := s.addIssue(i)
+	s.must(err)
+}
+
+// addIssue adds an issue, giving it the next identifier, an ID and Todo when
+// they are empty.
+func (s *Server) addIssue(i Issue) (*Issue, error) {
+	if i.Identifier == "" {
+		i.Identifier = fmt.Sprintf("%s-%d", teamKey, s.nextNumber())
+	}
+	i.Identifier = strings.ToUpper(i.Identifier)
 	if i.ID == "" {
 		i.ID = "issue-" + strings.ToLower(i.Identifier)
+	}
+	if s.issue(i.Identifier) != nil || s.issueByID(i.ID) != nil {
+		return nil, fmt.Errorf("fakelinear: %s already exists", i.Identifier)
 	}
 	if i.State == "" {
 		i.State = "Todo"
 	}
 	if _, ok := stateTypes[i.State]; !ok {
-		s.t.Fatalf("fakelinear: unknown state %q", i.State)
+		return nil, fmt.Errorf("fakelinear: unknown state %q", i.State)
 	}
 	comments := i.Comments
 	i.Comments = nil
@@ -146,13 +178,20 @@ func (s *Server) AddIssue(i Issue) {
 	for _, c := range comments {
 		s.addComment(&i, c)
 	}
+	return &i, nil
 }
 
 // AddLabel makes a workspace label that issues can be created with.
 func (s *Server) AddLabel(name string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.labels = append(s.labels, name)
+	s.addLabel(name)
+}
+
+func (s *Server) addLabel(name string) {
+	if !slices.Contains(s.labels, name) {
+		s.labels = append(s.labels, name)
+	}
 }
 
 // Issue is an issue as the fake has it now.
@@ -215,7 +254,8 @@ func (s *Server) AddComment(identifier string, c Comment) string {
 	defer s.mu.Unlock()
 	i := s.issue(identifier)
 	if i == nil {
-		s.t.Fatalf("fakelinear: no issue %s", identifier)
+		s.fatalf("fakelinear: no issue %s", identifier)
+		return ""
 	}
 	return s.addComment(i, c).ID
 }
@@ -254,11 +294,16 @@ func (s *Server) Comments(identifier string) []Comment {
 func (s *Server) update(identifier string, f func(*Issue)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.must(s.updateLocked(identifier, f))
+}
+
+func (s *Server) updateLocked(identifier string, f func(*Issue)) error {
 	i := s.issue(identifier)
 	if i == nil {
-		s.t.Fatalf("fakelinear: no issue %s", identifier)
+		return fmt.Errorf("fakelinear: no issue %s", identifier)
 	}
 	f(i)
+	return nil
 }
 
 // State is an issue's state now.
@@ -307,6 +352,9 @@ func (s *Server) Moves() []Move {
 	return slices.Clone(s.moves)
 }
 
+// mutations are the operations that change the fake's state.
+var mutations = map[string]bool{"BlockIssue": true, "CreateComment": true, "CreateIssue": true, "UpdateIssueText": true, "MoveIssue": true}
+
 var opName = regexp.MustCompile(`^\s*(?:query|mutation)\s+(\w+)`)
 
 type reply struct {
@@ -317,6 +365,14 @@ type reply struct {
 type gqlError struct {
 	Message    string         `json:"message"`
 	Extensions map[string]any `json:"extensions,omitempty"`
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/fake/") {
+		s.control(w, r)
+		return
+	}
+	s.serve(w, r)
 }
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
@@ -347,6 +403,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data, err := s.answer(op, req.Variables)
+	if mutations[op] {
+		err = s.commit(err)
+	}
 	if err != nil {
 		write(w, http.StatusOK, reply{Errors: []gqlError{{Message: err.Error()}}})
 		return
@@ -707,11 +766,12 @@ func (s *Server) create(in map[string]any) (*Issue, error) {
 		}
 		i.Labels = append(i.Labels, name)
 	}
-	i.Identifier = fmt.Sprintf("%s-%d", teamKey, s.nextNumber())
-	i.ID = "issue-" + strings.ToLower(i.Identifier)
-	s.issues = append(s.issues, i)
-	s.created = append(s.created, i.Identifier)
-	return i, nil
+	added, err := s.addIssue(*i)
+	if err != nil {
+		return nil, err
+	}
+	s.created = append(s.created, added.Identifier)
+	return added, nil
 }
 
 func (s *Server) nextNumber() int {

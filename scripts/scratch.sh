@@ -1,8 +1,8 @@
 #!/bin/sh
 # make scratch: a scratch daemon and a paired `hopper up`, with the fake agent
-# as Claude and Codex and the fake gh first on PATH, all under one directory
-# and on their own tmux server. Nothing here touches ~/.hopper, the live
-# daemon's tmux server, GitHub or Linear.
+# as Claude and Codex, the fake gh first on PATH and a fake Linear, all under
+# one directory and on their own tmux server. Nothing here touches ~/.hopper,
+# the live daemon's tmux server, GitHub or Linear.
 #
 #   scripts/scratch.sh up [dir]      build, start, pair; prints the page's URL
 #   scripts/scratch.sh env [dir]     the exports that point the CLI at it
@@ -11,7 +11,11 @@
 #   scripts/scratch.sh down [dir]    stop what up started, by PID, and remove dir
 #
 # dir defaults to $TMPDIR/hopper-scratch-<port>; up prints it. PORT picks the
-# daemon's port (default 7600) and the page's is PORT+1. The fake agent answers
+# daemon's port (default 7600), the page's is PORT+1 and the fake Linear's
+# PORT+2. The fake Linear keeps its state in $dir/linear.json; `fakelinear`
+# (on the env's PATH) adds issues, moves them and comments, as someone in
+# Linear would. It starts with the project "scratch", tracked as a parent,
+# and the label repo:scratch. The fake agent answers
 # every prompt by setting a brief, by the rules in
 # $dir/fakeagent-<dialect>.json; edit them and start a new chat to change that.
 # Speak as a session with `HOPPER_SESSION=<id> hopper ask ...` to raise cards.
@@ -30,6 +34,7 @@ envs() {
 export HOPPER_HOME=$dir/home
 export TMUX_TMPDIR=$dir/tmux
 export FAKEGH_STATE=$dir/fakegh.json
+export FAKELINEAR_URL=http://127.0.0.1:$((port + 2))
 export PATH=$dir/bin:\$PATH
 unset TMUX TMUX_PANE HOPPER_SESSION
 EOF
@@ -39,8 +44,9 @@ EOF
 start_daemon() {
 	eval "$(envs)"
 	CLAUDE_CONFIG_DIR="$dir/claude" CODEX_HOME="$dir/codex" HOME="$dir/user" \
-		env -u LINEAR_API_KEY -u GH_TOKEN -u GITHUB_TOKEN \
+		LINEAR_API_KEY=lin_api_scratch env -u GH_TOKEN -u GITHUB_TOKEN \
 		nohup "$dir/bin/hopper" daemon --dev --listen "127.0.0.1:$port" --config "$dir/config.yaml" \
+		--linear-url "$FAKELINEAR_URL/graphql" \
 		--harness "claude=$dir/bin/fakeagent --script $dir/fakeagent-claude.json" \
 		--harness "codex=$dir/bin/fakeagent --script $dir/fakeagent-codex.json" \
 		>>"$dir/daemon.log" 2>&1 &
@@ -51,6 +57,26 @@ start_daemon() {
 		if [ $i -gt 50 ]; then
 			echo "scratch: the daemon did not answer within 10s; $dir/daemon.log:" >&2
 			tail -20 "$dir/daemon.log" >&2
+			exit 1
+		fi
+		sleep 0.2
+	done
+}
+
+# start_linear starts the fake Linear over $dir/linear.json and waits until
+# the process it started answers, not some other fake already on the port.
+start_linear() {
+	eval "$(envs)"
+	nohup "$dir/bin/fakelinear" serve --state "$dir/linear.json" --listen "127.0.0.1:$((port + 2))" \
+		>>"$dir/fakelinear.log" 2>&1 &
+	pid=$!
+	echo "fakelinear $pid" >>"$dir/pids"
+	i=0
+	until [ "$("$dir/bin/fakelinear" info 2>/dev/null | tr '\n' ' ')" = "$dir/linear.json $pid " ]; do
+		i=$((i + 1))
+		if ! kill -0 "$pid" 2>/dev/null || [ $i -gt 50 ]; then
+			echo "scratch: the fake Linear did not start on 127.0.0.1:$((port + 2)); $dir/fakelinear.log:" >&2
+			tail -20 "$dir/fakelinear.log" >&2
 			exit 1
 		fi
 		sleep 0.2
@@ -77,6 +103,7 @@ up)
 	go build -o "$dir/bin/gh" ./internal/testkit/fakegh/cmd/gh
 	go build -o "$dir/bin/crit" ./internal/testkit/fakecrit/cmd/fakecrit
 	go build -o "$dir/bin/seedplans" ./internal/testkit/planseed/cmd/seedplans
+	go build -o "$dir/bin/fakelinear" ./internal/testkit/fakelinear/cmd/fakelinear
 
 	# A bare origin and the main checkout the config names, as gitorigin makes.
 	export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
@@ -93,6 +120,7 @@ up)
 	cat >"$dir/config.yaml" <<EOF
 worktrees_dir: $dir/worktrees
 default_repo: scratch
+linear: {poll: 10s}
 repos:
   scratch: {path: $dir/repo, github: column/scratch}
 EOF
@@ -105,7 +133,11 @@ EOF
 	done
 
 	: >"$dir/pids"
+	start_linear
+	"$dir/bin/fakelinear" project add --slug scratch --name scratch >/dev/null
+	"$dir/bin/fakelinear" label add repo:scratch >/dev/null
 	start_daemon
+	"$dir/bin/hopper" parent track scratch --repo scratch >/dev/null
 	token=$("$dir/bin/hopper" pair | head -1)
 	HOPPER_HOME="$dir/client" "$dir/bin/hopper" up --pair "http://127.0.0.1:$port" -- "$token" >/dev/null
 	HOPPER_HOME="$dir/client" nohup "$dir/bin/hopper" up --no-window --listen "127.0.0.1:$((port + 1))" >"$dir/up.log" 2>&1 &
@@ -122,7 +154,8 @@ EOF
 	done
 	echo "scratch: up in $dir"
 	echo "  page:     $(sed -n 's/^The page: //p' "$dir/up.log" | head -1)"
-	echo "  logs:     $dir/daemon.log, $dir/up.log, $dir/fakeagent.log"
+	echo "  linear:   $FAKELINEAR_URL (state $dir/linear.json; fakelinear issue ls)"
+	echo "  logs:     $dir/daemon.log, $dir/up.log, $dir/fakeagent.log, $dir/fakelinear.log"
 	echo "  tmux:     tmux -S $dir/tmux/tmux-$(id -u)/hopper ls"
 	echo "  CLI:      eval \"\$(scripts/scratch.sh env $dir)\""
 	echo "  stop:     scripts/scratch.sh down $dir"
@@ -172,7 +205,7 @@ down)
 	esac
 	;;
 *)
-	sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'
 	exit 2
 	;;
 esac
