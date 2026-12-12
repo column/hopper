@@ -145,14 +145,15 @@ func (s *Service) coderBusy(ctx context.Context, tx store.Tx, ended *store.Sessi
 }
 
 // held reports whether the task has a wait, a wait timer or an open request that holds it
-// (a Linear comment card does not).
+// (a Linear comment card does not, nor a wait for a dev server, which the
+// coder's turn ends).
 func (s *Service) held(ctx context.Context, taskID string) (bool, error) {
 	open, err := s.store.ListRequests(ctx, store.RequestFilter{TaskID: taskID})
 	if err != nil || slices.ContainsFunc(open, holdsTask) {
 		return err == nil, err
 	}
 	waits, err := s.store.ListWaits(ctx, store.WaitFilter{TaskID: taskID})
-	if err != nil || len(waits) > 0 {
+	if err != nil || slices.ContainsFunc(waits, func(w store.Wait) bool { return w.Kind != store.WaitDevServer }) {
 		return err == nil, err
 	}
 	timers, err := s.pendingWaits(ctx, taskID)

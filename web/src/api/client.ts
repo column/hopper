@@ -33,6 +33,8 @@ export interface Row {
   requests: Request[];
   actions: string[];
   loop?: Loop;
+  // The kinds of wait the task holds, such as a look ticket's "dev-server".
+  waits?: string[];
   closed_at?: string;
   pr?: PRView;
   // opening_since is when the task moved to the pr stage, while its PR is not

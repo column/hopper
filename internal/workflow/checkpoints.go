@@ -174,6 +174,9 @@ func (s *Service) raiseBeforePR(
 		if !live {
 			return s.askForDevServer(ctx, tx, taskID, dead)
 		}
+		if err := endDevServerWait(ctx, tx, taskID); err != nil {
+			return err
+		}
 		review.Look = true
 	}
 	id, err := raiseBenCard(ctx, tx, taskID, coder, review, diff)
@@ -457,6 +460,9 @@ func leaveBenReview(
 		t.Stage = stage
 		return nil
 	}); err != nil {
+		return err
+	}
+	if err := endDevServerWait(ctx, tx, taskID); err != nil {
 		return err
 	}
 	return then()

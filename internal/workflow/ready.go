@@ -392,5 +392,8 @@ func toStage(ctx context.Context, tx store.Tx, taskID string, stage store.Stage)
 		t.Stage = stage
 		return nil
 	})
-	return err
+	if err != nil {
+		return err
+	}
+	return endDevServerWait(ctx, tx, taskID)
 }

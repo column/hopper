@@ -645,6 +645,9 @@ type TaskView struct {
 	BriefStale bool          `json:"brief_stale,omitempty"`
 	Requests   []RequestView `json:"requests"`
 	Loop       *store.Loop   `json:"loop,omitempty"`
+	// Waits are the kinds of wait the task holds, such as a look ticket's
+	// dev-server.
+	Waits []store.WaitKind `json:"waits,omitempty"`
 	// PROpen is set while the task's PR is open on GitHub.
 	PROpen bool    `json:"pr_open,omitempty"`
 	PR     *PRView `json:"pr,omitempty"`
@@ -768,6 +771,12 @@ func (s *Service) taskView(ctx context.Context, t store.Task, q *startQueue) (Ta
 	if err != nil {
 		return TaskView{}, err
 	}
+	var kinds []store.WaitKind
+	for _, w := range waits {
+		if !slices.Contains(kinds, w.Kind) {
+			kinds = append(kinds, w.Kind)
+		}
+	}
 	if p, ok := s.githubProblem(t.ID); ok && t.Stage == store.StagePR {
 		// What the last good look left waiting is out of date.
 		waits = []store.Wait{{Reason: "Waiting on GitHub: " + p.message, CreatedAt: p.since}}
@@ -841,6 +850,7 @@ func (s *Service) taskView(ctx context.Context, t store.Task, q *startQueue) (Ta
 		BriefStale:   current.Stale,
 		Requests:     views,
 		Loop:         loop,
+		Waits:        kinds,
 	}, nil
 }
 

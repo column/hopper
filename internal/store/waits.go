@@ -30,6 +30,11 @@ const WaitTicket WaitKind = "ticket"
 // yet; its key and reason are the partial picture.
 const WaitProdLive WaitKind = "prod-live"
 
+// WaitDevServer holds a look ticket's card for Ben while its coder is asked
+// for a live dev server on the box; its key is the task's ID. It does not
+// hold the coder: the end of its turn with a live link raises the card.
+const WaitDevServer WaitKind = "dev-server"
+
 // The key of WaitBlockedBy is the blocking ticket; of the others, the PR number.
 const (
 	WaitBlockedBy WaitKind = "blocked-by"

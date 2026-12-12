@@ -345,7 +345,7 @@ func (s *Service) closeTask(ctx context.Context, taskID string, o closeOptions) 
 			}
 		}
 		if _, err := tx.UpdateWaits(ctx, taskID, map[store.WaitKind][]store.Wait{
-			store.WaitCI: nil, store.WaitReviewers: nil, store.WaitMerge: nil, store.WaitProdLive: nil,
+			store.WaitCI: nil, store.WaitReviewers: nil, store.WaitMerge: nil, store.WaitProdLive: nil, store.WaitDevServer: nil,
 		}); err != nil {
 			return err
 		}

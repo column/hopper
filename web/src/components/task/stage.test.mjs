@@ -28,6 +28,10 @@ test("the stages before a PR", () => {
   assert.equal(label(row({ stage: "review", loop: { phase: "ben" } })), "In review · you");
   assert.equal(label(row({ stage: "review" })), "In review · you");
   assert.equal(label(row({ stage: "review", loop: { phase: "ben", waiting_on: "coder" } })), "In review · coder");
+  assert.equal(
+    label(row({ stage: "review", loop: { phase: "ben", waiting_on: "coder" }, waits: ["dev-server"] })),
+    "In review · waiting on a dev server",
+  );
   assert.deepEqual(stageChip(row({ pr: undefined, opening_since: "2026-12-09T11:58:00Z" }), now), { label: "Opening the PR", tone: "plain" });
   assert.deepEqual(stageChip(row({ pr: undefined, opening_since: "2026-12-09T11:45:00Z" }), now), { label: "PR not open yet", tone: "warn" });
   assert.equal(label(row({ pr: undefined })), "Opening the PR");

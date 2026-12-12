@@ -3,6 +3,7 @@ package workflow
 import (
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -120,6 +121,9 @@ func TestALookTicketWaitsForADevServerThenRaisesALookCardAutoModeLeaves(t *testi
 		t.Fatalf("loop = %+v (%v); want Ben's review waiting on the coder", lp, err)
 	}
 	l.delivered(child.ID)
+	if v := l.view(child.ID); v.State != task.Waiting || v.Reason != ReasonDevServer || !slices.Contains(v.Waits, store.WaitDevServer) {
+		t.Fatalf("state line = %s: %q, waits %v; want waiting: %q on a dev-server wait", v.State, v.Reason, v.Waits, ReasonDevServer)
+	}
 
 	// A link off the box does not count either: Ben looks at a server hopper up forwards.
 	if _, err := l.flow.SetLink(l.ctx, coder.ID, "https://example.com/docs", ""); err != nil {
@@ -133,6 +137,9 @@ func TestALookTicketWaitsForADevServerThenRaisesALookCardAutoModeLeaves(t *testi
 	}
 	if asked := l.pending(child.ID, MessageLookServer); len(asked) != 0 {
 		t.Fatalf("the coder was asked again (%+v); once a round, or a coder that does not link spins turn after turn", asked)
+	}
+	if v := l.view(child.ID); v.State != task.Waiting || v.Reason != ReasonDevServer {
+		t.Fatalf("after a turn without a live link, state line = %s: %q; want still waiting on the dev server", v.State, v.Reason)
 	}
 
 	server, err := net.Listen("tcp", "127.0.0.1:0")
@@ -155,6 +162,12 @@ func TestALookTicketWaitsForADevServerThenRaisesALookCardAutoModeLeaves(t *testi
 	if !card.Look || card.Checkpoint != request.CheckpointBeforePR {
 		t.Fatalf("card = %+v; want a before_pr look card", card)
 	}
+	if waits, err := l.store.ListWaits(l.ctx, store.WaitFilter{TaskID: child.ID}); err != nil || len(waits) != 0 {
+		t.Fatalf("waits = %+v (%v) once the look card is up; want the dev server's ended", waits, err)
+	}
+	if v := l.view(child.ID); v.State != task.NeedsYou {
+		t.Fatalf("with the look card up, state line = %s: %q; want it needing Ben", v.State, v.Reason)
+	}
 
 	l.now = time.Now().Add(time.Hour)
 	if err := l.flow.autoAnswer(l.ctx); err != nil {
@@ -172,6 +185,35 @@ func TestALookTicketWaitsForADevServerThenRaisesALookCardAutoModeLeaves(t *testi
 	}
 	if got := l.request(open[0].ID); got.State != store.RequestOpen {
 		t.Fatalf("with before_pr turned off, auto mode left the open look card %s; it is Ben's", got.State)
+	}
+}
+
+func TestAgentReviewTurnedOnWhileALookTicketWaitsForItsServerEndsTheWait(t *testing.T) {
+	t.Parallel()
+	l := newLivingPlanOf(t, lookTickets)
+	child, coder, rev := l.lookChildInReview()
+	if _, err := l.flow.Approve(l.ctx, rev.ID, "Looks good."); err != nil {
+		t.Fatal(err)
+	}
+	if v := l.view(child.ID); v.Reason != ReasonDevServer {
+		t.Fatalf("state line = %s: %q; want waiting on the dev server", v.State, v.Reason)
+	}
+	l.delivered(child.ID)
+
+	if _, err := l.flow.SetSetting(l.ctx, SettingChange{TaskID: child.ID, Setting: task.SettingAgentReview, On: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.flow.nextRound(l.ctx, coder); err != nil {
+		t.Fatal(err)
+	}
+	if lp, err := l.store.GetLoop(l.ctx, child.ID); err != nil || lp.Phase != store.LoopPhaseAgent {
+		t.Fatalf("loop = %+v (%v); want a new agent review", lp, err)
+	}
+	if waits, err := l.store.ListWaits(l.ctx, store.WaitFilter{TaskID: child.ID}); err != nil || len(waits) != 0 {
+		t.Fatalf("waits = %+v (%v) once a new agent review started; want the dev server's ended", waits, err)
+	}
+	if v := l.view(child.ID); v.Reason == ReasonDevServer || len(v.Waits) != 0 {
+		t.Fatalf("state line = %s: %q, waits %v; want the agent review's", v.State, v.Reason, v.Waits)
 	}
 }
 
@@ -227,6 +269,19 @@ func TestAHeldLookCardWhoseServerStoppedWaitsForALiveOne(t *testing.T) {
 	if len(open) != 1 || open[0].State != store.RequestOpen || !payloadOf[request.Review](t, open[0]).Look {
 		t.Fatalf("open = %+v; want a new look card for the live server", open)
 	}
+}
+
+func (l *livingPlan) view(taskID string) TaskView {
+	l.t.Helper()
+	tk, err := l.store.GetTask(l.ctx, taskID)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	v, err := l.flow.TaskView(l.ctx, *tk)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	return v
 }
 
 // freePort is a port on this machine nothing listens on.

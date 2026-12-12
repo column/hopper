@@ -110,6 +110,11 @@ func (s *Service) askForDevServer(ctx context.Context, tx store.Tx, taskID, dead
 	if err := tx.SaveLoop(ctx, l); err != nil {
 		return err
 	}
+	if _, err := tx.UpdateWaits(ctx, taskID, map[store.WaitKind][]store.Wait{
+		store.WaitDevServer: {{Key: taskID, Reason: ReasonDevServer}},
+	}); err != nil {
+		return err
+	}
 	asked, err := askedForDevServer(ctx, tx, taskID)
 	if err != nil {
 		return err
@@ -120,6 +125,17 @@ func (s *Service) askForDevServer(ctx context.Context, tx store.Tx, taskID, dead
 	}
 	slog.Info("a look ticket has no live dev server linked; asked its coder for one before Ben's card", "task", taskID, "dead", dead)
 	return s.Queue(ctx, tx, store.Message{TaskID: taskID, Role: store.SessionRoleMain, Kind: MessageLookServer, Body: lookNeedsServer(dead)})
+}
+
+// ReasonDevServer is the state line of a look ticket whose card waits for a
+// dev server.
+const ReasonDevServer = "Waiting on a dev server for your look"
+
+// endDevServerWait ends the task's wait for a dev server: its look card is
+// raised, or the review it was held for is over.
+func endDevServerWait(ctx context.Context, tx store.Tx, taskID string) error {
+	_, err := tx.UpdateWaits(ctx, taskID, map[store.WaitKind][]store.Wait{store.WaitDevServer: nil})
+	return err
 }
 
 // askedForDevServer reports whether the coder was asked for a dev server

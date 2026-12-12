@@ -113,6 +113,7 @@ function planChip(row: Row): Chip | null {
 // once Ben has sent it comments, or Ben's.
 function reviewParty(row: Row): string {
   if (row.loop?.phase === "agent") return "agent";
+  if (row.waits?.includes("dev-server")) return "waiting on a dev server";
   if (row.loop?.waiting_on === "coder") return "coder";
   return "you";
 }

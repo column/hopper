@@ -253,6 +253,9 @@ func (s *Service) startAgentReviewWith(ctx context.Context, tx store.Tx, taskID 
 	if err := tx.ResetLoop(ctx, taskID); err != nil {
 		return err
 	}
+	if err := endDevServerWait(ctx, tx, taskID); err != nil {
+		return err
+	}
 	if err := tx.SaveLoop(ctx, &store.Loop{TaskID: taskID, Round: 1, Phase: store.LoopPhaseAgent, WaitingOn: store.WaitingOnReviewer}); err != nil {
 		return err
 	}
