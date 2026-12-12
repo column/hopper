@@ -12,13 +12,14 @@ import (
 
 func (srv *Server) planFile(ctx context.Context, params json.RawMessage) (any, error) {
 	var p struct {
-		File   plan.File `json:"file"`
-		DryRun bool      `json:"dry_run"`
+		File      plan.File `json:"file"`
+		DryRun    bool      `json:"dry_run"`
+		SessionID string    `json:"session_id"`
 	}
 	if err := decode(params, &p); err != nil {
 		return nil, err
 	}
-	return srv.flow.FilePlan(ctx, workflow.PlanFiling{File: p.File, DryRun: p.DryRun})
+	return srv.flow.FilePlan(ctx, workflow.PlanFiling{File: p.File, DryRun: p.DryRun, SessionID: p.SessionID})
 }
 
 func (srv *Server) planCreate(ctx context.Context, params json.RawMessage) (any, error) {

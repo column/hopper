@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/when"
 )
 
 var waitCmd = &cobra.Command{
@@ -19,7 +20,7 @@ var waitCmd = &cobra.Command{
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		at, _ := cmd.Flags().GetString("until")
-		until, err := parseWhen(at, time.Now())
+		until, err := when.Parse(at, time.Now())
 		if err != nil {
 			return fmt.Errorf("hopper wait --until: %w", err)
 		}

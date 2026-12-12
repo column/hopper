@@ -60,6 +60,9 @@ type PlanTicket struct {
 	URL        string   `json:"url,omitempty"`
 	BlockedBy  []string `json:"blocked_by,omitempty"`
 	Hold       bool     `json:"hold,omitempty"`
+	// StartAfter is the plan's start_after as written: the ticket waited in
+	// Backlog on a to_todo timer until then.
+	StartAfter string `json:"start_after,omitempty"`
 	// Finished is Linear's state type, completed or canceled, when the
 	// ticket was last read finished there.
 	Finished string `json:"finished,omitempty"`

@@ -257,7 +257,7 @@ func TestATimerMovedLaterAfterThePollReadItDoesNotFire(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	fired, err := r.flow.fireTimer(r.ctx, *read, r.flow.fireWait)
+	fired, err := r.flow.fireTimer(r.ctx, *read, false)
 	if fired || err != nil {
 		t.Fatalf("fire = %t, %v; want the moved timer left alone", fired, err)
 	}
@@ -266,5 +266,34 @@ func TestATimerMovedLaterAfterThePollReadItDoesNotFire(t *testing.T) {
 	}
 	if woken := r.wokenWith(chat.ID); len(woken) != 0 {
 		t.Errorf("woken with %q", woken)
+	}
+}
+
+// TestOnlyAWaitTimerHoldsItsOwner: a later's to_todo timer and a plan's
+// plan_wake are the daemon's own, so a task with them pending is in line,
+// not held, and shows as it would without them.
+func TestOnlyAWaitTimerHoldsItsOwner(t *testing.T) {
+	t.Parallel()
+	r := newStartRig(t, "")
+	queued := r.queue("ENG-1", "Files a later")
+	before := r.view(queued.ID)
+	for _, kind := range []store.TimerKind{store.TimerToTodo, store.TimerPlanWake} {
+		if _, err := r.store.CreateTimer(r.ctx, store.Timer{
+			OwnerKind: store.TimerOwnerTask, OwnerID: queued.ID, Kind: kind, DueAt: r.now.Add(time.Hour), Payload: []byte(`{"ticket":"ENG-9"}`), Reason: "not a hold",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if held, err := r.flow.held(r.ctx, queued.ID); held || err != nil {
+		t.Errorf("held = %t, %v", held, err)
+	}
+	checkVerdict(t, r.view(queued.ID), before.State, before.Reason)
+	q, err := r.flow.startQueue(r.ctx)
+	if err != nil || len(q.line) != 1 {
+		t.Fatalf("line = %v, %v; want the task in it", q.line, err)
+	}
+	r.poll()
+	if got := r.task(queued.ID); got.Stage != store.StageCoding {
+		t.Errorf("stage = %s; want it started", got.Stage)
 	}
 }

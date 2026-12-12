@@ -27,6 +27,7 @@ The ticket template and API field spec from henry's plan step, as fields of the 
     - {path: path/to/file.go, change: what changes}
     - {path: path/to/new_file.go, change: new, and its purpose}
   hold: true                # optional: file it, but leave it in Backlog
+  start_after: 2026-12-20 09:00   # optional: Backlog until then (or 3d from the first filing), then Todo
   look: true                # optional: Ben looks at it on its dev server before it ships
 ```
 

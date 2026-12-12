@@ -33,8 +33,24 @@ const (
 // TimerKind says what firing a timer does.
 type TimerKind string
 
-// TimerWait wakes its task's main session with "Wait over" (hopper wait).
-const TimerWait TimerKind = "wait"
+const (
+	// TimerWait wakes its task's main session with "Wait over" (hopper wait).
+	TimerWait TimerKind = "wait"
+	// TimerToTodo moves its payload's ticket from Backlog to Todo, where
+	// ingest makes it a task: a later's, or a plan ticket's start_after.
+	TimerToTodo TimerKind = "to_todo"
+	// TimerPlanWake wakes a plan's agent for the suggestions its children
+	// made since its last wake.
+	TimerPlanWake TimerKind = "plan_wake"
+)
+
+// TicketTimer is the payload of a to_todo timer. StartAfter is the plan
+// file's start_after as written, so filing the plan again keeps the timer
+// it made unless the text changed.
+type TicketTimer struct {
+	Ticket     string `json:"ticket"`
+	StartAfter string `json:"start_after,omitempty"`
+}
 
 type TimerState string
 
@@ -67,6 +83,8 @@ type TimerFilter struct {
 	OwnerID string
 	Kind    TimerKind
 	State   TimerState
+	// Ticket, when set, lists only timers whose payload names that ticket.
+	Ticket string
 	// DueBy, when set, lists only timers due at or before it.
 	DueBy time.Time
 }
@@ -261,6 +279,7 @@ func timerWhere(f TimerFilter) (string, []any) {
 		{"owner_id = ?", f.OwnerID},
 		{"kind = ?", string(f.Kind)},
 		{"state = ?", string(f.State)},
+		{"json_extract(payload, '$.ticket') = ?", f.Ticket},
 		{"due_at <= ?", formatTime(f.DueBy)},
 	} {
 		if p.value != "" {

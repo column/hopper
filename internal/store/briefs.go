@@ -224,7 +224,8 @@ type BriefChange struct {
 // ChangeSinceBrief looks for an event of one of types after the task's
 // brief was last written. A brief never written has nothing after it. A
 // request the daemon raised is not a change: it is made from the brief, or
-// from an event that is one.
+// from an event that is one. Nor is a timer's event unless it is a wait's,
+// the one kind that holds its owner.
 func (s *Store) ChangeSinceBrief(
 	ctx context.Context,
 	taskID string,
@@ -271,7 +272,12 @@ SELECT EXISTS (
             type = ?
             AND json_extract(payload, '$.raised_by') = ?
         )
-)`, append(args, EventRequestRaised, RaisedByDaemon)...).Scan(&change.Changed)
+        AND NOT (
+            type IN (?, ?, ?, ?)
+            AND json_extract(payload, '$.kind') <> ?
+        )
+)`, append(args, EventRequestRaised, RaisedByDaemon,
+		EventTimerCreated, EventTimerFired, EventTimerCancelled, EventTimerUpdated, TimerWait)...).Scan(&change.Changed)
 	if err != nil {
 		return BriefChange{}, fmt.Errorf("look for changes to task %s since its brief: %w", taskID, err)
 	}

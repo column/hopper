@@ -132,3 +132,27 @@ func TestAWaitSinceTheBriefHoldsTheTurn(t *testing.T) {
 	}
 	h.heldTo(true)
 }
+
+// TestALaterOrPlanWakeTimerNeitherHoldsTheTurnNorStopsItsReview: a pending
+// to_todo or plan_wake timer is not a wait, so it is no change to the brief
+// and the turn ends with its review as if it were not there.
+func TestALaterOrPlanWakeTimerNeitherHoldsTheTurnNorStopsItsReview(t *testing.T) {
+	t.Parallel()
+	h, _ := briefHarness(t)
+	h.startTurn(h.sess.ID)
+	for _, kind := range []store.TimerKind{store.TimerToTodo, store.TimerPlanWake} {
+		if _, err := h.store.CreateTimer(h.ctx, store.Timer{
+			OwnerKind: store.TimerOwnerTask, OwnerID: h.task.ID, Kind: kind, DueAt: h.flow.now().Add(time.Hour), Payload: []byte(`{"ticket":"ENG-9"}`), Reason: "not a hold",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.heldTo(false)
+	h.setTurn(h.sess.ID, store.TurnIdle)
+	if err := h.flow.AfterTurnEnd(h.ctx, h.sess.ID); err != nil {
+		t.Fatal(err)
+	}
+	if open := h.open(); len(open) != 1 || open[0].Type != store.RequestReview {
+		t.Errorf("open = %+v; want the review the turn raises", open)
+	}
+}

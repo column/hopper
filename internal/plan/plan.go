@@ -8,8 +8,11 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/column/hopper/internal/when"
 )
 
 // File is a plan's tickets. Name identifies the plan under its parent, so
@@ -24,8 +27,10 @@ type File struct {
 
 // Ticket is one ticket of a plan. ID is its name within the file; BlockedBy
 // names other tickets of the file by ID, or tickets already in Linear by
-// identifier (ENG-123). Hold keeps it in Backlog after filing. Look brings
-// it to Ben on a running dev server before it ships.
+// identifier (ENG-123). Hold keeps it in Backlog after filing. StartAfter
+// keeps it in Backlog until a time, such as "2026-12-20 09:00" or "3d" from
+// its first filing, then hopper moves it to Todo. Look brings it to Ben on a
+// running dev server before it ships.
 type Ticket struct {
 	ID                 string     `yaml:"id" json:"id"`
 	Title              string     `yaml:"title" json:"title"`
@@ -38,6 +43,7 @@ type Ticket struct {
 	Approach           string     `yaml:"approach" json:"approach,omitempty"`
 	Files              []FileNote `yaml:"files" json:"files,omitempty"`
 	Hold               bool       `yaml:"hold" json:"hold,omitempty"`
+	StartAfter         string     `yaml:"start_after" json:"start_after,omitempty"`
 	Look               bool       `yaml:"look" json:"look,omitempty"`
 }
 
@@ -164,6 +170,14 @@ func (f File) Check() ([]Ticket, error) {
 		if t.APIFields != nil && len(t.APIFields.Fields) == 0 {
 			add("%s has api_fields with no fields", name)
 		}
+		if t.StartAfter != "" {
+			if _, err := when.Parse(t.StartAfter, time.Now()); err != nil {
+				add("%s has start_after %v", name, err)
+			}
+			if t.Hold {
+				add("%s has both hold and start_after; hold waits for Ben, start_after for a time, so give one", name)
+			}
+		}
 	}
 	for _, t := range f.Tickets {
 		for _, b := range t.BlockedBy {
@@ -246,12 +260,19 @@ func (f File) Body(t Ticket) string {
 		files = append(files, "`"+f.Path+"`: "+f.Change)
 	}
 	section("Files", bullets(files))
+	if t.StartAfter != "" {
+		section("Start after", fmt.Sprintf(startAfterNote, strings.TrimSpace(t.StartAfter)))
+	}
 	if t.Look {
 		section("Look", lookNote)
 	}
 	b.WriteString("---\n\n" + markerPrefix + f.Name + "/" + t.ID + "\n")
 	return b.String()
 }
+
+// startAfterNote tells a start_after ticket's coder why it started when it
+// did, and that its change is safe to ship once approved.
+const startAfterNote = "Not before %s: hopper kept this ticket in Backlog until then. Once its PR is green and approved it is safe to merge and deploy."
 
 // lookNote tells a look ticket's coder, from the start, what its review
 // needs.

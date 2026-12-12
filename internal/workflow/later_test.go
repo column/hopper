@@ -1,8 +1,15 @@
 package workflow
 
 import (
+	"bytes"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -75,7 +82,32 @@ func TestFileLaterFilesABacklogTicketDueTheDayItWakes(t *testing.T) {
 	}
 }
 
-func TestPollLatersMovesTicketsToTodoAtTheirTime(t *testing.T) {
+// ingest reads ENG-1's tickets once, as the ingest loop does.
+func (r *startRig) ingest() {
+	r.t.Helper()
+	parents, err := r.store.ListParents(r.ctx, store.ParentFilter{})
+	if err != nil || len(parents) != 1 {
+		r.t.Fatalf("parents = %+v, %v", parents, err)
+	}
+	lp, issues, err := r.flow.linear.IssueChildren(r.ctx, parents[0].Ticket, nil)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	if err := r.flow.ApplyIssues(r.ctx, Seen{Parent: parents[0], Linear: lp, Issues: issues}); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func (r *startRig) toTodoTimers(ticket string, state store.TimerState) []store.Timer {
+	r.t.Helper()
+	timers, err := r.store.ListTimers(r.ctx, store.TimerFilter{Kind: store.TimerToTodo, State: state, Ticket: ticket})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return timers
+}
+
+func TestALatersTimerMovesItsTicketToTodoAtItsTime(t *testing.T) {
 	t.Parallel()
 	r, fake, sess := laterRig(t)
 	file := func(title string, in time.Duration) *store.Later {
@@ -89,19 +121,20 @@ func TestPollLatersMovesTicketsToTodoAtTheirTime(t *testing.T) {
 	soon := file("Soon", time.Hour)
 	later := file("Later", 48*time.Hour)
 	done := file("Done meanwhile", time.Hour)
+	early := file("Moved early", 48*time.Hour)
 	fake.SetState(done.Ticket, "Done")
-
-	if err := r.flow.PollLaters(r.ctx); err != nil {
-		t.Fatal(err)
+	timer := r.toTodoTimers(soon.Ticket, store.TimerPending)
+	if len(timer) != 1 || timer[0].OwnerID != sess.TaskID || !timer[0].DueAt.Equal(soon.WakeAt) || string(timer[0].Payload) != `{"ticket":"`+soon.Ticket+`"}` {
+		t.Fatalf("%s's timers = %+v", soon.Ticket, timer)
 	}
+
+	r.pollTimers()
 	if issue, _ := fake.Issue(soon.Ticket); issue.State != "Backlog" {
 		t.Errorf("before its time %s is %s", soon.Ticket, issue.State)
 	}
 
 	r.now = r.now.Add(time.Hour)
-	if err := r.flow.PollLaters(r.ctx); err != nil {
-		t.Fatal(err)
-	}
+	r.pollTimers()
 	if issue, _ := fake.Issue(soon.Ticket); issue.State != "Todo" {
 		t.Errorf("at its time %s is %s", soon.Ticket, issue.State)
 	}
@@ -113,24 +146,49 @@ func TestPollLatersMovesTicketsToTodoAtTheirTime(t *testing.T) {
 		note string
 	}{{soon, "moved to Todo"}, {done, "left alone: started, done or cancelled in Linear"}} {
 		got, err := r.store.GetLater(r.ctx, c.l.ID)
-		if err != nil || got.State != store.LaterWoken || got.Note != c.note {
+		if err != nil || got.State != store.LaterWoken || got.Note != c.note || !got.WakeAt.Equal(c.l.WakeAt) {
 			t.Errorf("%s = %+v, %v", c.l.Ticket, got, err)
 		}
+		if fired := r.toTodoTimers(c.l.Ticket, store.TimerFired); len(fired) != 1 {
+			t.Errorf("%s's fired timers = %+v", c.l.Ticket, fired)
+		}
 	}
-	waiting, err := r.flow.ListLaters(r.ctx)
-	if err != nil || len(waiting) != 1 || waiting[0].ID != later.ID {
-		t.Errorf("still waiting = %+v, %v", waiting, err)
+	r.ingest()
+	if id, err := r.flow.ticketTask(r.ctx, soon.Ticket); err != nil || id == "" {
+		t.Errorf("ingest made no task of %s once it was in Todo", soon.Ticket)
 	}
 
-	// Ben moved it to Todo early, and ingest made it a task.
+	// Ben moved one to Todo early, and ingest made it a task: its later
+	// ends and its timer is cancelled.
+	fake.SetState(early.Ticket, "Todo")
+	r.ingest()
+	if got, _ := r.store.GetLater(r.ctx, early.ID); got.State != store.LaterWoken || !strings.HasPrefix(got.Note, "already task task_") {
+		t.Errorf("a later taken early = %+v", got)
+	}
+	if pending := r.toTodoTimers(early.Ticket, store.TimerPending); len(pending) != 0 {
+		t.Errorf("a later taken early still has %+v", pending)
+	}
+	if cancelled := r.toTodoTimers(early.Ticket, store.TimerCancelled); len(cancelled) != 1 {
+		t.Errorf("a later taken early has cancelled timers %+v", cancelled)
+	}
+
+	// A task made by hand, not by ingest, ends it at once too.
 	if _, err := r.flow.CreateTask(r.ctx, NewTask{Title: "Later", Ticket: later.Ticket, Repo: "hopper"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.flow.PollLaters(r.ctx); err != nil {
-		t.Fatal(err)
-	}
 	if got, _ := r.store.GetLater(r.ctx, later.ID); got.State != store.LaterWoken || !strings.HasPrefix(got.Note, "already task ") {
-		t.Errorf("a taken later = %+v", got)
+		t.Errorf("a later taken by hand = %+v", got)
+	}
+	if waiting, err := r.flow.ListLaters(r.ctx); err != nil || len(waiting) != 0 {
+		t.Errorf("still waiting before its time = %+v, %v", waiting, err)
+	}
+	if pending := r.toTodoTimers(later.Ticket, store.TimerPending); len(pending) != 0 {
+		t.Errorf("a later taken by hand still has %+v", pending)
+	}
+	r.now = r.now.Add(48 * time.Hour)
+	r.pollTimers()
+	if issue, _ := fake.Issue(later.Ticket); issue.State != "Backlog" {
+		t.Errorf("a taken later's ticket was moved to %s", issue.State)
 	}
 }
 
@@ -155,11 +213,25 @@ func TestBenWakesOrDropsALater(t *testing.T) {
 	if _, err := r.flow.WakeLater(r.ctx, woken.ID); !errors.Is(err, validate.ErrInvalid) {
 		t.Errorf("waking twice: %v", err)
 	}
+	if fired := r.toTodoTimers(woken.Ticket, store.TimerFired); len(fired) != 1 {
+		t.Errorf("Wake now left timers %+v", fired)
+	}
+	if got, _ := r.store.GetLater(r.ctx, woken.ID); got.State != store.LaterWoken || got.Note != "moved to Todo" {
+		t.Errorf("woken later = %+v", got)
+	}
 	if _, err := r.flow.DropLater(r.ctx, dropped.ID); err != nil {
 		t.Fatal(err)
 	}
 	if issue, _ := fake.Issue(dropped.Ticket); issue.State != "Backlog" {
 		t.Errorf("dropped ticket is %s", issue.State)
+	}
+	if cancelled := r.toTodoTimers(dropped.Ticket, store.TimerCancelled); len(cancelled) != 1 {
+		t.Errorf("Drop left timers %+v", r.toTodoTimers(dropped.Ticket, ""))
+	}
+	r.now = r.now.Add(48 * time.Hour)
+	r.pollTimers()
+	if issue, _ := fake.Issue(dropped.Ticket); issue.State != "Backlog" {
+		t.Errorf("a dropped later's ticket moved to %s at its time", issue.State)
 	}
 	if _, err := r.flow.DropLater(r.ctx, dropped.ID); !errors.Is(err, validate.ErrInvalid) {
 		t.Errorf("dropping twice: %v", err)
@@ -169,5 +241,98 @@ func TestBenWakesOrDropsALater(t *testing.T) {
 	}
 	if waiting, _ := r.flow.ListLaters(r.ctx); len(waiting) != 0 {
 		t.Errorf("still waiting: %+v", waiting)
+	}
+}
+
+// TestAStaleTimerReadMovesNoTicket: the poll read a due timer, then a
+// revision moved it later; firing what the poll read calls no Linear.
+func TestAStaleTimerReadMovesNoTicket(t *testing.T) {
+	t.Parallel()
+	r, fake, sess := laterRig(t)
+	l, err := r.flow.FileLater(r.ctx, LaterFiling{SessionID: sess.ID, Title: "Moved later", Context: "c", At: r.now.Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.now = r.now.Add(time.Hour)
+	read := r.toTodoTimers(l.Ticket, store.TimerPending)[0]
+	if _, err := r.store.UpdateTimer(r.ctx, read.ID, func(t *store.Timer) error {
+		t.DueAt = t.DueAt.Add(24 * time.Hour)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ops := len(fake.Ops())
+	if fired, err := r.flow.fireTimer(r.ctx, read, false); fired || err != nil {
+		t.Errorf("fire = %t, %v; want the moved timer left alone", fired, err)
+	}
+	if got := fake.Ops()[ops:]; len(got) != 0 {
+		t.Errorf("a stale read called Linear: %v", got)
+	}
+	if issue, _ := fake.Issue(l.Ticket); issue.State != "Backlog" {
+		t.Errorf("%s is %s", l.Ticket, issue.State)
+	}
+}
+
+// TestDropWaitsForAMoveInFlight: Drop during a timer's Linear move does not
+// report success for a ticket that then moves; it waits for the move and
+// finds the later woken.
+func TestDropWaitsForAMoveInFlight(t *testing.T) {
+	t.Parallel()
+	r, fake, sess := laterRig(t)
+	l, err := r.flow.FileLater(r.ctx, LaterFiling{SessionID: sess.ID, Title: "Dropped mid-move", Context: "c", At: r.now.Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	target, err := url.Parse(fake.URL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	upstream := httputil.NewSingleHostReverseProxy(target)
+	paused := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		body, _ := io.ReadAll(req.Body)
+		req.Body = io.NopCloser(bytes.NewReader(body))
+		if bytes.Contains(body, []byte("MoveIssue")) {
+			close(entered)
+			<-release
+		}
+		upstream.ServeHTTP(w, req)
+	}))
+	t.Cleanup(paused.Close)
+	var once sync.Once
+	unpause := func() { once.Do(func() { close(release) }) }
+	// Runs before paused.Close, which waits for the paused call.
+	t.Cleanup(unpause)
+	r.flow.linear.URL = paused.URL
+
+	r.now = r.now.Add(time.Hour)
+	fireErr := make(chan error, 1)
+	go func() { fireErr <- r.flow.PollTimers(r.ctx) }()
+	<-entered
+	dropErr := make(chan error, 1)
+	go func() {
+		_, err := r.flow.DropLater(r.ctx, l.ID)
+		dropErr <- err
+	}()
+	var dropped error
+	select {
+	case dropped = <-dropErr:
+		t.Errorf("drop returned %v while the move was in flight", dropped)
+	case <-time.After(100 * time.Millisecond):
+		unpause()
+		dropped = <-dropErr
+	}
+	unpause()
+	if err := <-fireErr; err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(dropped, validate.ErrInvalid) {
+		t.Errorf("drop after the move = %v; want it refused as woken", dropped)
+	}
+	if got, _ := r.store.GetLater(r.ctx, l.ID); got.State != store.LaterWoken {
+		t.Errorf("later = %+v", got)
+	}
+	if issue, _ := fake.Issue(l.Ticket); issue.State != "Todo" {
+		t.Errorf("%s is %s", l.Ticket, issue.State)
 	}
 }

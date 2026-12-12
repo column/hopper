@@ -14,21 +14,33 @@ import (
 const timerPoll = 15 * time.Second
 
 // firedTimer is what a timer's handler is given: who it is for and what it
-// carries, not the record.
+// carries, not the record. Note is what its kind's prepare step returned.
 type firedTimer struct {
 	OwnerID string
 	DueAt   time.Time
 	Reason  string
 	Payload []byte
+	Note    string
 }
 
 // timerHandler does what a timer of its kind is for, in the transaction that
 // marks it fired. It reports whether it queued a message.
 type timerHandler func(ctx context.Context, tx store.Tx, t firedTimer) (bool, error)
 
-func (s *Service) timerHandlers() map[store.TimerKind]timerHandler {
-	return map[store.TimerKind]timerHandler{
-		store.TimerWait: s.fireWait,
+// timerKind is how a kind of timer fires. prepare, when set, does the slow
+// part, such as a call to Linear, before the transaction that marks the timer
+// fired, since nothing slow may run inside one; its note goes to fire. An
+// error from it leaves the timer pending for the next poll.
+type timerKind struct {
+	prepare func(ctx context.Context, t firedTimer) (string, error)
+	fire    timerHandler
+}
+
+func (s *Service) timerKinds() map[store.TimerKind]timerKind {
+	return map[store.TimerKind]timerKind{
+		store.TimerWait:     {fire: s.fireWait},
+		store.TimerToTodo:   {prepare: s.moveToTodo, fire: s.fireToTodo},
+		store.TimerPlanWake: {fire: s.firePlanWake},
 	}
 }
 
@@ -62,23 +74,11 @@ func (s *Service) PollTimers(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	handlers := s.timerHandlers()
 	var errs []error
-	queued := false
 	for _, t := range due {
-		handle, ok := handlers[t.Kind]
-		if !ok {
-			errs = append(errs, fmt.Errorf("timer %s: no handler for kind %q", t.ID, t.Kind))
-			continue
+		if _, err := s.fireTimer(ctx, t, false); err != nil {
+			errs = append(errs, err)
 		}
-		q, err := s.fireTimer(ctx, t, handle)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("fire %s timer %s of %s: %w", t.Kind, t.ID, t.OwnerID, err))
-		}
-		queued = queued || q
-	}
-	if queued {
-		s.wakeOutbox()
 	}
 	return errors.Join(errs...)
 }
@@ -86,13 +86,37 @@ func (s *Service) PollTimers(ctx context.Context) error {
 // errNotDue is a timer whose due time moved after the poll read it.
 var errNotDue = errors.New("timer not due")
 
-func (s *Service) fireTimer(ctx context.Context, t store.Timer, handle timerHandler) (bool, error) {
-	queued := false
+// fireTimer fires t through its kind, now if it is still due, or at once
+// when early (Wake now), and reports whether it fired: a timer that ended or
+// moved meanwhile does not.
+func (s *Service) fireTimer(ctx context.Context, t store.Timer, early bool) (bool, error) {
+	kind, ok := s.timerKinds()[t.Kind]
+	if !ok {
+		return false, fmt.Errorf("timer %s: no handler for kind %q", t.ID, t.Kind)
+	}
+	ft := firedTimer{OwnerID: t.OwnerID, DueAt: t.DueAt, Reason: t.Reason, Payload: t.Payload}
+	if kind.prepare != nil {
+		s.ticketTimerMu.Lock()
+		defer s.ticketTimerMu.Unlock()
+		// Read again under the lock: a timer dropped or moved since the
+		// poll read it does nothing.
+		cur, err := s.store.GetTimer(ctx, t.ID)
+		if err != nil || cur.State != store.TimerPending || !early && (cur.DueAt.IsZero() || cur.DueAt.After(s.now())) {
+			return false, err
+		}
+		ft = firedTimer{OwnerID: cur.OwnerID, DueAt: cur.DueAt, Reason: cur.Reason, Payload: cur.Payload}
+		note, err := kind.prepare(ctx, ft)
+		if err != nil {
+			return false, fmt.Errorf("fire %s timer %s of %s: %w", t.Kind, t.ID, t.OwnerID, err)
+		}
+		ft.Note = note
+	}
+	fired, queued := false, false
 	err := s.store.InTx(ctx, func(tx store.Tx) error {
-		queued = false
+		fired, queued = false, false
 		now := s.now()
-		fired, err := tx.UpdateTimer(ctx, t.ID, func(t *store.Timer) error {
-			if t.DueAt.IsZero() || t.DueAt.After(now) {
+		_, err := tx.UpdateTimer(ctx, t.ID, func(t *store.Timer) error {
+			if !early && (t.DueAt.IsZero() || t.DueAt.After(now)) {
 				return errNotDue
 			}
 			t.State, t.FiredAt = store.TimerFired, now
@@ -104,10 +128,17 @@ func (s *Service) fireTimer(ctx context.Context, t store.Timer, handle timerHand
 		if err != nil {
 			return err
 		}
-		queued, err = handle(ctx, tx, firedTimer{OwnerID: fired.OwnerID, DueAt: fired.DueAt, Reason: fired.Reason, Payload: fired.Payload})
+		fired = true
+		queued, err = kind.fire(ctx, tx, ft)
 		return err
 	})
-	return queued, err
+	if err != nil {
+		return false, fmt.Errorf("fire %s timer %s of %s: %w", t.Kind, t.ID, t.OwnerID, err)
+	}
+	if queued {
+		s.wakeOutbox()
+	}
+	return fired, nil
 }
 
 // ResolveTimers gives each of the owner's pending timers that waits for event

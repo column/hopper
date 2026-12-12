@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -14,8 +15,6 @@ import (
 )
 
 const (
-	// laterPoll is how often RunLaters looks for tickets whose time has come.
-	laterPoll = time.Minute
 	// laterMax is how far ahead a later may wake.
 	laterMax = 366 * 24 * time.Hour
 	// laterContextLimit is the length of a later ticket's context.
@@ -37,7 +36,8 @@ type LaterFiling struct {
 }
 
 // FileLater files the ticket in Backlog under its parent, due on the day it
-// wakes, and records when to move it to Todo, where ingest makes it a task.
+// wakes, and records it with the to_todo timer that moves it to Todo, where
+// ingest makes it a task.
 func (s *Service) FileLater(ctx context.Context, f LaterFiling) (*store.Later, error) {
 	f.Title = strings.TrimSpace(f.Title)
 	f.Context = strings.TrimSpace(f.Context)
@@ -97,6 +97,7 @@ func (s *Service) FileLater(ctx context.Context, f LaterFiling) (*store.Later, e
 	if err != nil {
 		return nil, fmt.Errorf("%s was filed in Backlog, but hopper did not record when to wake it; move it to Todo by hand: %w", issue.Identifier, err)
 	}
+	s.wakeTimers()
 	slog.Info("filed a later ticket", "task", t.ID, "ticket", l.Ticket, "wake_at", l.WakeAt)
 	return l, nil
 }
@@ -137,59 +138,8 @@ func (s *Service) ListLaters(ctx context.Context) ([]store.Later, error) {
 	return s.store.ListLaters(ctx, store.LaterFilter{State: store.LaterWaiting})
 }
 
-// RunLaters wakes the laters whose time has come, once a minute.
-func (s *Service) RunLaters(ctx context.Context) error {
-	ticker := time.NewTicker(laterPoll)
-	defer ticker.Stop()
-	for {
-		if err := s.PollLaters(ctx); err != nil && ctx.Err() == nil {
-			slog.Warn("wake later tickets", "err", err)
-		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-ticker.C:
-		}
-	}
-}
-
-// PollLaters ends the laters whose ticket already has a task, which Ben moved
-// to Todo early, and moves the ones whose time has come to Todo.
-func (s *Service) PollLaters(ctx context.Context) error {
-	laters, err := s.ListLaters(ctx)
-	if err != nil || len(laters) == 0 {
-		return err
-	}
-	tasks, err := s.store.ListTasks(ctx, store.TaskFilter{IncludeClosed: true})
-	if err != nil {
-		return err
-	}
-	taken := map[string]string{}
-	for _, t := range tasks {
-		if t.Ticket != "" {
-			taken[t.Ticket] = t.ID
-		}
-	}
-	now := s.now()
-	var errs []error
-	for _, l := range laters {
-		if id, ok := taken[l.Ticket]; ok {
-			if _, err := s.store.EndLater(ctx, l.ID, store.LaterWoken, "already task "+id); err != nil && !errors.Is(err, store.ErrLaterEnded) {
-				errs = append(errs, err)
-			}
-			continue
-		}
-		if l.WakeAt.After(now) {
-			continue
-		}
-		if _, err := s.wakeLater(ctx, l); err != nil {
-			errs = append(errs, fmt.Errorf("wake %s: %w", l.Ticket, err))
-		}
-	}
-	return errors.Join(errs...)
-}
-
-// WakeLater moves a waiting later's ticket to Todo now, for Ben.
+// WakeLater fires a waiting later's timer now, for Ben, which moves its
+// ticket to Todo.
 func (s *Service) WakeLater(ctx context.Context, id string) (*store.Later, error) {
 	l, err := s.store.GetLater(ctx, id)
 	if err != nil {
@@ -198,41 +148,158 @@ func (s *Service) WakeLater(ctx context.Context, id string) (*store.Later, error
 	if l.State != store.LaterWaiting {
 		return nil, validate.Errorf("%s is %s already", l.Ticket, l.State)
 	}
-	return s.wakeLater(ctx, *l)
-}
-
-// DropLater stops hopper waking a later; its ticket stays where it is.
-func (s *Service) DropLater(ctx context.Context, id string) (*store.Later, error) {
-	l, err := s.store.EndLater(ctx, id, store.LaterDropped, "dropped by Ben; the ticket stays where it is")
-	if errors.Is(err, store.ErrLaterEnded) {
-		return nil, validate.Errorf("%s", err)
-	}
-	return l, err
-}
-
-// wakeLater moves the ticket to Todo, unless someone has started, finished or
-// cancelled it, and has ingest read its parent at once.
-func (s *Service) wakeLater(ctx context.Context, l store.Later) (*store.Later, error) {
-	if s.linear == nil {
-		return nil, errNoLinear
-	}
-	lctx, cancel := context.WithTimeout(ctx, linearCallTimeout)
-	defer cancel()
-	moved, err := s.linear.MoveTo(lctx, l.Ticket, linear.Todo)
-	note := "moved to Todo"
-	switch {
-	case errors.Is(err, linear.ErrNotFound):
-		note = "gone from Linear"
-	case err != nil:
-		return nil, err
-	case !moved:
-		note = "left alone: started, done or cancelled in Linear"
-	}
-	woke, err := s.store.EndLater(ctx, l.ID, store.LaterWoken, note)
+	timer, err := s.laterTimer(ctx, *l)
 	if err != nil {
 		return nil, err
 	}
-	slog.Info("woke a later ticket", "ticket", l.Ticket, "note", note)
+	if _, err := s.fireTimer(ctx, timer, true); err != nil {
+		return nil, err
+	}
+	return s.store.GetLater(ctx, id)
+}
+
+// laterTimer is the pending to_todo timer of a waiting later.
+func (s *Service) laterTimer(ctx context.Context, l store.Later) (store.Timer, error) {
+	timers, err := s.store.ListTimers(ctx, store.TimerFilter{OwnerID: l.TaskID, Kind: store.TimerToTodo, State: store.TimerPending, Ticket: l.Ticket})
+	if err != nil {
+		return store.Timer{}, err
+	}
+	if len(timers) == 0 {
+		return store.Timer{}, fmt.Errorf("later %s of %s has no pending timer: %w", l.ID, l.Ticket, store.ErrNotFound)
+	}
+	return timers[0], nil
+}
+
+// DropLater stops hopper waking a later: it cancels its timer, and its
+// ticket stays where it is.
+func (s *Service) DropLater(ctx context.Context, id string) (*store.Later, error) {
+	s.ticketTimerMu.Lock()
+	defer s.ticketTimerMu.Unlock()
+	var dropped *store.Later
+	err := s.store.InTx(ctx, func(tx store.Tx) error {
+		var err error
+		dropped, err = tx.EndLater(ctx, id, store.LaterDropped, "dropped by Ben; the ticket stays where it is")
+		if err != nil {
+			return err
+		}
+		_, err = cancelTicketTimers(ctx, tx, dropped.Ticket)
+		return err
+	})
+	if errors.Is(err, store.ErrLaterEnded) {
+		return nil, validate.Errorf("%s", err)
+	}
+	return dropped, err
+}
+
+// moveToTodo is a to_todo timer's Linear step: it moves the ticket to Todo,
+// unless it has a task already, or someone started, finished or cancelled it.
+// Its note says which.
+func (s *Service) moveToTodo(ctx context.Context, t firedTimer) (string, error) {
+	ticket, err := timerTicket(t.Payload)
+	if err != nil {
+		return "", err
+	}
+	if id, err := s.ticketTask(ctx, ticket); err != nil || id != "" {
+		return "already task " + id, err
+	}
+	if s.linear == nil {
+		return "", errNoLinear
+	}
+	lctx, cancel := context.WithTimeout(ctx, linearCallTimeout)
+	defer cancel()
+	moved, err := s.linear.MoveTo(lctx, ticket, linear.Todo)
+	switch {
+	case errors.Is(err, linear.ErrNotFound):
+		return "gone from Linear", nil
+	case err != nil:
+		return "", err
+	case !moved:
+		return "left alone: started, done or cancelled in Linear", nil
+	}
+	return "moved to Todo", nil
+}
+
+// fireToTodo ends the ticket's waiting later, if it is one, with what the
+// Linear step did, and has ingest read the ticket's parent at once.
+func (s *Service) fireToTodo(ctx context.Context, tx store.Tx, t firedTimer) (bool, error) {
+	ticket, err := timerTicket(t.Payload)
+	if err != nil {
+		return false, err
+	}
+	if err := endLaters(ctx, tx, ticket, t.Note); err != nil {
+		return false, err
+	}
+	slog.Info("a to_todo timer fired", "ticket", ticket, "owner", t.OwnerID, "note", t.Note)
 	s.wakeIngest()
-	return woke, nil
+	return false, nil
+}
+
+// TicketTaken ends what waits to move a ticket to Todo once it has a task,
+// as when Ben moved it to Todo early: its waiting later and to_todo timers.
+func (s *Service) TicketTaken(ctx context.Context, ticket, taskID string) error {
+	s.ticketTimerMu.Lock()
+	defer s.ticketTimerMu.Unlock()
+	return s.store.InTx(ctx, func(tx store.Tx) error {
+		if err := endLaters(ctx, tx, ticket, "already task "+taskID); err != nil {
+			return err
+		}
+		_, err := cancelTicketTimers(ctx, tx, ticket)
+		return err
+	})
+}
+
+func endLaters(ctx context.Context, tx store.Tx, ticket, note string) error {
+	laters, err := tx.ListLaters(ctx, store.LaterFilter{State: store.LaterWaiting, Ticket: ticket})
+	if err != nil {
+		return err
+	}
+	for _, l := range laters {
+		if _, err := tx.EndLater(ctx, l.ID, store.LaterWoken, note); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// cancelTicketTimers cancels the ticket's pending to_todo timers and reports
+// whether there were any.
+func cancelTicketTimers(ctx context.Context, tx store.Tx, ticket string) (bool, error) {
+	pending, err := tx.ListTimers(ctx, store.TimerFilter{Kind: store.TimerToTodo, State: store.TimerPending, Ticket: ticket})
+	if err != nil {
+		return false, err
+	}
+	for _, t := range pending {
+		if _, err := tx.UpdateTimer(ctx, t.ID, func(t *store.Timer) error {
+			t.State = store.TimerCancelled
+			return nil
+		}); err != nil {
+			return false, err
+		}
+	}
+	return len(pending) > 0, nil
+}
+
+func timerTicket(payload []byte) (string, error) {
+	var p store.TicketTimer
+	if err := json.Unmarshal(payload, &p); err != nil {
+		return "", fmt.Errorf("read to_todo payload: %w", err)
+	}
+	if p.Ticket == "" {
+		return "", errors.New("to_todo timer names no ticket")
+	}
+	return p.Ticket, nil
+}
+
+// ticketTask is the ID of the ticket's task, or empty when it has none.
+func (s *Service) ticketTask(ctx context.Context, ticket string) (string, error) {
+	tasks, err := s.store.ListTasks(ctx, store.TaskFilter{IncludeClosed: true})
+	if err != nil {
+		return "", err
+	}
+	for _, t := range tasks {
+		if t.Ticket == ticket {
+			return t.ID, nil
+		}
+	}
+	return "", nil
 }

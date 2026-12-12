@@ -102,7 +102,8 @@ func (s *Service) Suggest(ctx context.Context, sg Suggestion) (*store.PlanSugges
 				return err
 			}
 		}
-		return s.wakeForSuggestions(ctx, tx, *pl)
+		_, err = s.wakeForSuggestions(ctx, tx, *pl)
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -138,12 +139,15 @@ const suggestionWakeEvery = 15 * time.Minute
 // was given, not while its revision card is open, since the planner could
 // not bring Ben another, and only when it is idle with nothing queued. The
 // outbox holds a queued wake back while a revision is open too. Suggestions
-// made while a wake waits join it; the plans loop calls this again, so those
-// held back join the next.
-func (s *Service) wakeForSuggestions(ctx context.Context, tx store.Tx, pl store.Task) error {
+// made while a wake waits join it. Those held back by the 15 minutes wait on
+// the plan's one plan_wake timer, due when they are up, and only its firing
+// wakes the planner for them; those held back by
+// the revision or a busy planner wait for the plans loop, which calls this
+// again. It reports whether it queued a wake.
+func (s *Service) wakeForSuggestions(ctx context.Context, tx store.Tx, pl store.Task) (bool, error) {
 	p, err := tx.GetPlan(ctx, pl.ID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	waiting := 0
 	for _, sg := range p.Suggestions {
@@ -152,11 +156,11 @@ func (s *Service) wakeForSuggestions(ctx context.Context, tx store.Tx, pl store.
 		}
 	}
 	if waiting == 0 {
-		return nil
+		return false, nil
 	}
 	wakes, err := tx.ListMessages(ctx, store.MessageFilter{TaskID: pl.ID, Role: store.SessionRoleMain, Kind: MessagePlanSuggested})
 	if err != nil {
-		return err
+		return false, err
 	}
 	var last time.Time
 	queued := false
@@ -170,6 +174,9 @@ func (s *Service) wakeForSuggestions(ctx context.Context, tx store.Tx, pl store.
 	}
 	now := s.now()
 	stamp := func() error {
+		if _, err := cancelTimers(ctx, tx, pl.ID, store.TimerPlanWake); err != nil {
+			return err
+		}
 		_, err := tx.UpdatePlan(ctx, pl.ID, "", func(p *store.Plan) error {
 			for i, sg := range p.Suggestions {
 				if !sg.Decided && sg.WokenAt.IsZero() {
@@ -182,26 +189,64 @@ func (s *Service) wakeForSuggestions(ctx context.Context, tx store.Tx, pl store.
 	}
 	if queued {
 		// They join the wake still waiting for the planner.
-		return stamp()
+		return false, stamp()
 	}
-	if !last.IsZero() && now.Sub(last) < suggestionWakeEvery {
-		return nil
+	if next := last.Add(suggestionWakeEvery); !last.IsZero() && now.Before(next) {
+		return false, s.planWakeAt(ctx, tx, pl.ID, next, waiting)
+	}
+	// Once a batch waits on the timer, its firing wakes the planner, not
+	// the plans loop or another suggestion.
+	pending, err := tx.ListTimers(ctx, store.TimerFilter{OwnerID: pl.ID, Kind: store.TimerPlanWake, State: store.TimerPending})
+	if err != nil || len(pending) > 0 {
+		return false, err
 	}
 	cards, err := tx.ListRequests(ctx, store.RequestFilter{TaskID: pl.ID, Type: store.RequestReview})
 	if err != nil {
-		return err
+		return false, err
 	}
 	if revisionOpen(cards) {
-		return nil
+		return false, nil
 	}
 	if busy, err := coderBusy(ctx, tx, pl.ID); err != nil || busy {
-		return err
+		return false, err
 	}
 	if err := stamp(); err != nil {
-		return err
+		return false, err
 	}
 	slog.Info("woke the planner for suggestions", "plan", pl.ID, "suggestions", waiting)
-	return s.wakePlanner(ctx, tx, pl.ID, MessagePlanSuggested, planSuggested(pl.Ticket, p.Auto))
+	return true, s.wakePlanner(ctx, tx, pl.ID, MessagePlanSuggested, planSuggested(pl.Ticket, p.Auto))
+}
+
+// planWakeAt has the plan's one pending plan_wake timer due at at: it makes
+// it, or moves the one there is.
+func (s *Service) planWakeAt(ctx context.Context, tx store.Tx, planID string, at time.Time, waiting int) error {
+	pending, err := tx.ListTimers(ctx, store.TimerFilter{OwnerID: planID, Kind: store.TimerPlanWake, State: store.TimerPending})
+	if err != nil {
+		return err
+	}
+	reason := fmt.Sprintf("Wake the planner for %s", plural(waiting, "1 suggestion", "suggestions"))
+	if len(pending) == 0 {
+		_, err := tx.CreateTimer(ctx, store.Timer{OwnerKind: store.TimerOwnerPlan, OwnerID: planID, Kind: store.TimerPlanWake, DueAt: at, Reason: reason})
+		return err
+	}
+	if t := pending[0]; t.DueAt.Equal(at) && t.Reason == reason {
+		return nil
+	}
+	_, err = tx.UpdateTimer(ctx, pending[0].ID, func(t *store.Timer) error {
+		t.DueAt, t.Reason = at, reason
+		return nil
+	})
+	return err
+}
+
+// firePlanWake wakes the planner for its waiting suggestions, as the plans
+// loop would, once their 15 minutes are up.
+func (s *Service) firePlanWake(ctx context.Context, tx store.Tx, t firedTimer) (bool, error) {
+	pl, err := tx.GetTask(ctx, t.OwnerID)
+	if err != nil || !pl.ClosedAt.IsZero() || pl.Stage != store.StageImplementing {
+		return false, err
+	}
+	return s.wakeForSuggestions(ctx, tx, *pl)
 }
 
 // revisionOpen reports whether one of the plan's open cards is its revision.

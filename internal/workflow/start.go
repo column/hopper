@@ -60,6 +60,7 @@ type NewTask struct {
 }
 
 // CreateTask queues a task. The start loop makes its worktree and session.
+// A ticket's later, or start_after timer, ends: the task has taken it.
 func (s *Service) CreateTask(ctx context.Context, n NewTask) (*store.Task, error) {
 	if n.Ticket != "" && !ticketPattern.MatchString(n.Ticket) {
 		return nil, validate.Errorf("ticket %q is not a ticket ID like ENG-123", n.Ticket)
@@ -87,6 +88,11 @@ func (s *Service) CreateTask(ctx context.Context, n NewTask) (*store.Task, error
 	}
 	if err != nil {
 		return nil, err
+	}
+	if t.Ticket != "" {
+		if err := s.TicketTaken(ctx, t.Ticket, t.ID); err != nil {
+			return t, err
+		}
 	}
 	s.WakeStarts()
 	return t, nil

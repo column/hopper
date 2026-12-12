@@ -364,7 +364,6 @@ func (s *Service) ApplyIssues(ctx context.Context, seen Seen) error {
 		t, err := s.ingestTicket(ctx, *parent, issue, waits)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("make a task of %s: %w", issue.Identifier, err))
-			continue
 		}
 		if t == nil {
 			continue
@@ -388,9 +387,10 @@ func (s *Service) ApplyIssues(ctx context.Context, seen Seen) error {
 	return errors.Join(errs...)
 }
 
-// ingestTicket makes a queued task of a ticket. It makes none, and no error,
-// when the ticket has a task already: one made, say, by hand since the pass
-// listed the tasks.
+// ingestTicket makes a queued task of a ticket, and ends the later or
+// start_after timer still waiting to move it to Todo. It makes none, and no
+// error, when the ticket has a task already: one made, say, by hand since the
+// pass listed the tasks.
 func (s *Service) ingestTicket(ctx context.Context, parent store.Parent, issue linear.Issue, waits []store.Wait) (*store.Task, error) {
 	t, err := s.store.CreateTask(ctx, store.Task{
 		Kind:     store.TaskKindTask,
@@ -408,6 +408,9 @@ func (s *Service) ingestTicket(ctx context.Context, parent store.Parent, issue l
 		return nil, err
 	}
 	slog.Info("ingested a ticket", "task", t.ID, "ticket", t.Ticket, "parent", parent.ID, "repo", t.Repo)
+	if err := s.TicketTaken(ctx, t.Ticket, t.ID); err != nil {
+		return t, err
+	}
 	return t, nil
 }
 

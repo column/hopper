@@ -11,7 +11,9 @@ import (
 // the agent put in front of Ben, his answers and comments, runs, and the PR.
 // A chat's reply is not one: it records every turn's last message. Nor is
 // a clip: the brief's Clipboard shows it already.
-// Sessions, messages and the brief's own events are not among them.
+// Sessions, messages and the brief's own events are not among them, and of
+// timers only a wait counts: a later's to_todo or a plan's plan_wake does not
+// hold its owner, so it changes nothing the brief says.
 var briefChanges = []store.EventType{
 	store.EventRequestRaised,
 	store.EventRequestAnswered,

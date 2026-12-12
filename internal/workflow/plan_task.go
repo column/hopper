@@ -186,7 +186,10 @@ func (s *Service) pollPlan(ctx context.Context, t store.Task) error {
 	case store.StageFiling:
 		return s.maybeFilePlan(ctx, t)
 	case store.StageImplementing:
-		if err := s.store.InTx(ctx, func(tx store.Tx) error { return s.wakeForSuggestions(ctx, tx, t) }); err != nil {
+		if err := s.store.InTx(ctx, func(tx store.Tx) error {
+			_, err := s.wakeForSuggestions(ctx, tx, t)
+			return err
+		}); err != nil {
 			return err
 		}
 		return s.followPlan(ctx, t)
@@ -793,7 +796,7 @@ func (s *Service) maybeFilePlan(ctx context.Context, t store.Task) error {
 	var filed *FiledPlan
 	if err == nil {
 		f.Parent = t.Ticket
-		filed, err = s.FilePlan(ctx, PlanFiling{File: f, ByPlan: true})
+		filed, err = s.FilePlan(ctx, PlanFiling{File: f, ByPlan: true, OwnerID: t.ID})
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -876,7 +879,9 @@ func planTickets(f plan.File, filed *FiledPlan) []store.PlanTicket {
 	var tickets []store.PlanTicket
 	for _, ft := range filed.Tickets {
 		if ft.Identifier != "" {
-			tickets = append(tickets, store.PlanTicket{ID: ft.ID, Identifier: ft.Identifier, Title: ft.Title, Repo: ft.Repo, URL: ft.URL, BlockedBy: ft.BlockedBy, Hold: held[ft.ID]})
+			tickets = append(tickets, store.PlanTicket{
+				ID: ft.ID, Identifier: ft.Identifier, Title: ft.Title, Repo: ft.Repo, URL: ft.URL, BlockedBy: ft.BlockedBy, Hold: held[ft.ID], StartAfter: ft.StartAfter,
+			})
 		}
 	}
 	return tickets

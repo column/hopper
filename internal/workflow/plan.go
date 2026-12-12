@@ -2,16 +2,20 @@ package workflow
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/column/hopper/internal/config"
 	"github.com/column/hopper/internal/linear"
 	"github.com/column/hopper/internal/plan"
 	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/validate"
+	"github.com/column/hopper/internal/when"
 )
 
 // PlanFiling is a plan's tickets to file under a tracked parent issue. A dry
@@ -23,6 +27,11 @@ type PlanFiling struct {
 	// one files under a plan's own ticket: the plan's tickets go through
 	// its planner and Ben.
 	ByPlan bool
+	// OwnerID is the task that owns the to_todo timers of tickets with
+	// start_after: the plan's, for a plan's filing. Otherwise it is the task
+	// of SessionID, the agent filing.
+	OwnerID   string
+	SessionID string
 }
 
 // FiledTicket is one ticket of a plan as filing left it. Reused marks one an
@@ -37,6 +46,10 @@ type FiledTicket struct {
 	BlockedBy  []string `json:"blocked_by,omitempty"`
 	Reused     bool     `json:"reused,omitempty"`
 	Look       bool     `json:"look,omitempty"`
+	// StartAfter is the plan's start_after as written, and StartAt when it
+	// moves to Todo: its timer's time once filed.
+	StartAfter string    `json:"start_after,omitempty"`
+	StartAt    time.Time `json:"start_at,omitzero"`
 }
 
 // FiledPlan is what filing a plan did, ticket by ticket, blockers first.
@@ -63,12 +76,22 @@ func (s *Service) FilePlan(ctx context.Context, f PlanFiling) (*FiledPlan, error
 	}
 	cfg := s.config()
 	out := &FiledPlan{DryRun: f.DryRun}
+	now := s.now()
 	for _, t := range order {
 		repo, err := planRepo(cfg, t.Repo, f.File.Repo)
 		if err != nil {
 			return nil, fmt.Errorf("ticket %s: %w", t.ID, err)
 		}
-		out.Tickets = append(out.Tickets, FiledTicket{ID: t.ID, Title: strings.TrimSpace(t.Title), Repo: repo, BlockedBy: t.BlockedBy, Look: t.Look})
+		ft := FiledTicket{ID: t.ID, Title: strings.TrimSpace(t.Title), Repo: repo, BlockedBy: t.BlockedBy, Look: t.Look, StartAfter: strings.TrimSpace(t.StartAfter)}
+		if ft.StartAfter != "" {
+			if ft.StartAt, err = when.Parse(ft.StartAfter, now); err != nil {
+				return nil, validate.Errorf("ticket %s: start_after: %s", t.ID, err)
+			}
+			if ft.StartAt.Sub(now) > laterMax {
+				return nil, validate.Errorf("ticket %s: start_after %s is more than a year away", t.ID, ft.StartAfter)
+			}
+		}
+		out.Tickets = append(out.Tickets, ft)
 	}
 	if f.DryRun {
 		return out, s.checkPlanInLinear(ctx, f.File.Parent, out)
@@ -90,17 +113,41 @@ func (s *Service) FilePlan(ctx context.Context, f PlanFiling) (*FiledPlan, error
 			return nil, validate.Errorf("%s is the ticket of plan %s, and only its planner files under it, on a card Ben approves; from a ticket of the plan, propose it with hopper plan suggest", parent.Ticket, pl.ID)
 		}
 	}
+	owner, err := s.startAfterOwner(ctx, f, out.Tickets)
+	if err != nil {
+		return nil, err
+	}
 	if err := s.checkLabels(ctx, parent.Ticket, out.Tickets); err != nil {
 		return nil, err
 	}
 	s.planMu.Lock()
 	defer s.planMu.Unlock()
-	filer := &planFiler{s: s, parent: parent.Ticket, name: f.File.Name, spec: f.File, order: order, out: out}
+	filer := &planFiler{s: s, parent: parent.Ticket, name: f.File.Name, spec: f.File, order: order, out: out, owner: owner}
 	if err := filer.file(ctx); err != nil {
 		return out, filer.failed(err)
 	}
 	s.wakeIngest()
 	return out, nil
+}
+
+// startAfterOwner is the task whose timers move the filing's start_after
+// tickets to Todo, or nil when none has start_after.
+func (s *Service) startAfterOwner(ctx context.Context, f PlanFiling, tickets []FiledTicket) (*store.Task, error) {
+	if !slices.ContainsFunc(tickets, func(t FiledTicket) bool { return t.StartAfter != "" }) {
+		return nil, nil
+	}
+	id := f.OwnerID
+	if id == "" {
+		if f.SessionID == "" {
+			return nil, validate.Errorf("start_after needs a task to own its timers: file the plan from a hopper session, or through its plan's card")
+		}
+		sess, err := s.liveSession(ctx, f.SessionID)
+		if err != nil {
+			return nil, err
+		}
+		id = sess.TaskID
+	}
+	return s.store.GetTask(ctx, id)
 }
 
 // planRepo is the repo a ticket runs in: the first of names given, else the
@@ -202,6 +249,11 @@ type planFiler struct {
 	// started are the identifiers of tickets whose task left the queue,
 	// which hopper started whatever Linear's state says.
 	started map[string]bool
+	// owner owns the timers of start_after tickets.
+	owner *store.Task
+	// timersAtStart are the IDs of each ticket's pending to_todo timers
+	// when filing began, before it read Linear.
+	timersAtStart map[string][]string
 }
 
 func (p *planFiler) file(ctx context.Context) error {
@@ -263,8 +315,17 @@ func (p *planFiler) children(ctx context.Context) (map[string]linear.Child, erro
 }
 
 func (p *planFiler) fileInBacklog(ctx context.Context) error {
+	// Read before Linear, so a timer that fires after Linear was read is
+	// one of these, and release can tell its wake beat this filing.
+	var err error
+	if p.timersAtStart, err = p.s.pendingTicketTimers(ctx); err != nil {
+		return err
+	}
 	existing, err := p.children(ctx)
 	if err != nil {
+		return err
+	}
+	if err := p.checkSchedules(ctx, existing); err != nil {
 		return err
 	}
 	p.ids, p.finished, p.waiting = map[string]string{}, map[string]bool{}, map[string]bool{}
@@ -456,11 +517,35 @@ func sameSet(a, b []string) bool {
 }
 
 // release moves the tickets waiting in Backlog to Todo, blockers first,
-// except held ones.
+// except held ones and those whose start_after is to come, which wait on a
+// to_todo timer instead.
 func (p *planFiler) release(ctx context.Context) error {
 	for i, t := range p.order {
 		ft := &p.out.Tickets[i]
-		if t.Hold || !p.waiting[t.ID] {
+		if t.Hold && !p.waiting[t.ID] {
+			// Its old timer may have moved it out of Backlog before filing
+			// read Linear: that is a hold that lost, not one to skip.
+			if err := p.s.cancelStartAfter(ctx, ft.Identifier, p.timersAtStart[ft.Identifier]); err != nil {
+				return err
+			}
+		}
+		if !p.waiting[t.ID] {
+			continue
+		}
+		if ft.StartAfter != "" && ft.StartAt.After(p.s.now()) {
+			at, err := p.s.startAfterTimer(ctx, p.owner, ft.Identifier, ft.StartAfter, ft.StartAt, p.timersAtStart[ft.Identifier])
+			if err != nil {
+				return fmt.Errorf("keep %s in Backlog until %s: %w", ft.Identifier, ft.StartAfter, err)
+			}
+			ft.StartAt = at
+			continue
+		}
+		// A start_after it no longer has, or one that became a hold, must
+		// not move it later.
+		if err := p.s.cancelStartAfter(ctx, ft.Identifier, p.timersAtStart[ft.Identifier]); err != nil {
+			return err
+		}
+		if t.Hold {
 			continue
 		}
 		var moved bool
@@ -500,4 +585,146 @@ func (p *planFiler) withTimeout(ctx context.Context, call func(context.Context) 
 	ctx, cancel := context.WithTimeout(ctx, linearCallTimeout)
 	defer cancel()
 	return call(ctx)
+}
+
+// startAfterTimer has one pending to_todo timer move ticket to Todo for
+// start_after as written, and returns when it does. Filing again with the
+// same start_after keeps the timer it made, so "3d" stays three days from
+// the first filing; a changed one moves it. When one of the timers seen
+// pending at the filing's start has fired since, its wake won, and this
+// reports that instead.
+func (s *Service) startAfterTimer(
+	ctx context.Context,
+	owner *store.Task,
+	ticket, startAfter string,
+	at time.Time,
+	seen []string,
+) (time.Time, error) {
+	if owner == nil {
+		return time.Time{}, errors.New("no task owns the start_after timers")
+	}
+	s.ticketTimerMu.Lock()
+	defer s.ticketTimerMu.Unlock()
+	payload, err := json.Marshal(store.TicketTimer{Ticket: ticket, StartAfter: startAfter})
+	if err != nil {
+		return time.Time{}, fmt.Errorf("encode start_after timer: %w", err)
+	}
+	reason := "Move " + ticket + " to Todo after " + startAfter
+	due := at
+	err = s.store.InTx(ctx, func(tx store.Tx) error {
+		if err := wakeWon(ctx, tx, ticket, seen); err != nil {
+			return err
+		}
+		pending, err := tx.ListTimers(ctx, store.TimerFilter{Kind: store.TimerToTodo, State: store.TimerPending, Ticket: ticket})
+		if err != nil {
+			return err
+		}
+		if len(pending) == 0 {
+			_, err := tx.CreateTimer(ctx, store.Timer{OwnerKind: timerOwner(owner), OwnerID: owner.ID, Kind: store.TimerToTodo, DueAt: at, Payload: payload, Reason: reason})
+			return err
+		}
+		var have store.TicketTimer
+		if err := json.Unmarshal(pending[0].Payload, &have); err != nil {
+			return fmt.Errorf("read timer %s: %w", pending[0].ID, err)
+		}
+		if have.StartAfter == startAfter {
+			due = pending[0].DueAt
+			return nil
+		}
+		_, err = tx.UpdateTimer(ctx, pending[0].ID, func(t *store.Timer) error {
+			t.DueAt, t.Payload, t.Reason = at, payload, reason
+			return nil
+		})
+		return err
+	})
+	if err != nil {
+		return time.Time{}, err
+	}
+	s.wakeTimers()
+	slog.Info("a plan ticket waits for its start_after", "ticket", ticket, "start_after", startAfter, "at", due)
+	return due, nil
+}
+
+// cancelStartAfter cancels the ticket's pending to_todo timers, unless one
+// seen pending at the filing's start has fired since.
+func (s *Service) cancelStartAfter(ctx context.Context, ticket string, seen []string) error {
+	s.ticketTimerMu.Lock()
+	defer s.ticketTimerMu.Unlock()
+	return s.store.InTx(ctx, func(tx store.Tx) error {
+		if err := wakeWon(ctx, tx, ticket, seen); err != nil {
+			return err
+		}
+		_, err := cancelTicketTimers(ctx, tx, ticket)
+		return err
+	})
+}
+
+// wakeWon reports a conflict when one of the ticket's timers seen pending
+// at the filing's start fired while it ran: the ticket went to Todo at its
+// old time, which this filing's reading of Linear does not show.
+func wakeWon(ctx context.Context, tx store.Tx, ticket string, seen []string) error {
+	if len(seen) == 0 {
+		return nil
+	}
+	fired, err := tx.ListTimers(ctx, store.TimerFilter{Kind: store.TimerToTodo, State: store.TimerFired, Ticket: ticket})
+	if err != nil {
+		return err
+	}
+	for _, t := range fired {
+		if slices.Contains(seen, t.ID) {
+			return validate.Errorf("%s moved to Todo at its old start_after (%s) while this filing ran, so its new schedule or hold cannot hold it back; file again to see where it is", ticket, t.DueAt.Local().Format("2006-01-02 15:04"))
+		}
+	}
+	return nil
+}
+
+// pendingTicketTimers are the IDs of the pending to_todo timers, by ticket.
+func (s *Service) pendingTicketTimers(ctx context.Context) (map[string][]string, error) {
+	timers, err := s.store.ListTimers(ctx, store.TimerFilter{Kind: store.TimerToTodo, State: store.TimerPending})
+	if err != nil {
+		return nil, err
+	}
+	byTicket := map[string][]string{}
+	for _, t := range timers {
+		ticket, err := timerTicket(t.Payload)
+		if err != nil {
+			return nil, err
+		}
+		byTicket[ticket] = append(byTicket[ticket], t.ID)
+	}
+	return byTicket, nil
+}
+
+// checkSchedules refuses, before filing changes anything, a start_after
+// still to come on a ticket already out of Backlog: it is in Todo or started,
+// so nothing would hold it back. One whose start_after timer already fired
+// with the same text is the earlier filing's, and is fine.
+func (p *planFiler) checkSchedules(ctx context.Context, existing map[string]linear.Child) error {
+	var wrong []string
+	for i, t := range p.order {
+		ft := p.out.Tickets[i]
+		c, ok := existing[t.ID]
+		if !ok || ft.StartAfter == "" || !ft.StartAt.After(p.s.now()) {
+			continue
+		}
+		switch c.StateType {
+		case "backlog", "triage", "completed", "canceled":
+			continue
+		}
+		fired, err := p.s.store.ListTimers(ctx, store.TimerFilter{Kind: store.TimerToTodo, State: store.TimerFired, Ticket: c.Identifier})
+		if err != nil {
+			return err
+		}
+		if slices.ContainsFunc(fired, func(tm store.Timer) bool {
+			var have store.TicketTimer
+			return json.Unmarshal(tm.Payload, &have) == nil && have.StartAfter == ft.StartAfter
+		}) {
+			continue
+		}
+		wrong = append(wrong, fmt.Sprintf("%s (%s) is already %s, so start_after %s cannot hold it back; drop start_after, or move it to Backlog in Linear and file again", c.Identifier, t.ID, c.State, ft.StartAfter))
+	}
+	if len(wrong) > 0 {
+		return validate.Errorf("%s", strings.Join(wrong, "; "))
+	}
+	return nil
 }

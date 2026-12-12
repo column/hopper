@@ -47,8 +47,9 @@ Ben reviews decisions, not tickets: a 30-ticket plan should not ask him to read 
 1. **Goal.** What changes and why, for Ben coming to it cold.
 2. **Decisions.** The D-n log: only the decisions that matter, each with the option not taken and why.
 3. **Risks and unknowns.** What could make the plan wrong, and what will show it early.
-4. **Ticket shape.** How many tickets, in what order, what runs in parallel, and one line per ticket or group of tickets.
-5. **Needs your eyes.** The few tickets that do: migrations, anything irreversible, external APIs, anything you are unsure of, each with a line on why.
+4. **Ticket shape.** How many tickets, and one line per ticket or group of tickets.
+5. **Order and concurrency.** What runs together, what waits, and why: each wait's cause, a blocker (`blocked_by`), a time (`start_after`, such as a change that may only ship at the weekend) or Ben (`hold`). Ben approves this on the slicing card, so the tickets' blockers and start times come from it.
+6. **Needs your eyes.** The few tickets that do: migrations, anything irreversible, external APIs, anything you are unsure of, each with a line on why.
 
 Research and full ticket bodies are separate docs. Show them only if Ben would want to open them, never instead of the plan doc.
 
@@ -64,6 +65,7 @@ Follow `references/slicing.md`. Write the tickets to a YAML file in your scratch
 - **blocked_by names only real dependencies.** hopper starts every ticket whose blockers have landed, in parallel.
 - **Its repo is set** when it is not the file's repo.
 - **hold: true** if Ben wants it filed but left in Backlog.
+- **start_after** when it must not start before a time, such as `start_after: 2026-12-20 09:00` for a change that may only ship at the weekend, or `start_after: 3d`, counted from its first filing. hopper files it in Backlog and moves it to Todo then; filing again keeps that time unless you change the text. Blockers still hold it after that, so it starts at the later of the two. Once its PR is green and approved it is safe to merge and deploy. A ticket has `hold` or `start_after`, not both, and `--dry-run` shows when it starts.
 - **look: true** for a ticket Ben should see running before it ships, such as a UI or an internal app. Once the agent review approves, he gets a look card with the ticket's dev server, even in auto mode; the card waits until the coder links one on the box (`hopper link http://localhost:<port>`) and it answers.
 
 Run `hopper plan file -f <file> --dry-run`, and fix what it reports until it checks out. It doesn't need a parent yet. Once a parent is picked, run it with `--parent` as well, which also checks that every repo's label exists in Linear.

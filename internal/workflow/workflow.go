@@ -103,6 +103,11 @@ type Service struct {
 	// planMu runs one plan filing at a time, so two cannot both find a
 	// ticket missing and file it twice.
 	planMu sync.Mutex
+	// ticketTimerMu is held from a to_todo timer's read through its Linear
+	// move to marking it fired, and by whatever cancels or moves such a
+	// timer, so Drop or a revision never succeeds while a move it undoes is
+	// in flight. It is never held inside a transaction's callback.
+	ticketTimerMu sync.Mutex
 	// configPath is the daemon's config file, which the settings page
 	// edits; empty refuses the edits.
 	configPath string

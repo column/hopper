@@ -120,6 +120,7 @@ The file is YAML:
       repo: column       # optional, overrides the file's repo
       blocked_by: [schema, ENG-456]   # ids in this file, or tickets in Linear
       hold: true         # optional: file it, but leave it in Backlog
+      start_after: 2026-12-20 09:00   # optional: Backlog until then (or 3d), then Todo
       acceptance_criteria: [...]`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
@@ -143,7 +144,8 @@ The file is YAML:
 		ctx, cancel := context.WithTimeout(cmd.Context(), api.PlanFileTimeout+time.Minute)
 		defer cancel()
 		var filed workflow.FiledPlan
-		if err := c.Call(ctx, "plan.file", map[string]any{"file": f, "dry_run": dryRun}, &filed); err != nil {
+		params := map[string]any{"file": f, "dry_run": dryRun, "session_id": os.Getenv("HOPPER_SESSION")}
+		if err := c.Call(ctx, "plan.file", params, &filed); err != nil {
 			return err
 		}
 		return printFiledPlan(cmd.OutOrStdout(), filed)
@@ -409,7 +411,7 @@ func printFiledPlan(out io.Writer, filed workflow.FiledPlan) error {
 		fmt.Fprintf(out, "Filed under %s:\n", filed.Parent)
 	}
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "ID\tTICKET\tSTATE\tREPO\tBLOCKED BY\tLOOK\tTITLE")
+	fmt.Fprintln(w, "ID\tTICKET\tSTATE\tREPO\tBLOCKED BY\tSTART AFTER\tLOOK\tTITLE")
 	for _, t := range filed.Tickets {
 		ticket := t.Identifier
 		if t.Reused {
@@ -419,7 +421,11 @@ func printFiledPlan(out io.Writer, filed workflow.FiledPlan) error {
 		if t.Look {
 			look = "yes"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", t.ID, dash(ticket), dash(t.State), t.Repo, dash(strings.Join(t.BlockedBy, ", ")), look, t.Title)
+		start := "-"
+		if !t.StartAt.IsZero() {
+			start = t.StartAt.Local().Format("Mon 2006-01-02 15:04")
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", t.ID, dash(ticket), dash(t.State), t.Repo, dash(strings.Join(t.BlockedBy, ", ")), start, look, t.Title)
 	}
 	return w.Flush()
 }

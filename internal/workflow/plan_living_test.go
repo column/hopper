@@ -488,16 +488,43 @@ func TestSuggestionsWakeThePlannerInBatches(t *testing.T) {
 	if n := wakes(store.MessageDelivered); n != 1 {
 		t.Fatalf("delivered wakes = %d, want 1", n)
 	}
+	delivered, err := l.store.ListMessages(l.ctx, store.MessageFilter{TaskID: l.plan.ID, Kind: MessagePlanSuggested, State: store.MessageDelivered})
+	if err != nil || len(delivered) != 1 {
+		t.Fatalf("delivered = %+v, %v", delivered, err)
+	}
+	read := delivered[0].DeliveredAt
 	suggest("a sixth, after the planner read the first")
 	l.now = l.now.Add(2 * time.Minute)
 	l.pollPlans()
+	suggest("a seventh")
 	if n := wakes(""); n != 1 {
 		t.Fatalf("woke again %d times, 16 minutes after the first was queued but 2 after it was read", n)
 	}
-	l.now = l.now.Add(13 * time.Minute)
+	planWakes := func(state store.TimerState) []store.Timer {
+		t.Helper()
+		timers, err := l.store.ListTimers(l.ctx, store.TimerFilter{OwnerID: l.plan.ID, Kind: store.TimerPlanWake, State: state})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return timers
+	}
+	if pending := planWakes(store.TimerPending); len(pending) != 1 || !pending[0].DueAt.Equal(read.Add(suggestionWakeEvery)) ||
+		pending[0].OwnerKind != store.TimerOwnerPlan || pending[0].Reason != "Wake the planner for 2 suggestions" {
+		t.Fatalf("plan_wake timers = %+v; want one, due 15 minutes after the first wake was read", pending)
+	}
+	// The timer, not the plans loop, wakes the planner when they are up,
+	// even when the plans loop gets there first.
+	l.now = read.Add(suggestionWakeEvery)
 	l.pollPlans()
+	if n := wakes(store.MessagePending); n != 0 {
+		t.Fatalf("the plans loop queued %d wakes for a batch its timer owns", n)
+	}
+	l.pollTimers()
 	if n := wakes(store.MessagePending); n != 1 {
 		t.Fatalf("pending wakes = %d; want the sixth's 15 minutes after the first was read", n)
+	}
+	if fired := planWakes(store.TimerFired); len(fired) != 1 || len(planWakes(store.TimerPending)) != 0 {
+		t.Errorf("plan_wake timers after it fired = %+v", planWakes(""))
 	}
 
 	// Before that wake is delivered, Ben's turn has the planner raise its
