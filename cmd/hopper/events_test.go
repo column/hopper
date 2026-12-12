@@ -65,3 +65,18 @@ func TestEventListParamsPassesTheTask(t *testing.T) {
 		})
 	}
 }
+
+func TestEventDetailShowsATimersDueTimeOrItsEvent(t *testing.T) {
+	tests := map[string]struct {
+		payload string
+		want    string
+	}{
+		"dated":   {`{"id":"timr_1","kind":"wait","due_at":"2026-12-12T09:11:00Z","reason":"test"}`, "timer=timr_1 kind=wait due=2026-12-12T09:11:00Z test"},
+		"undated": {`{"id":"timr_2","kind":"wait","after_event":"deploy","after_offset":600000000000,"reason":"check"}`, "timer=timr_2 kind=wait due=after_deploy+10m0s check"},
+	}
+	for name, tt := range tests {
+		if got := eventDetail(store.Event{Type: store.EventTimerCreated, Payload: []byte(tt.payload)}); got != tt.want {
+			t.Errorf("%s: %q, want %q", name, got, tt.want)
+		}
+	}
+}

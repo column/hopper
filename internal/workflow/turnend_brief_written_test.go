@@ -122,3 +122,13 @@ func TestATaskWithNoBriefIsHeldEvenWithNothingChanged(t *testing.T) {
 	h.startTurn(h.sess.ID)
 	h.heldTo(true)
 }
+
+func TestAWaitSinceTheBriefHoldsTheTurn(t *testing.T) {
+	t.Parallel()
+	h, _ := briefHarness(t)
+	h.startTurn(h.sess.ID)
+	if _, err := h.flow.WaitUntil(h.ctx, h.sess.ID, h.flow.now().Add(time.Hour), "check again"); err != nil {
+		t.Fatalf("wait: %v", err)
+	}
+	h.heldTo(true)
+}

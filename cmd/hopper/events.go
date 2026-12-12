@@ -131,6 +131,16 @@ func eventDetail(e store.Event) string {
 			return ""
 		}
 		return fmt.Sprintf("wait=%s:%s %s", w.Kind, w.Key, w.Reason)
+	case strings.HasPrefix(string(e.Type), "timer."):
+		var t store.Timer
+		if err := json.Unmarshal(e.Payload, &t); err != nil {
+			return ""
+		}
+		due := "after_" + t.AfterEvent + "+" + t.AfterOffset.String()
+		if !t.DueAt.IsZero() {
+			due = t.DueAt.UTC().Format(time.RFC3339)
+		}
+		return fmt.Sprintf("timer=%s kind=%s due=%s %s", t.ID, t.Kind, due, t.Reason)
 	case strings.HasPrefix(string(e.Type), "task."):
 		var t store.Task
 		if err := json.Unmarshal(e.Payload, &t); err != nil {

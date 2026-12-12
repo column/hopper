@@ -144,7 +144,7 @@ func (s *Service) coderBusy(ctx context.Context, tx store.Tx, ended *store.Sessi
 	return "", nil
 }
 
-// held reports whether the task has a wait or an open request that holds it
+// held reports whether the task has a wait, a wait timer or an open request that holds it
 // (a Linear comment card does not).
 func (s *Service) held(ctx context.Context, taskID string) (bool, error) {
 	open, err := s.store.ListRequests(ctx, store.RequestFilter{TaskID: taskID})
@@ -152,5 +152,9 @@ func (s *Service) held(ctx context.Context, taskID string) (bool, error) {
 		return err == nil, err
 	}
 	waits, err := s.store.ListWaits(ctx, store.WaitFilter{TaskID: taskID})
-	return len(waits) > 0, err
+	if err != nil || len(waits) > 0 {
+		return err == nil, err
+	}
+	timers, err := s.pendingWaits(ctx, taskID)
+	return len(timers) > 0, err
 }

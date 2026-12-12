@@ -26,11 +26,6 @@ const WaitBen WaitKind = "ben"
 // Linear; its key names why.
 const WaitTicket WaitKind = "ticket"
 
-// WaitDate holds a task whose agent has nothing to do until Until: hopper
-// wakes its session then. Its key is Until in RFC 3339, so a new time
-// replaces the old.
-const WaitDate WaitKind = "date"
-
 // The key of WaitBlockedBy is the blocking ticket; of the others, the PR number.
 const (
 	WaitBlockedBy WaitKind = "blocked-by"
@@ -50,7 +45,6 @@ type Wait struct {
 	TaskID    string    `json:"task_id"`
 	Kind      WaitKind  `json:"kind"`
 	Key       string    `json:"key"`
-	Until     time.Time `json:"until,omitzero"`
 	Reason    string    `json:"reason"`
 	CreatedAt time.Time `json:"created_at"`
 }
@@ -60,7 +54,7 @@ type WaitFilter struct {
 	Kind   WaitKind
 }
 
-const waitColumns = `task_id, kind, key, until, reason, created_at`
+const waitColumns = `task_id, kind, key, reason, created_at`
 
 func (s *Store) ListWaits(ctx context.Context, filter WaitFilter) ([]Wait, error) {
 	rows, err := s.db.QueryContext(ctx, `
@@ -199,10 +193,9 @@ func insertWait(
 	w *Wait,
 ) error {
 	w.CreatedAt = storedTime(now)
-	w.Until = storedTime(w.Until)
 	_, err := q.ExecContext(ctx, `
 INSERT INTO wait (`+waitColumns+`)
-VALUES (?, ?, ?, ?, ?, ?)`, w.TaskID, w.Kind, w.Key, formatTime(w.Until), w.Reason, formatTime(w.CreatedAt))
+VALUES (?, ?, ?, ?, ?)`, w.TaskID, w.Kind, w.Key, w.Reason, formatTime(w.CreatedAt))
 	if err != nil {
 		return fmt.Errorf("insert %s wait %s: %w", w.Kind, w.Key, err)
 	}
@@ -244,18 +237,15 @@ func appendWaitEvent(
 
 func scanWait(row rowScanner) (*Wait, error) {
 	var (
-		w                Wait
-		until, createdAt string
+		w         Wait
+		createdAt string
 	)
-	err := row.Scan(&w.TaskID, &w.Kind, &w.Key, &until, &w.Reason, &createdAt)
+	err := row.Scan(&w.TaskID, &w.Kind, &w.Key, &w.Reason, &createdAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
 	if err != nil {
 		return nil, fmt.Errorf("scan wait: %w", err)
-	}
-	if w.Until, err = parseTime(until); err != nil {
-		return nil, fmt.Errorf("wait %s until: %w", w.Key, err)
 	}
 	if w.CreatedAt, err = parseTime(createdAt); err != nil {
 		return nil, fmt.Errorf("wait %s created_at: %w", w.Key, err)

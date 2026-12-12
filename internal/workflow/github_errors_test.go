@@ -182,3 +182,24 @@ func TestGitHubCardsNameTheAppWhenOneReads(t *testing.T) {
 		t.Errorf("without an App, refused credentials: %q", c.Fix)
 	}
 }
+
+func TestAFailingLookAtGitHubHidesAWaitTimerToo(t *testing.T) {
+	t.Parallel()
+	r := newPRRig(t, "reviewers: skip")
+	r.apply(openPR(nil))
+	if _, err := r.store.CreateTimer(r.ctx, store.Timer{OwnerKind: store.TimerOwnerTask, OwnerID: r.task.ID, Kind: store.TimerWait, DueAt: r.now.Add(time.Hour), Reason: "check CI again"}); err != nil {
+		t.Fatal(err)
+	}
+	if v := r.view(r.task.ID); !strings.Contains(v.Reason, "(+1 more)") {
+		t.Fatalf("reason with a wait = %q", v.Reason)
+	}
+	const forbidden = "look at the PR: github graphql: Resource not accessible by personal access token"
+	r.failLook(forbidden)
+	if err := r.answer(r.only(store.RequestProblem).ID, request.Answer{Option: 1}); err != nil {
+		t.Fatal(err)
+	}
+	r.failLook(forbidden)
+	if v := r.view(r.task.ID); v.State != "waiting" || v.Reason != "Waiting on GitHub: "+forbidden {
+		t.Errorf("view = %s %q, want waiting on GitHub alone", v.State, v.Reason)
+	}
+}

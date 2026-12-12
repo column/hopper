@@ -32,13 +32,13 @@ var waitCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		var w store.Wait
+		var w store.Timer
 		params := map[string]any{"session_id": sessionID, "until": until, "reason": reason}
 		if err := c.Call(cmd.Context(), "wait.until", params, &w); err != nil {
 			return err
 		}
 		fmt.Printf("Waiting until %s: %s\nEnd your turn now; hopper wakes this session with \"Wait over\" then, or sooner if anything else does.\n",
-			w.Until.Local().Format("Mon 2006-01-02 15:04 MST"), w.Reason)
+			w.DueAt.Local().Format("Mon 2006-01-02 15:04 MST"), w.Reason)
 		return nil
 	},
 }

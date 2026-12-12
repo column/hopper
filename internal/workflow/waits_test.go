@@ -10,9 +10,9 @@ import (
 	"github.com/column/hopper/internal/validate"
 )
 
-func (r *startRig) dateWaits(taskID string) []store.Wait {
+func (r *startRig) dateWaits(taskID string) []store.Timer {
 	r.t.Helper()
-	waits, err := r.store.ListWaits(r.ctx, store.WaitFilter{TaskID: taskID, Kind: store.WaitDate})
+	waits, err := r.store.ListTimers(r.ctx, store.TimerFilter{OwnerID: taskID, Kind: store.TimerWait, State: store.TimerPending})
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -32,9 +32,9 @@ func (r *startRig) wokenWith(taskID string) []string {
 	return bodies
 }
 
-func (r *startRig) pollDateWaits() {
+func (r *startRig) pollTimers() {
 	r.t.Helper()
-	if err := r.flow.PollDateWaits(r.ctx); err != nil {
+	if err := r.flow.PollTimers(r.ctx); err != nil {
 		r.t.Fatal(err)
 	}
 }
@@ -59,14 +59,14 @@ func TestAChatThatWaitsIsLaterUntilHopperWakesIt(t *testing.T) {
 	checkVerdict(t, r.view(chat.ID), task.Waiting, "Waiting until "+until.Local().Format("15:04")+": next pass")
 
 	r.now = r.now.Add(time.Minute)
-	r.pollDateWaits()
+	r.pollTimers()
 	if woken := r.wokenWith(chat.ID); len(woken) != 0 {
 		t.Fatalf("woken a minute early with %q", woken)
 	}
 
 	r.now = until
-	r.pollDateWaits()
-	r.pollDateWaits()
+	r.pollTimers()
+	r.pollTimers()
 	if woken := r.wokenWith(chat.ID); len(woken) != 1 || woken[0] != "Wait over: next pass" {
 		t.Errorf("woken with %q, want once with the reason", woken)
 	}
@@ -94,7 +94,7 @@ func TestAnythingThatStartsATurnEndsTheWait(t *testing.T) {
 		t.Errorf("waits after a turn started = %+v", waits)
 	}
 	r.now = r.now.Add(2 * time.Hour)
-	r.pollDateWaits()
+	r.pollTimers()
 	if woken := r.wokenWith(chat.ID); len(woken) != 0 {
 		t.Errorf("woken after the wait ended with %q", woken)
 	}
@@ -114,7 +114,7 @@ func TestANewWaitReplacesTheOldAndAClosedTaskIsNotWoken(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if waits := r.dateWaits(chat.ID); len(waits) != 1 || waits[0].Until.Sub(r.now) != 10*time.Minute {
+	if waits := r.dateWaits(chat.ID); len(waits) != 1 || waits[0].DueAt.Sub(r.now) != 10*time.Minute {
 		t.Fatalf("waits = %+v, want the second alone", waits)
 	}
 	if _, err := r.store.UpdateTask(r.ctx, chat.ID, func(t *store.Task) error {
@@ -124,7 +124,7 @@ func TestANewWaitReplacesTheOldAndAClosedTaskIsNotWoken(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.now = r.now.Add(time.Hour)
-	r.pollDateWaits()
+	r.pollTimers()
 	if woken := r.wokenWith(chat.ID); len(woken) != 0 {
 		t.Errorf("a closed task was woken with %q", woken)
 	}
@@ -161,5 +161,110 @@ func TestWaitUntilRefusesTimesOutsideTheNextWeek(t *testing.T) {
 	}
 	if _, err := r.flow.WaitUntil(r.ctx, sess.ID, r.now.Add(7*24*time.Hour), "next week"); err != nil {
 		t.Errorf("seven days: %v", err)
+	}
+}
+
+func TestAWaitTimerHoldsAQueuedTaskUntilItEnds(t *testing.T) {
+	t.Parallel()
+	r := newStartRig(t, "")
+	queued := r.queue("ENG-1", "Waits")
+	timer, err := r.store.CreateTimer(r.ctx, store.Timer{OwnerKind: store.TimerOwnerTask, OwnerID: queued.ID, Kind: store.TimerWait, DueAt: r.now.Add(time.Hour), Reason: "deploy first"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, err := r.flow.startQueue(r.ctx)
+	if err != nil || len(q.line) != 0 {
+		t.Fatalf("line = %v, %v; want the waiting task out of it", q.line, err)
+	}
+	if held, err := r.flow.held(r.ctx, queued.ID); !held || err != nil {
+		t.Errorf("held = %t, %v", held, err)
+	}
+	checkVerdict(t, r.view(queued.ID), task.Waiting, "Waiting until "+timer.DueAt.Local().Format("15:04")+": deploy first")
+
+	if _, err := r.store.UpdateTimer(r.ctx, timer.ID, func(t *store.Timer) error {
+		t.State = store.TimerCancelled
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if q, err = r.flow.startQueue(r.ctx); err != nil || len(q.line) != 1 {
+		t.Errorf("line = %v, %v; want the task back in it", q.line, err)
+	}
+}
+
+func TestResolveTimersDatesATimerFromItsEvent(t *testing.T) {
+	t.Parallel()
+	r := newChatRig(t, "default_repo: hopper\n")
+	chat, err := r.flow.NewChat(r.ctx, "hopper")
+	if err != nil {
+		t.Fatal(err)
+	}
+	timer, err := r.store.CreateTimer(r.ctx, store.Timer{OwnerKind: store.TimerOwnerTask, OwnerID: chat.ID, Kind: store.TimerWait, AfterEvent: "deploy", AfterOffset: 10 * time.Minute, Reason: "check the deploy"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.now = r.now.Add(24 * time.Hour)
+	r.pollTimers()
+	if woken := r.wokenWith(chat.ID); len(woken) != 0 {
+		t.Fatalf("a timer waiting on its event fired: %q", woken)
+	}
+	for _, c := range []struct{ owner, event string }{{chat.ID, "merge"}, {"task_other", "deploy"}} {
+		if n, err := r.flow.ResolveTimers(r.ctx, c.owner, c.event, r.now); n != 0 || err != nil {
+			t.Errorf("resolve %s %s = %d, %v; want none", c.owner, c.event, n, err)
+		}
+	}
+	deployed := r.now
+	if n, err := r.flow.ResolveTimers(r.ctx, chat.ID, "deploy", deployed); n != 1 || err != nil {
+		t.Fatalf("resolve = %d, %v; want 1", n, err)
+	}
+	got, err := r.store.GetTimer(r.ctx, timer.ID)
+	if err != nil || !got.DueAt.Equal(deployed.Add(10*time.Minute).Truncate(time.Microsecond)) || got.State != store.TimerPending {
+		t.Fatalf("timer = %+v, %v; want due 10m after the deploy", got, err)
+	}
+	if n, err := r.flow.ResolveTimers(r.ctx, chat.ID, "deploy", deployed.Add(time.Hour)); n != 0 || err != nil {
+		t.Errorf("a second deploy resolved %d, %v; want the first due time kept", n, err)
+	}
+
+	r.now = deployed.Add(9 * time.Minute)
+	r.pollTimers()
+	if woken := r.wokenWith(chat.ID); len(woken) != 0 {
+		t.Fatalf("fired early: %q", woken)
+	}
+	r.now = deployed.Add(10 * time.Minute)
+	r.pollTimers()
+	if woken := r.wokenWith(chat.ID); len(woken) != 1 || woken[0] != "Wait over: check the deploy" {
+		t.Errorf("woken with %q", woken)
+	}
+	if got, err := r.store.GetTimer(r.ctx, timer.ID); err != nil || got.State != store.TimerFired || !got.FiredAt.Equal(r.now.Truncate(time.Microsecond)) {
+		t.Errorf("timer = %+v, %v; want fired now", got, err)
+	}
+}
+
+func TestATimerMovedLaterAfterThePollReadItDoesNotFire(t *testing.T) {
+	t.Parallel()
+	r := newChatRig(t, "default_repo: hopper\n")
+	chat, err := r.flow.NewChat(r.ctx, "hopper")
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := r.store.CreateTimer(r.ctx, store.Timer{OwnerKind: store.TimerOwnerTask, OwnerID: chat.ID, Kind: store.TimerWait, DueAt: r.now, Reason: "now"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.store.UpdateTimer(r.ctx, read.ID, func(t *store.Timer) error {
+		t.DueAt = r.now.Add(time.Hour)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fired, err := r.flow.fireTimer(r.ctx, *read, r.flow.fireWait)
+	if fired || err != nil {
+		t.Fatalf("fire = %t, %v; want the moved timer left alone", fired, err)
+	}
+	if got, err := r.store.GetTimer(r.ctx, read.ID); err != nil || got.State != store.TimerPending {
+		t.Errorf("timer = %+v, %v; want still pending", got, err)
+	}
+	if woken := r.wokenWith(chat.ID); len(woken) != 0 {
+		t.Errorf("woken with %q", woken)
 	}
 }

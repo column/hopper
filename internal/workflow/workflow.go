@@ -120,6 +120,7 @@ type Service struct {
 	// startEvery is how often RunStarts looks at the queue unwoken.
 	startEvery time.Duration
 	outboxWake chan struct{}
+	timerWake  chan struct{}
 	ingestWake chan struct{}
 	spareWake  chan struct{}
 	planWake   chan struct{}
@@ -219,6 +220,7 @@ func New(d Deps) *Service {
 		startWake:       make(chan struct{}, 1),
 		startEvery:      startPoll,
 		outboxWake:      make(chan struct{}, 1),
+		timerWake:       make(chan struct{}, 1),
 		ingestWake:      make(chan struct{}, 1),
 		answering:       map[string]bool{},
 		sending:         map[string]sending{},
@@ -698,9 +700,14 @@ func (s *Service) taskView(ctx context.Context, t store.Task, q *startQueue) (Ta
 	if (t.Stage == store.StageQueued || t.Kind == store.TaskKindPlan) && gaveUp(t) {
 		in.StartFailed = t.StartError
 	}
+	timers, err := s.pendingWaits(ctx, t.ID)
+	if err != nil {
+		return TaskView{}, err
+	}
 	if p, ok := s.githubProblem(t.ID); ok && t.Stage == store.StagePR {
 		// What the last good look left waiting is out of date.
 		waits = []store.Wait{{Reason: "Waiting on GitHub: " + p.message, CreatedAt: p.since}}
+		timers = nil
 	}
 	for _, w := range waits {
 		reason := w.Reason
@@ -708,10 +715,10 @@ func (s *Service) taskView(ctx context.Context, t store.Task, q *startQueue) (Ta
 			in.Asks = append(in.Asks, task.Request{Title: reason + " (top left)", CreatedAt: w.CreatedAt})
 			continue
 		}
-		if w.Kind == store.WaitDate {
-			reason = dateWaitReason(w, s.now())
-		}
 		in.Waits = append(in.Waits, task.Wait{Reason: reason, Since: w.CreatedAt})
+	}
+	if w, ok := timers[t.ID]; ok {
+		in.Waits = append(in.Waits, task.Wait{Reason: waitReason(w, s.now()), Since: w.CreatedAt})
 	}
 	working := false
 	for _, sess := range sessions {

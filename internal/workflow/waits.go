@@ -2,8 +2,6 @@ package workflow
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -13,10 +11,8 @@ import (
 )
 
 const (
-	// MessageWaitOver wakes a session whose date wait has come.
+	// MessageWaitOver wakes a session whose wait timer has come.
 	MessageWaitOver store.MessageKind = "wait_over"
-	// dateWaitPoll is how often RunDateWaits looks for waits that are due.
-	dateWaitPoll = 15 * time.Second
 	// dateWaitMax is how far ahead a session may wait; longer is a later ticket.
 	dateWaitMax = 7 * 24 * time.Hour
 	// waitReasonLimit is the length of why a session waits.
@@ -24,9 +20,10 @@ const (
 )
 
 // WaitUntil records that the task of the agent's session has nothing to do
-// until a time, for why. It replaces a date wait the task had. hopper wakes
-// the session then, and anything that starts a turn before ends the wait.
-func (s *Service) WaitUntil(ctx context.Context, sessionID string, until time.Time, why string) (*store.Wait, error) {
+// until a time, for why, as a wait timer. It replaces a wait timer the task
+// had. hopper wakes the session then, and anything that starts a turn before
+// cancels it.
+func (s *Service) WaitUntil(ctx context.Context, sessionID string, until time.Time, why string) (*store.Timer, error) {
 	why = strings.TrimSpace(why)
 	if err := oneLine("reason", why, waitReasonLimit); err != nil {
 		return nil, err
@@ -44,91 +41,68 @@ func (s *Service) WaitUntil(ctx context.Context, sessionID string, until time.Ti
 	if err != nil {
 		return nil, err
 	}
-	w := store.Wait{Key: until.UTC().Format(time.RFC3339), Until: until, Reason: why}
-	if _, err := s.store.UpdateWaits(ctx, sess.TaskID, map[store.WaitKind][]store.Wait{store.WaitDate: {w}}); err != nil {
+	var created *store.Timer
+	err = s.store.InTx(ctx, func(tx store.Tx) error {
+		t, err := tx.GetTask(ctx, sess.TaskID)
+		if err != nil {
+			return err
+		}
+		if _, err := cancelTimers(ctx, tx, t.ID, store.TimerWait); err != nil {
+			return err
+		}
+		created, err = tx.CreateTimer(ctx, store.Timer{OwnerKind: timerOwner(t), OwnerID: t.ID, Kind: store.TimerWait, DueAt: until, Reason: why})
+		return err
+	})
+	if err != nil {
 		return nil, err
 	}
-	w.TaskID, w.Kind = sess.TaskID, store.WaitDate
-	slog.Info("session waits", "task", sess.TaskID, "session", sess.ID, "until", until, "reason", why)
-	return &w, nil
+	slog.Info("session waits", "task", sess.TaskID, "session", sess.ID, "until", until, "reason", why, "timer", created.ID)
+	return created, nil
 }
 
-// endDateWait ends the task's date wait when a turn of its main session
+// endWait cancels the task's wait timer when a turn of its main session
 // starts: whatever started the turn woke it early.
-func (s *Service) endDateWait(ctx context.Context, sess *store.Session) error {
+func (s *Service) endWait(ctx context.Context, sess *store.Session) error {
 	if sess.Role != store.SessionRoleMain {
 		return nil
 	}
-	_, err := s.store.UpdateWaits(ctx, sess.TaskID, map[store.WaitKind][]store.Wait{store.WaitDate: nil})
-	return err
-}
-
-// RunDateWaits wakes the sessions whose date wait has come.
-func (s *Service) RunDateWaits(ctx context.Context) error {
-	ticker := time.NewTicker(dateWaitPoll)
-	defer ticker.Stop()
-	for {
-		if err := s.PollDateWaits(ctx); err != nil && ctx.Err() == nil {
-			slog.Warn("wake waiting sessions", "err", err)
-		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-ticker.C:
-		}
-	}
-}
-
-// PollDateWaits ends each date wait that is due and queues "Wait over" for
-// its task's main session, which starts its turn, or a fresh session's from
-// the brief when it has ended. A closed task's wait just ends.
-func (s *Service) PollDateWaits(ctx context.Context) error {
-	waits, err := s.store.ListWaits(ctx, store.WaitFilter{Kind: store.WaitDate})
-	if err != nil {
+	return s.store.InTx(ctx, func(tx store.Tx) error {
+		_, err := cancelTimers(ctx, tx, sess.TaskID, store.TimerWait)
 		return err
-	}
-	now := s.now()
-	var errs []error
-	queued := false
-	for _, w := range waits {
-		if w.Until.After(now) {
-			continue
-		}
-		woke, err := s.wakeDateWait(ctx, w)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("wake %s: %w", w.TaskID, err))
-		}
-		queued = queued || woke
-	}
-	if queued {
-		s.wakeOutbox()
-	}
-	return errors.Join(errs...)
-}
-
-func (s *Service) wakeDateWait(ctx context.Context, w store.Wait) (bool, error) {
-	woke := false
-	err := s.store.InTx(ctx, func(tx store.Tx) error {
-		ended, err := tx.UpdateWaits(ctx, w.TaskID, map[store.WaitKind][]store.Wait{store.WaitDate: nil})
-		if err != nil || !ended {
-			return err
-		}
-		t, err := tx.GetTask(ctx, w.TaskID)
-		if err != nil || !t.ClosedAt.IsZero() {
-			return err
-		}
-		woke = true
-		return s.Queue(ctx, tx, store.Message{TaskID: w.TaskID, Role: store.SessionRoleMain, Kind: MessageWaitOver, Body: waitOver(w.Reason)})
 	})
-	if woke {
-		slog.Info("woke a waiting session", "task", w.TaskID, "until", w.Until, "reason", w.Reason)
-	}
-	return woke, err
 }
 
-// dateWaitReason is how a date wait reads on the page: when, and why.
-func dateWaitReason(w store.Wait, now time.Time) string {
-	until := w.Until.Local()
+// fireWait queues "Wait over" for the task's main session, which starts its
+// turn, or a fresh session's from the brief when it has ended. A closed
+// task's wait just ends.
+func (s *Service) fireWait(ctx context.Context, tx store.Tx, w firedTimer) (bool, error) {
+	t, err := tx.GetTask(ctx, w.OwnerID)
+	if err != nil || !t.ClosedAt.IsZero() {
+		return false, err
+	}
+	if err := s.Queue(ctx, tx, store.Message{TaskID: w.OwnerID, Role: store.SessionRoleMain, Kind: MessageWaitOver, Body: waitOver(w.Reason)}); err != nil {
+		return false, err
+	}
+	slog.Info("woke a waiting session", "task", w.OwnerID, "until", w.DueAt, "reason", w.Reason)
+	return true, nil
+}
+
+// pendingWaits are the wait timers that hold tasks, by owner.
+func (s *Service) pendingWaits(ctx context.Context, ownerID string) (map[string]store.Timer, error) {
+	timers, err := s.store.ListTimers(ctx, store.TimerFilter{OwnerID: ownerID, Kind: store.TimerWait, State: store.TimerPending})
+	if err != nil {
+		return nil, err
+	}
+	waits := make(map[string]store.Timer, len(timers))
+	for _, t := range timers {
+		waits[t.OwnerID] = t
+	}
+	return waits, nil
+}
+
+// waitReason is how a wait timer reads on the page: when, and why.
+func waitReason(w store.Timer, now time.Time) string {
+	until := w.DueAt.Local()
 	format := "15:04"
 	if y, m, d := now.Local().Date(); until.Year() != y || until.Month() != m || until.Day() != d {
 		format = "Mon 15:04"

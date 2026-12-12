@@ -52,6 +52,9 @@ func (s *Service) raiseReview(ctx context.Context, sess *store.Session) (bool, e
 	if len(waits) > 0 {
 		return false, nil
 	}
+	if timers, err := s.pendingWaits(ctx, sess.TaskID); err != nil || len(timers) > 0 {
+		return false, err
+	}
 	current, err := s.briefOrEmpty(ctx, sess.TaskID)
 	if err != nil {
 		return false, err

@@ -133,7 +133,7 @@ func (s *Service) answerDone(ctx context.Context, req store.Request, a request.A
 	}
 }
 
-// AfterTurnStart ends the task's date wait and cancels the cards a new turn
+// AfterTurnStart cancels the task's wait timer and cancels the cards a new turn
 // of its main session leaves out of date: a chat's done card and the review
 // the daemon raised when the last turn ended with nothing asked. Ben typed to
 // the agent or the agent took up something else, so neither says where
@@ -150,7 +150,7 @@ func (s *Service) AfterTurnStart(ctx context.Context, sessionID string) error {
 		return nil
 	}
 	typed := !s.isDelivering(sess.ID)
-	if err := s.endDateWait(ctx, sess); err != nil {
+	if err := s.endWait(ctx, sess); err != nil {
 		return err
 	}
 	return s.store.InTx(ctx, func(tx store.Tx) error {

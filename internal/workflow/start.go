@@ -233,7 +233,7 @@ func (s *Service) adoptUnrecorded(ctx context.Context, sessions []store.Session)
 
 // startQueue is one look at the line: how many tasks are in coding or
 // review, and the queued tasks that may start, oldest first. A queued task
-// with a wait or an open request, or that the daemon gave up on, is not in
+// with a wait, a wait timer or an open request, or that the daemon gave up on, is not in
 // line. It reads the store three times, however many tasks there are.
 type startQueue struct {
 	active int
@@ -255,9 +255,16 @@ func (s *Service) startQueue(ctx context.Context) (startQueue, error) {
 	if err != nil {
 		return startQueue{}, err
 	}
+	timers, err := s.pendingWaits(ctx, "")
+	if err != nil {
+		return startQueue{}, err
+	}
 	held := map[string]bool{}
 	for _, w := range waits {
 		held[w.TaskID] = true
+	}
+	for owner := range timers {
+		held[owner] = true
 	}
 	for _, r := range open {
 		if holdsTask(r) {
