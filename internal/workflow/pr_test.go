@@ -32,9 +32,14 @@ type recordingGH struct {
 	files []string
 	// graphql is what a PR status query prints.
 	graphql string
+	// before runs ahead of each call.
+	before func(ctx context.Context, args []string)
 }
 
-func (g *recordingGH) Run(_ context.Context, _ string, args ...string) ([]byte, error) {
+func (g *recordingGH) Run(ctx context.Context, _ string, args ...string) ([]byte, error) {
+	if g.before != nil {
+		g.before(ctx, args)
+	}
 	g.calls = append(g.calls, args)
 	if g.fail != "" && strings.Contains(strings.Join(args, " "), g.fail) {
 		return nil, &gh.Error{Args: args, Stderr: "GraphQL: Head branch was modified", Err: errors.New("exit status 1")}
@@ -989,5 +994,62 @@ func TestTheRolloutNamesTheDeployBesideOtherWork(t *testing.T) {
 		if !strings.Contains(msgs[0].Body, want) {
 			t.Errorf("rollout message lacks %q:\n%s", want, msgs[0].Body)
 		}
+	}
+}
+
+// TestAStaleMergeAnswerDoesNotMerge: a ready that cancels the merge card
+// after Answer read it open, and finishes before the merge takes the claim,
+// leaves the answer stale: it is refused before GitHub is asked, and the
+// card the ready raised stays open for Ben.
+func TestAStaleMergeAnswerDoesNotMerge(t *testing.T) {
+	t.Parallel()
+	r := newPRRig(t, "reviewers: skip")
+	r.apply(openPR(func(s *pr.Status) { s.CI, s.MergeState = pr.CIPassing, "CLEAN" }))
+	card := r.only(store.RequestMerge)
+	shape, err := request.Decode(card.Type, card.Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.flow.ReadyFor(r.ctx, ReadyCall{SessionID: r.sessionOf(r.task.ID), Stage: request.StageMerge, Summary: "Not this one yet."}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = r.flow.answerPRCard(r.ctx, card, shape, request.Answer{Option: request.OptionMerge})
+	wantInvalid(t, err, "already cancelled")
+	for _, c := range r.gh.calls {
+		if len(c) > 1 && c[0] == "pr" && c[1] == "merge" {
+			t.Errorf("the stale answer merged: gh %q", c)
+		}
+	}
+	if got := r.waits(); len(got) != 0 {
+		t.Errorf("waits = %v, want none", got)
+	}
+	if again := r.only(store.RequestMerge); again.ID == card.ID {
+		t.Errorf("open merge card = %s, want the one the ready raised", again.ID)
+	}
+}
+
+// TestReadyWaitsWhileBensMergeCardMerges: the coder's hopper ready while
+// Ben's merge answer is asking GitHub is refused, so no card replaces the
+// one whose merge is in flight.
+func TestReadyWaitsWhileBensMergeCardMerges(t *testing.T) {
+	t.Parallel()
+	r := newPRRig(t, "reviewers: skip")
+	r.apply(openPR(func(s *pr.Status) { s.CI, s.MergeState = pr.CIPassing, "CLEAN" }))
+	card := r.only(store.RequestMerge)
+	var readyErr error
+	r.gh.before = func(ctx context.Context, args []string) {
+		if len(args) > 1 && args[0] == "pr" && args[1] == "merge" {
+			_, readyErr = r.flow.ReadyFor(ctx, ReadyCall{SessionID: r.sessionOf(r.task.ID), Stage: request.StageMerge, Summary: "Again."})
+		}
+	}
+	if err := r.answer(card.ID, request.Answer{Option: request.OptionMerge}); err != nil {
+		t.Fatal(err)
+	}
+	wantInvalid(t, readyErr, "a merge of "+r.task.ID+"'s PR is in flight")
+	if got := r.waits(); !slices.Equal(got, []string{"merge:7"}) {
+		t.Errorf("waits = %v, want the merge", got)
+	}
+	if got, err := r.store.GetRequest(r.ctx, card.ID); err != nil || got.State != store.RequestAnswered {
+		t.Errorf("the merge card = %+v, %v; want answered", got, err)
 	}
 }

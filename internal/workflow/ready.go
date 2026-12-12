@@ -77,6 +77,10 @@ func (s *Service) readyFor(ctx context.Context, c ReadyCall) (string, error) {
 		return "", validate.Errorf("hopper is closing %s now: its work is done", t.ID)
 	}
 	defer s.release(closeClaim(t.ID))
+	if !s.claim(mergeClaim(t.ID)) {
+		return "", validate.Errorf("a merge of %s's PR is in flight: Ben answered its merge card; try again once it is done", t.ID)
+	}
+	defer s.release(mergeClaim(t.ID))
 	var diff *diffSnapshot
 	var card request.Shape
 	var cardType store.RequestType

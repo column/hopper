@@ -936,6 +936,15 @@ func (s *Service) answerPRCard(ctx context.Context, req store.Request, shape req
 		if a.Option != request.OptionMerge {
 			break
 		}
+		if !s.claim(mergeClaim(req.TaskID)) {
+			return nil, validate.Errorf("%s is busy: a merge of PR #%d is in flight; try again", req.TaskID, c.PR.Number)
+		}
+		defer s.release(mergeClaim(req.TaskID))
+		// A ready may have replaced the card before the claim was ours;
+		// merging on the stale one would act on what the coder withdrew.
+		if err := s.refuseUnlessOpen(ctx, req.ID); err != nil {
+			return nil, err
+		}
 		if err := s.callGH(ctx, func(ctx context.Context) error { return pr.Merge(ctx, s.gh, c.PR.URL, c.Head) }); err != nil {
 			return nil, fmt.Errorf("merge PR #%d (the card is still open): %w", c.PR.Number, err)
 		}
@@ -950,16 +959,13 @@ func (s *Service) answerPRCard(ctx context.Context, req store.Request, shape req
 		defer s.release(closeClaim(req.TaskID))
 		// A ready may have cancelled the card and moved the task on before
 		// the claim was ours; closing on the stale card would tear it down.
-		cur, err := s.store.GetRequest(ctx, req.ID)
-		if err != nil {
+		if err := s.refuseUnlessOpen(ctx, req.ID); err != nil {
 			return nil, err
-		}
-		if cur.State != store.RequestOpen {
-			return nil, validate.Errorf("%s is already %s", req.ID, cur.State)
 		}
 		if err := s.refuseWhileValidating(ctx, req.TaskID); err != nil {
 			return nil, err
 		}
+		var err error
 		if step, err = s.closeTask(ctx, req.TaskID, closeOptions{card: req.ID, comment: c.CommentFor(a)}); err != nil {
 			return nil, fmt.Errorf("close %s (the card is still open): %w", req.TaskID, err)
 		}
@@ -982,6 +988,23 @@ func (s *Service) answerPRCard(ctx context.Context, req store.Request, shape req
 	slog.Info("Ben answered a PR card", "task", req.TaskID, "type", req.Type, "option", a.Option, "picks", a.Picks)
 	return answered, nil
 }
+
+// refuseUnlessOpen refuses a card that is no longer open, read afresh: one
+// a ready cancelled after Answer read it.
+func (s *Service) refuseUnlessOpen(ctx context.Context, id string) error {
+	cur, err := s.store.GetRequest(ctx, id)
+	if err != nil {
+		return err
+	}
+	if cur.State != store.RequestOpen {
+		return validate.Errorf("%s is already %s", id, cur.State)
+	}
+	return nil
+}
+
+// mergeClaim is held while Ben's merge answer re-reads its card and asks
+// GitHub to merge; a ready waits for it.
+func mergeClaim(taskID string) string { return "merge:" + taskID }
 
 // cardNote is what Ben wrote on a PR card for the coder: his text on any
 // option but the one hopper acts on. A close card's text with Close is the
