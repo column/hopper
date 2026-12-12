@@ -46,6 +46,24 @@ func autoEvents(t *testing.T, st *store.Store, taskID string) []store.Checkpoint
 	return out
 }
 
+// answeredByAuto reads request id and fails unless hopper answered it, by
+// auto, with option.
+func answeredByAuto(t *testing.T, st *store.Store, id string, typ store.RequestType, option int) *store.Request {
+	t.Helper()
+	req, err := st.GetRequest(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var a request.Answer
+	if err := json.Unmarshal(req.Answer, &a); err != nil {
+		t.Fatalf("answer of %s: %v", id, err)
+	}
+	if req.State != store.RequestAnswered || req.Type != typ || a.By != AnswerByAuto || a.Option != option {
+		t.Fatalf("request %s = %s %s with %+v; want a %s answered by %s with option %d", id, req.Type, req.State, a, typ, AnswerByAuto, option)
+	}
+	return req
+}
+
 func TestSettingsFollowTheConfigUntilChanged(t *testing.T) {
 	h := newHarness(t)
 	h.flow.cfg.Review.Auto = false
@@ -209,7 +227,11 @@ func TestBeforePROffSendsTheCoderToOpenThePR(t *testing.T) {
 	}
 	auto := autoEvents(t, h.store, h.task.ID)
 	if len(auto) != 1 || auto[0].Checkpoint != string(request.CheckpointBeforePR) || auto[0].Did != "sent the coder to open the PR" {
-		t.Errorf("recorded = %+v", auto)
+		t.Fatalf("recorded = %+v", auto)
+	}
+	card := answeredByAuto(t, h.store, auto[0].RequestID, store.RequestReview, 1)
+	if rv := payloadOf[request.Review](t, *card); rv.Checkpoint != request.CheckpointBeforePR || rv.Options[0].Action != request.DoPR || rv.Patch != h.patchNow() {
+		t.Errorf("approved card = %+v; want the diff's before_pr card, approved", rv)
 	}
 }
 
@@ -253,10 +275,7 @@ func TestBeforeReviewersOffAsksReviewbotThenTheCodeOwners(t *testing.T) {
 	if len(auto) != 1 || auto[0].Did != "asked column-reviewbot to review PR #7" || auto[0].RequestID == "" {
 		t.Fatalf("recorded = %+v", auto)
 	}
-	req, err := r.store.GetRequest(r.ctx, auto[0].RequestID)
-	if err != nil || req.State != store.RequestAnswered || req.Type != store.RequestReviewers {
-		t.Errorf("request = %+v, %v; want an answered reviewers card", req, err)
-	}
+	answeredByAuto(t, r.store, auto[0].RequestID, store.RequestReviewers, request.OptionRequestReviewers)
 
 	r.apply(openPR(func(s *pr.Status) { s.Requested = []string{pr.ReviewbotLogin} }))
 	if n := len(r.gh.calls); n != 1 {
@@ -308,9 +327,11 @@ func TestBeforeMergeOffMergesOnlyWhatGitHubAllows(t *testing.T) {
 				if got := r.waits(); !slices.Equal(got, []string{"merge:7"}) {
 					t.Errorf("waits = %v", got)
 				}
-				if auto := autoEvents(t, r.store, r.task.ID); len(auto) != 1 || auto[0].Did != "merged PR #7 at abc" {
-					t.Errorf("recorded = %+v", auto)
+				auto := autoEvents(t, r.store, r.task.ID)
+				if len(auto) != 1 || auto[0].Did != "merged PR #7 at abc" {
+					t.Fatalf("recorded = %+v", auto)
 				}
+				answeredByAuto(t, r.store, auto[0].RequestID, store.RequestMerge, request.OptionMerge)
 				return
 			}
 			if merged && tt.ghFail == "" {

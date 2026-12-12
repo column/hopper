@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"time"
 
 	"github.com/column/hopper/internal/request"
@@ -99,6 +98,17 @@ func (s *Service) autoAnswerFor(ctx context.Context, r store.Request) (request.A
 		if shape.Stage == request.StageRevision || (shape.Checkpoint != "" && settings.BeforePR) {
 			return request.Answer{}, false, nil
 		}
+		if shape.Checkpoint != "" {
+			// A reviewer's verdict on a changed rebase never raises this
+			// card, so one raised mid rebase had none: Ben's to give.
+			events, err := s.store.CurrentLoopEvents(ctx, r.TaskID)
+			if err != nil {
+				return request.Answer{}, false, err
+			}
+			if _, rebased := lastRebaseRound(events); rebased {
+				return request.Answer{}, false, nil
+			}
+		}
 		return request.Answer{Option: 1}, true, nil
 	case *request.Question:
 		return s.autoAnswerQuestion(ctx, r, *shape)
@@ -114,10 +124,9 @@ func (s *Service) autoAnswerQuestion(ctx context.Context, r store.Request, q req
 	}
 	switch q.Action {
 	case request.ActionRetroFollowUps, request.ActionRetroHopper:
-		// What a retro found stays on the task for Ben, unfiled, so a
-		// plan running on its own does not grow by itself overnight.
-		i := slices.Index(q.Options, optionDontFile)
-		return request.Answer{Option: i + 1}, i >= 0, nil
+		// A plan's ticket files what its retro found without a card; one
+		// raised is a filing that failed, which waits for Ben.
+		return request.Answer{}, false, nil
 	case request.ActionLoopCap:
 		l, err := s.store.GetLoop(ctx, r.TaskID)
 		if errors.Is(err, store.ErrNotFound) {

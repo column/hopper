@@ -215,6 +215,11 @@ func (s *Service) startRebaseReview(ctx context.Context, t store.Task, r rebase)
 			if err := tx.ResetLoop(ctx, t.ID); err != nil {
 				return err
 			}
+			// The round is recorded as the reviewer's would be, so the card
+			// is known for a rebase with no verdict, which only Ben approves.
+			if err := addRebaseRound(ctx, tx, t.ID, 1, rebaseRound{Patch: r.patch, Change: r.String()}); err != nil {
+				return err
+			}
 			l := &store.Loop{TaskID: t.ID, Round: 1, Phase: store.LoopPhaseAgent, WaitingOn: store.WaitingOnReviewer}
 			return s.askBen(ctx, tx, t.ID, l, coder, request.Review{Summary: rebaseSummary()}, diff)
 		}
@@ -313,8 +318,35 @@ func (s *Service) approveRebase(
 	if err := tx.SaveLoop(ctx, l); err != nil {
 		return err
 	}
+	if err := s.recordRebaseApproved(ctx, tx, l.TaskID, coder, summary, diff); err != nil {
+		return err
+	}
 	return then(setApproval(l.TaskID, request.DoLand, patch),
 		s.approveAs(l.TaskID, request.DoLand, rebaseApproved(summary)))(ctx, tx)
+}
+
+// recordRebaseApproved records the review card of the rebased diff, answered
+// by auto with the option that lands it, as the step hopper took for Ben.
+func (s *Service) recordRebaseApproved(
+	ctx context.Context,
+	tx store.Tx,
+	taskID, coder, summary string,
+	diff *diffSnapshot,
+) error {
+	t, err := tx.GetTask(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	review := request.Review{Summary: summary, Stage: request.StageBen, Options: s.defaultOptions(*t, request.StageBen)}
+	_, review.Lands = s.landRepo(*t)
+	id, err := raiseBenCard(ctx, tx, taskID, coder, review, diff)
+	if err != nil {
+		return err
+	}
+	if err := s.answerAuto(ctx, tx, id, request.Answer{Option: approveOption(review)}); err != nil {
+		return err
+	}
+	return recordAuto(ctx, tx, taskID, request.CheckpointBeforePR, "sent the coder to land the rebased work", id)
 }
 
 // asksBeforeLanding reports whether Ben set the task's own before_pr

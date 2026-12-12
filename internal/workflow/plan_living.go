@@ -40,6 +40,9 @@ type Suggestion struct {
 
 // Suggest records a child's proposal on its plan and wakes the planner, at
 // once or with the next batch (see wakeForSuggestions).
+// A suggestion made during the child's retro is the step hopper takes for
+// Ben with what the retro found, so it is recorded as an answered card by
+// auto, whichever command made it.
 func (s *Service) Suggest(ctx context.Context, sg Suggestion) (*store.PlanSuggestion, error) {
 	sg.What, sg.Why, sg.Ticket = strings.TrimSpace(sg.What), strings.TrimSpace(sg.Why), strings.ToUpper(strings.TrimSpace(sg.Ticket))
 	if err := validate.Text("what", sg.What, maxSuggestLength); err != nil {
@@ -92,6 +95,12 @@ func (s *Service) Suggest(ctx context.Context, sg Suggestion) (*store.PlanSugges
 			return nil
 		}); err != nil {
 			return err
+		}
+		if child.Retro == store.RetroAsked && sess.Role == store.SessionRoleMain {
+			q := retroSuggestedCard(*child, pl.Ticket, made)
+			if _, err := s.createAnswered(ctx, tx, child.ID, store.RequestQuestion, &q, request.Answer{Option: 1}); err != nil {
+				return err
+			}
 		}
 		return s.wakeForSuggestions(ctx, tx, *pl)
 	})
@@ -444,8 +453,16 @@ func (s *Service) childRetroRunning(ctx context.Context, t store.Task) (string, 
 // retroExpected reports whether the open task's retro is running, or is
 // still to be asked: its coder is live and no close card has been raised,
 // as between landing and the deploy, or a merge and the next look at the PR.
+// A close still held after the retro counts too: closePlanTickets closes the
+// task only while its plan is open.
 func (s *Service) retroExpected(ctx context.Context, t store.Task) (bool, error) {
-	if t.Stage == store.StageClosed || t.Retro == store.RetroDone {
+	if t.Stage == store.StageClosed {
+		return false, nil
+	}
+	if t.HeldClose != "" {
+		return true, nil
+	}
+	if t.Retro == store.RetroDone {
 		return false, nil
 	}
 	if t.Retro == store.RetroAsked {

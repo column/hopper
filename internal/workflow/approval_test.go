@@ -154,6 +154,9 @@ func TestWithTheCheckpointOffTheRepoStepIsGranted(t *testing.T) {
 	if got := h.stage(); got != store.StageLanding {
 		t.Errorf("stage = %s, want landing", got)
 	}
+	if auto := autoEvents(t, h.store, h.task.ID); len(auto) != 1 || auto[0].Did != "sent the coder to land the work" {
+		t.Errorf("recorded = %+v", auto)
+	}
 	if action, patch := h.approvalOf(); action != request.DoLand || patch != h.patchNow() {
 		t.Errorf("grant = %s %q, want land on %q", action, patch, h.patchNow())
 	}

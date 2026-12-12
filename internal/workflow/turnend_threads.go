@@ -104,9 +104,7 @@ func (s *Service) nextRound(ctx context.Context, sess *store.Session) (bool, err
 		_, review.Lands = s.landRepo(*t)
 		review.Stage = request.StageBen
 		review.Options = s.defaultOptions(*t, request.StageBen)
-		return s.checkpoint(ctx, tx, sess.TaskID, request.CheckpointBeforePR, func(ctx context.Context, tx store.Tx) error {
-			return raiseBeforePR(ctx, tx, sess.TaskID, sess.ID, review, diff)
-		}, s.autoApprove(sess.TaskID, diff))
+		return s.beforePR(ctx, tx, sess.TaskID, sess.ID, review, diff)
 	})
 	diff.settle(err)
 	if err == nil && reviewStarts {

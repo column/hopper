@@ -72,6 +72,11 @@ func (s *Service) readyFor(ctx context.Context, c ReadyCall) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// hopper closing a plan's ticket and the coder moving it on take turns.
+	if !s.claim(closeClaim(t.ID)) {
+		return "", validate.Errorf("hopper is closing %s now: its work is done", t.ID)
+	}
+	defer s.release(closeClaim(t.ID))
 	var diff *diffSnapshot
 	var card request.Shape
 	var cardType store.RequestType

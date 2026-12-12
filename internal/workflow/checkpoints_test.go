@@ -1,7 +1,6 @@
 package workflow
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -9,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/column/hopper/internal/config"
 	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/task"
@@ -217,46 +215,6 @@ func TestAnAgentReviewCannotSetTheDaemonsFields(t *testing.T) {
 	} {
 		_, err := h.flow.Review(h.ctx, h.sess.ID, r)
 		wantInvalid(t, err, name+" is set only on reviews the daemon raises")
-	}
-}
-
-func TestCheckpointAsksOnlyWithItsSettingOn(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t)
-	var asked, acted int
-	ask := func(context.Context, store.Tx) error { asked++; return nil }
-	act := func(context.Context, store.Tx) error { acted++; return nil }
-	check := func(cp Checkpoint) error {
-		return h.store.InTx(h.ctx, func(tx store.Tx) error {
-			return h.flow.checkpoint(h.ctx, tx, h.task.ID, cp, ask, act)
-		})
-	}
-	all := []Checkpoint{request.CheckpointBeforePR, request.CheckpointBeforeReviewers, request.CheckpointBeforeMerge}
-	for _, cp := range all {
-		if err := check(cp); err != nil {
-			t.Errorf("%s: %v", cp, err)
-		}
-	}
-	if asked != 3 || acted != 0 {
-		t.Errorf("asked %d, acted %d; want 3 and 0", asked, acted)
-	}
-
-	h.flow.cfg.Checkpoints.BeforePR = config.CheckpointAuto
-	if err := check(request.CheckpointBeforePR); err != nil || asked != 3 || acted != 1 {
-		t.Errorf("auto by config: err %v, asked %d, acted %d", err, asked, acted)
-	}
-	h.set(task.SettingBeforePR, true)
-	h.set(task.SettingBeforeMerge, false)
-	for _, cp := range all {
-		if err := check(cp); err != nil {
-			t.Errorf("%s: %v", cp, err)
-		}
-	}
-	if asked != 5 || acted != 2 {
-		t.Errorf("asked %d, acted %d; want 5 and 2", asked, acted)
-	}
-	if auto := autoEvents(t, h.store, h.task.ID); len(auto) != 2 {
-		t.Errorf("recorded %+v, want both acts", auto)
 	}
 }
 

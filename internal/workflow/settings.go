@@ -25,20 +25,21 @@ func (s *Service) defaultSettings() task.Settings {
 	}
 }
 
-// unattendedSettings are the defaults of a task its plan runs in auto mode:
-// the agent review stands in for Ben, and no checkpoint asks him.
-func unattendedSettings() task.Settings {
+// planSettings are the defaults of a plan's ticket, in auto mode or not: Ben
+// consented to ship the plan's tickets when he approved it, so the agent
+// review stands in for him and no checkpoint asks him.
+func planSettings() task.Settings {
 	return task.Settings{AgentReview: true}
 }
 
-func (s *Service) foldSettings(changes []store.SettingChange, auto bool) task.Settings {
+func (s *Service) foldSettings(changes []store.SettingChange, inPlan bool) task.Settings {
 	folded := make([]task.SettingChange, len(changes))
 	for i, c := range changes {
 		folded[i] = task.SettingChange{Setting: task.Setting(c.Setting), On: c.On}
 	}
 	defaults := s.defaultSettings()
-	if auto {
-		defaults = unattendedSettings()
+	if inPlan {
+		defaults = planSettings()
 	}
 	return task.FoldSettings(defaults, folded)
 }
@@ -49,7 +50,7 @@ func (s *Service) Settings(ctx context.Context, taskID string) (task.Settings, e
 	if err != nil {
 		return task.Settings{}, err
 	}
-	plan, err := s.store.AutoPlan(ctx, taskID)
+	plan, err := s.store.PlanFor(ctx, taskID)
 	if err != nil {
 		return task.Settings{}, err
 	}
@@ -61,24 +62,11 @@ func (s *Service) settingsIn(ctx context.Context, tx store.Tx, taskID string) (t
 	if err != nil {
 		return task.Settings{}, err
 	}
-	plan, err := tx.AutoPlan(ctx, taskID)
+	plan, err := tx.PlanFor(ctx, taskID)
 	if err != nil {
 		return task.Settings{}, err
 	}
 	return s.foldSettings(changes, plan != ""), nil
-}
-
-// checkpointSetting is the setting that says whether Ben is asked at cp.
-func checkpointSetting(cp Checkpoint) task.Setting {
-	switch cp {
-	case request.CheckpointBeforePR:
-		return task.SettingBeforePR
-	case request.CheckpointBeforeReviewers:
-		return task.SettingBeforeReviewers
-	case request.CheckpointBeforeMerge:
-		return task.SettingBeforeMerge
-	}
-	return ""
 }
 
 // SettingChange is a change to one of a task's settings. TaskID names the
@@ -317,7 +305,7 @@ func recordAuto(ctx context.Context, tx store.Tx, taskID string, cp Checkpoint, 
 
 // autoAnswered records a card hopper answered itself, because its checkpoint
 // was off, with what the answer does: its key marks the occasion handled,
-// as Ben's answer would.
+// as Ben's answer would, and the answer is by auto.
 func (s *Service) autoAnswered(
 	taskID string,
 	typ store.RequestType,
@@ -328,33 +316,55 @@ func (s *Service) autoAnswered(
 	then checkpointStep,
 ) checkpointStep {
 	return func(ctx context.Context, tx store.Tx) error {
-		if err := shape.Validate(); err != nil {
-			return fmt.Errorf("record %s on %s: %w", typ, taskID, err)
-		}
-		payload, err := json.Marshal(shape)
+		id, err := s.createAnswered(ctx, tx, taskID, typ, shape, a)
 		if err != nil {
-			return fmt.Errorf("encode %s: %w", typ, err)
-		}
-		answer, err := json.Marshal(a)
-		if err != nil {
-			return fmt.Errorf("encode answer: %w", err)
-		}
-		req, err := tx.CreateRequest(ctx, store.Request{TaskID: taskID, Type: typ, Payload: payload, RaisedBy: store.RaisedByDaemon})
-		if err != nil {
-			return err
-		}
-		now := s.now()
-		if _, err := tx.UpdateRequest(ctx, req.ID, store.EventRequestAnswered, func(r *store.Request) error {
-			r.State = store.RequestAnswered
-			r.Answer = answer
-			r.AnsweredAt = now
-			return nil
-		}); err != nil {
 			return err
 		}
 		if err := then(ctx, tx); err != nil {
 			return err
 		}
-		return recordAuto(ctx, tx, taskID, cp, did, req.ID)
+		return recordAuto(ctx, tx, taskID, cp, did, id)
 	}
+}
+
+// createAnswered records a card of typ hopper raised and answered itself
+// with a, by auto, and returns its ID.
+func (s *Service) createAnswered(
+	ctx context.Context,
+	tx store.Tx,
+	taskID string,
+	typ store.RequestType,
+	shape request.Shape,
+	a request.Answer,
+) (string, error) {
+	if err := shape.Validate(); err != nil {
+		return "", fmt.Errorf("record %s on %s: %w", typ, taskID, err)
+	}
+	payload, err := json.Marshal(shape)
+	if err != nil {
+		return "", fmt.Errorf("encode %s: %w", typ, err)
+	}
+	req, err := tx.CreateRequest(ctx, store.Request{TaskID: taskID, Type: typ, Payload: payload, RaisedBy: store.RaisedByDaemon})
+	if err != nil {
+		return "", err
+	}
+	return req.ID, s.answerAuto(ctx, tx, req.ID, a)
+}
+
+// answerAuto records a as hopper's answer to request id, by auto, for a step
+// Ben is not asked about.
+func (s *Service) answerAuto(ctx context.Context, tx store.Tx, id string, a request.Answer) error {
+	a.By = AnswerByAuto
+	answer, err := json.Marshal(a)
+	if err != nil {
+		return fmt.Errorf("encode answer: %w", err)
+	}
+	now := s.now()
+	_, err = tx.UpdateRequest(ctx, id, store.EventRequestAnswered, func(r *store.Request) error {
+		r.State = store.RequestAnswered
+		r.Answer = answer
+		r.AnsweredAt = now
+		return nil
+	})
+	return err
 }

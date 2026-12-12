@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -29,8 +30,9 @@ const (
 	// about hopper are filed in.
 	hopperProject = "hopper"
 
-	optionFileThem = "File them"
-	optionDontFile = "Don't file"
+	optionFileThem  = "File them"
+	optionDontFile  = "Don't file"
+	optionSuggestIt = "Suggest it to the plan"
 
 	maxRetroTitle  = 200
 	maxRetroDetail = 4000
@@ -73,8 +75,10 @@ func (c closeStep) step() checkpointStep {
 // closeAfterRetro raises card, the task's close card, once its retro is
 // over. The first time the work ends with a live coder, the card is held and
 // the coder is asked for the retro; releaseClose raises it after. A card
-// made while one is held replaces it. It reads what the prompt needs before
-// the transaction it returns.
+// made while one is held replaces it. A plan's ticket raises no card: the
+// card is held, with or without a retro, and closePlanTickets closes the
+// ticket once the retro is over. It reads what the prompt needs before the
+// transaction it returns.
 func (s *Service) closeAfterRetro(ctx context.Context, t store.Task, card *request.Close) (closeStep, error) {
 	raise := func(ctx context.Context, tx store.Tx) (string, error) {
 		return createCard(ctx, tx, t.ID, store.RequestClose, card)
@@ -94,12 +98,17 @@ func (s *Service) closeAfterRetro(ctx context.Context, t store.Task, card *reque
 		return nil, err
 	}
 	prompt := retroMessage(s.ticketFor(ctx, t), route)
+	plan, err := s.store.PlanFor(ctx, t.ID)
+	if err != nil {
+		return nil, err
+	}
+	inPlan := plan != ""
 	return func(ctx context.Context, tx store.Tx) (string, error) {
 		cur, err := tx.GetTask(ctx, t.ID)
 		if err != nil {
 			return "", err
 		}
-		held := cur.HeldClose != "" || cur.Retro == store.RetroAsked
+		held := cur.HeldClose != "" || cur.Retro == store.RetroAsked || inPlan
 		if !held && cur.Retro == "" {
 			if held, err = hasLiveCoder(ctx, tx, t.ID); err != nil {
 				return "", err
@@ -109,6 +118,11 @@ func (s *Service) closeAfterRetro(ctx context.Context, t store.Task, card *reque
 			return raise(ctx, tx)
 		}
 		ask := cur.Retro == ""
+		if ask && inPlan {
+			if ask, err = hasLiveCoder(ctx, tx, t.ID); err != nil {
+				return "", err
+			}
+		}
 		if _, err := tx.UpdateTask(ctx, t.ID, func(t *store.Task) error {
 			t.HeldClose = string(payload)
 			if ask {
@@ -119,6 +133,9 @@ func (s *Service) closeAfterRetro(ctx context.Context, t store.Task, card *reque
 			return "", err
 		}
 		if !ask {
+			if inPlan {
+				s.WakePlans()
+			}
 			return "", nil
 		}
 		slog.Info("asked the coder for its retro; the close card waits for it", "task", t.ID)
@@ -162,7 +179,8 @@ func (s *Service) retroRoute(ctx context.Context, t store.Task) (retroRoute, err
 
 // retroEnded ends the retro once the turn its prompt started is over: it
 // raises a card for each kind of item the retro recorded, whole, and the
-// close card it held when there are none. It never handles the turn: what
+// close card it held when there are none. A plan's ticket raises neither:
+// closePlanTickets files its findings and closes it. It never handles the turn: what
 // else follows it still runs.
 func (s *Service) retroEnded(ctx context.Context, sess *store.Session) (bool, error) {
 	if sess.Role != store.SessionRoleMain {
@@ -187,6 +205,10 @@ func (s *Service) retroEnded(ctx context.Context, sess *store.Session) (bool, er
 	if err != nil {
 		return false, err
 	}
+	plan, err := s.store.PlanFor(ctx, t.ID)
+	if err != nil {
+		return false, err
+	}
 	err = s.store.InTx(ctx, func(tx store.Tx) error {
 		cur, err := tx.GetTask(ctx, t.ID)
 		if err != nil || cur.Retro != store.RetroAsked {
@@ -197,6 +219,9 @@ func (s *Service) retroEnded(ctx context.Context, sess *store.Session) (bool, er
 			return nil
 		}); err != nil {
 			return err
+		}
+		if plan != "" {
+			return nil
 		}
 		if err := raiseRetroCards(ctx, tx, *cur, route); err != nil {
 			return err
@@ -251,6 +276,10 @@ func releaseClose(ctx context.Context, tx store.Tx, taskID, answering string) er
 	if t.HeldClose == "" || t.Retro != store.RetroDone || t.Stage == store.StageClosed {
 		return nil
 	}
+	if plan, err := tx.PlanFor(ctx, taskID); err != nil || plan != "" {
+		// closePlanTickets closes a plan's ticket without a card.
+		return err
+	}
 	open, err := tx.ListRequests(ctx, store.RequestFilter{TaskID: taskID, Type: store.RequestQuestion})
 	if err != nil {
 		return err
@@ -287,10 +316,20 @@ func heldCloseKey(t store.Task) string {
 	return card.Key
 }
 
+// RetroAdded is what became of a retro item: a note on the task, for a card
+// or for hopper to file, or a suggestion to the task's plan.
+type RetroAdded struct {
+	ID string `json:"id"`
+	// To says where the item goes, for the coder.
+	To string `json:"to"`
+}
+
 // AddRetroItem records one thing the coder's retro found as a note on the
 // task. The retro's cards are raised from them once its turn ends, so each
-// card holds the whole batch and never changes after Ben sees it.
-func (s *Service) AddRetroItem(ctx context.Context, it RetroItem) (*store.Note, error) {
+// card holds the whole batch and never changes after Ben sees it. A plan's
+// ticket raises no cards: its follow-ups become suggestions to the plan, and
+// its findings about hopper are filed once the retro ends.
+func (s *Service) AddRetroItem(ctx context.Context, it RetroItem) (*RetroAdded, error) {
 	it.Title, it.Detail = strings.Join(strings.Fields(it.Title), " "), strings.TrimSpace(it.Detail)
 	if err := validate.Text("title", it.Title, maxRetroTitle); err != nil {
 		return nil, err
@@ -309,16 +348,22 @@ func (s *Service) AddRetroItem(ctx context.Context, it RetroItem) (*store.Note, 
 	if sess.Role != store.SessionRoleMain || t.Retro != store.RetroAsked {
 		return nil, validate.Errorf("hopper retro is for the retro hopper asks the coder for once its work lands or merges; %s is not in one", t.ID)
 	}
+	route, err := s.retroRoute(ctx, *t)
+	if err != nil {
+		return nil, err
+	}
 	var source store.NoteSource
+	to := "on Ben's retro card"
 	switch it.Kind {
 	case RetroFollowUp:
-		route, err := s.retroRoute(ctx, *t)
-		if err != nil {
-			return nil, err
-		}
 		switch {
 		case route.plan != "":
-			return nil, validate.Errorf("%s is a ticket of the plan %s: send follow-ups to its agent with `hopper plan suggest`", t.Ticket, route.plan)
+			sg, err := s.Suggest(ctx, Suggestion{SessionID: it.SessionID, Kind: store.SuggestTicket, What: it.Title,
+				Why: cmp.Or(it.Detail, "Found in the retro of "+taskName(*t)+".")})
+			if err != nil {
+				return nil, err
+			}
+			return &RetroAdded{ID: sg.ID, To: "a suggestion to the plan " + route.plan}, nil
 		case route.parent == "":
 			return nil, validate.Errorf("%s has no parent to file follow-ups under; say them in your reply", t.ID)
 		}
@@ -328,6 +373,11 @@ func (s *Service) AddRetroItem(ctx context.Context, it RetroItem) (*store.Note, 
 			return nil, err
 		}
 		source = NoteRetroHopper
+		if plan, err := s.store.PlanFor(ctx, t.ID); err != nil {
+			return nil, err
+		} else if plan != "" {
+			to = "filed in the hopper project's Backlog once your retro ends"
+		}
 	default:
 		return nil, validate.Errorf("unknown retro kind %q; use follow-up or hopper", it.Kind)
 	}
@@ -349,7 +399,7 @@ func (s *Service) AddRetroItem(ctx context.Context, it RetroItem) (*store.Note, 
 		return nil, err
 	}
 	slog.Info("a retro found something", "task", t.ID, "kind", it.Kind, "title", it.Title)
-	return note, nil
+	return &RetroAdded{ID: note.ID, To: to}, nil
 }
 
 func retroNoteID(taskID, title string) string {
@@ -386,6 +436,18 @@ func followUpsCard(t store.Task, parent string, shown []store.Note) request.Ques
 		Action:  request.ActionRetroFollowUps,
 		Key:     "retro_follow_ups",
 		Notes:   noteIDs(shown),
+	}
+}
+
+// retroSuggestedCard is the card a plan ticket's retro follow-up would have
+// raised, recorded answered by auto: it went to the plan as sg.
+func retroSuggestedCard(t store.Task, plan string, sg store.PlanSuggestion) request.Question {
+	return request.Question{
+		Text:    request.QuestionWithin(fmt.Sprintf("Suggest %s from %s's retro to the plan %s? %s", suggestionNoun(sg), taskName(t), plan, sg.What)),
+		Options: []string{optionSuggestIt, optionDontFile},
+		Context: "From the coder's retro. The plan's agent decides it with Ben, as " + sg.ID + ".",
+		Action:  request.ActionRetroFollowUps,
+		Key:     "retro_suggestion:" + sg.ID,
 	}
 }
 
@@ -438,12 +500,16 @@ func (s *Service) answerRetro(ctx context.Context, req store.Request, a request.
 			return nil, fmt.Errorf("act on the answer to %s (it is still open): %w", req.ID, err)
 		}
 	}
-	return s.recordAnswer(ctx, req.ID, a, func(ctx context.Context, tx store.Tx) error {
+	answered, err := s.recordAnswer(ctx, req.ID, a, func(ctx context.Context, tx store.Tx) error {
 		if _, err := settleNotes(ctx, tx, q.Notes, store.NoteDismissed); err != nil {
 			return err
 		}
 		return releaseClose(ctx, tx, req.TaskID, req.ID)
 	})
+	if err == nil {
+		s.WakePlans()
+	}
+	return answered, err
 }
 
 func (s *Service) fileRetro(ctx context.Context, taskID string, q *request.Question) error {

@@ -59,7 +59,14 @@ type closeOptions struct {
 	card string
 	// comment is posted on the ticket; empty posts nothing.
 	comment string
+	// stage, when set, is the stage the task must still be at: a task that
+	// moved on since the close was decided is left alone.
+	stage store.Stage
 }
+
+// errMovedOn is a close refused because the task left the stage it was
+// decided at.
+var errMovedOn = errors.New("the task moved on since its close was decided")
 
 // CloseTask closes a task or a plan by hand: what the close card does, for
 // a task with no open PR. The PR's own close card is how a task with one
@@ -244,6 +251,9 @@ func (s *Service) closeTask(ctx context.Context, taskID string, o closeOptions) 
 	t, err := s.store.GetTask(ctx, taskID)
 	if err != nil {
 		return nil, err
+	}
+	if o.stage != "" && t.Stage != o.stage {
+		return nil, fmt.Errorf("close %s at %s: it is at %s: %w", taskID, o.stage, t.Stage, errMovedOn)
 	}
 	if s.stopSessions == nil {
 		return nil, errors.New("this daemon cannot stop sessions")

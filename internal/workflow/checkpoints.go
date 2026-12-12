@@ -28,37 +28,53 @@ const (
 // transaction.
 type checkpointStep func(context.Context, store.Tx) error
 
-// checkpoint decides, in the caller's transaction, whether Ben is asked at
-// cp: with the task's setting on, ask raises his card and approving it runs
-// act; off, act runs now and is recorded on the task. The reviewers and
-// merge checkpoints decide in prCards, since their acts call GitHub.
-func (s *Service) checkpoint(
+// beforePR decides, in the caller's transaction, whether Ben is asked before
+// the PR: with the task's setting on, his review card is raised; off, the
+// card is recorded answered by auto with the option that approves it, and
+// hopper approves the diff now. The reviewers and merge checkpoints decide
+// in prCards, since their acts call GitHub.
+func (s *Service) beforePR(
 	ctx context.Context,
 	tx store.Tx,
 	taskID string,
-	cp Checkpoint,
-	ask, act checkpointStep,
+	coder string,
+	review request.Review,
+	diff *diffSnapshot,
 ) error {
 	settings, err := s.settingsIn(ctx, tx, taskID)
 	if err != nil {
 		return err
 	}
-	if settings.On(checkpointSetting(cp)) {
-		return ask(ctx, tx)
+	if settings.BeforePR {
+		return raiseBeforePR(ctx, tx, taskID, coder, review, diff)
 	}
-	if err := act(ctx, tx); err != nil {
+	id, err := raiseBenCard(ctx, tx, taskID, coder, review, diff)
+	if err != nil {
 		return err
 	}
-	slog.Info("a checkpoint is off; did its step without asking", "task", taskID, "checkpoint", cp)
-	return recordAuto(ctx, tx, taskID, cp, autoDid(cp), "")
+	if err := s.answerAuto(ctx, tx, id, request.Answer{Option: approveOption(review)}); err != nil {
+		return err
+	}
+	if err := s.autoApprove(taskID, diff)(ctx, tx); err != nil {
+		return err
+	}
+	did := "sent the coder to open the PR"
+	if review.Lands {
+		did = "sent the coder to land the work"
+	}
+	slog.Info("ask before the PR is off; approved the diff without asking", "task", taskID, "request", id)
+	return recordAuto(ctx, tx, taskID, request.CheckpointBeforePR, did, id)
 }
 
-// autoDid says what a checkpoint's act does, for the task's record.
-func autoDid(cp Checkpoint) string {
-	if cp == request.CheckpointBeforePR {
-		return "sent the coder to open the PR"
+// approveOption is the review card's option, counted from 1, that lands the
+// work or opens its PR.
+func approveOption(rv request.Review) int {
+	for i, o := range rv.Options {
+		if o.Action == request.DoLand || o.Action == request.DoPR {
+			return i + 1
+		}
 	}
-	return string(cp)
+	return 1
 }
 
 // toBen ends the agent phase at checkpoint before_pr: the task is in review,
@@ -118,27 +134,19 @@ func (s *Service) benReview(
 	review.Stage = request.StageBen
 	review.Options = s.defaultOptions(*t, request.StageBen)
 	if !always {
-		// A rebase that changed approved work is never approved unseen,
-		// except in a plan Ben runs in auto mode, where the agent review of
-		// the rebase stands in for him.
-		auto, err := tx.AutoPlan(ctx, taskID)
+		// A rebase that changed approved work is never approved unseen: a
+		// reviewer's verdict on it goes through approveRebase, so reaching
+		// here mid rebase means nobody gave one.
+		events, err := tx.CurrentLoopEvents(ctx, taskID)
 		if err != nil {
 			return err
 		}
-		if auto == "" {
-			events, err := tx.CurrentLoopEvents(ctx, taskID)
-			if err != nil {
-				return err
-			}
-			_, always = lastRebaseRound(events)
-		}
+		_, always = lastRebaseRound(events)
 	}
 	if always {
 		return raiseBeforePR(ctx, tx, taskID, coder, review, diff)
 	}
-	return s.checkpoint(ctx, tx, taskID, request.CheckpointBeforePR, func(ctx context.Context, tx store.Tx) error {
-		return raiseBeforePR(ctx, tx, taskID, coder, review, diff)
-	}, s.autoApprove(taskID, diff))
+	return s.beforePR(ctx, tx, taskID, coder, review, diff)
 }
 
 // raiseBeforePR raises Ben's review card for round n of his review, where n

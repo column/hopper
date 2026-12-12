@@ -155,6 +155,11 @@ func (s *Service) PollPlans(ctx context.Context) error {
 		return err
 	}
 	var errs []error
+	// Plan tickets close first, so a plan whose last ticket closes now sees
+	// it closed.
+	if err := s.closePlanTickets(ctx); err != nil {
+		errs = append(errs, err)
+	}
 	for _, t := range tasks {
 		if t.Kind != store.TaskKindPlan || !t.ClosedAt.IsZero() {
 			continue

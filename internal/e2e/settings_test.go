@@ -107,7 +107,9 @@ func TestBeforePROffOpensThePRWithoutACard(t *testing.T) {
 	if detail := d.detail(task); detail.Task.Stage != "pr" || len(detail.Task.Requests) != 0 {
 		t.Errorf("task = %+v, want stage pr with nothing open", detail.Task)
 	}
-	if n := countTask(d.events(), task, "request.raised"); n != 0 {
-		t.Errorf("%d requests raised, want none", n)
+	// The card is on record, answered by hopper in the step that raised it.
+	events := d.events()
+	if raised, answered := countTask(events, task, "request.raised"), countTask(events, task, "request.answered"); raised != 1 || answered != 1 {
+		t.Errorf("%d requests raised and %d answered, want the one card answered", raised, answered)
 	}
 }

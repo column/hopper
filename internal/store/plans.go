@@ -347,14 +347,25 @@ func appendPlanEvent(ctx context.Context, q querier, now time.Time, eventType Ev
 // or the plan whose ticket is the task's parent. It is "" when the task is
 // under no plan, or its plan is closed or not in auto mode.
 func (s *Store) AutoPlan(ctx context.Context, taskID string) (string, error) {
-	return autoPlan(ctx, s.db, taskID)
+	return planFor(ctx, s.db, taskID, true)
 }
 
 func (tx Tx) AutoPlan(ctx context.Context, taskID string) (string, error) {
-	return autoPlan(ctx, tx.tx, taskID)
+	return planFor(ctx, tx.tx, taskID, true)
 }
 
-func autoPlan(ctx context.Context, q querier, taskID string) (string, error) {
+// PlanFor is the open plan that runs the task, in auto mode or not: the plan
+// itself, or the plan whose ticket is the task's parent. It is "" when the
+// task is under no plan, or its plan is closed.
+func (s *Store) PlanFor(ctx context.Context, taskID string) (string, error) {
+	return planFor(ctx, s.db, taskID, false)
+}
+
+func (tx Tx) PlanFor(ctx context.Context, taskID string) (string, error) {
+	return planFor(ctx, tx.tx, taskID, false)
+}
+
+func planFor(ctx context.Context, q querier, taskID string, autoOnly bool) (string, error) {
 	var planID string
 	err := q.QueryRowContext(ctx, `
 SELECT p.id
@@ -362,14 +373,14 @@ FROM task t
 LEFT JOIN parent par ON par.id = t.parent_id AND par.kind = 'issue' AND par.ticket <> ''
 JOIN task p ON p.kind = 'plan' AND p.closed_at = '' AND p.stage <> 'done'
   AND (p.id = t.id OR (t.kind = 'task' AND p.ticket = par.ticket))
-JOIN plan pl ON pl.task_id = p.id AND pl.auto
+JOIN plan pl ON pl.task_id = p.id AND (pl.auto OR NOT ?)
 WHERE t.id = ?
-LIMIT 1`, taskID).Scan(&planID)
+LIMIT 1`, autoOnly, taskID).Scan(&planID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("read the auto plan of %s: %w", taskID, err)
+		return "", fmt.Errorf("read the plan of %s: %w", taskID, err)
 	}
 	return planID, nil
 }

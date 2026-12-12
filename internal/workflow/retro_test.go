@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/column/hopper/internal/pr"
 	"github.com/column/hopper/internal/request"
@@ -362,14 +363,16 @@ func TestThePlanWaitsForItsLastChildsRetroAndWhatItSuggests(t *testing.T) {
 	}
 }
 
-func TestRetroItemsOnlyInARetroAndFollowUpsOfAPlanGoToItsAgent(t *testing.T) {
+func TestAPlansTicketClosesAfterItsRetroWithNoCard(t *testing.T) {
 	t.Parallel()
 	l := newLivingPlan(t)
+	l.stopsSessions()
 	child, sess := l.child(0, store.StageLanded)
 	_, err := l.flow.AddRetroItem(l.ctx, RetroItem{SessionID: sess.ID, Kind: RetroFollowUp, Title: "x"})
 	wantInvalid(t, err, "is not in one")
 
-	step, err := l.flow.closeAfterRetro(l.ctx, *child, &request.Close{Ticket: child.Ticket, Key: "close:landed:" + strings.Repeat("a", 40), Landed: &request.Landed{SHA: strings.Repeat("a", 40)}})
+	sha := strings.Repeat("a", 40)
+	step, err := l.flow.closeAfterRetro(l.ctx, *child, &request.Close{Ticket: child.Ticket, Key: "close:landed:" + sha, Landed: &request.Landed{SHA: sha}, Comment: "Landed on main."})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -377,9 +380,247 @@ func TestRetroItemsOnlyInARetroAndFollowUpsOfAPlanGoToItsAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	prompt := l.pending(child.ID, MessageRetro)
-	if len(prompt) != 1 || !strings.Contains(prompt[0].Body, "`hopper plan suggest`") || !strings.Contains(prompt[0].Body, l.plan.Ticket) {
+	if len(prompt) != 1 || !strings.Contains(prompt[0].Body, "`hopper plan suggest`") || !strings.Contains(prompt[0].Body, l.plan.Ticket) ||
+		!strings.Contains(prompt[0].Body, "hopper closes the ticket once this turn ends") || strings.Contains(prompt[0].Body, "card") {
 		t.Fatalf("retro prompt = %+v", prompt)
 	}
-	_, err = l.flow.AddRetroItem(l.ctx, RetroItem{SessionID: sess.ID, Kind: RetroFollowUp, Title: "x"})
-	wantInvalid(t, err, "hopper plan suggest")
+
+	takeRetro(t, l.store, l.flow, child.ID, func(sess *store.Session) {
+		added, err := l.flow.AddRetroItem(l.ctx, RetroItem{SessionID: sess.ID, Kind: RetroFollowUp, Title: "Cache the widgets", Detail: "Every page reads them."})
+		if err != nil || added.ID != "sg-1" || added.To != "a suggestion to the plan "+l.plan.Ticket {
+			t.Fatalf("follow-up = %+v, %v; want a suggestion to the plan", added, err)
+		}
+		added, err = l.flow.AddRetroItem(l.ctx, RetroItem{SessionID: sess.ID, Kind: RetroHopper, Title: "The land skill skips the brief"})
+		if err != nil || added.To != "filed in the hopper project's Backlog once your retro ends" {
+			t.Fatalf("finding = %+v, %v", added, err)
+		}
+		// hopper plan suggest, the command the retro prompt names, makes
+		// the same suggestion and the same record.
+		if _, err := l.flow.Suggest(l.ctx, Suggestion{SessionID: sess.ID, What: "Drop the old flag", Why: "Found in the retro"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if open := l.childRequests(child.ID, false); len(open) != 0 {
+		t.Fatalf("open after the retro = %+v, want no card", open)
+	}
+	l.pollPlans()
+
+	if got := l.task(child.ID); got.Stage != store.StageClosed || got.HeldClose != "" {
+		t.Fatalf("task = %s, held %q; want closed", got.Stage, got.HeldClose)
+	}
+	all := l.childRequests(child.ID, true)
+	if len(all) != 4 {
+		t.Fatalf("requests = %+v, want two follow-up cards, the findings card and the close card, all answered", all)
+	}
+	for i, sg := range []string{"sg-1", "sg-2"} {
+		followUp := answeredByAuto(t, l.store, all[i].ID, store.RequestQuestion, 1)
+		if q := payloadOf[request.Question](t, *followUp); q.Action != request.ActionRetroFollowUps || !strings.Contains(q.Context, sg) ||
+			!strings.HasPrefix(q.Text, "Suggest a new ticket from ENG-2's retro to the plan "+l.plan.Ticket+"?") {
+			t.Errorf("follow-up card %s = %+v", sg, q)
+		}
+	}
+	findings := answeredByAuto(t, l.store, all[2].ID, store.RequestQuestion, 1)
+	if q := payloadOf[request.Question](t, *findings); q.Action != request.ActionRetroHopper {
+		t.Errorf("findings card = %+v", q)
+	}
+	answeredByAuto(t, l.store, all[3].ID, store.RequestClose, request.OptionClose)
+	var filed []string
+	for _, id := range l.fake.Created() {
+		is, _ := l.fake.Issue(id)
+		filed = append(filed, is.Title+" "+is.State)
+	}
+	if !slices.Contains(filed, "The land skill skips the brief Backlog") {
+		t.Errorf("filed = %q, want the finding in Backlog", filed)
+	}
+	if is, _ := l.fake.Issue(child.Ticket); is.State != l.flow.config().Linear.CloseState || len(is.Comments) != 1 || is.Comments[0].Body != "Landed on main." {
+		t.Errorf("%s in Linear = %+v, want %s with the card's comment", child.Ticket, is, l.flow.config().Linear.CloseState)
+	}
+	p := l.mustPlan()
+	if len(p.Suggestions) != 2 || p.Suggestions[0].What != "Cache the widgets" || p.Suggestions[0].Why != "Every page reads them." ||
+		p.Suggestions[0].FromTask != child.ID || p.Suggestions[0].Kind != store.SuggestTicket {
+		t.Errorf("suggestions = %+v", p.Suggestions)
+	}
+}
+
+func TestAPlansTicketWithNoCoderClosesWithNoCard(t *testing.T) {
+	t.Parallel()
+	l := newLivingPlan(t)
+	l.stopsSessions()
+	child, _ := l.child(0, store.StageLanded)
+	if err := l.flow.stopSessions(l.ctx, child.ID); err != nil {
+		t.Fatal(err)
+	}
+	sha := strings.Repeat("a", 40)
+	step, err := l.flow.closeAfterRetro(l.ctx, *child, &request.Close{Ticket: child.Ticket, Key: "close:landed:" + sha, Landed: &request.Landed{SHA: sha}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.store.InTx(l.ctx, func(tx store.Tx) error { return step.step()(l.ctx, tx) }); err != nil {
+		t.Fatal(err)
+	}
+	if got := l.task(child.ID); got.Retro != "" || got.HeldClose == "" {
+		t.Fatalf("retro %q, held %q; want the close held with no retro asked", got.Retro, got.HeldClose)
+	}
+	l.pollPlans()
+	if got := l.task(child.ID); got.Stage != store.StageClosed {
+		t.Fatalf("stage = %s, want closed", got.Stage)
+	}
+	all := l.childRequests(child.ID, true)
+	if len(all) != 1 {
+		t.Fatalf("requests = %+v, want the close card answered", all)
+	}
+	answeredByAuto(t, l.store, all[0].ID, store.RequestClose, request.OptionClose)
+}
+
+func (l *livingPlan) childRequests(taskID string, closedToo bool) []store.Request {
+	l.t.Helper()
+	reqs, err := l.store.ListRequests(l.ctx, store.RequestFilter{TaskID: taskID, IncludeClosed: closedToo})
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	return reqs
+}
+
+// stopsSessions lets the flow stop a task's sessions, as the daemon does.
+func (l *livingPlan) stopsSessions() {
+	l.flow.stopSessions = func(ctx context.Context, taskID string) error {
+		sessions, err := l.store.ListSessions(ctx, store.SessionFilter{TaskID: taskID})
+		if err != nil {
+			return err
+		}
+		for _, s := range sessions {
+			if _, err := l.store.UpdateSession(ctx, s.ID, store.EventSessionEnded, func(s *store.Session) error {
+				s.EndedAt = time.Now()
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}
+
+// heldPlanTicket is a child of the plan whose work landed, its close card
+// held for the retro hopper asked its live coder for.
+func (l *livingPlan) heldPlanTicket() (*store.Task, *store.Session) {
+	l.t.Helper()
+	l.stopsSessions()
+	child, sess := l.child(0, store.StageLanded)
+	sha := strings.Repeat("a", 40)
+	step, err := l.flow.closeAfterRetro(l.ctx, *child, &request.Close{Ticket: child.Ticket, Key: "close:landed:" + sha, Landed: &request.Landed{SHA: sha}})
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	if err := l.store.InTx(l.ctx, func(tx store.Tx) error { return step.step()(l.ctx, tx) }); err != nil {
+		l.t.Fatal(err)
+	}
+	return child, sess
+}
+
+func TestAPlansTicketWaitsForAnAnswerBeforeItCloses(t *testing.T) {
+	t.Parallel()
+	l := newLivingPlan(t)
+	child, _ := l.heldPlanTicket()
+	var asked *store.Request
+	takeRetro(t, l.store, l.flow, child.ID, func(sess *store.Session) {
+		var err error
+		if asked, err = l.flow.Ask(l.ctx, sess.ID, request.Question{Text: "Drop the old flag now?", Options: []string{"Yes", "Later"}}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	l.pollPlans()
+	if got := l.task(child.ID); got.Stage == store.StageClosed {
+		t.Fatal("closed with Ben's question open")
+	}
+	if got := l.request(asked.ID); got.State != store.RequestOpen {
+		t.Fatalf("question = %s, want it still open", got.State)
+	}
+	if running, err := l.flow.childRetroRunning(l.ctx, *l.task(l.plan.ID)); err != nil || running != child.Ticket {
+		t.Fatalf("the plan sees %q (%v) still running; want %s, whose close is held", running, err, child.Ticket)
+	}
+	if _, _, err := l.flow.Answer(l.ctx, asked.ID, request.Answer{Option: 1}); err != nil {
+		t.Fatal(err)
+	}
+	l.pollPlans()
+	if got := l.task(child.ID); got.Stage != store.StageClosed {
+		t.Fatalf("stage = %s once Ben answered, want closed", got.Stage)
+	}
+}
+
+func TestAPlansTicketReopenedBeforeItClosesStaysOpen(t *testing.T) {
+	t.Parallel()
+	l := newLivingPlan(t)
+	child, _ := l.heldPlanTicket()
+	takeRetro(t, l.store, l.flow, child.ID, nil)
+	read := l.task(child.ID)
+	// The coder runs hopper ready coding after the poll read the task.
+	if _, err := l.store.UpdateTask(l.ctx, child.ID, func(t *store.Task) error {
+		t.Stage, t.HeldClose = store.StageCoding, ""
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stopped := false
+	l.flow.stopSessions = func(context.Context, string) error { stopped = true; return nil }
+	if err := l.flow.closePlanTicket(l.ctx, *read); err != nil {
+		t.Fatal(err)
+	}
+	if got := l.task(child.ID); got.Stage != store.StageCoding || stopped {
+		t.Fatalf("stage = %s, sessions stopped %v; want the reopened task left alone", got.Stage, stopped)
+	}
+	if all := l.childRequests(child.ID, true); len(all) != 0 {
+		t.Fatalf("requests = %+v, want none", all)
+	}
+}
+
+func TestAFailedFilingWaitsForBenEvenInAutoMode(t *testing.T) {
+	t.Parallel()
+	l := newLivingPlan(t)
+	child, _ := l.heldPlanTicket()
+	l.setAuto(true)
+	takeRetro(t, l.store, l.flow, child.ID, func(sess *store.Session) {
+		if _, err := l.flow.AddRetroItem(l.ctx, RetroItem{SessionID: sess.ID, Kind: RetroHopper, Title: "The land skill skips the brief"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	linear := l.flow.linear
+	l.flow.linear = nil
+	l.pollPlans()
+	l.flow.linear = linear
+	open := l.childRequests(child.ID, false)
+	if len(open) != 1 || payloadOf[request.Question](t, open[0]).Action != request.ActionRetroHopper {
+		t.Fatalf("open = %+v, want the findings card for Ben", open)
+	}
+	l.now = time.Now().Add(time.Hour)
+	l.pollPlans()
+	if got := l.request(open[0].ID); got.State != store.RequestOpen {
+		t.Fatalf("the failed filing's card is %s; it waits for Ben in auto mode too", got.State)
+	}
+	if got := l.task(child.ID); got.Stage == store.StageClosed {
+		t.Fatal("closed with the findings unfiled")
+	}
+}
+
+func TestReadyWaitsWhileHopperClosesAPlansTicket(t *testing.T) {
+	t.Parallel()
+	l := newLivingPlan(t)
+	child, sess := l.heldPlanTicket()
+	takeRetro(t, l.store, l.flow, child.ID, nil)
+	stop := l.flow.stopSessions
+	var readyErr error
+	held := ""
+	l.flow.stopSessions = func(ctx context.Context, taskID string) error {
+		// The coder moves the task on while hopper is closing it.
+		_, readyErr = l.flow.ReadyFor(ctx, ReadyCall{SessionID: sess.ID, Stage: request.StageCoding})
+		held = l.task(taskID).HeldClose
+		return stop(ctx, taskID)
+	}
+	l.pollPlans()
+	wantInvalid(t, readyErr, "hopper is closing "+child.ID)
+	if held == "" {
+		t.Error("the held close was gone while the close ran; a close cut short there could not be tried again")
+	}
+	if got := l.task(child.ID); got.Stage != store.StageClosed || got.HeldClose != "" {
+		t.Fatalf("task = %s, held %q; want closed", got.Stage, got.HeldClose)
+	}
 }

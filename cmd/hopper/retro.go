@@ -5,7 +5,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/workflow"
 )
 
@@ -17,8 +16,9 @@ lands or merges. Nothing is filed by you: each kind comes to Ben on one card,
 and approving it files them in Backlog. Run one command per item; items of a
 kind join the same card. A retro that finds nothing runs neither.
 
-A ticket of a plan sends its follow-ups to the plan's agent with
-` + "`hopper plan suggest`" + ` instead.`,
+A ticket of a plan raises no card: its follow-ups become suggestions to the
+plan's agent, as ` + "`hopper plan suggest`" + ` makes them, and hopper files its
+findings about hopper once the retro ends.`,
 }
 
 var retroFollowUpCmd = &cobra.Command{
@@ -49,12 +49,12 @@ func addRetroItem(cmd *cobra.Command, kind workflow.RetroKind, title string) err
 	if err != nil {
 		return err
 	}
-	var note store.Note
+	var added workflow.RetroAdded
 	params := map[string]any{"session_id": sessionID, "kind": kind, "title": title, "detail": detail}
-	if err := c.Call(cmd.Context(), "retro.add", params, &note); err != nil {
+	if err := c.Call(cmd.Context(), "retro.add", params, &added); err != nil {
 		return err
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "Added %q to Ben's retro card (%s).\n", title, note.ID)
+	fmt.Fprintf(cmd.OutOrStdout(), "Added %q: %s (%s).\n", title, added.To, added.ID)
 	return nil
 }
 

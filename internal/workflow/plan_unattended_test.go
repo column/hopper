@@ -12,30 +12,38 @@ import (
 	"github.com/column/hopper/internal/task"
 )
 
-func TestAnAutoPlansTicketsSkipEveryCheckpoint(t *testing.T) {
+func TestEveryPlansTicketsSkipEveryCheckpointAndStandaloneTasksKeepTheConfigs(t *testing.T) {
 	t.Parallel()
 	l := newLivingPlan(t)
 	child, _ := l.child(0, store.StageCoding)
-	before, err := l.flow.Settings(l.ctx, child.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if before != l.flow.defaultSettings() {
-		t.Fatalf("before auto mode the ticket has %+v, not the config's defaults", before)
-	}
-	l.setAuto(true)
-	got, err := l.flow.Settings(l.ctx, child.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got != (task.Settings{AgentReview: true}) {
-		t.Fatalf("in auto mode the ticket has %+v; want the agent review and no checkpoint", got)
+	want := task.Settings{AgentReview: true}
+	for _, auto := range []bool{false, true} {
+		l.setAuto(auto)
+		got, err := l.flow.Settings(l.ctx, child.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Fatalf("with auto %v the plan's ticket has %+v; want the agent review and no checkpoint", auto, got)
+		}
 	}
 	if _, err := l.flow.SetSetting(l.ctx, SettingChange{TaskID: child.ID, Setting: task.SettingBeforeMerge, On: true}); err != nil {
 		t.Fatal(err)
 	}
-	if got, err = l.flow.Settings(l.ctx, child.ID); err != nil || !got.BeforeMerge || got.BeforePR {
+	if got, err := l.flow.Settings(l.ctx, child.ID); err != nil || !got.BeforeMerge || got.BeforePR {
 		t.Fatalf("Ben turned before_merge on for the ticket, yet it has %+v (%v)", got, err)
+	}
+
+	standalone, err := l.store.CreateTask(l.ctx, store.Task{Ticket: "ENG-900", Title: "Alone", Stage: store.StageCoding, Repo: "hopper"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := l.flow.Settings(l.ctx, standalone.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != l.flow.defaultSettings() || !got.BeforePR {
+		t.Fatalf("a standalone task has %+v; want the config's %+v", got, l.flow.defaultSettings())
 	}
 }
 

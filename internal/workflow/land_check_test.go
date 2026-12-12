@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/column/hopper/internal/git"
 	"github.com/column/hopper/internal/request"
@@ -311,6 +312,100 @@ func TestARebaseReviewHandedToBenAlwaysRaisesHisCard(t *testing.T) {
 	if stage := h.stage(); stage != store.StageReview {
 		t.Errorf("stage = %s, want review", stage)
 	}
+}
+
+func TestAPlansTicketsChangedRebaseLandsOnTheReviewersVerdictAlone(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name        string
+		reviewerOff bool
+		offBefore   bool
+		auto        bool
+	}{
+		{name: "the reviewer approves"},
+		{name: "the reviewer is turned off before a verdict", reviewerOff: true},
+		{name: "the reviewer is turned off before a verdict in auto mode", reviewerOff: true, auto: true},
+		{name: "the agent review is off before the land check in auto mode", reviewerOff: true, offBefore: true, auto: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			o := h.landsOnMain(landsAndDeploys)
+			h.approvedEdit(o, "9\n", "nine\n")
+			plan := h.underPlan()
+			if tc.auto {
+				if _, err := h.flow.SetPlanAuto(h.ctx, plan.ID, true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			o.Commit("main", "ENG-2: conflicting", map[string]string{"f.txt": strings.Replace(tenLines, "9\n", "NINE\n", 1)})
+			h.rebase(o, strings.Replace(tenLines, "9\n", "nine and NINE\n", 1))
+			if tc.offBefore {
+				h.set(task.SettingAgentReview, false)
+				if check := h.landCheck(); check.Approved || !strings.Contains(check.Message, "sent what changed to Ben") {
+					t.Fatalf("check = %+v, want it sent to Ben", check)
+				}
+			} else if check := h.landCheck(); check.Approved || !strings.Contains(check.Message, "sent what changed to the reviewer agent") {
+				t.Fatalf("check = %+v, want it sent to the reviewer agent", check)
+			}
+			if tc.reviewerOff {
+				if !tc.offBefore {
+					h.set(task.SettingAgentReview, false)
+				}
+				h.coderTurn()
+				open := h.open()
+				if len(open) != 1 || open[0].Type != store.RequestReview {
+					t.Fatalf("open = %+v, want Ben's card: nobody gave the rebase a verdict", open)
+				}
+				h.flow.now = func() time.Time { return time.Now().Add(time.Hour) }
+				if err := h.flow.autoAnswer(h.ctx); err != nil {
+					t.Fatal(err)
+				}
+				if got, err := h.store.GetRequest(h.ctx, open[0].ID); err != nil || got.State != store.RequestOpen {
+					t.Fatalf("card = %+v (%v); a rebase with no verdict waits for Ben, in auto mode too", got, err)
+				}
+				return
+			}
+			rev := h.newSession(store.SessionRoleReview)
+			if _, err := h.flow.Approve(h.ctx, rev.ID, "The conflict keeps both lines."); err != nil {
+				t.Fatalf("approve: %v", err)
+			}
+			if open := h.open(); len(open) != 0 {
+				t.Fatalf("open = %+v, want no card for a plan's ticket", open)
+			}
+			if stage := h.stage(); stage != store.StageLanding {
+				t.Errorf("stage = %s, want landing", stage)
+			}
+			auto := autoEvents(t, h.store, h.task.ID)
+			if len(auto) == 0 || auto[len(auto)-1].Did != "sent the coder to land the rebased work" {
+				t.Fatalf("recorded = %+v; want the rebase's approval by auto", auto)
+			}
+			card := answeredByAuto(t, h.store, auto[len(auto)-1].RequestID, store.RequestReview, 1)
+			if rv := payloadOf[request.Review](t, *card); rv.Summary != "The conflict keeps both lines." || rv.Patch != h.headPatch(o) {
+				t.Errorf("card = %+v, want the reviewer's verdict on the rebased diff", rv)
+			}
+		})
+	}
+}
+
+// underPlan puts the task under an open plan, not in auto mode, as a ticket
+// it filed.
+func (h *harness) underPlan() *store.Task {
+	h.t.Helper()
+	parent, err := h.store.TrackParent(h.ctx, store.Parent{Kind: store.ParentIssue, LinearID: "issue-100", Ticket: "ENG-100", Title: "Widgets"})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	plan, err := h.store.CreatePlanTask(h.ctx, store.Task{Ticket: "ENG-100", Title: "Widgets", Stage: store.StageImplementing}, "Plan the widgets")
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	if _, err := h.store.UpdateTask(h.ctx, h.task.ID, func(t *store.Task) error {
+		t.ParentID = parent.ID
+		return nil
+	}); err != nil {
+		h.t.Fatal(err)
+	}
+	return plan
 }
 
 // A coder that answers the reviewer's feedback has its answer recorded as
