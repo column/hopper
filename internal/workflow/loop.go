@@ -97,6 +97,9 @@ func (s *Service) Feedback(ctx context.Context, sessionID, body string) (*store.
 		}); err != nil {
 			return err
 		}
+		if err := cancelReviewerSilent(ctx, tx, sess.TaskID, "the reviewer gave feedback"); err != nil {
+			return err
+		}
 		round := l.Round
 		l.Round++
 		l.WaitingOn = store.WaitingOnCoder
@@ -153,6 +156,9 @@ func (s *Service) Approve(ctx context.Context, sessionID, summary string) (*stor
 		if _, err := tx.AddLoopEvent(ctx, store.LoopEvent{
 			TaskID: sess.TaskID, Round: l.Round, Type: store.LoopApprove, Body: summary, SessionID: sess.ID,
 		}); err != nil {
+			return err
+		}
+		if err := cancelReviewerSilent(ctx, tx, sess.TaskID, "the reviewer approved"); err != nil {
 			return err
 		}
 		l.Round++

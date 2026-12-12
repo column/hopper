@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"slices"
 
+	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/store"
 )
 
@@ -42,7 +43,7 @@ func (s *Service) reviewerSilent(ctx context.Context, sess *store.Session) (bool
 	tk := s.ticketFor(ctx, *t)
 	var raised bool
 	err = s.store.InTx(ctx, func(tx store.Tx) error {
-		raised, err = raiseOnce(ctx, tx, sess.TaskID, reviewerSilentQuestion(tk, l.Round))
+		raised, err = raiseReviewerSilent(ctx, tx, sess.TaskID, l.Round, tk)
 		return err
 	})
 	if err != nil {
@@ -52,4 +53,46 @@ func (s *Service) reviewerSilent(ctx context.Context, sess *store.Session) (bool
 		slog.Info("the reviewer ended its turn without a verdict; asked Ben", "task", sess.TaskID, "session", sess.ID, "round", l.Round)
 	}
 	return true, nil
+}
+
+// raiseReviewerSilent asks Ben about the round unless the reviewer gave
+// its verdict since the turn end read the loop: a verdict that commits first
+// moves the loop on, and one that commits after cancels the card.
+func raiseReviewerSilent(
+	ctx context.Context,
+	tx store.Tx,
+	taskID string,
+	round int,
+	tk Ticket,
+) (bool, error) {
+	l, err := tx.GetLoop(ctx, taskID)
+	if err != nil {
+		return false, ignoreNotFound(err)
+	}
+	if l.Phase != store.LoopPhaseAgent || l.WaitingOn != store.WaitingOnReviewer || l.Round != round {
+		return false, nil
+	}
+	return raiseOnce(ctx, tx, taskID, reviewerSilentQuestion(tk, round))
+}
+
+// cancelReviewerSilent takes the reviewer-silent card off the task, held or
+// open, once the reviewer has given its verdict after all.
+func cancelReviewerSilent(ctx context.Context, tx store.Tx, taskID, reason string) error {
+	cards, err := tx.ListRequests(ctx, store.RequestFilter{TaskID: taskID, Type: store.RequestQuestion, Held: true})
+	if err != nil {
+		return err
+	}
+	for _, r := range cards {
+		if questionAction(r) != request.ActionReviewerSilent {
+			continue
+		}
+		if r.State != store.RequestOpen && r.State != store.RequestHeld {
+			continue
+		}
+		if err := cancelRequest(ctx, tx, r.ID); err != nil {
+			return err
+		}
+		slog.Info("reviewer-silent card cancelled", "task", taskID, "request", r.ID, "reason", reason)
+	}
+	return nil
 }

@@ -417,9 +417,8 @@ func TestAskAnswerAndTheBriefThroughTheHooks(t *testing.T) {
 	if b.Stale || b.Status != "all good" || !b.WrittenIn(sess.ID, 3) {
 		t.Errorf("brief after writing it = %+v", b)
 	}
-	if n := len(open()); n != 1 {
-		t.Errorf("%d requests open, want just the earlier review", n)
-	}
+	// Ben's message held the review; it comes back once the coder is idle.
+	waitUntil(t, "just the earlier review is open again", func() bool { return len(open()) == 1 })
 	types := r.eventTypes(t)
 	if blocks, stale := countOf(types, store.EventBriefStopBlocked), countOf(types, store.EventBriefStale); blocks != 2 || stale != 2 {
 		t.Errorf("%d stop blocks and %d stale marks, want 2 of each (turns 1 and 2)", blocks, stale)

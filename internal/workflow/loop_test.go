@@ -362,6 +362,86 @@ func TestAReviewerWithoutAVerdictAsksBen(t *testing.T) {
 	}
 }
 
+func TestTheReviewersLateVerdictCancelsTheSilentCard(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		verdict func(h *harness, rev *store.Session)
+		want    store.RequestType
+	}{
+		{"approve", func(h *harness, rev *store.Session) {
+			if _, err := h.flow.Approve(h.ctx, rev.ID, "Looks good."); err != nil {
+				t.Fatalf("approve: %v", err)
+			}
+		}, store.RequestReview},
+		{"feedback", func(h *harness, rev *store.Session) { h.feedback(rev, "Rename x.") }, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			rev := h.inAgentReview()
+			h.reviewerTurn(rev)
+			h.reviewerTurnEnds(rev)
+			open := h.open()
+			if len(open) != 1 || payloadOf[request.Question](t, open[0]).Action != request.ActionReviewerSilent {
+				t.Fatalf("open = %+v, want the reviewer_silent question", open)
+			}
+			silent := open[0].ID
+
+			tc.verdict(h, rev)
+
+			if r, err := h.store.GetRequest(h.ctx, silent); err != nil || r.State != store.RequestCancelled {
+				t.Errorf("reviewer_silent card = %+v, %v; want cancelled", r, err)
+			}
+			open = h.open()
+			if tc.want == "" && len(open) != 0 || tc.want != "" && (len(open) != 1 || open[0].Type != tc.want) {
+				t.Errorf("open = %+v, want only %q", open, tc.want)
+			}
+		})
+	}
+}
+
+// A verdict that commits between the turn end's read of the loop and its
+// card's transaction leaves the turn end nothing to ask.
+func TestAVerdictBeforeTheSilentCardsTransactionRaisesNoCard(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		verdict func(h *harness, rev *store.Session)
+	}{
+		{"approve", func(h *harness, rev *store.Session) {
+			if _, err := h.flow.Approve(h.ctx, rev.ID, "Looks good."); err != nil {
+				t.Fatalf("approve: %v", err)
+			}
+		}},
+		{"feedback", func(h *harness, rev *store.Session) { h.feedback(rev, "Rename x.") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			rev := h.inAgentReview()
+			h.reviewerTurn(rev)
+			round := h.loop().Round
+
+			tc.verdict(h, rev)
+			var raised bool
+			err := h.store.InTx(h.ctx, func(tx store.Tx) error {
+				var err error
+				raised, err = raiseReviewerSilent(h.ctx, tx, h.task.ID, round, Ticket{ID: "ENG-1"})
+				return err
+			})
+			if err != nil || raised {
+				t.Errorf("raised = %v, %v; want no card for a round with a verdict", raised, err)
+			}
+			for _, r := range h.open() {
+				if questionAction(r) == request.ActionReviewerSilent {
+					t.Errorf("open = %+v, want no reviewer_silent card", r)
+				}
+			}
+		})
+	}
+}
+
 func TestAReviewerThatGaveItsVerdictIsNotHeld(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
