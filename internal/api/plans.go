@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/column/hopper/internal/plan"
 	"github.com/column/hopper/internal/store"
@@ -154,4 +155,19 @@ func (srv *Server) planRetro(ctx context.Context, params json.RawMessage) (any, 
 		return nil, err
 	}
 	return srv.flow.PlanRetro(ctx, p.SessionID, p.DocID)
+}
+
+func (srv *Server) planDecided(ctx context.Context, params json.RawMessage) (any, error) {
+	var p struct {
+		SessionID string    `json:"session_id"`
+		Plan      string    `json:"plan"`
+		Since     time.Time `json:"since"`
+	}
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	if p.Plan == "" && p.SessionID == "" {
+		return nil, invalidf("name the plan with --plan, by its ticket or task ID")
+	}
+	return srv.flow.PlanDecided(ctx, workflow.DecidedCall{SessionID: p.SessionID, Plan: p.Plan, Since: p.Since})
 }

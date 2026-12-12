@@ -95,6 +95,7 @@ func (srv *Server) registerMethods() map[string]Handler {
 		"plan.resume":      srv.planResume,
 		"plan.redirect":    srv.planRedirect,
 		"plan.retro":       srv.planRetro,
+		"plan.decided":     srv.planDecided,
 		"retro.add":        srv.retroAdd,
 		"ticket.show":      srv.ticketShow,
 		"ticket.state":     srv.ticketState,

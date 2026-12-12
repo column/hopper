@@ -26,6 +26,7 @@ import { TaskPane } from "~/components/task/TaskPane";
 import { useTerminal } from "~/components/terminal/useTerminal";
 import { showBadge } from "~/lib/badge";
 import { CritView } from "~/review/CritView";
+import { shownTask } from "./followed";
 
 const ageTick = 30_000;
 // noted holds the no-card notes already sent while the page is open.
@@ -73,7 +74,14 @@ export function QueuePage({ review = false }: { review?: boolean }) {
   }, [waiting]);
   const lastIndex = useRef(0);
   const closedNext = useRef<string | null>(null);
-  const row = tasks.find((t) => t.id === taskId) ?? null;
+  const queued = tasks.find((t) => t.id === taskId) ?? null;
+  // seen says whether the selected task has been in the queue since it was
+  // selected: one that leaves it was closed or settled while Ben watched,
+  // and the selection moves on. Selecting it again later starts afresh.
+  const seen = useRef<{ id?: string; queued: boolean }>({ queued: false });
+  if (seen.current.id !== taskId) seen.current = { id: taskId, queued: false };
+  if (queued) seen.current.queued = true;
+  const { row, hold } = shownTask(queued, seen.current.queued, taskId, { task: detail.data?.task, pending: detail.isPending });
   const cards = row ? openCards(row, sent) : [];
   const select = (id: string) => {
     setActiveId(null);
@@ -101,12 +109,12 @@ export function QueuePage({ review = false }: { review?: boolean }) {
     closedNext.current = at < 0 ? null : (tasks[at + 1] ?? tasks[at - 1])?.id ?? null;
   };
   useEffect(() => {
-    if (!view.data || row || tasks.length === 0) return;
+    if (!view.data || row || hold || tasks.length === 0) return;
     const next = tasks.find((t) => t.id === closedNext.current) ?? tasks[Math.min(lastIndex.current, tasks.length - 1)];
     closedNext.current = null;
     setMovedTo(next.id);
     select(next.id);
-  }, [view.data, row, tasks]);
+  }, [view.data, row, hold, tasks]);
 
   // When the selected task leaves needs you, Ben is done with it for now:
   // the task now in its place in needs you takes the selection. With nothing

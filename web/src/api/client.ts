@@ -226,6 +226,23 @@ export interface PlanView {
   // suggestions are what the plan's tickets proposed, newest first.
   suggestions: PlanSuggestion[];
   retro_doc_id?: string;
+  // decided is what hopper decided for Ben on the plan, newest first.
+  decided?: Decided[];
+}
+
+// Decided is one thing hopper decided for Ben on a plan: a card of the plan
+// or of one of its tickets that it answered (card is the card's type), or a
+// suggestion the planner decided in auto mode (card "suggestion"). link is
+// the task's path on the page.
+export interface Decided {
+  at: string;
+  ticket?: string;
+  task_id: string;
+  request_id?: string;
+  card: string;
+  asked: string;
+  chose: string;
+  link: string;
 }
 
 // PlanSuggestion is a ticket's proposal to its plan: a new ticket, a change
@@ -247,6 +264,7 @@ export interface PlanSuggestion {
   reason?: string;
   decided?: boolean;
   decided_by?: "ben" | "planner";
+  decided_at?: string;
 }
 
 export interface PlanChange {

@@ -94,6 +94,8 @@ type PlanSuggestion struct {
 	Reason    string    `json:"reason,omitempty"`
 	Decided   bool      `json:"decided,omitempty"`
 	DecidedBy string    `json:"decided_by,omitempty"`
+	// DecidedAt is zero on one decided before it was recorded.
+	DecidedAt time.Time `json:"decided_at,omitzero"`
 	// WokenAt is when the planner was woken for it; zero while it waits for
 	// the next wake.
 	WokenAt time.Time `json:"woken_at,omitzero"`
@@ -418,4 +420,38 @@ LIMIT 1`, autoOnly, taskID).Scan(&planID)
 		return "", fmt.Errorf("read the plan of %s: %w", taskID, err)
 	}
 	return planID, nil
+}
+
+// SuggestionsDecidedAt is when each of the plan's suggestions was first
+// recorded decided, by its ID, read from the plan's events: the time a
+// suggestion decided before DecidedAt was kept has.
+func (s *Store) SuggestionsDecidedAt(ctx context.Context, taskID string) (map[string]time.Time, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT
+    json_extract(sg.value, '$.id'),
+    MIN(e.at)
+FROM event e, json_each(e.payload, '$.suggestions') sg
+WHERE
+    e.task_id = ?
+    AND e.type = ?
+    AND json_extract(sg.value, '$.decided') = 1
+GROUP BY json_extract(sg.value, '$.id')`, taskID, EventPlanUpdated)
+	if err != nil {
+		return nil, fmt.Errorf("query when plan %s's suggestions were decided: %w", taskID, err)
+	}
+	defer rows.Close()
+	decided := map[string]time.Time{}
+	for rows.Next() {
+		var id, at string
+		if err := rows.Scan(&id, &at); err != nil {
+			return nil, fmt.Errorf("scan a suggestion's decision: %w", err)
+		}
+		if decided[id], err = parseTime(at); err != nil {
+			return nil, fmt.Errorf("plan %s suggestion %s decided at: %w", taskID, id, err)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read when plan %s's suggestions were decided: %w", taskID, err)
+	}
+	return decided, nil
 }

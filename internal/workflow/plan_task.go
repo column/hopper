@@ -720,7 +720,7 @@ func (s *Service) answerPlanApproval(ctx context.Context, id string, rv request.
 				p.RetroAsked = p.RetroAsked && next != store.StageFiling
 				for i := range p.Suggestions {
 					if p.Suggestions[i].RequestID == id {
-						p.Suggestions[i].Decided, p.Suggestions[i].DecidedBy = true, decidedByBen
+						p.Suggestions[i].Decided, p.Suggestions[i].DecidedBy, p.Suggestions[i].DecidedAt = true, decidedByBen, s.now()
 						decided = append(decided, p.Suggestions[i].ID)
 					}
 				}
@@ -1087,6 +1087,8 @@ type PlanView struct {
 	// Suggestions are what the plan's tickets proposed, newest first.
 	Suggestions []store.PlanSuggestion `json:"suggestions"`
 	RetroDocID  string                 `json:"retro_doc_id,omitempty"`
+	// Decided is what hopper decided for Ben on the plan, newest first.
+	Decided []Decided `json:"decided"`
 }
 
 // PlanTicketView is a ticket under the plan: one it filed, or one filed
@@ -1133,6 +1135,9 @@ func (s *Service) PlanView(ctx context.Context, t store.Task) (*PlanView, error)
 	}
 	children, err := s.planChildren(ctx, t)
 	if err != nil {
+		return nil, err
+	}
+	if v.Decided, err = s.decidedFor(ctx, t, children, time.Time{}); err != nil {
 		return nil, err
 	}
 	for _, c := range children {

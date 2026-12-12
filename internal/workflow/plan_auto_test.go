@@ -78,7 +78,7 @@ func TestInAutoModeThePlannerFilesAnAcceptedTicketWithoutACard(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, sg := range p.Suggestions {
-		if !sg.Decided || sg.DecidedBy != decidedByPlanner || sg.Reason == "" {
+		if !sg.Decided || sg.DecidedBy != decidedByPlanner || sg.Reason == "" || sg.DecidedAt.IsZero() {
 			t.Errorf("suggestion after the auto revision: %+v", sg)
 		}
 	}

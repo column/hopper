@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/column/hopper/internal/ids"
@@ -339,4 +340,50 @@ func appendRequestEvent(
 	}
 	_, err = appendEvent(ctx, q, now, Event{TaskID: r.TaskID, Type: eventType, Payload: payload})
 	return err
+}
+
+// AnsweredFilter picks the answered requests of TaskIDs whose answer was
+// given By someone, answered at or after Since.
+type AnsweredFilter struct {
+	TaskIDs []string
+	By      string
+	Since   time.Time
+}
+
+// ListAnsweredBy is the requests of the filter's tasks that its By answered,
+// newest answer first.
+func (s *Store) ListAnsweredBy(ctx context.Context, filter AnsweredFilter) ([]Request, error) {
+	if len(filter.TaskIDs) == 0 || filter.By == "" {
+		return []Request{}, nil
+	}
+	args := make([]any, 0, len(filter.TaskIDs)+3)
+	for _, id := range filter.TaskIDs {
+		args = append(args, id)
+	}
+	args = append(args, RequestAnswered, formatTime(filter.Since), filter.By)
+	rows, err := s.db.QueryContext(ctx, `
+SELECT `+requestColumns+`
+FROM request
+WHERE
+    task_id IN (?`+strings.Repeat(", ?", len(filter.TaskIDs)-1)+`)
+    AND state = ?
+    AND answered_at >= ?
+    AND json_extract(answer, '$.by') = ?
+ORDER BY answered_at DESC, rowid DESC`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query answered requests: %w", err)
+	}
+	defer rows.Close()
+	requests := []Request{}
+	for rows.Next() {
+		r, err := scanRequest(rows)
+		if err != nil {
+			return nil, err
+		}
+		requests = append(requests, *r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read answered requests: %w", err)
+	}
+	return requests, nil
 }

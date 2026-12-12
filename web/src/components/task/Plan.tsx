@@ -1,13 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { FileText } from "lucide-react";
+import { ChevronRight, FileText } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
 import { cn } from "@/lib/utils";
-import { type Doc, type PlanSuggestion, type PlanTicket, type PlanView, setPlanAuto } from "~/api/client";
+import { type Decided, type Doc, type PlanSuggestion, type PlanTicket, type PlanView, setPlanAuto } from "~/api/client";
 import { keys } from "~/api/queries";
 import { ErrorText } from "~/components/requests/common";
 import { age } from "~/lib/time";
-import { suggestionHeading, suggestionState, ticketCounts, ticketStatus, verdictLabel } from "./plan";
+import { decidedCard, decidedWhere, suggestionHeading, suggestionState, ticketCounts, ticketStatus, verdictLabel } from "./plan";
 
 const toneText = { plain: "text-muted-foreground", good: "text-green-700 dark:text-green-400", warn: "text-amber-700 dark:text-amber-400", bad: "text-red-600" };
 
@@ -41,6 +41,7 @@ export function Plan({ taskId, plan, docs, now, open }: { taskId: string; plan: 
           </ul>
         </div>
       )}
+      <DecidedForYou rows={plan.decided ?? []} now={now} />
       {suggestions.length > 0 && (
         <div>
           <h3 className="mb-1.5 text-meta text-muted-foreground">Suggestions</h3>
@@ -180,5 +181,45 @@ function Suggestion({ sg, now }: { sg: PlanSuggestion; now: number }) {
       <p className="text-meta text-muted-foreground [overflow-wrap:anywhere]">Why: {sg.why}</p>
       {sg.reason && <p className="text-meta text-muted-foreground [overflow-wrap:anywhere]">{verdictLabel(sg)}: {sg.reason}</p>}
     </li>
+  );
+}
+
+// DecidedForYou is every card of the plan and its tickets that hopper
+// answered for Ben, and every suggestion the planner decided, newest first:
+// what he reads after a night in auto mode. It starts open when there is
+// anything to read.
+function DecidedForYou({ rows, now }: { rows: Decided[]; now: number }) {
+  const [open, setOpen] = useState(rows.length > 0);
+  const link = "text-blue-600 underline-offset-2 hover:underline dark:text-blue-300";
+  return (
+    <div>
+      <button
+        type="button"
+        aria-expanded={open}
+        disabled={rows.length === 0}
+        onClick={() => setOpen(!open)}
+        className="mb-1.5 flex items-center gap-1 text-meta text-muted-foreground enabled:hover:text-foreground"
+      >
+        <ChevronRight className={cn("size-3.5 transition-transform", open && "rotate-90")} aria-hidden />
+        Decided for you · {rows.length}
+      </button>
+      {open && rows.length > 0 && (
+        <ol className="grid gap-2.5 text-note">
+          {rows.map((d) => (
+            <li key={d.request_id ?? `${d.at}-${d.asked}`} className="grid min-w-0 gap-0.5">
+              <div className="flex min-w-0 items-baseline gap-2 text-meta text-muted-foreground">
+                <Link to={d.link} className={cn("shrink-0 tabular-nums", link)}>
+                  {decidedWhere(d)}
+                </Link>
+                <span className="min-w-0 truncate">{decidedCard(d)}</span>
+                <span className="ml-auto shrink-0 tabular-nums">{age(d.at, now)}</span>
+              </div>
+              <p className="[overflow-wrap:anywhere]">{d.asked}</p>
+              <p className="text-meta text-muted-foreground [overflow-wrap:anywhere]">Chose: {d.chose}</p>
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
   );
 }

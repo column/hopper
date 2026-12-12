@@ -327,6 +327,65 @@ var planRetroCmd = &cobra.Command{
 	},
 }
 
+var planDecidedCmd = &cobra.Command{
+	Use:   "decided [--plan <ticket|task-id>] [--since <duration or time>]",
+	Short: "List what hopper decided for Ben on a plan: cards it answered and suggestions its planner decided",
+	Long: `List, newest first, every card of a plan and of its tickets that hopper
+answered for Ben, and every suggestion the plan's agent decided in auto mode:
+when, on which ticket, the task's link on the page (its path after the page's
+address), what was asked and what was chosen. From a plan's own
+session --plan defaults to that plan. --since takes a duration back from now
+(12h) or an RFC 3339 time; with none, it lists them all.`,
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		ref, _ := cmd.Flags().GetString("plan")
+		rawSince, _ := cmd.Flags().GetString("since")
+		var since time.Time
+		if rawSince != "" {
+			var err error
+			if since, err = parseSince(rawSince, time.Now()); err != nil {
+				return err
+			}
+		}
+		c, err := daemonClient()
+		if err != nil {
+			return err
+		}
+		var rows []workflow.Decided
+		params := map[string]any{"session_id": os.Getenv("HOPPER_SESSION"), "plan": ref, "since": since}
+		if err := c.Call(cmd.Context(), "plan.decided", params, &rows); err != nil {
+			return err
+		}
+		return printDecided(cmd.OutOrStdout(), rows, time.Now())
+	},
+}
+
+func printDecided(out io.Writer, rows []workflow.Decided, now time.Time) error {
+	if len(rows) == 0 {
+		fmt.Fprintln(out, "hopper decided nothing for Ben on this plan.")
+		return nil
+	}
+	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "WHEN\tTICKET\tLINK\tCARD\tASKED\tCHOSE")
+	for _, d := range rows {
+		when := d.At.Local().Format("Jan 2 15:04")
+		if now.Sub(d.At) < 24*time.Hour {
+			when = d.At.Local().Format("15:04")
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", when, dash(d.Ticket), d.Link, d.Card, cutLine(d.Asked, 70), cutLine(d.Chose, 50))
+	}
+	return w.Flush()
+}
+
+// cutLine is s on one line, cut to at most n runes.
+func cutLine(s string, n int) string {
+	s = oneLine(s)
+	if r := []rune(s); len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return s
+}
+
 func readPlanFile(path string) (plan.File, error) {
 	data, err := readFileOrStdin(path)
 	if err != nil {
@@ -388,6 +447,8 @@ func init() {
 	planResumeCmd.Flags().String("note", "", "What its agent should know: what changed in its ticket")
 	planRetroCmd.Flags().String("doc", "", "The retro's doc ID, from hopper show")
 	planRedirectCmd.Flags().String("reason", "", "What the ticket does instead, and why; Ben sees it in the plan's changelog")
-	planCmd.AddCommand(planFileCmd, planNewCmd, planSuggestCmd, planSuggestionsCmd, planPauseCmd, planResumeCmd, planRedirectCmd, planRetroCmd)
+	planDecidedCmd.Flags().String("plan", "", "The plan, by its ticket or task ID (default: your plan, from its agent's session)")
+	planDecidedCmd.Flags().String("since", "", "Only what was decided since this long ago (12h), or since this RFC 3339 time")
+	planCmd.AddCommand(planFileCmd, planNewCmd, planSuggestCmd, planSuggestionsCmd, planPauseCmd, planResumeCmd, planRedirectCmd, planRetroCmd, planDecidedCmd)
 	rootCmd.AddCommand(planCmd)
 }

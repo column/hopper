@@ -280,6 +280,8 @@ func TestCallErrorsCarryACode(t *testing.T) {
 		{"task.promote naming two", "task.promote", map[string]string{"task_id": "t-1", "session_id": "s-1"}, api.CodeInvalidParams},
 		{"task.say without a task", "task.say", map[string]string{"text": "hi"}, api.CodeInvalidParams},
 		{"task.say to no task", "task.say", map[string]string{"task_id": "t-nope", "text": "hi"}, api.CodeNotFound},
+		{"plan.decided naming no plan", "plan.decided", map[string]string{}, api.CodeInvalidParams},
+		{"plan.decided of no plan", "plan.decided", map[string]string{"plan": "ENG-404"}, api.CodeInvalidParams},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -561,5 +563,55 @@ func TestRunRaise(t *testing.T) {
 	var tasks []workflow.TaskView
 	if err := c.Call(ctx, "task.list", nil, &tasks); err != nil || len(tasks) != 1 || tasks[0].State != task.NeedsYou || tasks[0].Reason != "List the pods" {
 		t.Errorf("task.list = %+v, %v; want needs you with the run's reason", tasks, err)
+	}
+}
+
+func TestPlanDecidedListsTheCardsHopperAnsweredForBen(t *testing.T) {
+	ctx := context.Background()
+	sock, sessions := startServerWithSessions(t)
+	st := sessions.store
+	plan, err := st.CreateTask(ctx, store.Task{Title: "Widgets", Ticket: "ENG-50", Kind: store.TaskKindPlan, Stage: store.StageImplementing})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.InTx(ctx, func(tx store.Tx) error { return tx.CreatePlan(ctx, plan.ID, "Make widgets", "made") }); err != nil {
+		t.Fatal(err)
+	}
+	answered := time.Date(2026, 12, 12, 3, 0, 0, 0, time.UTC)
+	for _, answer := range []string{`{"option":1,"by":"auto"}`, `{"option":2}`} {
+		r, err := st.CreateRequest(ctx, store.Request{
+			TaskID: plan.ID, Type: store.RequestQuestion, RaisedBy: store.RaisedByAgent,
+			Payload: json.RawMessage(`{"text":"Which cache?","options":["Redis (recommended)","None"]}`),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.UpdateRequest(ctx, r.ID, store.EventRequestAnswered, func(r *store.Request) error {
+			r.State, r.Answer, r.AnsweredAt = store.RequestAnswered, json.RawMessage(answer), answered
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	c := client.New(sock)
+	var rows []workflow.Decided
+	if err := c.Call(ctx, "plan.decided", map[string]any{"plan": "ENG-50", "since": answered.Add(-time.Hour)}, &rows); err != nil {
+		t.Fatal(err)
+	}
+	want := workflow.Decided{At: answered, Ticket: "ENG-50", TaskID: plan.ID, Card: "question", Asked: "Which cache?", Chose: "Redis (recommended)", Link: "/tasks/" + plan.ID}
+	if len(rows) != 1 || rows[0].RequestID == "" {
+		t.Fatalf("rows = %+v; want hopper's answer alone", rows)
+	}
+	rows[0].RequestID = ""
+	if !rows[0].At.Equal(want.At) {
+		t.Errorf("at = %v, want %v", rows[0].At, want.At)
+	}
+	rows[0].At = want.At
+	if rows[0] != want {
+		t.Errorf("row = %+v\nwant %+v", rows[0], want)
+	}
+	if err := c.Call(ctx, "plan.decided", map[string]any{"plan": plan.ID, "since": answered.Add(time.Minute)}, &rows); err != nil || len(rows) != 0 {
+		t.Errorf("since after the answer: %+v, %v; want none", rows, err)
 	}
 }

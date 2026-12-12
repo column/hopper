@@ -294,7 +294,7 @@ func (s *Service) decideRevision(ctx context.Context, t store.Task, c ReadyCall,
 					continue
 				}
 				p.Suggestions[i].RequestID, p.Suggestions[i].Verdict, p.Suggestions[i].Reason = "", v.Verdict, v.Reason
-				p.Suggestions[i].Decided, p.Suggestions[i].DecidedBy = true, decidedByPlanner
+				p.Suggestions[i].Decided, p.Suggestions[i].DecidedBy, p.Suggestions[i].DecidedAt = true, decidedByPlanner, s.now()
 			}
 			if tickets != nil {
 				hide = p.TicketsDocID

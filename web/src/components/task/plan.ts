@@ -1,4 +1,4 @@
-import type { PlanSuggestion, PlanTicket } from "../../api/client";
+import type { Decided, PlanSuggestion, PlanTicket } from "../../api/client";
 import type { ChipTone } from "./stage";
 
 // ticketStatus is where a plan's ticket is: its task's stage, its PR, its
@@ -68,4 +68,27 @@ export function verdictLabel(s: PlanSuggestion): string {
   const accept = s.verdict !== "rejected";
   if (s.decided) return accept ? "Accepted" : "Rejected";
   return accept ? "Proposes to accept" : "Proposes to reject";
+}
+
+const cardNames: Record<string, string> = {
+  question: "Question",
+  review: "Review",
+  run: "Run",
+  run_grant: "Grant",
+  reviewers: "Reviewers",
+  merge: "Merge",
+  close: "Close",
+  done: "Done",
+  suggestion: "Suggestion",
+};
+
+// decidedCard names the kind of thing hopper decided: the card's type, or a
+// suggestion the planner decided.
+export function decidedCard(d: Decided): string {
+  return cardNames[d.card] ?? d.card.charAt(0).toUpperCase() + d.card.slice(1);
+}
+
+// decidedWhere is the ticket a decision was on, or its task when it has none.
+export function decidedWhere(d: Decided): string {
+  return d.ticket || d.task_id;
 }

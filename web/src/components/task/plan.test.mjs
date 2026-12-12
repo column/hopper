@@ -1,7 +1,7 @@
 // Run with `npm test`, which compiles plan.ts first.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { plannable, suggestionHeading, suggestionState, ticketCounts, ticketStatus, verdictLabel } from "../../../.test-out/components/task/plan.js";
+import { decidedCard, decidedWhere, plannable, suggestionHeading, suggestionState, ticketCounts, ticketStatus, verdictLabel } from "../../../.test-out/components/task/plan.js";
 
 const ticket = (over = {}) => ({ identifier: "ENG-8", title: "Schema", blocked_by: [], blocks: [], ...over });
 const label = (t) => ticketStatus(t).label;
@@ -66,4 +66,14 @@ test("a suggestion says what it is, who made it and where it stands", () => {
 test("a verdict on Ben's card is proposed until the card is approved", () => {
   assert.equal(verdictLabel({ verdict: "accepted", request_id: "req_1" }), "Proposes to accept");
   assert.equal(verdictLabel({ verdict: "rejected", decided: true }), "Rejected");
+});
+
+test("a decision names its card and where it was made", () => {
+  const d = (over = {}) => ({ at: "2026-12-12T03:00:00Z", task_id: "task_1", card: "question", asked: "Which?", chose: "This", link: "/tasks/task_1", ...over });
+  assert.equal(decidedCard(d()), "Question");
+  assert.equal(decidedCard(d({ card: "run_grant" })), "Grant");
+  assert.equal(decidedCard(d({ card: "suggestion" })), "Suggestion");
+  assert.equal(decidedCard(d({ card: "someday" })), "Someday");
+  assert.equal(decidedWhere(d({ ticket: "ENG-8" })), "ENG-8");
+  assert.equal(decidedWhere(d()), "task_1");
 });
