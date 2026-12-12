@@ -24,14 +24,19 @@ const CardSuggestion = "suggestion"
 // or of one of its tickets that it answered, or a suggestion its planner
 // decided in auto mode. Link is the task's path on the page.
 type Decided struct {
-	At        time.Time `json:"at"`
-	Ticket    string    `json:"ticket,omitempty"`
-	TaskID    string    `json:"task_id"`
-	RequestID string    `json:"request_id,omitempty"`
-	Card      string    `json:"card"`
-	Asked     string    `json:"asked"`
-	Chose     string    `json:"chose"`
-	Link      string    `json:"link"`
+	At time.Time `json:"at"`
+	// Seq is the event that recorded the decision, which the plan page
+	// compares with its last look.
+	Seq       int64  `json:"seq"`
+	Ticket    string `json:"ticket,omitempty"`
+	TaskID    string `json:"task_id"`
+	RequestID string `json:"request_id,omitempty"`
+	Card      string `json:"card"`
+	Asked     string `json:"asked"`
+	Chose     string `json:"chose"`
+	Link      string `json:"link"`
+	// suggestionID is the suggestion a planner's decision decided.
+	suggestionID string
 }
 
 // DecidedCall picks the plan whose decisions to list: by Plan (a task ID or
@@ -129,6 +134,17 @@ func (s *Service) decidedFor(ctx context.Context, t store.Task, children []planC
 		}
 		out = append(out, decidedSuggestion(t, sg, at))
 	}
+	requests, suggestions, err := s.store.DecisionSeqs(ctx, t.ID, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if out[i].RequestID != "" {
+			out[i].Seq = requests[out[i].RequestID]
+		} else {
+			out[i].Seq = suggestions[out[i].suggestionID]
+		}
+	}
 	slices.SortStableFunc(out, func(a, b Decided) int { return b.At.Compare(a.At) })
 	return out, nil
 }
@@ -191,7 +207,7 @@ func decidedSuggestion(t store.Task, sg store.PlanSuggestion, at time.Time) Deci
 	return Decided{
 		At: at, Ticket: t.Ticket, TaskID: t.ID, Card: CardSuggestion,
 		Asked: fmt.Sprintf("%s from %s: %s", what, cmp.Or(sg.FromTicket, sg.FromTask), sg.What),
-		Chose: verdict, Link: taskLink(t.ID),
+		Chose: verdict, Link: taskLink(t.ID), suggestionID: sg.ID,
 	}
 }
 

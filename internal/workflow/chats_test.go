@@ -796,7 +796,7 @@ func TestAChatsConversationIsBensMessagesAndTheAgentsReplies(t *testing.T) {
 	}
 	shown := func() string {
 		t.Helper()
-		said, err := r.flow.Conversation(r.ctx, chat.ID)
+		said, err := r.flow.Conversation(r.ctx, *chat)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -63,3 +63,18 @@ func TestTheMessagesAfterADeployAndOnAPlanAskForTheBrief(t *testing.T) {
 		}
 	}
 }
+
+// TestPlanKickoffNamesTheWakesAndTheBrief: the plan agent learns what wakes
+// it now, and to keep the plan brief's fields current.
+func TestPlanKickoffNamesTheWakesAndTheBrief(t *testing.T) {
+	t.Parallel()
+	got := planKickoff(Ticket{ID: "ENG-1"}, "/tmp/plan", false, "Plan it")
+	for _, want := range []string{"done or dropped", "checks finish", "Ben decides something", "`hopper brief set --where`", "`--next`", "`--decision`"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("kickoff lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "when one lands") {
+		t.Errorf("kickoff still wakes on a landing alone:\n%s", got)
+	}
+}

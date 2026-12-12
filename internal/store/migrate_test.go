@@ -153,7 +153,7 @@ func TestOpenMigratesAVersionSixDatabaseAndKeepsItsRows(t *testing.T) {
 			t.Errorf("table %s: %v", table, err)
 		}
 	}
-	if got := appliedMigrations(t, s); !slices.Equal(got, []string{"baseline", "workflow_parity", "brief_todo", "chat_keep_worktree", "reply", "landed", "grant", "approval", "run_grant", "doc_hidden", "todo", "later", "plan", "living_plan", "plan_auto", "retro", "parent_repo", "drop_snooze", "pr_reviews", "pr_reviewbot_rounds", "look_ticket", "timer", "later_timer", "deploy", "check", "deploy_pr", "brief_fields"}) {
+	if got := appliedMigrations(t, s); !slices.Equal(got, []string{"baseline", "workflow_parity", "brief_todo", "chat_keep_worktree", "reply", "landed", "grant", "approval", "run_grant", "doc_hidden", "todo", "later", "plan", "living_plan", "plan_auto", "retro", "parent_repo", "drop_snooze", "pr_reviews", "pr_reviewbot_rounds", "look_ticket", "timer", "later_timer", "deploy", "check", "deploy_pr", "brief_fields", "plan_looked"}) {
 		t.Errorf("applied = %v", got)
 	}
 	var legacy int
@@ -256,8 +256,8 @@ func TestOpenRefusesADatabaseNewerThanTheBinary(t *testing.T) {
 		"schema_migrations": {
 			seed: `
 CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL);
-INSERT INTO schema_migrations VALUES (1, 'baseline', ''), (2, 'workflow_parity', ''), (3, 'brief_todo', ''), (4, 'chat_keep_worktree', ''), (5, 'reply', ''), (6, 'landed', ''), (7, 'grant', ''), (8, 'approval', ''), (9, 'run_grant', ''), (10, 'doc_hidden', ''), (11, 'todo', ''), (12, 'later', ''), (13, 'plan', ''), (14, 'living_plan', ''), (15, 'plan_auto', ''), (16, 'retro', ''), (17, 'parent_repo', ''), (18, 'drop_snooze', ''), (19, 'pr_reviews', ''), (20, 'pr_reviewbot_rounds', ''), (21, 'look_ticket', ''), (22, 'timer', ''), (23, 'later_timer', ''), (24, 'deploy', ''), (25, 'check', ''), (26, 'deploy_pr', ''), (27, 'brief_fields', ''), (28, 'from_the_future', '');`,
-			want: "database schema version 28 is newer than this hopper understands (27)",
+INSERT INTO schema_migrations VALUES (1, 'baseline', ''), (2, 'workflow_parity', ''), (3, 'brief_todo', ''), (4, 'chat_keep_worktree', ''), (5, 'reply', ''), (6, 'landed', ''), (7, 'grant', ''), (8, 'approval', ''), (9, 'run_grant', ''), (10, 'doc_hidden', ''), (11, 'todo', ''), (12, 'later', ''), (13, 'plan', ''), (14, 'living_plan', ''), (15, 'plan_auto', ''), (16, 'retro', ''), (17, 'parent_repo', ''), (18, 'drop_snooze', ''), (19, 'pr_reviews', ''), (20, 'pr_reviewbot_rounds', ''), (21, 'look_ticket', ''), (22, 'timer', ''), (23, 'later_timer', ''), (24, 'deploy', ''), (25, 'check', ''), (26, 'deploy_pr', ''), (27, 'brief_fields', ''), (28, 'plan_looked', ''), (29, 'from_the_future', '');`,
+			want: "database schema version 29 is newer than this hopper understands (28)",
 		},
 	}
 	for name, c := range cases {

@@ -290,6 +290,7 @@ export function QueuePage({ review = false, plan = false }: { review?: boolean; 
                 sent={sent}
                 docId={docId ?? null}
                 detail={detail.data ?? null}
+                fetchedAt={detail.dataUpdatedAt}
                 error={detail.error && !view.error ? describe(detail.error, tailnet) : null}
                 now={now}
                 activeId={activeId}

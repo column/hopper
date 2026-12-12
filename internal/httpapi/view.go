@@ -70,7 +70,7 @@ type TaskDetail struct {
 	HadReviewer bool `json:"had_reviewer"`
 	// CritPort is the box port of the task's open Crit review, or 0.
 	CritPort int `json:"crit_port,omitempty"`
-	// Conversation is a chat's messages from Ben and its agent's replies,
+	// Conversation is a chat's or a plan's messages from Ben and its agent's replies,
 	// oldest first; empty for a task.
 	Conversation []workflow.Said `json:"conversation,omitempty"`
 	// Plan is a plan's doc, changelog and tickets; nil for a task or chat.
@@ -195,8 +195,8 @@ func (srv *Server) taskDetail(ctx context.Context, r *http.Request) (any, error)
 		return nil, err
 	}
 	var conversation []workflow.Said
-	if t.Kind == store.TaskKindChat {
-		if conversation, err = srv.flow.Conversation(ctx, t.ID); err != nil {
+	if t.Kind == store.TaskKindChat || t.Kind == store.TaskKindPlan {
+		if conversation, err = srv.flow.Conversation(ctx, *t); err != nil {
 			return nil, err
 		}
 	}

@@ -13,6 +13,9 @@ import (
 const (
 	EventPlanCreated EventType = "plan.created"
 	EventPlanUpdated EventType = "plan.updated"
+	// EventPlanLooked is the plan page showing Ben a newer snapshot of the
+	// plan.
+	EventPlanLooked EventType = "plan.looked"
 )
 
 // Plan is what a task of kind plan holds beside the task: Ben's prompt, the
@@ -48,6 +51,10 @@ type Plan struct {
 	RetroDocID string    `json:"retro_doc_id,omitempty"`
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
+	// LookedSeq is the event sequence of the last snapshot the plan page
+	// showed Ben, and LookedAt when it did; only MarkPlanLooked sets them.
+	LookedSeq int64     `json:"looked_seq,omitempty"`
+	LookedAt  time.Time `json:"looked_at,omitzero"`
 }
 
 // PlanTicket is a ticket a plan filed: its ID in the plan, its identifier in
@@ -277,13 +284,13 @@ func getPlan(ctx context.Context, q querier, taskID string) (*Plan, error) {
 	var (
 		p                                 Plan
 		filed, suggestions, pauses, heard string
-		createdAt, updatedAt              string
+		createdAt, updatedAt, lookedAt    string
 	)
 	err := q.QueryRowContext(ctx, `
-SELECT `+planColumns+`
+SELECT `+planColumns+`, looked_seq, looked_at
 FROM plan
 WHERE task_id = ?`, taskID).Scan(&p.TaskID, &p.Prompt, &p.DocID, &p.Tickets, &p.TicketsDocID, &filed, &p.FilingError,
-		&suggestions, &pauses, &heard, &p.RetroAsked, &p.RetroDocID, &p.Auto, &createdAt, &updatedAt)
+		&suggestions, &pauses, &heard, &p.RetroAsked, &p.RetroDocID, &p.Auto, &createdAt, &updatedAt, &p.LookedSeq, &lookedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("plan %s: %w", taskID, ErrNotFound)
 	}
@@ -305,6 +312,9 @@ WHERE task_id = ?`, taskID).Scan(&p.TaskID, &p.Prompt, &p.DocID, &p.Tickets, &p.
 	}
 	if p.UpdatedAt, err = parseTime(updatedAt); err != nil {
 		return nil, fmt.Errorf("plan %s updated_at: %w", taskID, err)
+	}
+	if p.LookedAt, err = parseTime(lookedAt); err != nil {
+		return nil, fmt.Errorf("plan %s looked_at: %w", taskID, err)
 	}
 	return &p, nil
 }

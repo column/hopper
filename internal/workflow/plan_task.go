@@ -1090,6 +1090,12 @@ type PlanView struct {
 	Decided []Decided `json:"decided"`
 	// Steps counts the tickets at each step, in step order.
 	Steps []StepCount `json:"steps"`
+	// LookedSeq is the last snapshot the plan page showed Ben, and LookedAt
+	// when; Recent is what happened to the tickets in the last two weeks,
+	// newest first, which the page shows from after LookedSeq.
+	LookedSeq int64       `json:"looked_seq"`
+	LookedAt  time.Time   `json:"looked_at,omitzero"`
+	Recent    []PlanEvent `json:"recent"`
 }
 
 // StepCount is how many of a plan's tickets are at Step.
@@ -1158,6 +1164,10 @@ func (s *Service) PlanView(ctx context.Context, t store.Task) (*PlanView, error)
 	}
 	v.Tickets = planTicketsOf(*p, children)
 	v.Steps = stepCounts(v.Tickets)
+	v.LookedSeq, v.LookedAt = p.LookedSeq, p.LookedAt
+	if v.Recent, err = s.planRecent(ctx, v.Tickets); err != nil {
+		return nil, err
+	}
 	return v, nil
 }
 

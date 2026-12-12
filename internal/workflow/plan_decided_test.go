@@ -66,6 +66,10 @@ func TestDecidedListsWhatHopperAnsweredForBenOnAPlanNewestFirst(t *testing.T) {
 				t.Errorf("%s: row %d at %v, want %v", how, i, g.At, want[i].At)
 			}
 			g.At = want[i].At
+			if g.Seq <= 0 {
+				t.Errorf("%s: row %d has no event seq", how, i)
+			}
+			g.Seq, g.suggestionID = 0, ""
 			if g != want[i] {
 				t.Errorf("%s: row %d = %+v\nwant %+v", how, i, g, want[i])
 			}

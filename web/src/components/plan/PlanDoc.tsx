@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, FileText } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Link } from "react-router";
 import { cn } from "@/lib/utils";
 import { type Decided, type Doc, type PlanSuggestion, type PlanTicket, type PlanView, setPlanAuto } from "~/api/client";
@@ -9,57 +9,39 @@ import { taskPath } from "~/components/home/home";
 import { PlanGlyph } from "~/components/home/TaskGlyph";
 import { ErrorText } from "~/components/requests/common";
 import { age } from "~/lib/time";
-import { decidedCard, decidedWhere, planPending, stepCounts, suggestionHeading, suggestionState, ticketLine, ticketStatus, verdictLabel } from "./plan";
+import { decidedCard, decidedWhere, suggestionHeading, suggestionState, ticketLine, ticketStatus, verdictLabel } from "~/components/task/plan";
+import { planDocs } from "./since";
 
 const toneText = { plain: "text-muted-foreground", good: "text-green-700 dark:text-green-400", warn: "text-amber-700 dark:text-amber-400", bad: "text-red-600" };
 
-// Plan is a plan's own part of its page: its plan doc and tickets doc, why
-// its last filing failed, every ticket under it with where its work is, and
-// its changelog.
-// On the plan page (onPage), the auto mode and the tickets are its own.
-export function Plan({ taskId, plan, docs, now, open, onPage = false }: { taskId: string; plan: PlanView; docs: Doc[]; now: number; open: boolean; onPage?: boolean }) {
+// PlanDoc is the plan doc section of the plan's page, below everything Ben
+// acts on: the plan doc and its earlier revisions, the tickets doc, the
+// retro, why the last filing failed, the changelog, the suggestions, and
+// everything hopper decided for Ben.
+export function PlanDoc({ taskId, plan, docs, now }: { taskId: string; plan: PlanView; docs: Doc[]; now: number }) {
   const doc = (id?: string) => (id ? docs.find((d) => d.id === id) : undefined);
-  const planDoc = doc(plan.doc_id);
+  const [current, ...revisions] = planDocs(plan, docs);
   const ticketsDoc = doc(plan.tickets_doc_id);
   const retroDoc = doc(plan.retro_doc_id);
   const suggestions = plan.suggestions ?? [];
+  const decided = plan.decided ?? [];
   return (
     <div className="grid gap-5">
-      {open && !onPage && <AutoMode taskId={taskId} on={plan.auto} />}
-      {(planDoc || ticketsDoc || retroDoc) && (
+      <h3 className="text-body font-medium">Plan doc</h3>
+      {(current || ticketsDoc || retroDoc) && (
         <ul className="grid gap-1 text-note">
-          {planDoc && <DocLink taskId={taskId} doc={planDoc} label="Plan doc" />}
+          {current && <DocLink taskId={taskId} doc={current} label="Plan doc" />}
+          {revisions.map((r, i) => (
+            <DocLink key={r.id} taskId={taskId} doc={r} label={`Revision ${revisions.length - i}`} muted when={age(r.created_at, now)} />
+          ))}
           {ticketsDoc && <DocLink taskId={taskId} doc={ticketsDoc} label="Tickets" />}
           {retroDoc && <DocLink taskId={taskId} doc={retroDoc} label="Retro" />}
         </ul>
       )}
+      {!current && !ticketsDoc && !retroDoc && <p className="text-note text-muted-foreground">No plan doc yet.</p>}
       {plan.filing_error && <ErrorText className="mt-0">Filing failed: {plan.filing_error}</ErrorText>}
-      {plan.tickets.length > 0 && !onPage && (
-        <div>
-          <h3 className="mb-1.5 text-meta text-muted-foreground">
-            Tickets · {[stepCounts(plan.steps), planPending(plan.tickets, now)].filter(Boolean).join(" · ")}
-          </h3>
-          <ul className="grid gap-2.5 text-note">
-            {plan.tickets.map((t) => (
-              <Ticket key={t.identifier} t={t} now={now} />
-            ))}
-          </ul>
-        </div>
-      )}
-      <DecidedForYou rows={plan.decided ?? []} now={now} />
-      {suggestions.length > 0 && (
-        <div>
-          <h3 className="mb-1.5 text-meta text-muted-foreground">Suggestions</h3>
-          <ul className="grid gap-2.5 text-note">
-            {suggestions.map((sg) => (
-              <Suggestion key={sg.id} sg={sg} now={now} />
-            ))}
-          </ul>
-        </div>
-      )}
       {plan.changes.length > 0 && (
-        <div>
-          <h3 className="mb-1.5 text-meta text-muted-foreground">Changes</h3>
+        <Fold label="Changes" count={plan.changes.length} startOpen={false}>
           <ol className="grid gap-1 text-note">
             {[...plan.changes].reverse().map((c) => (
               <li key={`${c.at}-${c.note}`} className="flex min-w-0 gap-2">
@@ -68,8 +50,36 @@ export function Plan({ taskId, plan, docs, now, open, onPage = false }: { taskId
               </li>
             ))}
           </ol>
-        </div>
+        </Fold>
       )}
+      {suggestions.length > 0 && (
+        <Fold label="Suggestions" count={suggestions.length} startOpen={suggestions.some((sg) => !sg.decided)}>
+          <ul className="grid gap-2.5 text-note">
+            {suggestions.map((sg) => (
+              <Suggestion key={sg.id} sg={sg} now={now} />
+            ))}
+          </ul>
+        </Fold>
+      )}
+      {decided.length > 0 && (
+        <Fold label="Decided for you" count={decided.length} startOpen={false}>
+          <DecidedRows rows={decided} now={now} />
+        </Fold>
+      )}
+    </div>
+  );
+}
+
+// Fold is a part of the plan doc section that opens in place.
+export function Fold({ label, count, startOpen, children }: { label: string; count: number; startOpen: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(startOpen);
+  return (
+    <div>
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="mb-1.5 flex items-center gap-1 text-meta text-muted-foreground hover:text-foreground">
+        <ChevronRight className={cn("size-3.5 transition-transform", open && "rotate-90")} aria-hidden />
+        {label} <span className="tabular-nums">{count}</span>
+      </button>
+      {open && children}
     </div>
   );
 }
@@ -119,10 +129,10 @@ export function AutoMode({ taskId, on, short = false }: { taskId: string; on: bo
   );
 }
 
-function DocLink({ taskId, doc, label }: { taskId: string; doc: Doc; label: string }) {
+function DocLink({ taskId, doc, label, muted = false, when }: { taskId: string; doc: Doc; label: string; muted?: boolean; when?: string }) {
   return (
-    <li className="flex min-w-0 items-baseline gap-2">
-      <FileText className="relative top-[2px] size-3.5 shrink-0 text-gray-400" strokeWidth={1.5} />
+    <li className={cn("flex min-w-0 items-baseline gap-2", muted && "pl-5 text-meta")}>
+      {!muted && <FileText className="relative top-[2px] size-3.5 shrink-0 text-gray-400" strokeWidth={1.5} />}
       <span className="shrink-0 text-muted-foreground">{label}</span>
       <Link
         to={`/plans/${encodeURIComponent(taskId)}/docs/${encodeURIComponent(doc.id)}`}
@@ -130,6 +140,7 @@ function DocLink({ taskId, doc, label }: { taskId: string; doc: Doc; label: stri
       >
         {doc.title || doc.id}
       </Link>
+      {when && <span className="ml-auto shrink-0 text-muted-foreground tabular-nums">{when}</span>}
     </li>
   );
 }
@@ -191,42 +202,26 @@ function Suggestion({ sg, now }: { sg: PlanSuggestion; now: number }) {
   );
 }
 
-// DecidedForYou is every card of the plan and its tickets that hopper
-// answered for Ben, and every suggestion the planner decided, newest first:
-// what he reads after a night in auto mode. It starts open when there is
-// anything to read.
-function DecidedForYou({ rows, now }: { rows: Decided[]; now: number }) {
-  const [open, setOpen] = useState(rows.length > 0);
+// DecidedRows is cards of the plan and its tickets that hopper answered for
+// Ben, and suggestions the planner decided, newest first: what he reads
+// after a night in auto mode.
+export function DecidedRows({ rows, now }: { rows: Decided[]; now: number }) {
   const link = "text-blue-600 underline-offset-2 hover:underline dark:text-blue-300";
   return (
-    <div>
-      <button
-        type="button"
-        aria-expanded={open}
-        disabled={rows.length === 0}
-        onClick={() => setOpen(!open)}
-        className="mb-1.5 flex items-center gap-1 text-meta text-muted-foreground enabled:hover:text-foreground"
-      >
-        <ChevronRight className={cn("size-3.5 transition-transform", open && "rotate-90")} aria-hidden />
-        Decided for you · {rows.length}
-      </button>
-      {open && rows.length > 0 && (
-        <ol className="grid gap-2.5 text-note">
-          {rows.map((d) => (
-            <li key={d.request_id ?? `${d.at}-${d.asked}`} className="grid min-w-0 gap-0.5">
-              <div className="flex min-w-0 items-baseline gap-2 text-meta text-muted-foreground">
-                <Link to={d.link} className={cn("shrink-0 tabular-nums", link)}>
-                  {decidedWhere(d)}
-                </Link>
-                <span className="min-w-0 truncate">{decidedCard(d)}</span>
-                <span className="ml-auto shrink-0 tabular-nums">{age(d.at, now)}</span>
-              </div>
-              <p className="[overflow-wrap:anywhere]">{d.asked}</p>
-              <p className="text-meta text-muted-foreground [overflow-wrap:anywhere]">Chose: {d.chose}</p>
-            </li>
-          ))}
-        </ol>
-      )}
-    </div>
+    <ol className="grid gap-2.5 text-note">
+      {rows.map((d) => (
+        <li key={d.request_id ?? `${d.at}-${d.asked}`} className="grid min-w-0 gap-0.5">
+          <div className="flex min-w-0 items-baseline gap-2 text-meta text-muted-foreground">
+            <Link to={d.link} className={cn("shrink-0 tabular-nums", link)}>
+              {decidedWhere(d)}
+            </Link>
+            <span className="min-w-0 truncate">{decidedCard(d)}</span>
+            <span className="ml-auto shrink-0 tabular-nums">{age(d.at, now)}</span>
+          </div>
+          <p className="[overflow-wrap:anywhere]">{d.asked}</p>
+          <p className="text-meta text-muted-foreground [overflow-wrap:anywhere]">Chose: {d.chose}</p>
+        </li>
+      ))}
+    </ol>
   );
 }

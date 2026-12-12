@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strings"
@@ -9,36 +10,47 @@ import (
 	"github.com/column/hopper/internal/store"
 )
 
-// maxReplyLength bounds a reply kept for a chat's conversation.
+// maxReplyLength bounds a reply kept for a conversation.
 const maxReplyLength = 20000
 
-// Speaker is who said a line of a chat's conversation.
+// Speaker is who said a line of a conversation.
 type Speaker string
 
 const (
 	SpeakerBen   Speaker = "ben"
 	SpeakerAgent Speaker = "agent"
+	// SpeakerHopper is hopper's own message that started a plan agent's
+	// turn, such as a ticket done.
+	SpeakerHopper Speaker = "hopper"
 )
 
-// Said is one line of a chat's conversation: a message from Ben, queued
-// until the agent takes it, or the last thing the agent said in a turn.
+// Said is one line of a chat's or a plan's conversation: a message from
+// Ben, queued until the agent takes it, the last thing the agent said in a
+// turn, or, on a plan, hopper's message that woke its agent.
 type Said struct {
 	ID     string    `json:"id"`
 	By     Speaker   `json:"by"`
 	Body   string    `json:"body"`
 	At     time.Time `json:"at"`
 	Queued bool      `json:"queued,omitempty"`
+	// Kind is the kind of hopper's message.
+	Kind store.MessageKind `json:"kind,omitempty"`
 }
 
-// KeepReply records what a chat's agent said at the end of its turn. A
-// task's turns are not kept, nor a reviewer's, nor a turn that said nothing.
+// KeepReply records what a chat's or a plan's agent said at the end of its
+// turn. A ticket's turns are not kept, nor a reviewer's, nor a turn that
+// said nothing.
 func (s *Service) KeepReply(ctx context.Context, sessionID string, reply func() (string, error)) error {
 	sess, err := s.store.GetSession(ctx, sessionID)
 	if err != nil || sess.Role != store.SessionRoleMain {
 		return err
 	}
-	if chat, err := s.isChat(ctx, sess); err != nil || !chat {
+	t, err := s.store.GetTask(ctx, sess.TaskID)
+	if err != nil {
 		return err
+	}
+	if !hasConversation(t.Kind) {
+		return nil
 	}
 	body, err := reply()
 	if err != nil {
@@ -57,17 +69,23 @@ func (s *Service) KeepReply(ctx context.Context, sessionID string, reply func() 
 	})
 }
 
-// Conversation is a chat's messages from Ben, from the page or hopper send,
-// and its agent's replies, in
-// the order the agent saw them: a message by when the agent took it, so a
-// message sent mid-turn follows that turn's reply, and those still queued
-// last.
-func (s *Service) Conversation(ctx context.Context, taskID string) ([]Said, error) {
-	messages, err := s.store.ListMessages(ctx, store.MessageFilter{TaskID: taskID, Role: store.SessionRoleMain})
+// hasConversation is whether the page shows a task of the kind as a
+// conversation with its agent: a chat, or a plan.
+func hasConversation(kind store.TaskKind) bool {
+	return kind == store.TaskKindChat || kind == store.TaskKindPlan
+}
+
+// Conversation is a chat's or a plan's messages from Ben, from the page or
+// hopper send, and its agent's replies, in the order the agent saw them: a
+// message by when the agent took it, so a message sent mid-turn follows
+// that turn's reply, and those still queued last. A plan's also has hopper's
+// messages its agent took, which say why a turn began.
+func (s *Service) Conversation(ctx context.Context, t store.Task) ([]Said, error) {
+	messages, err := s.store.ListMessages(ctx, store.MessageFilter{TaskID: t.ID, Role: store.SessionRoleMain})
 	if err != nil {
 		return nil, err
 	}
-	replies, err := s.store.ListReplies(ctx, taskID)
+	replies, err := s.store.ListReplies(ctx, t.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -79,6 +97,9 @@ func (s *Service) Conversation(ctx context.Context, taskID string) ([]Said, erro
 	lines := make([]line, 0, len(messages)+len(replies))
 	for _, m := range messages {
 		if !fromBen(m) {
+			if t.Kind == store.TaskKindPlan && m.State == store.MessageDelivered {
+				lines = append(lines, line{Said: Said{ID: m.ID, By: SpeakerHopper, Body: m.Body, At: m.CreatedAt, Kind: m.Kind}, seen: cmp.Or(m.DeliveredAt, m.CreatedAt)})
+			}
 			continue
 		}
 		l := line{Said: Said{ID: m.ID, By: SpeakerBen, Body: m.Body, At: m.CreatedAt}, seen: m.CreatedAt}

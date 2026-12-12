@@ -285,7 +285,7 @@ export interface TaskDetail {
   had_reviewer?: boolean;
   // crit_port is the box port of the task's open Crit review.
   crit_port?: number;
-  // conversation is a chat's thread, oldest first.
+  // conversation is a chat's or a plan's thread, oldest first.
   conversation?: Said[];
   // plan is a plan's doc, changelog and tickets.
   plan?: PlanView;
@@ -310,6 +310,23 @@ export interface PlanView {
   decided?: Decided[];
   // steps counts the tickets at each step, in step order.
   steps?: { step: Step; count: number }[];
+  // looked_seq is the last snapshot the plan page showed Ben, and looked_at
+  // when; recent is what happened to the tickets in the last two weeks,
+  // newest first.
+  looked_seq: number;
+  looked_at?: string;
+  recent?: PlanEvent[];
+}
+
+// PlanEvent is one outcome of a plan's ticket: a deploy (shipped), a check
+// that passed (validated) or failed, or the ticket closed (done, dropped).
+export interface PlanEvent {
+  seq: number;
+  at: string;
+  kind: "shipped" | "validated" | "failed" | "done" | "dropped";
+  ticket: string;
+  task_id: string;
+  text: string;
 }
 
 // Decided is one thing hopper decided for Ben on a plan: a card of the plan
@@ -318,6 +335,8 @@ export interface PlanView {
 // the task's path on the page.
 export interface Decided {
   at: string;
+  // seq is the event that recorded the decision.
+  seq: number;
   ticket?: string;
   task_id: string;
   request_id?: string;
@@ -387,14 +406,16 @@ export interface PlanTicket {
   check_states?: CheckState[];
 }
 
-// Said is one entry of a chat's thread: a message Ben sent, queued until the
-// agent's turn is free, or the last thing the agent said in a turn.
+// Said is one entry of a chat's or a plan's thread: a message Ben sent,
+// queued until the agent's turn is free, the last thing the agent said in a
+// turn, or on a plan hopper's message that woke its agent (kind says which).
 export interface Said {
   id: string;
-  by: "ben" | "agent";
+  by: "ben" | "agent" | "hopper";
   body: string;
   at: string;
   queued?: boolean;
+  kind?: string;
 }
 
 // TaskLink is a link on a task: its PR, or one an agent added. text is the label,
@@ -1018,6 +1039,11 @@ export function switchAgent(taskId: string, role: Role, harness: string, model: 
 // resumeTask lifts a paused ticket's pause; its agent reads the note first.
 export function resumeTask(taskId: string, note: string): Promise<unknown> {
   return call(`/api/tasks/${encodeURIComponent(taskId)}/actions/resume`, { method: "POST", body: JSON.stringify({ note }) });
+}
+
+// planLooked records that the plan page showed Ben the snapshot at seq.
+export function planLooked(taskId: string, seq: number): Promise<unknown> {
+  return call(`/api/plans/${encodeURIComponent(taskId)}/looked`, { method: "POST", body: JSON.stringify({ seq }) });
 }
 
 // setPlanAuto turns a plan's auto mode on or off.

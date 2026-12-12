@@ -22,7 +22,8 @@ hopper moves the plan through shaping, slicing, filing and implementing. Each ga
 
 - When the plan doc is ready, `+"`hopper show`"+` it and run `+"`hopper ready slicing --doc <doc-id> --summary \"...\"`"+`. His approval moves the plan to slicing.
 - Then write the tickets file and run `+"`hopper ready filing -f <file> --summary \"...\"`"+`. Its parent is %s; leave it out. His approval files the tickets (Backlog, blockers, check, Todo) and moves the plan to implementing; don't run `+"`hopper plan file`"+` yourself, though its `+"`--dry-run`"+` is fine.
-- While the tickets are worked the plan stays live: hopper wakes you when a ticket suggests a change (`+"`hopper plan suggest`"+`), when one lands, and on a comment on %s. Changes go to Ben on one card, `+"`hopper ready revision`"+`. Once every ticket has landed or been dropped you write the retro, and `+"`hopper plan retro`"+` moves the plan to done.
+- While the tickets are worked the plan stays live. hopper wakes you when a ticket is done or dropped, when a ticket's checks finish, when Ben decides something on the plan (a revision, auto mode, an answer to your card), when a ticket suggests a change (`+"`hopper plan suggest`"+`), and on a comment on %s. Changes go to Ben on one card, `+"`hopper ready revision`"+`. Once every ticket is done or dropped you write the retro, and `+"`hopper plan retro`"+` moves the plan to done.
+- Every turn, keep the plan brief current: `+"`hopper brief set --where`"+` (where the plan stands), `+"`--next`"+` (the next step and who has it) and `+"`--decision`"+` when a decision is made or changes. Ben reads them on the plan's page, beside your replies to him.
 
 Ben asked:
 

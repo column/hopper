@@ -1,11 +1,13 @@
 import { CirclePause } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useDefaultLayout } from "react-resizable-panels";
 import { Link } from "react-router";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
-import type { Answer, Decision, PlanTicket, PlanView, Request, Row, Step, TaskDetail } from "~/api/client";
+import { type Answer, type Decision, type PlanTicket, type PlanView, planLooked, type Request, type Row, type Step, type TaskDetail } from "~/api/client";
+import { keys } from "~/api/queries";
 import { BarTarget } from "~/components/action/bar";
 import { Grow } from "~/components/action/grow";
 import { taskPath } from "~/components/home/home";
@@ -18,13 +20,12 @@ import { ErrorText } from "~/components/requests/common";
 import type { OutputTarget } from "~/components/requests/Run";
 import { Brief } from "~/components/task/Brief";
 import { nextBy } from "~/components/task/brief";
-import { dueLine } from "~/components/task/checks";
+import { dueLine, when } from "~/components/task/checks";
 import { Close } from "~/components/task/Close";
-import { AutoMode, Plan, Ticket } from "~/components/task/Plan";
 import { planPending, stepCounts } from "~/components/task/plan";
 import { cardLabels, Terminals, termTabs } from "~/components/task/TaskPane";
 import type { TerminalState } from "~/components/terminal/useTerminal";
-import { useKeys } from "~/lib/keys";
+import { useFallbackKeys, useKeys } from "~/lib/keys";
 import { age } from "~/lib/time";
 import { DocList } from "~/review/DocList";
 import { DocView } from "~/review/DocView";
@@ -48,6 +49,9 @@ import {
   waitingOn,
   writeTicketsView,
 } from "./planpage";
+import { PlanChat } from "./PlanChat";
+import { AutoMode, DecidedRows, Fold, PlanDoc, Ticket } from "./PlanDoc";
+import { type Anchor, decidedSince, kindNames, type Looked, lookDue, lookShown, sinceLooked, sinceSummary, visitAnchor } from "./since";
 
 interface Props {
   row: Row;
@@ -55,6 +59,8 @@ interface Props {
   sent: ReadonlySet<string>;
   docId: string | null;
   detail: TaskDetail | null;
+  // fetchedAt is when detail was fetched, which may be before this visit.
+  fetchedAt: number;
   error: string | null;
   now: number;
   activeId: string | null;
@@ -74,31 +80,134 @@ const SECTION = "border-b px-6 pt-5 pb-6";
 const link = "text-blue-600 underline-offset-2 hover:underline dark:text-blue-300";
 
 // PlanPage is a plan's own page: its header and brief, the cards waiting on
-// Ben across the plan and its tickets, and the tickets as a board or a list,
-// beside the plan agent's terminal, or a plan doc when one is open.
+// Ben across the plan and its tickets, what happened since he last looked,
+// the tickets as a board or a list and the plan doc, beside the chat with
+// the plan agent, its terminals (Details), or a plan doc when one is open.
 export function PlanPage(props: Props) {
   const { row, detail, docId, term } = props;
   const loaded = detail?.task.id === row.id ? detail : null;
   const cols = useDefaultLayout({ id: "hopper-plan-split", storage: localStorage });
   const doc = docId && loaded ? loaded.docs.find((d) => d.id === docId) : undefined;
+  const [details, setDetails] = useState(() => readDetails());
+  const toggle = () => {
+    setDetails(!details);
+    writeDetails(!details);
+  };
+  useEffect(() => {
+    if (term.output) setDetails(true);
+  }, [term.output]);
+  useFallbackKeys((e) => {
+    if (e.key !== "i") return false;
+    toggle();
+    return true;
+  });
+  const anchor = usePlanLooked(row.id, loaded, props.fetchedAt);
+  // A run's output shows in Details, so showing it opens Details.
+  const shown: TerminalState = {
+    ...term,
+    showOutput: (t) => {
+      setDetails(true);
+      term.showOutput(t);
+    },
+    onExecuting: (t) => {
+      setDetails(true);
+      term.onExecuting(t);
+    },
+  };
   return (
     <ResizablePanelGroup orientation="horizontal" className="h-full min-w-0" defaultLayout={cols.defaultLayout} onLayoutChanged={cols.onLayoutChanged}>
       <ResizablePanel id="plan" defaultSize="62%" minSize="520px" className="flex min-h-0 flex-col">
-        <PlanColumn {...props} loaded={loaded} />
+        <PlanColumn {...props} term={shown} loaded={loaded} anchor={anchor} details={details} onDetails={toggle} />
       </ResizablePanel>
       <ResizableHandle className={HANDLE} />
       <ResizablePanel id="terminals" defaultSize="38%" minSize="320px" className="flex min-h-0 flex-col">
         {doc && loaded ? (
           <DocView key={doc.id} taskId={row.id} doc={doc} docs={loaded.docs} threads={loaded.threads ?? []} />
-        ) : (
+        ) : details ? (
           <Terminals row={row} loaded={loaded} term={term} tabs={termTabs(row, loaded)} />
+        ) : (
+          <PlanChat row={row} said={loaded ? (loaded.conversation ?? []) : null} now={props.now} />
         )}
       </ResizablePanel>
     </ResizablePanelGroup>
   );
 }
 
-function PlanColumn({ row, rows, sent, detail, loaded, error, now, activeId, notice, term, onActivate, onAnswer, onDecided, onOpenTask, onClosing }: Props & { loaded: TaskDetail | null }) {
+const detailsKey = "hopper-plan-details";
+
+// readDetails is whether Ben last left Details open on a plan page.
+function readDetails(): boolean {
+  try {
+    return localStorage.getItem(detailsKey) === "open";
+  } catch {
+    return false;
+  }
+}
+
+function writeDetails(open: boolean) {
+  try {
+    localStorage.setItem(detailsKey, open ? "open" : "closed");
+  } catch {
+    // The page works without it; Details just starts closed.
+  }
+}
+
+// usePlanLooked records what the page showed Ben of the plan, and returns
+// the visit's anchor: where Since you last looked starts, as the visit's
+// first fresh snapshot had it, kept for the whole visit. Opening the page
+// fetches the plan again, so a snapshot cached from an earlier visit never
+// sets the anchor.
+function usePlanLooked(planId: string, loaded: TaskDetail | null, fetchedAt: number): Anchor | null {
+  const client = useQueryClient();
+  const [openedAt] = useState(() => Date.now());
+  const [anchor, setAnchor] = useState<Anchor | null>(null);
+  const last = useRef<Looked | null>(null);
+  const [visible, setVisible] = useState(() => typeof document === "undefined" || document.visibilityState === "visible");
+  useEffect(() => {
+    const on = () => setVisible(document.visibilityState === "visible");
+    document.addEventListener("visibilitychange", on);
+    return () => document.removeEventListener("visibilitychange", on);
+  }, []);
+  useEffect(() => {
+    void client.invalidateQueries({ queryKey: keys.task(planId) });
+  }, [client, planId]);
+  const plan = loaded?.plan;
+  useEffect(() => {
+    setAnchor((a) => visitAnchor(a, plan, fetchedAt, openedAt));
+  }, [plan, fetchedAt, openedAt]);
+  // Effects run after the render, so by the time this one sees the anchor
+  // the section has already shown what came after it.
+  const ready = lookShown(anchor, fetchedAt, openedAt);
+  useEffect(() => {
+    if (!loaded || !plan || !ready) return;
+    const shown = [...(plan.recent ?? []), ...(plan.decided ?? [])];
+    const due = lookDue(loaded.seq, shown, last.current, Date.now(), visible);
+    if (due === null) return;
+    const post = () => {
+      const before = last.current;
+      last.current = { seq: loaded.seq, at: Date.now() };
+      planLooked(planId, loaded.seq).catch(() => {
+        last.current = before;
+      });
+    };
+    if (due === 0) {
+      post();
+      return;
+    }
+    const timer = window.setTimeout(post, due);
+    return () => window.clearTimeout(timer);
+  }, [planId, loaded, plan, visible, ready]);
+  return anchor;
+}
+
+interface ColumnProps extends Props {
+  loaded: TaskDetail | null;
+  anchor: Anchor | null;
+  details: boolean;
+  onDetails: () => void;
+}
+
+function PlanColumn({ row, rows, sent, detail, loaded, anchor, details, onDetails, error, now, activeId, notice, term, onActivate, onAnswer, onDecided, onOpenTask, onClosing }: ColumnProps) {
   const plan = loaded?.plan;
   const [bar, setBar] = useState<HTMLElement | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -124,7 +233,7 @@ function PlanColumn({ row, rows, sent, detail, loaded, error, now, activeId, not
   return (
     <BarTarget.Provider value={bar}>
       <div className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto">
-        <Header row={row} plan={plan} tickets={tickets} now={now} open={open} error={error} />
+        <Header row={row} plan={plan} tickets={tickets} now={now} open={open} error={error} details={details} onDetails={onDetails} />
         {loaded && (
           <div className={cn(SECTION, "empty:hidden")}>
             <Brief taskId={row.id} row={row} now={now} brief={loaded.brief} todos={loaded.todos ?? []} clips={loaded.clips ?? []} open={!row.closed_at} shown={new Set()} />
@@ -166,10 +275,11 @@ function PlanColumn({ row, rows, sent, detail, loaded, error, now, activeId, not
             </div>
           </section>
         )}
+        {plan && anchor && <SinceLooked plan={plan} anchor={anchor} now={now} />}
         {plan && tickets.length > 0 && <Tickets tickets={tickets} byId={byId} sent={sent} now={now} />}
         {plan && (
           <div className={SECTION}>
-            <Plan taskId={row.id} plan={plan} docs={loaded?.docs ?? []} now={now} open={open} onPage />
+            <PlanDoc taskId={row.id} plan={plan} docs={loaded?.docs ?? []} now={now} />
           </div>
         )}
         {loaded && (
@@ -180,7 +290,7 @@ function PlanColumn({ row, rows, sent, detail, loaded, error, now, activeId, not
             <HiddenDocs taskId={row.id} docs={loaded.docs ?? []} />
           </div>
         )}
-        <div className="sticky bottom-0 mt-auto flex shrink-0 flex-col bg-background">
+        <div className="sticky bottom-0 z-10 mt-auto flex shrink-0 flex-col bg-background">
           {(cards.length > 0 || closeShown || notice !== null) && (
             <div className="shrink-0 border-t bg-gray-50 dark:bg-[color-mix(in_srgb,white_3%,var(--color-background))]">
               <Grow className="px-6 py-3.5">
@@ -215,7 +325,7 @@ function where(w: Waiting, planId: string): string {
 
 // Header is the plan's ticket and title, its counts by step and its auto
 // mode.
-function Header({ row, plan, tickets, now, open, error }: { row: Row; plan: PlanView | undefined; tickets: PlanTicket[]; now: number; open: boolean; error: string | null }) {
+function Header({ row, plan, tickets, now, open, error, details, onDetails }: { row: Row; plan: PlanView | undefined; tickets: PlanTicket[]; now: number; open: boolean; error: string | null; details: boolean; onDetails: () => void }) {
   const totals = stepTotals(tickets);
   const byStep = steps.filter((s) => totals[s] > 0).map((step) => ({ step, count: totals[step] }));
   const counts = [stepCounts(byStep), planPending(tickets, now)].filter(Boolean).join(" · ");
@@ -228,6 +338,14 @@ function Header({ row, plan, tickets, now, open, error }: { row: Row; plan: Plan
             <AutoMode taskId={row.id} on={plan.auto} short />
           </div>
         )}
+        <button
+          type="button"
+          aria-pressed={details}
+          onClick={onDetails}
+          className="-mr-1.5 flex shrink-0 items-center gap-1.5 rounded px-1.5 py-1 text-note text-muted-foreground hover:bg-gray-100 hover:text-foreground aria-pressed:text-foreground dark:hover:bg-white/[0.06]"
+        >
+          Details <kbd className="text-mini text-muted-foreground">i</kbd>
+        </button>
       </div>
       <div className="mt-1.5 flex min-w-0 flex-wrap items-baseline gap-x-2 text-note text-muted-foreground">
         {row.ticket && <span className="shrink-0 tabular-nums">{row.ticket}</span>}
@@ -306,6 +424,57 @@ function Cited({ decisions, className }: { decisions: Decision[]; className?: st
         </li>
       ))}
     </ul>
+  );
+}
+
+// SinceLooked is what happened to the plan's tickets after the visit's
+// anchor, by kind, and what hopper decided for Ben since, which opens in
+// place.
+function SinceLooked({ plan, anchor, now }: { plan: PlanView; anchor: Anchor; now: number }) {
+  const groups = sinceLooked(plan.recent, anchor);
+  const decided = decidedSince(plan.decided, anchor);
+  const since = anchor.at ? when(anchor.at, now) : "";
+  const summary = sinceSummary(groups, decided.length);
+  return (
+    <section className={SECTION}>
+      <h3 className="mb-1 flex items-baseline gap-2 text-body font-medium">
+        Since you last looked {since && <span className="text-meta font-normal text-muted-foreground">{since}</span>}
+      </h3>
+      {!summary ? (
+        <p className="text-note text-muted-foreground">{since ? `Nothing new since ${since}.` : "Nothing in the last two weeks."}</p>
+      ) : (
+        <>
+          <p className="mb-3 text-note text-muted-foreground">{summary}</p>
+          <div className="grid gap-3">
+            {groups.map((g) => (
+              <div key={g.kind}>
+                <h4 className="mb-1 text-meta text-muted-foreground">
+                  {kindNames[g.kind]} <span className="tabular-nums">{g.events.length}</span>
+                </h4>
+                <ul className="grid gap-1 text-note">
+                  {g.events.map((e) => (
+                    <li key={e.seq} className="flex min-w-0 items-baseline gap-2">
+                      <Link to={`/tasks/${encodeURIComponent(e.task_id)}`} className={cn("shrink-0 tabular-nums", link)}>
+                        {e.ticket || e.task_id}
+                      </Link>
+                      <span className={cn("min-w-0 truncate", g.kind === "failed" && "text-red-600 dark:text-red-400")} title={e.text}>
+                        {e.text}
+                      </span>
+                      <span className="ml-auto shrink-0 text-meta text-muted-foreground tabular-nums">{age(e.at, now)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+            {decided.length > 0 && (
+              <Fold label="Decided for you" count={decided.length} startOpen={false}>
+                <DecidedRows rows={decided} now={now} />
+              </Fold>
+            )}
+          </div>
+        </>
+      )}
+    </section>
   );
 }
 
