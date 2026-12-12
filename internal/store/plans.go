@@ -343,6 +343,41 @@ func appendPlanEvent(ctx context.Context, q querier, now time.Time, eventType Ev
 	return err
 }
 
+// TaskPlan is the open plan a ticket's task runs under: its ID, stage and
+// whether Ben runs it in auto mode.
+type TaskPlan struct {
+	ID    string
+	Stage Stage
+	Auto  bool
+}
+
+// PlanOfTicket is the open plan whose ticket is the task's parent, or the
+// zero TaskPlan when the task is not a ticket of an open plan. A plan's own
+// task is not one of its tickets.
+func (s *Store) PlanOfTicket(ctx context.Context, taskID string) (TaskPlan, error) {
+	var p TaskPlan
+	err := s.db.QueryRowContext(ctx, `
+SELECT
+    p.id,
+    p.stage,
+    pl.auto
+FROM task t
+JOIN parent par ON par.id = t.parent_id AND par.kind = 'issue' AND par.ticket <> ''
+JOIN task p ON p.kind = 'plan' AND p.closed_at = '' AND p.stage <> 'done' AND p.ticket = par.ticket
+JOIN plan pl ON pl.task_id = p.id
+WHERE
+    t.id = ?
+    AND t.kind = 'task'
+LIMIT 1`, taskID).Scan(&p.ID, &p.Stage, &p.Auto)
+	if errors.Is(err, sql.ErrNoRows) {
+		return TaskPlan{}, nil
+	}
+	if err != nil {
+		return TaskPlan{}, fmt.Errorf("read the plan of ticket task %s: %w", taskID, err)
+	}
+	return p, nil
+}
+
 // AutoPlan is the open plan in auto mode that runs the task: the plan itself,
 // or the plan whose ticket is the task's parent. It is "" when the task is
 // under no plan, or its plan is closed or not in auto mode.

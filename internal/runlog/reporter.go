@@ -141,6 +141,9 @@ func (e Entry) Report() workflow.StepReport {
 		Summary:    e.Summary,
 		RunGrantID: e.RunGrantID,
 	}
+	if e.Decision == DecisionPlanRead {
+		rep.By = workflow.AnswerByAuto
+	}
 	if e.Withheld() {
 		rep.Summary = pci.Withheld
 	}

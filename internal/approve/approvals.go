@@ -18,6 +18,9 @@ const (
 	// Allowlisted is a pci run hopper started with no card, since every
 	// step is on the allow table and Ben turned the allowlist on.
 	Allowlisted Decision = "allowlisted"
+	// PlanRead is a read of a plan's ticket hopper started with no card:
+	// the plan is implementing, and every step only reads.
+	PlanRead Decision = runlog.DecisionPlanRead
 	// Omitted is a step Ben left out when he approved others; it never runs.
 	Omitted Decision = "omitted"
 )

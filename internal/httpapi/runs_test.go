@@ -34,10 +34,13 @@ func TestTheLaptopReportsARunOverHTTP(t *testing.T) {
 	stepID := unfinished[0].Steps[0].ID
 
 	var st store.Run
-	resp := h.do(http.MethodPost, "/v1/runs/"+stepID+"/approval", h.token, `{"state":"approved"}`)
+	resp := h.do(http.MethodPost, "/v1/runs/"+stepID+"/approval", h.token, `{"state":"approved","by":"auto"}`)
 	decodeResponse(t, resp, http.StatusOK, &st)
 	if st.State != store.RunApproved {
 		t.Errorf("after approval = %+v; want approved", st)
+	}
+	if req, err := h.store.GetRequest(ctx, raised.ID); err != nil || string(req.Answer) != `{"decision":"approved","by":"auto"}` {
+		t.Errorf("the run's answer after an approval by auto = %s, %v; want it answered by auto", req.Answer, err)
 	}
 	resp = h.do(http.MethodPost, "/v1/runs/"+stepID+"/approval", h.token, `{"state":"approved","summary":"held for the tailnet"}`)
 	decodeResponse(t, resp, http.StatusOK, &st)

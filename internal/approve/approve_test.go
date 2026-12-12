@@ -58,6 +58,15 @@ type fakeSite struct {
 	resolves int
 	// unresolvable, when set, is why no step resolves on the site.
 	unresolvable string
+	// unknownTargets is the bastion before hopper first read its targets:
+	// no aws or kubectl step resolves.
+	unknownTargets bool
+}
+
+func (f *fakeSite) KnowsTargets() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return !f.unknownTargets
 }
 
 func (f *fakeSite) Name() run.Site { return f.name }
@@ -77,6 +86,10 @@ func (f *fakeSite) Resolve(
 	switch step.Tool {
 	case run.ToolScript, run.ToolTerraform:
 		return run.Resolved{}, nil
+	case run.ToolAWS, run.ToolKubectl:
+		if f.unknownTargets {
+			return run.Resolved{}, errors.New("hopper has not read the bastion's accounts and contexts yet")
+		}
 	case run.ToolHTTP:
 		return run.Resolved{URL: "https://internalappsproxy-service-live." + f.suffix + cmd.HTTP.ProxyPath()}, nil
 	}

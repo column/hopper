@@ -465,6 +465,9 @@ export interface StepStatus {
   withheld?: boolean;
   // The grant that approved the step, if one did.
   run_grant_id?: string;
+  // How the step was decided: approved, denied, omitted, allowlisted, or
+  // plan_read when hopper started it with no card as a plan's read.
+  decision?: string;
   // The saved plan a terraform apply applies.
   plan?: PlanView;
 }

@@ -350,6 +350,9 @@ func (s *Service) Refresh(ctx context.Context) error {
 			slog.Error("start an allowlisted pci run", "request", id, "err", err)
 		}
 	}
+	if err := s.startPlanReads(ctx); err != nil {
+		return err
+	}
 	return s.grantRuns(ctx)
 }
 

@@ -162,3 +162,48 @@ func TestHopperStopsAnsweringATasksCardsThatComeBackEveryTurn(t *testing.T) {
 		t.Fatalf("card %d is %s; past %d answers in %s the task's cards wait for Ben", maxAutoAnswers+1, last.State, maxAutoAnswers, autoAnswerWindow)
 	}
 }
+
+func TestARunOfAPlansTicketCarriesThePlanAndAnAutoApprovalAnswersItByAuto(t *testing.T) {
+	t.Parallel()
+	l := newLivingPlan(t)
+	_, sess := l.child(0, store.StageCoding)
+	l.setAuto(true)
+	raised, err := l.flow.RaiseRun(l.ctx, sess.ID, readOnlyRun())
+	if err != nil {
+		t.Fatal(err)
+	}
+	standalone, err := l.store.CreateTask(l.ctx, store.Task{Ticket: "ENG-901", Title: "Alone", Stage: store.StageCoding, Repo: "hopper"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	alone, err := l.store.PlanOfTicket(l.ctx, standalone.ID)
+	if err != nil || alone != (store.TaskPlan{}) {
+		t.Fatalf("a standalone task's plan = %+v, %v; want none", alone, err)
+	}
+	ownPlan, err := l.store.PlanOfTicket(l.ctx, l.plan.ID)
+	if err != nil || ownPlan != (store.TaskPlan{}) {
+		t.Fatalf("the plan's own task's plan = %+v, %v; want none: it is not one of its tickets", ownPlan, err)
+	}
+
+	runs, err := l.flow.UnfinishedRuns(l.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 1 || runs[0].PlanID != l.plan.ID || runs[0].PlanStage != store.StageImplementing || !runs[0].PlanAuto {
+		t.Fatalf("unfinished runs = %+v; want %s carrying plan %s, implementing, auto", runs, raised.ID, l.plan.ID)
+	}
+
+	steps, err := l.store.ListRuns(l.ctx, raised.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.flow.ReportRunStep(l.ctx, steps[0].ID, StepReport{State: store.RunApproved, By: "ben"}); err == nil {
+		t.Fatal("a report by ben was taken; only auto is ever named")
+	}
+	if _, err := l.flow.ReportRunStep(l.ctx, steps[0].ID, StepReport{State: store.RunApproved, By: AnswerByAuto}); err != nil {
+		t.Fatal(err)
+	}
+	if got := l.request(raised.ID); got.State != store.RequestAnswered || string(got.Answer) != `{"decision":"approved","by":"auto"}` {
+		t.Fatalf("the run's request is %s %s; want answered, approved by auto", got.State, got.Answer)
+	}
+}

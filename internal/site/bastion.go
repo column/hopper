@@ -170,6 +170,14 @@ func (b *Bastion) Ready(context.Context) (Status, error) {
 	return Status{Ready: true, Detail: "the bastion is " + string(st.State) + "; approved steps wait until it is started"}, nil
 }
 
+// KnowsTargets reports whether hopper has read the bastion's accounts and
+// contexts, which it does each time the bastion starts.
+func (b *Bastion) KnowsTargets() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.info != nil
+}
+
 // Resolve uses the bastion's own targets, from its last report, since on the
 // bastion the laptop's profile names mean admin. A script or terraform step has no target.
 func (b *Bastion) Resolve(

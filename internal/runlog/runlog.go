@@ -42,6 +42,10 @@ type Entry struct {
 	ReportedVersion int             `json:"reported_version"`
 }
 
+// DecisionPlanRead is the decision on a step hopper up started with no
+// card, being a read of a ticket of a plan Ben approved.
+const DecisionPlanRead = "plan_read"
+
 type Log struct {
 	db *sql.DB
 }

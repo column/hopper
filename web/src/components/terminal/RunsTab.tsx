@@ -59,6 +59,7 @@ export function RunsTab({ taskId, output, onOutput }: Props) {
             <p className="font-medium">
               {title(step)}
               {step.run_grant_id && <span className="ml-2 text-meta font-normal text-muted-foreground">granted by {step.run_grant_id}</span>}
+              {step.decision === "plan_read" && <span className="ml-2 text-meta font-normal text-muted-foreground">started by the plan's reads</span>}
             </p>
             <StepCommand step={step} />
             <Withheld step={step} />

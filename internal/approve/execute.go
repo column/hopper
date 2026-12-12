@@ -40,6 +40,20 @@ type stepJob struct {
 	// allowlisted is a step hopper started with no card, which never
 	// switches the tailnet.
 	allowlisted bool
+	// planRead is a step hopper started with no card as a plan's read.
+	planRead bool
+}
+
+// matches reports whether the run composes and resolves to what was
+// approved. A plan read was approved as composed, unresolved.
+func (job stepJob) matches(
+	commands []run.Command,
+	resolved []run.Resolved,
+) bool {
+	if job.planRead {
+		return planReadDigest(job.view.Run, commands) == job.digest
+	}
+	return Digest(job.view.Run, commands, resolved) == job.digest
 }
 
 // start runs the request's approved steps in the background unless they are
@@ -178,7 +192,7 @@ func (s *Service) nextJob(
 // waiting for a tailnet or a host that changed.
 func (s *Service) tailnetFor(ctx context.Context, job *stepJob) (tailnet.Name, []string) {
 	commands, resolved, problem := s.compose(ctx, job.view)
-	if problem != "" || Digest(job.view.Run, commands, resolved) != job.digest {
+	if problem != "" || !job.matches(commands, resolved) {
 		return "", nil
 	}
 	needs := stepTailnets(s.sites[job.view.Run.Site], job.view.Run.Steps, resolved)
@@ -251,7 +265,7 @@ func (s *Service) nextApproved(ctx context.Context, id string) (*stepJob, error)
 		case e.State == store.RunApproved:
 			return &stepJob{
 				view: s.held[id], index: i, runID: e.RunID, digest: e.Digest, approved: approvedFrom(entries, i),
-				allowlisted: e.Decision == string(Allowlisted),
+				allowlisted: e.Decision == string(Allowlisted), planRead: e.Decision == string(PlanRead),
 			}, nil
 		default:
 			return nil, nil
@@ -397,7 +411,7 @@ func (s *Service) prepare(
 	if problem != "" {
 		return run.Command{}, nil, run.StepFiles{}, fmt.Errorf("the run no longer composes and resolves as it did when approved, so this step did not run: %s", problem)
 	}
-	if Digest(v.Run, commands, resolved) != job.digest {
+	if !job.matches(commands, resolved) {
 		return run.Command{}, nil, run.StepFiles{}, errors.New("the run no longer resolves to what was approved (a profile, context or kubeconfig changed), so this step did not run")
 	}
 	captured, err := s.captured(ctx, v, i)
@@ -410,6 +424,9 @@ func (s *Service) prepare(
 	}
 	if v := v.Run.Steps[i].Classify(cmd); job.allowlisted && v.Class != pci.Allow {
 		return run.Command{}, nil, run.StepFiles{}, fmt.Errorf("the step started with no card but is no longer on the allow table: %s", v)
+	}
+	if err := run.PlanRead(v.Run.Site, v.Run.Steps[i], cmd); job.planRead && err != nil {
+		return run.Command{}, nil, run.StepFiles{}, fmt.Errorf("the step started with no card but no longer only reads: %w", err)
 	}
 	if cmd, err = s.attachPlan(ctx, v.Run.Steps[i], cmd); err != nil {
 		return run.Command{}, nil, run.StepFiles{}, err

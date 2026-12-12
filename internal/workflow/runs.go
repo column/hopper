@@ -45,6 +45,13 @@ type RunView struct {
 	Run       run.Request        `json:"run"`
 	Outcome   store.RunState     `json:"outcome"`
 	Steps     []store.Run        `json:"steps"`
+	// PlanID, PlanStage and PlanAuto are the open plan the run's task is a
+	// ticket of, if any. hopper up starts a plan read with no card only
+	// while the plan is implementing; it never trusts the daemon on what a
+	// step does.
+	PlanID    string      `json:"plan_id,omitempty"`
+	PlanStage store.Stage `json:"plan_stage,omitempty"`
+	PlanAuto  bool        `json:"plan_auto,omitempty"`
 }
 
 // StepReport is what the laptop reports about one step: that it is running,
@@ -59,14 +66,23 @@ type StepReport struct {
 	OutputRef string         `json:"output_ref,omitempty"`
 	// RunGrantID is the grant that approved the step, if one did.
 	RunGrantID string `json:"run_grant_id,omitempty"`
+	// By is AnswerByAuto on an approval hopper up made with no card, the
+	// step being a read of a plan's ticket.
+	By string `json:"by,omitempty"`
 }
 
 type runAnswer struct {
 	Decision string `json:"decision"`
 	Reason   string `json:"reason,omitempty"`
+	// By is AnswerByAuto when hopper up started the run as its plan's
+	// reads, with no card.
+	By string `json:"by,omitempty"`
 }
 
 func (r StepReport) validate() error {
+	if r.By != "" && r.By != AnswerByAuto {
+		return validate.Errorf("by %q is not one; it is %q or left out", r.By, AnswerByAuto)
+	}
 	switch r.State {
 	case store.RunApproved, store.RunRunning, store.RunSucceeded, store.RunFailed, store.RunDenied, store.RunSkipped, store.RunUnknown,
 		store.RunOmitted:
@@ -201,7 +217,7 @@ func applyReport(
 		}
 	}
 	if rec.Request.State == store.RequestOpen && decided(rec.Steps) {
-		if err := answerRun(&rec.Request, rec.Steps, now); err != nil {
+		if err := answerRun(&rec.Request, rec.Steps, rep.By, now); err != nil {
 			return err
 		}
 	}
@@ -251,9 +267,10 @@ func decided(steps []store.Run) bool {
 func answerRun(
 	req *store.Request,
 	steps []store.Run,
+	by string,
 	now time.Time,
 ) error {
-	a := runAnswer{Decision: "approved"}
+	a := runAnswer{Decision: "approved", By: by}
 	for _, st := range steps {
 		if st.State == store.RunDenied {
 			a = runAnswer{Decision: "denied", Reason: st.Summary}
@@ -516,7 +533,22 @@ func (s *Service) takeWaiter(requestID string) (waiter chan string, awaitingAck 
 // UnfinishedRuns are the runs the laptop may still have to act on: those
 // awaiting Ben, and those with a step still pending or running.
 func (s *Service) UnfinishedRuns(ctx context.Context) ([]RunView, error) {
-	return s.listRunViews(ctx, store.RequestFilter{Type: store.RequestRun, IncludeClosed: true, Unfinished: true})
+	views, err := s.listRunViews(ctx, store.RequestFilter{Type: store.RequestRun, IncludeClosed: true, Unfinished: true})
+	if err != nil {
+		return nil, err
+	}
+	plans := map[string]store.TaskPlan{}
+	for i, v := range views {
+		p, seen := plans[v.TaskID]
+		if !seen {
+			if p, err = s.store.PlanOfTicket(ctx, v.TaskID); err != nil {
+				return nil, err
+			}
+			plans[v.TaskID] = p
+		}
+		views[i].PlanID, views[i].PlanStage, views[i].PlanAuto = p.ID, p.Stage, p.Auto
+	}
+	return views, nil
 }
 
 func (s *Service) ListRuns(
