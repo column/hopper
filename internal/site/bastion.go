@@ -26,8 +26,8 @@ const (
 	BastionIdleLimit = 10 * time.Minute
 	// shortOnTime is when approving warns that the bastion's hour is ending.
 	shortOnTime = 5
-	// longStepWindow is when a step that waits on the cluster may outlast
-	// the bastion's hour.
+	// longStepWindow is when a step that can run long, such as a wait or a
+	// script, may outlast the bastion's hour.
 	longStepWindow = 15
 	bastionPoll    = 15 * time.Second
 	infoTimeout    = 30 * time.Second
@@ -257,9 +257,24 @@ func (b *Bastion) Warning(remaining []run.Command) string {
 		return ""
 	}
 	for _, c := range remaining {
-		if c.Tool == run.ToolKubectl && longVerbs[c.Action.Verb] {
-			return fmt.Sprintf("kubectl %s can run long; the bastion stops in %s.", c.Action.Verb, minutes(left))
+		if what := longStep(c); what != "" {
+			return fmt.Sprintf("%s can run long; the bastion stops in %s, and a step still running then is cut off.", what, minutes(left))
 		}
+	}
+	return ""
+}
+
+// longStep names a step that can outlast the bastion's hour: a kubectl or
+// aws step that waits on the cluster or a stack, or a script, such as a
+// terraform apply creating a CloudFormation stack.
+func longStep(c run.Command) string {
+	switch {
+	case c.Tool == run.ToolKubectl && longVerbs[c.Action.Verb]:
+		return "kubectl " + c.Action.Verb
+	case c.Tool == run.ToolAWS && c.Action.Operation == "wait":
+		return "aws " + c.Action.Service + " wait"
+	case c.Tool == run.ToolScript:
+		return "A script"
 	}
 	return ""
 }

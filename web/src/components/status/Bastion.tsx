@@ -68,7 +68,12 @@ export function BastionClock({ status, now }: { status: BastionStatus; now: numb
     case "stopping":
       return <span>bastion stopping</span>;
     default:
-      return status.problem ? <span className={BAD} title={status.problem}>bastion failed</span> : null;
+      // Why the bastion stopped on its own, such as its hour being up.
+      return status.problem ? (
+        <span className={cn(BAD, "max-w-full truncate")} title={status.problem}>
+          {status.problem}
+        </span>
+      ) : null;
   }
 }
 
