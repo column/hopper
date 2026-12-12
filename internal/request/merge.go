@@ -41,11 +41,21 @@ func (m *Merge) Title() string { return fmt.Sprintf("Merge PR #%d?", m.PR.Number
 
 func (m *Merge) Choices() []string { return mergeChoices }
 
+// validateAnswer takes a note for the coder with not yet; a merge takes none.
 func (m *Merge) validateAnswer(a Answer) error {
-	if a.Text != "" || len(a.Picks) > 0 {
+	if len(a.Picks) > 0 {
 		return validate.Errorf("a merge card is answered with merge or not yet")
 	}
-	return a.validate(mergeChoices)
+	switch a.Option {
+	case OptionMerge:
+		if a.Text != "" {
+			return validate.Errorf("merge takes no note; answer not yet to send the coder one")
+		}
+		return nil
+	case OptionNotYet:
+		return validate.OptionalText("note for the coder", a.Text, cardNoteLimit)
+	}
+	return validate.Errorf("option %d does not exist; choose 1 to %d", a.Option, len(mergeChoices))
 }
 
 // MergeSummaryWithin shortens a summary written elsewhere to fit a merge card.

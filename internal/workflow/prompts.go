@@ -25,6 +25,18 @@ func reviewApproved(id, next string) string {
 	return fmt.Sprintf("Ben approved your review %s. Go ahead with your proposed next step: %s", id, next)
 }
 
+// cardNoteMessage is Ben's note on one of hopper's PR cards, which he
+// answered with choice.
+func cardNoteMessage(title, choice, note string) string {
+	return fmt.Sprintf("Ben answered hopper's card %q with %q, and wrote for you: %s", title, choice, note)
+}
+
+// rolloutMessage tells the coder its PR merged with left still to roll out.
+func rolloutMessage(number int, left string) string {
+	return fmt.Sprintf("PR #%d merged, but rollout is left: %s. Apply and verify what's left, using runs for anything this session can't do, "+
+		"and keep the todos current. Then `hopper done`: the retro and the close card come after it, and tickets waiting on this one start.", number, left)
+}
+
 func reviewRedirected(id, text string) string {
 	return fmt.Sprintf("Ben replied to your review %s: %s", id, text)
 }

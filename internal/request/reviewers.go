@@ -101,12 +101,13 @@ func (r *Reviewers) Title() string {
 
 func (r *Reviewers) Choices() []string { return reviewersChoices }
 
+// validateAnswer takes a note for the coder with nobody for now.
 func (r *Reviewers) validateAnswer(a Answer) error {
-	if a.Text != "" {
-		return validate.Errorf("a reviewers card is answered with picks, not text")
-	}
 	switch a.Option {
 	case OptionRequestReviewers:
+		if a.Text != "" {
+			return validate.Errorf("requesting reviewers takes picks, not a note; answer nobody for now to send the coder one")
+		}
 		if len(a.Picks) == 0 || len(a.Picks) > maxPicks {
 			return validate.Errorf("pick 1 to %d reviewers, not %d", maxPicks, len(a.Picks))
 		}
@@ -123,7 +124,7 @@ func (r *Reviewers) validateAnswer(a Answer) error {
 		if len(a.Picks) > 0 {
 			return validate.Errorf("nobody for now takes no picks")
 		}
-		return nil
+		return validate.OptionalText("note for the coder", a.Text, cardNoteLimit)
 	}
 	return validate.Errorf("option %d does not exist; choose 1 to %d", a.Option, len(reviewersChoices))
 }

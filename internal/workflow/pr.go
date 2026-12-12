@@ -21,6 +21,8 @@ import (
 
 const (
 	MessageCIFailed store.MessageKind = "ci_failed"
+	MessageCardNote store.MessageKind = "card_note"
+	MessageRollout  store.MessageKind = "rollout"
 
 	ghCallTimeout = time.Minute
 )
@@ -72,8 +74,18 @@ func (s *Service) ApplyPR(ctx context.Context, taskID string, now pr.Status) err
 	if err := s.countIdlePoll(ctx, t.ID, now); err != nil {
 		return err
 	}
-	// Cards made moot go first, so Next sees them closed.
+	// Cards made moot go first, so Next sees them closed, and a held one is
+	// not brought back.
 	if err := s.store.InTx(ctx, func(tx store.Tx) error { return cancelStaleCards(ctx, tx, t.ID, now, policy) }); err != nil {
+		return err
+	}
+	if err := s.releaseHeld(ctx, t.ID, &now); err != nil {
+		return err
+	}
+	headBefore := ""
+	if p, err := s.store.GetPR(ctx, t.ID); err == nil {
+		headBefore = p.HeadSHA
+	} else if !errors.Is(err, store.ErrNotFound) {
 		return err
 	}
 	if err := s.refreshReviewersCard(ctx, t.ID, now, repo); err != nil {
@@ -84,6 +96,13 @@ func (s *Service) ApplyPR(ctx context.Context, taskID string, now pr.Status) err
 		return err
 	}
 	steps := pr.Next(prev, now, policy)
+	rollout, err := s.rolloutOnMerge(ctx, *t, now)
+	if err != nil {
+		return err
+	}
+	if rollout != "" {
+		steps = slices.DeleteFunc(steps, func(st pr.Step) bool { return st.Kind == pr.AskClose })
+	}
 	cards, err := s.prCards(ctx, *t, prev, now, repo, steps)
 	if err != nil {
 		return err
@@ -92,6 +111,10 @@ func (s *Service) ApplyPR(ctx context.Context, taskID string, now pr.Status) err
 	err = s.store.InTx(ctx, func(tx store.Tx) error {
 		t, err := tx.GetTask(ctx, taskID)
 		if err != nil || t.Stage != store.StagePR || !t.ClosedAt.IsZero() {
+			return err
+		}
+		busy, err := coderBusy(ctx, tx, t.ID)
+		if err != nil {
 			return err
 		}
 		if now.Number != 0 {
@@ -120,10 +143,25 @@ func (s *Service) ApplyPR(ctx context.Context, taskID string, now pr.Status) err
 				return err
 			}
 		}
+		if busy && headBefore != "" && now.HeadSHA != "" && now.HeadSHA != headBefore {
+			if err := holdAll(ctx, tx, t.ID, "the PR's head moved while the coder works"); err != nil {
+				return err
+			}
+		}
+		if merged && rollout != "" {
+			if err := toStage(ctx, tx, t.ID, store.StageRollout); err != nil {
+				return err
+			}
+			return s.Queue(ctx, tx, store.Message{TaskID: t.ID, Role: store.SessionRoleMain, Kind: MessageRollout, Body: rolloutMessage(now.Number, rollout)})
+		}
 		return nil
 	})
 	if err != nil {
 		return err
+	}
+	if merged && rollout != "" {
+		slog.Info("PR merged with rollout left; the task waits for the coder's hopper done", "task", taskID, "pr", now.Number, "left", rollout)
+		return nil
 	}
 	if merged {
 		// A dependent held on this ticket can start now.
@@ -133,6 +171,62 @@ func (s *Service) ApplyPR(ctx context.Context, taskID string, now pr.Status) err
 		}
 	}
 	return nil
+}
+
+// rolloutOnMerge says what is left to roll out when this look is the one
+// that finds the PR merged: the brief's open todos, or terraform the PR
+// changes, which merging does not apply. It is empty when nothing is left,
+// or the PR was merged before. When GitHub will not list the PR's files it
+// fails, so the merge is not recorded and the next look tries again.
+func (s *Service) rolloutOnMerge(ctx context.Context, t store.Task, now pr.Status) (string, error) {
+	if now.State != pr.Merged {
+		return "", nil
+	}
+	stored, err := s.store.GetPR(ctx, t.ID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+	case err != nil:
+		return "", err
+	case stored.State == store.PRMerged:
+		return "", nil
+	}
+	b, err := s.briefOrEmpty(ctx, t.ID)
+	if err != nil {
+		return "", err
+	}
+	if len(b.Todo) > 0 {
+		return "open todos (" + strings.Join(b.Todo, "; ") + ")", nil
+	}
+	ref, ok := pr.ParseURL(now.URL)
+	reads := s.ghRead
+	if reads == nil {
+		reads = s.gh
+	}
+	if !ok || reads == nil {
+		return "", fmt.Errorf("read the files PR %s changes: no repo or no gh to ask", now.URL)
+	}
+	rctx, cancel := context.WithTimeout(ctx, ghCallTimeout)
+	files, err := pr.Files(rctx, reads, ref.Repo, ref.Number)
+	cancel()
+	if err != nil {
+		return "", fmt.Errorf("read the files PR %s changes, to see if terraform is left to apply: %w", now.URL, err)
+	}
+	if tf := terraformFiles(files); len(tf) > 0 {
+		return "terraform it changes, which merging does not apply (" + strings.Join(tf[:min(len(tf), 5)], ", ") + ")", nil
+	}
+	return "", nil
+}
+
+// terraformFiles are the files with a terraform directory in their path.
+func terraformFiles(files []string) []string {
+	var out []string
+	for _, f := range files {
+		dirs := strings.Split(f, "/")
+		if slices.Contains(dirs[:len(dirs)-1], "terraform") {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // countIdlePoll counts the polls in a row that found no open PR while the
@@ -159,20 +253,8 @@ func (s *Service) countIdlePoll(ctx context.Context, taskID string, now pr.Statu
 // coderIdle is the coder having no turn running and nothing waiting for it
 // in the outbox.
 func (s *Service) coderIdle(ctx context.Context, taskID string) (bool, error) {
-	sessions, err := s.store.ListSessions(ctx, store.SessionFilter{TaskID: taskID})
-	if err != nil {
-		return false, err
-	}
-	for _, sess := range sessions {
-		if sess.Role == store.SessionRoleMain && sess.TurnState == store.TurnRunning {
-			return false, nil
-		}
-	}
-	pending, err := s.store.ListMessages(ctx, store.MessageFilter{TaskID: taskID, Role: store.SessionRoleMain, State: store.MessagePending})
-	if err != nil {
-		return false, err
-	}
-	return len(pending) == 0, nil
+	busy, err := coderBusy(ctx, s.store, taskID)
+	return !busy, err
 }
 
 // prStored is what pr.Next needs from what hopper recorded: the keys of the
@@ -197,7 +279,7 @@ func (s *Service) prStored(ctx context.Context, taskID string, now pr.Status) (p
 			continue
 		}
 		st.Asked[key] = true
-		if r.State == store.RequestOpen {
+		if r.State == store.RequestOpen || r.State == store.RequestHeld {
 			st.Open[kind] = true
 		}
 		var a request.Answer
@@ -326,10 +408,11 @@ func prWaits(now pr.Status, steps []pr.Step) map[store.WaitKind][]store.Wait {
 // cancelStaleCards cancels the cards a look at GitHub has made moot: a
 // no_pr question once there is a PR, every other PR card but close once the
 // PR is merged or gone, a reviewers card once GitHub has the PR approved or
-// mergeable without a review, a merge card raised for a head the PR has
-// moved on from, and a ci_failed question once that head is not failing.
+// mergeable without a review or someone picked its reviewers there, a merge
+// card raised for a head the PR has moved on from, and a ci_failed question
+// once that head is not failing.
 func cancelStaleCards(ctx context.Context, tx store.Tx, taskID string, now pr.Status, p pr.Policy) error {
-	open, err := tx.ListRequests(ctx, store.RequestFilter{TaskID: taskID})
+	open, err := tx.ListRequests(ctx, store.RequestFilter{TaskID: taskID, Held: true})
 	if err != nil {
 		return err
 	}
@@ -343,7 +426,7 @@ func cancelStaleCards(ctx context.Context, tx store.Tx, taskID string, now pr.St
 		case now.Number == 0 || now.State != pr.Open:
 			stale = true
 		case kind == pr.AskReviewers:
-			stale = pr.ReviewSettled(now, p)
+			stale = pr.ReviewSettled(now, p) || now.Picked()
 		case kind == pr.AskMerge:
 			stale = card.(*request.Merge).Head != now.HeadSHA
 		case kind == pr.AskCIFailed:
@@ -563,6 +646,11 @@ func createCard(ctx context.Context, tx store.Tx, taskID string, typ store.Reque
 	if err != nil {
 		return "", err
 	}
+	if holdable(*r) {
+		if err := holdIfBusy(ctx, tx, taskID, r.ID); err != nil {
+			return "", err
+		}
+	}
 	return r.ID, nil
 }
 
@@ -753,12 +841,45 @@ func (s *Service) answerPRCard(ctx context.Context, req store.Request, shape req
 			return nil, fmt.Errorf("close %s (the card is still open): %w", req.TaskID, err)
 		}
 	}
+	if note := cardNote(shape, a); note != "" {
+		body := cardNoteMessage(shape.Title(), shape.Choices()[a.Option-1], note)
+		send := func(ctx context.Context, tx store.Tx) error {
+			return s.Queue(ctx, tx, store.Message{TaskID: req.TaskID, Role: store.SessionRoleMain, Kind: MessageCardNote, Body: body})
+		}
+		if step == nil {
+			step = send
+		} else {
+			step = then(step, send)
+		}
+	}
 	answered, err := s.recordAnswer(ctx, req.ID, a, step)
 	if err != nil {
 		return nil, err
 	}
 	slog.Info("Ben answered a PR card", "task", req.TaskID, "type", req.Type, "option", a.Option, "picks", a.Picks)
 	return answered, nil
+}
+
+// cardNote is what Ben wrote on a PR card for the coder: his text on any
+// option but the one hopper acts on. A close card's text with Close is the
+// comment for the ticket, not a note.
+func cardNote(shape request.Shape, a request.Answer) string {
+	text := strings.TrimSpace(a.Text)
+	switch shape.(type) {
+	case *request.Reviewers:
+		if a.Option == request.OptionRequestReviewers {
+			return ""
+		}
+	case *request.Merge:
+		if a.Option == request.OptionMerge {
+			return ""
+		}
+	case *request.Close:
+		if a.Option == request.OptionClose {
+			return ""
+		}
+	}
+	return text
 }
 
 func (s *Service) callGH(ctx context.Context, call func(context.Context) error) error {

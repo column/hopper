@@ -29,13 +29,15 @@ export function useSend(submit: Submit) {
 interface TextBoxProps {
   label: string;
   limit?: number;
+  // optional lets Send go with nothing typed.
+  optional?: boolean;
   onSend: (text: string) => void;
   onCancel: () => void;
 }
 
-export function TextBox({ label, limit = answerTextLimit, onSend, onCancel }: TextBoxProps) {
+export function TextBox({ label, limit = answerTextLimit, optional, onSend, onCancel }: TextBoxProps) {
   const [text, setText] = useState("");
-  const send = () => text.trim() !== "" && onSend(text.trim());
+  const send = () => (optional || text.trim() !== "") && onSend(text.trim());
   return (
     <div>
       <Textarea

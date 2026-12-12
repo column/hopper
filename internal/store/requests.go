@@ -34,6 +34,9 @@ const (
 	RequestOpen      RequestState = "open"
 	RequestAnswered  RequestState = "answered"
 	RequestCancelled RequestState = "cancelled"
+	// RequestHeld is a daemon card taken off the page while the coder works,
+	// to come back once it is idle.
+	RequestHeld RequestState = "held"
 )
 
 type RaisedBy string
@@ -47,6 +50,8 @@ const (
 	EventRequestRaised    EventType = "request.raised"
 	EventRequestAnswered  EventType = "request.answered"
 	EventRequestCancelled EventType = "request.cancelled"
+	EventRequestHeld      EventType = "request.held"
+	EventRequestReleased  EventType = "request.released"
 )
 
 type Request struct {
@@ -66,6 +71,8 @@ type RequestFilter struct {
 	TaskID        string
 	Type          RequestType
 	IncludeClosed bool
+	// Held also keeps held requests, which IncludeClosed keeps too.
+	Held bool
 	// Since keeps requests raised at or after it; zero keeps all.
 	Since time.Time
 	// Unfinished keeps runs with a step still pending, approved or running.
@@ -155,7 +162,7 @@ FROM request
 WHERE
     (? = '' OR task_id = ?)
     AND (? = '' OR type = ?)
-    AND (? OR state = ?)
+    AND (? OR state = ? OR ? AND state = ?)
     AND created_at >= ?
     AND (
         NOT ?
@@ -168,7 +175,7 @@ WHERE
         )
     )
 ORDER BY created_at, rowid`,
-		filter.TaskID, filter.TaskID, filter.Type, filter.Type, filter.IncludeClosed, RequestOpen, formatTime(filter.Since),
+		filter.TaskID, filter.TaskID, filter.Type, filter.Type, filter.IncludeClosed, RequestOpen, filter.Held, RequestHeld, formatTime(filter.Since),
 		filter.Unfinished, RunPending, RunApproved, RunRunning)
 	if err != nil {
 		return nil, fmt.Errorf("query requests: %w", err)

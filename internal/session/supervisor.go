@@ -152,7 +152,7 @@ func (s *Service) wanted(ctx context.Context, t store.Task, role store.SessionRo
 			return true, nil
 		}
 		switch t.Stage {
-		case store.StageCoding, store.StageReview, store.StagePR, store.StageLanding, store.StageLanded:
+		case store.StageCoding, store.StageReview, store.StagePR, store.StageRollout, store.StageLanding, store.StageLanded:
 			return true, nil
 		}
 		return false, nil

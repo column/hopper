@@ -185,6 +185,10 @@ func TestAChangedRebaseWithTheAgentReviewOffGoesToBen(t *testing.T) {
 	if check := h.landCheck(); check.Approved || !strings.Contains(check.Message, "sent what changed to Ben") {
 		t.Fatalf("check = %+v, want it sent to Ben", check)
 	}
+	if open := h.open(); len(open) != 0 {
+		t.Fatalf("open = %+v while the coder's land messages wait; want Ben's card held", open)
+	}
+	h.coderTurn()
 	open := h.open()
 	if len(open) != 1 || open[0].Type != store.RequestReview {
 		t.Fatalf("open = %+v, want Ben's review card", open)
@@ -299,6 +303,7 @@ func TestARebaseReviewHandedToBenAlwaysRaisesHisCard(t *testing.T) {
 	h.inRebaseReview(o)
 	h.set(task.SettingBeforePR, false)
 	h.set(task.SettingAgentReview, false)
+	h.coderTurn()
 	open := h.open()
 	if len(open) != 1 || open[0].Type != store.RequestReview {
 		t.Fatalf("open = %+v, want Ben's card", open)
@@ -378,6 +383,7 @@ func TestARebaseApprovalAsksBenWhenTheTaskSaysTo(t *testing.T) {
 	if _, err := h.flow.Approve(h.ctx, rev.ID, "Fine."); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
+	h.coderTurn()
 	open := h.open()
 	if len(open) != 1 || open[0].Type != store.RequestReview {
 		t.Fatalf("open = %+v, want Ben's card", open)

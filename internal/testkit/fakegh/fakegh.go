@@ -81,6 +81,8 @@ type PR struct {
 	Reviews    []Review  `json:"reviews,omitempty"`
 	MergedAt   time.Time `json:"merged_at,omitzero"`
 	Comments   []Comment `json:"comments,omitempty"`
+	// Files are the paths the PR changes.
+	Files []string `json:"files,omitempty"`
 }
 
 func (p PR) URL() string { return fmt.Sprintf("https://github.com/%s/pull/%d", p.Repo, p.Number) }
@@ -289,6 +291,9 @@ func run(s *State, args []string) ([]byte, error) {
 	if args[0] == "api" && strings.Contains(args[1], "/actions/runs") {
 		return actions(s, args[1])
 	}
+	if m := filesPath.FindStringSubmatch(args[1]); args[0] == "api" && m != nil {
+		return prFiles(s, m[1], m[2], m[3])
+	}
 	return nil, fmt.Errorf("fakegh: unsupported command %q", args)
 }
 
@@ -299,8 +304,9 @@ type partialError struct{ out []byte }
 func (e partialError) Error() string { return forbiddenMessage }
 
 var (
-	runsPath = regexp.MustCompile(`^repos/([^/]+/[^/]+)/actions/runs\?head_sha=([0-9a-zA-Z]+)`)
-	jobsPath = regexp.MustCompile(`^repos/([^/]+/[^/]+)/actions/runs/(\d+)/jobs`)
+	filesPath = regexp.MustCompile(`^repos/([^/]+/[^/]+)/pulls/(\d+)/files\?per_page=\d+&page=(\d+)$`)
+	runsPath  = regexp.MustCompile(`^repos/([^/]+/[^/]+)/actions/runs\?head_sha=([0-9a-zA-Z]+)`)
+	jobsPath  = regexp.MustCompile(`^repos/([^/]+/[^/]+)/actions/runs/(\d+)/jobs`)
 )
 
 // actions answers the Actions runs at a head, one run per PR whose checks
@@ -448,6 +454,23 @@ func prList(s *State, flags map[string][]string) ([]byte, error) {
 		out = append(out, map[string]any{"number": p.Number, "url": p.URL(), "state": p.State, "headRefName": p.Head})
 	}
 	return json.Marshal(out)
+}
+
+// prFiles answers one page of a PR's files: the first holds them all.
+func prFiles(s *State, repo, number, page string) ([]byte, error) {
+	for _, p := range s.PRs {
+		if p.Repo != repo || strconv.Itoa(p.Number) != number {
+			continue
+		}
+		out := []map[string]string{}
+		if page == "1" {
+			for _, f := range p.Files {
+				out = append(out, map[string]string{"filename": f})
+			}
+		}
+		return json.Marshal(out)
+	}
+	return nil, fmt.Errorf("gh: Not Found (HTTP 404)")
 }
 
 func find(s *State, url string) (*PR, error) {

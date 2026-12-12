@@ -11,6 +11,8 @@ import (
 const (
 	closeCommentLimit = 800
 	keepOpenLimit     = 1000
+	// cardNoteLimit is a note for the coder on a PR card's other option.
+	cardNoteLimit = 1000
 )
 
 const (

@@ -25,10 +25,13 @@ const (
 type Stage string
 
 const (
-	StageQueued  Stage = "queued"
-	StageCoding  Stage = "coding"
-	StageReview  Stage = "review"
-	StagePR      Stage = "pr"
+	StageQueued Stage = "queued"
+	StageCoding Stage = "coding"
+	StageReview Stage = "review"
+	StagePR     Stage = "pr"
+	// StageRollout is a merged PR with work left to apply or verify; the
+	// coder's hopper done ends it.
+	StageRollout Stage = "rollout"
 	StageLanding Stage = "landing"
 	StageLanded  Stage = "landed"
 	StageClosed  Stage = "closed"
@@ -190,7 +193,11 @@ func (s *Store) GetTask(ctx context.Context, id string) (*Task, error) {
 }
 
 func (s *Store) ListTasks(ctx context.Context, filter TaskFilter) ([]Task, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	return listTasks(ctx, s.db, filter)
+}
+
+func listTasks(ctx context.Context, q querier, filter TaskFilter) ([]Task, error) {
+	rows, err := q.QueryContext(ctx, `
 SELECT `+taskColumns+`
 FROM task
 WHERE ? OR closed_at = ''

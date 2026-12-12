@@ -302,7 +302,14 @@ func (s *Service) RaiseRun(
 			Argv:   commands[i].Argv,
 		}
 	}
-	return s.raise(ctx, sessionID, store.RequestRun, &request.Run{Request: r}, runs...)
+	raised, err := s.raise(ctx, sessionID, store.RequestRun, &request.Run{Request: r}, runs...)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.store.InTx(ctx, func(tx store.Tx) error { return holdAll(ctx, tx, raised.TaskID, "the coder raised a run") }); err != nil {
+		return nil, err
+	}
+	return raised, nil
 }
 
 func (s *Service) raise(

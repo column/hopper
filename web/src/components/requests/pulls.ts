@@ -3,6 +3,7 @@
 export const maxPicks = 10;
 export const closeCommentLimit = 800;
 export const keepOpenLimit = 1000;
+export const cardNoteLimit = 1000;
 
 const login = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\/[A-Za-z0-9._-]{1,100})?$/;
 

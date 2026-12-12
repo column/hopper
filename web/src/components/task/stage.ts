@@ -22,6 +22,7 @@ export function stageChip(row: Row, now: number): Chip | null {
   if (row.kind === "chat") return null;
   if (row.kind === "plan") return planChip(row);
   const pr = row.pr;
+  if (row.stage === "rollout" && !row.closed_at) return { label: `Merged #${pr?.number ?? ""} · rolling out`, tone: "plain", href: pr?.url };
   if (pr?.state === "merged") return { label: `Merged #${pr.number}`, tone: "good", href: pr.url };
   if (row.landed_sha) return { label: row.deployed_at ? "Deployed" : `Landed ${row.landed_sha.slice(0, 7)}`, tone: "good" };
   if (row.closed_at || row.stage === "closed") return { label: "Closed", tone: "plain" };
@@ -58,6 +59,7 @@ export function statusIcon(row: Row, now: number): StatusIcon {
   const glyph = (g: StatusGlyph): StatusIcon => ({ glyph: g, tone, label });
   if (row.kind === "chat") return glyph("chat");
   if (row.kind === "plan") return glyph("plan");
+  if (row.stage === "rollout" && !row.closed_at) return glyph("pr");
   if (row.pr?.state === "merged") return glyph("merged");
   if (row.landed_sha) return glyph("landed");
   if (row.closed_at || row.stage === "closed") return glyph("closed");

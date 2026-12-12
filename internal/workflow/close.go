@@ -308,7 +308,7 @@ func (s *Service) closeTask(ctx context.Context, taskID string, o closeOptions) 
 		}); err != nil {
 			return err
 		}
-		open, err := tx.ListRequests(ctx, store.RequestFilter{TaskID: taskID})
+		open, err := tx.ListRequests(ctx, store.RequestFilter{TaskID: taskID, Held: true})
 		if err != nil {
 			return err
 		}

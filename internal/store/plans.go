@@ -94,6 +94,9 @@ type PlanSuggestion struct {
 	Reason    string    `json:"reason,omitempty"`
 	Decided   bool      `json:"decided,omitempty"`
 	DecidedBy string    `json:"decided_by,omitempty"`
+	// WokenAt is when the planner was woken for it; zero while it waits for
+	// the next wake.
+	WokenAt time.Time `json:"woken_at,omitzero"`
 }
 
 type Verdict string

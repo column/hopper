@@ -65,6 +65,7 @@ func TestAPRTheCoderLinksIsAdoptedWithItsReposPolicy(t *testing.T) {
 		t.Errorf("a second PR link replaced the first: %q", url)
 	}
 
+	r.deliverAll()
 	r.apply(openPR(func(s *pr.Status) {
 		s.Number, s.URL, s.Title = 40298, "https://github.com/column/column/pull/40298", "jpow schedule post location"
 	}))

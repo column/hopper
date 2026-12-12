@@ -17,7 +17,7 @@ import (
 // finished or dropped first. A ticket's finished code ends its turn instead,
 // and hopper takes it on to review; done is for work with nothing left for
 // hopper's flow to do. A plan moves on with ready.
-func (s *Service) Done(ctx context.Context, sessionID, summary string) (*store.Request, error) {
+func (s *Service) Done(ctx context.Context, sessionID, summary string) (*DoneResult, error) {
 	sess, err := s.mainSession(ctx, sessionID, "says the work is done")
 	if err != nil {
 		return nil, err
@@ -38,20 +38,20 @@ func (s *Service) Done(ctx context.Context, sessionID, summary string) (*store.R
 		return nil, fmt.Errorf("encode done card: %w", err)
 	}
 	var raised *store.Request
+	rolledOut := false
 	err = s.store.InTx(ctx, func(tx store.Tx) error {
-		todos, err := tx.ListTodos(ctx, t.ID)
+		if err := todosFinished(ctx, tx, t.ID); err != nil {
+			return err
+		}
+		cur, err := tx.GetTask(ctx, t.ID)
 		if err != nil {
 			return err
 		}
-		var open []string
-		for _, td := range todos {
-			if td.Open() {
-				open = append(open, fmt.Sprintf("%s (%s)", td.ID, td.Text))
-			}
-		}
-		if len(open) > 0 {
-			return validate.Errorf("%d todos are still open: %s. Finish them (`hopper todo done <id>`) or drop them (`hopper todo drop <id> --reason`) first",
-				len(open), strings.Join(open, ", "))
+		if cur.Stage == store.StageRollout {
+			// The merged PR's close card, with the retro before it, comes at
+			// the next look at the PR, as for a merge with nothing left.
+			rolledOut = true
+			return toStage(ctx, tx, t.ID, store.StagePR)
 		}
 		if err := cancelDoneCards(ctx, tx, t.ID); err != nil {
 			return err
@@ -64,8 +64,40 @@ func (s *Service) Done(ctx context.Context, sessionID, summary string) (*store.R
 	if err != nil {
 		return nil, err
 	}
+	if rolledOut {
+		slog.Info("the coder finished the rollout of a merged PR", "task", t.ID, "summary", card.Summary)
+		s.wakeIngest()
+		s.WakePlans()
+		return &DoneResult{RolledOut: true}, nil
+	}
 	slog.Info("an agent said its work is done", "task", t.ID, "kind", t.Kind, "request", raised.ID)
-	return raised, nil
+	return &DoneResult{Request: raised}, nil
+}
+
+// DoneResult is what hopper done did: raised the done card, or ended the
+// rollout of a merged PR, which brings its close card.
+type DoneResult struct {
+	*store.Request
+	RolledOut bool `json:"rolled_out,omitempty"`
+}
+
+// todosFinished refuses while a todo of the task is open.
+func todosFinished(ctx context.Context, tx store.Tx, taskID string) error {
+	todos, err := tx.ListTodos(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	var open []string
+	for _, td := range todos {
+		if td.Open() {
+			open = append(open, fmt.Sprintf("%s (%s)", td.ID, td.Text))
+		}
+	}
+	if len(open) > 0 {
+		return validate.Errorf("%d todos are still open: %s. Finish them (`hopper todo done <id>`) or drop them (`hopper todo drop <id> --reason`) first",
+			len(open), strings.Join(open, ", "))
+	}
+	return nil
 }
 
 // answerDone closes the chat or task, or sends Ben's "anything else" to its
@@ -107,7 +139,8 @@ func (s *Service) answerDone(ctx context.Context, req store.Request, a request.A
 // the agent or the agent took up something else, so neither says where
 // things stand any more; the next turn's end raises what it needs. A turn
 // hopper did not start is Ben typing to the agent, which answers the
-// questions the session left open, so their cards close too.
+// questions the session left open, so their cards close too. Ben's daemon
+// cards are held until the coder is idle again.
 func (s *Service) AfterTurnStart(ctx context.Context, sessionID string) error {
 	sess, err := s.store.GetSession(ctx, sessionID)
 	if err != nil {
@@ -121,6 +154,13 @@ func (s *Service) AfterTurnStart(ctx context.Context, sessionID string) error {
 		return err
 	}
 	return s.store.InTx(ctx, func(tx store.Tx) error {
+		why := "the coder's turn started"
+		if typed {
+			why = "Ben typed to the coder"
+		}
+		if err := holdAll(ctx, tx, sess.TaskID, why); err != nil {
+			return err
+		}
 		open, err := tx.ListRequests(ctx, store.RequestFilter{TaskID: sess.TaskID})
 		if err != nil {
 			return err

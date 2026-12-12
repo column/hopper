@@ -167,6 +167,9 @@ func (s *Service) pollPlan(ctx context.Context, t store.Task) error {
 	case store.StageFiling:
 		return s.maybeFilePlan(ctx, t)
 	case store.StageImplementing:
+		if err := s.store.InTx(ctx, func(tx store.Tx) error { return s.wakeForSuggestions(ctx, tx, t) }); err != nil {
+			return err
+		}
 		return s.followPlan(ctx, t)
 	}
 	return nil
@@ -955,9 +958,9 @@ func (s *Service) planTicketsState(ctx context.Context, t store.Task, p *store.P
 	if err != nil {
 		return nil, nil, err
 	}
-	merged, err := s.mergedTasks(ctx)
-	if err != nil {
-		return nil, nil, err
+	merged := map[string]bool{}
+	for _, c := range children {
+		merged[c.task.ID] = c.pr != nil && c.pr.State == store.PRMerged
 	}
 	finished := map[string]bool{}
 	for _, ft := range p.Filed {
@@ -965,7 +968,8 @@ func (s *Service) planTicketsState(ctx context.Context, t store.Task, p *store.P
 	}
 	for _, c := range children {
 		id := cmp.Or(c.task.Ticket, c.task.ID)
-		if settled(c.task, merged) || finished[c.task.Ticket] {
+		// Linear may call a ticket done at merge, before its rollout.
+		if settled(c.task, merged) || finished[c.task.Ticket] && c.task.Stage != store.StageRollout {
 			ended = append(ended, id)
 		} else {
 			open = append(open, id)
@@ -1015,21 +1019,10 @@ func finishedType(stateType string) string {
 	return ""
 }
 
-func (s *Service) mergedTasks(ctx context.Context) (map[string]bool, error) {
-	prs, err := s.store.ListPRs(ctx)
-	if err != nil {
-		return nil, err
-	}
-	merged := map[string]bool{}
-	for _, p := range prs {
-		merged[p.TaskID] = p.State == store.PRMerged
-	}
-	return merged, nil
-}
-
-// settled reports whether a task's work is over: landed, merged or closed.
+// settled reports whether a task's work is over: landed, merged with no
+// rollout left, or closed.
 func settled(t store.Task, merged map[string]bool) bool {
-	return t.Stage == store.StageLanded || t.Stage == store.StageClosed || merged[t.ID]
+	return t.Stage == store.StageLanded || t.Stage == store.StageClosed || merged[t.ID] && t.Stage != store.StageRollout
 }
 
 // childrenInLinear is every ticket under the plan's ticket in Linear. read
@@ -1165,7 +1158,7 @@ func (s *Service) planChildren(ctx context.Context, t store.Task) ([]planChild, 
 		return nil, nil
 	}
 	parentID := parents[i].ID
-	tasks, err := s.store.ListTasks(ctx, store.TaskFilter{IncludeClosed: true})
+	tasks, prs, err := s.store.ListTasksWithPRs(ctx, store.TaskFilter{IncludeClosed: true})
 	if err != nil {
 		return nil, err
 	}
@@ -1175,11 +1168,9 @@ func (s *Service) planChildren(ctx context.Context, t store.Task) ([]planChild, 
 			continue
 		}
 		c := planChild{task: tk}
-		p, err := s.store.GetPR(ctx, tk.ID)
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			return nil, err
+		if p, ok := prs[tk.ID]; ok {
+			c.pr = &p
 		}
-		c.pr = p
 		waits, err := s.store.ListWaits(ctx, store.WaitFilter{TaskID: tk.ID})
 		if err != nil {
 			return nil, err

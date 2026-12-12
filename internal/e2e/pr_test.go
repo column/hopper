@@ -30,6 +30,15 @@ gh pr create --title "Rename x to y" --body "Renames x to y."`}},
 	}}
 }
 
+// rollout is the coder taking the rollout message after its PR merged with
+// a todo open: it finishes its todos and says it is done.
+func rollout() fakeagent.Rule {
+	return fakeagent.Rule{When: "PR #", Has: "merged, but rollout is left", Steps: []fakeagent.Step{
+		{Run: []string{"sh", "-c", `for id in $(hopper todo ls | grep '^\[ \]' | grep -o 'todo_[A-Za-z0-9]*'); do hopper todo done "$id" || exit 1; done`}},
+		{Hopper: []string{"done", "--summary", "Rolled out"}},
+	}}
+}
+
 // prCard is a request as the task page reads it, with the fields of the PR
 // cards and of daemon questions.
 type prCard struct {
@@ -152,7 +161,7 @@ func todoToMerged(t *testing.T, coder fakeagent.Dialect) {
 		agents = "agents:\n  coder: {harness: codex}\n"
 	}
 	d := startDaemonWith(t, setup{
-		rules:  append([]fakeagent.Rule{openPR("Use the `pr` skill for Linear issue ENG-2")}, beforePRRules()...),
+		rules:  append([]fakeagent.Rule{openPR("Use the `pr` skill for Linear issue ENG-2"), rollout()}, beforePRRules()...),
 		config: prConfig(worktrees, origin.Clone, agents),
 		args:   []string{"--linear-url", linear.URL()},
 		env:    []string{"LINEAR_API_KEY=lin_api_fake"},
@@ -224,6 +233,11 @@ func todoToMerged(t *testing.T, coder fakeagent.Dialect) {
 	}
 	d.answer(task, merge, map[string]any{"option": 1})
 
+	// "Wait for review" is still open at the merge: the task rolls out, and
+	// the close card comes once the coder says it is done.
+	d.waitForEvent("the task rolls out", func(e event) bool {
+		return e.Type == "task.updated" && e.Task == task && e.field("stage") == "rollout"
+	})
 	closeCard := d.prCardOf(task, "close", "")
 	if github.State().PRs[0].State != "MERGED" {
 		t.Errorf("PR state = %s, want MERGED", github.State().PRs[0].State)

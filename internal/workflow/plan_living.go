@@ -38,9 +38,8 @@ type Suggestion struct {
 	Why       string
 }
 
-// Suggest records a child's proposal on its plan and wakes the planner. One
-// wake waits for the planner at a time, so suggestions made before it reads
-// them arrive together.
+// Suggest records a child's proposal on its plan and wakes the planner, at
+// once or with the next batch (see wakeForSuggestions).
 func (s *Service) Suggest(ctx context.Context, sg Suggestion) (*store.PlanSuggestion, error) {
 	sg.What, sg.Why, sg.Ticket = strings.TrimSpace(sg.What), strings.TrimSpace(sg.Why), strings.ToUpper(strings.TrimSpace(sg.Ticket))
 	if err := validate.Text("what", sg.What, maxSuggestLength); err != nil {
@@ -94,7 +93,7 @@ func (s *Service) Suggest(ctx context.Context, sg Suggestion) (*store.PlanSugges
 		}); err != nil {
 			return err
 		}
-		return s.wakePlanner(ctx, tx, pl.ID, MessagePlanSuggested, planSuggested(pl.Ticket, p.Auto))
+		return s.wakeForSuggestions(ctx, tx, *pl)
 	})
 	if err != nil {
 		return nil, err
@@ -119,6 +118,92 @@ func summaryLine(s string) string {
 		return string(r[:119]) + "…"
 	}
 	return s
+}
+
+// suggestionWakeEvery is the least time between two wakes of a planner for
+// suggestions, so that a burst of them is one revision, not one each.
+const suggestionWakeEvery = 15 * time.Minute
+
+// wakeForSuggestions wakes the planner for the suggestions it has not been
+// woken for: at most once every suggestionWakeEvery since the last wake it
+// was given, not while its revision card is open, since the planner could
+// not bring Ben another, and only when it is idle with nothing queued. The
+// outbox holds a queued wake back while a revision is open too. Suggestions
+// made while a wake waits join it; the plans loop calls this again, so those
+// held back join the next.
+func (s *Service) wakeForSuggestions(ctx context.Context, tx store.Tx, pl store.Task) error {
+	p, err := tx.GetPlan(ctx, pl.ID)
+	if err != nil {
+		return err
+	}
+	waiting := 0
+	for _, sg := range p.Suggestions {
+		if !sg.Decided && sg.WokenAt.IsZero() {
+			waiting++
+		}
+	}
+	if waiting == 0 {
+		return nil
+	}
+	wakes, err := tx.ListMessages(ctx, store.MessageFilter{TaskID: pl.ID, Role: store.SessionRoleMain, Kind: MessagePlanSuggested})
+	if err != nil {
+		return err
+	}
+	var last time.Time
+	queued := false
+	for _, m := range wakes {
+		switch {
+		case m.State == store.MessagePending:
+			queued = true
+		case m.State == store.MessageDelivered && m.DeliveredAt.After(last):
+			last = m.DeliveredAt
+		}
+	}
+	now := s.now()
+	stamp := func() error {
+		_, err := tx.UpdatePlan(ctx, pl.ID, "", func(p *store.Plan) error {
+			for i, sg := range p.Suggestions {
+				if !sg.Decided && sg.WokenAt.IsZero() {
+					p.Suggestions[i].WokenAt = now
+				}
+			}
+			return nil
+		})
+		return err
+	}
+	if queued {
+		// They join the wake still waiting for the planner.
+		return stamp()
+	}
+	if !last.IsZero() && now.Sub(last) < suggestionWakeEvery {
+		return nil
+	}
+	cards, err := tx.ListRequests(ctx, store.RequestFilter{TaskID: pl.ID, Type: store.RequestReview})
+	if err != nil {
+		return err
+	}
+	if revisionOpen(cards) {
+		return nil
+	}
+	if busy, err := coderBusy(ctx, tx, pl.ID); err != nil || busy {
+		return err
+	}
+	if err := stamp(); err != nil {
+		return err
+	}
+	slog.Info("woke the planner for suggestions", "plan", pl.ID, "suggestions", waiting)
+	return s.wakePlanner(ctx, tx, pl.ID, MessagePlanSuggested, planSuggested(pl.Ticket, p.Auto))
+}
+
+// revisionOpen reports whether one of the plan's open cards is its revision.
+func revisionOpen(cards []store.Request) bool {
+	for _, r := range cards {
+		var rv request.Review
+		if r.State == store.RequestOpen && json.Unmarshal(r.Payload, &rv) == nil && rv.Stage == request.StageRevision {
+			return true
+		}
+	}
+	return false
 }
 
 // wakePlanner queues a message of kind for the planner, unless one of that

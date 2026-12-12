@@ -19,6 +19,7 @@ test("a ticket's task says where its work is", () => {
   assert.equal(label(ticket({ task_id: "t", stage: "closed", closed: true, landed_sha: "abc" })), "Landed");
   assert.equal(label(ticket({ task_id: "t", stage: "closed", closed: true })), "Dropped");
   assert.equal(label(ticket({ task_id: "t", stage: "implementing" })), "Implementing");
+  assert.deepEqual(ticketStatus(ticket({ task_id: "t", stage: "rollout", pr_number: 12, pr_state: "merged", finished: "completed" })), { label: "Rolling out #12", tone: "plain" });
 });
 
 test("a ticket finished in Linear says so over its task's stage", () => {

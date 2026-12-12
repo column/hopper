@@ -245,6 +245,39 @@ func stateOf(s string) State {
 	return Open
 }
 
+// filesPerPage is GitHub's largest page of a PR's files.
+const filesPerPage = 100
+
+// Files are the paths PR number of repo ("owner/name") changes, as GitHub
+// has them: its whole diff, whatever branch or fork it came from. GitHub
+// lists at most 3000.
+func Files(ctx context.Context, g gh.Runner, repo string, number int) ([]string, error) {
+	var files []string
+	for page := 1; ; page++ {
+		path := fmt.Sprintf("repos/%s/pulls/%d/files?per_page=%d&page=%d", repo, number, filesPerPage, page)
+		out, err := g.Run(ctx, "", "api", path)
+		if err != nil {
+			return nil, err
+		}
+		var batch []struct {
+			Filename         string `json:"filename"`
+			PreviousFilename string `json:"previous_filename"`
+		}
+		if err := json.Unmarshal(out, &batch); err != nil {
+			return nil, fmt.Errorf("parse the files of %s#%d: %w", repo, number, err)
+		}
+		for _, f := range batch {
+			files = append(files, f.Filename)
+			if f.PreviousFilename != "" {
+				files = append(files, f.PreviousFilename)
+			}
+		}
+		if len(batch) < filesPerPage {
+			return files, nil
+		}
+	}
+}
+
 // RequestReviewers asks logins (users, or org/team) to review the PR at url.
 func RequestReviewers(ctx context.Context, g gh.Runner, url string, logins []string) error {
 	if len(logins) == 0 {

@@ -35,6 +35,7 @@ func TestInAutoModeThePlannerFilesAnAcceptedTicketWithoutACard(t *testing.T) {
 	if msgs := l.pending(l.plan.ID, MessagePlanAuto); len(msgs) != 1 || !strings.Contains(msgs[0].Body, "auto mode on") {
 		t.Fatalf("the planner was told %+v", msgs)
 	}
+	l.plannerRead()
 	if _, err := l.flow.Suggest(l.ctx, Suggestion{SessionID: sess.ID, What: "Cache the widgets", Why: "Reads are slow"}); err != nil {
 		t.Fatal(err)
 	}

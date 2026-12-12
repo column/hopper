@@ -97,6 +97,9 @@ func (s *Service) Deliver(ctx context.Context) error {
 	if pending, err = s.unpaused(ctx, pending); err != nil {
 		return err
 	}
+	if pending, err = s.withoutHeldWakes(ctx, pending); err != nil {
+		return err
+	}
 	var (
 		wg   sync.WaitGroup
 		mu   sync.Mutex
@@ -138,6 +141,30 @@ func (s *Service) unpaused(ctx context.Context, pending []store.Message) ([]stor
 	return slices.DeleteFunc(pending, func(m store.Message) bool {
 		t, ok := paused[m.TaskID]
 		return ok && heldByPause(t, &m)
+	}), nil
+}
+
+// withoutHeldWakes leaves out a planner's wake for suggestions while its
+// plan's revision card is open: the planner could not bring Ben another, and
+// the wake waits for his answer. Checked here, at delivery, since the planner
+// may raise the revision after the wake was queued. Other messages go ahead.
+func (s *Service) withoutHeldWakes(ctx context.Context, pending []store.Message) ([]store.Message, error) {
+	revising := map[string]bool{}
+	for _, m := range pending {
+		if m.Kind != MessagePlanSuggested {
+			continue
+		}
+		if _, seen := revising[m.TaskID]; seen {
+			continue
+		}
+		cards, err := s.store.ListRequests(ctx, store.RequestFilter{TaskID: m.TaskID, Type: store.RequestReview})
+		if err != nil {
+			return nil, err
+		}
+		revising[m.TaskID] = revisionOpen(cards)
+	}
+	return slices.DeleteFunc(pending, func(m store.Message) bool {
+		return m.Kind == MessagePlanSuggested && revising[m.TaskID]
 	}), nil
 }
 
@@ -191,6 +218,9 @@ func (s *Service) stillNext(ctx context.Context, m *store.Message) (bool, error)
 		return false, err
 	}
 	pending = slices.DeleteFunc(pending, func(p store.Message) bool { return heldByPause(t, &p) })
+	if pending, err = s.withoutHeldWakes(ctx, pending); err != nil {
+		return false, err
+	}
 	next := nextMessages(pending)
 	if len(next) == 1 && next[0].ID == m.ID {
 		return true, nil

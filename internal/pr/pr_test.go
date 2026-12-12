@@ -3,6 +3,7 @@ package pr
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -335,5 +336,36 @@ func TestSuggest(t *testing.T) {
 	}
 	if !slices.Equal(got, []string{"api-owner"}) {
 		t.Errorf("Suggest = %v, want the api owner but not the author", got)
+	}
+}
+
+// TestFilesReadsEveryPage: a PR's files come a page of 100 at a time, with a
+// rename's old path too.
+func TestFilesReadsEveryPage(t *testing.T) {
+	page := func(from, n int) []byte {
+		var fs []string
+		for i := range n {
+			fs = append(fs, fmt.Sprintf(`{"filename":"f%d"}`, from+i))
+		}
+		return []byte("[" + strings.Join(fs, ",") + "]")
+	}
+	f := &fakeRunner{answer: func(args []string) ([]byte, error) {
+		switch args[1] {
+		case "repos/column/hopper/pulls/7/files?per_page=100&page=1":
+			return page(0, 100), nil
+		case "repos/column/hopper/pulls/7/files?per_page=100&page=2":
+			return []byte(`[{"filename":"terraform/new.tf","previous_filename":"terraform/old.tf"}]`), nil
+		}
+		return nil, fmt.Errorf("unexpected %q", args)
+	}}
+	files, err := Files(context.Background(), f, "column/hopper", 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 102 || files[99] != "f99" || !slices.Equal(files[100:], []string{"terraform/new.tf", "terraform/old.tf"}) {
+		t.Errorf("files = %d, ending %q", len(files), files[98:])
+	}
+	if len(f.calls) != 2 {
+		t.Errorf("calls = %q", f.calls)
 	}
 }

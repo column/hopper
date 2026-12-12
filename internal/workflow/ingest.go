@@ -282,7 +282,7 @@ func (s *Service) ApplyIssues(ctx context.Context, seen Seen) error {
 			errs = append(errs, fmt.Errorf("rename parent %s: %w", parent.ID, err))
 		}
 	}
-	tasks, err := s.store.ListTasks(ctx, store.TaskFilter{IncludeClosed: true})
+	tasks, prs, err := s.store.ListTasksWithPRs(ctx, store.TaskFilter{IncludeClosed: true})
 	if err != nil {
 		return errors.Join(append(errs, err)...)
 	}
@@ -292,20 +292,16 @@ func (s *Service) ApplyIssues(ctx context.Context, seen Seen) error {
 			byTicket[t.Ticket] = t
 		}
 	}
-	prs, err := s.store.ListPRs(ctx)
-	if err != nil {
-		return errors.Join(append(errs, err)...)
-	}
 	merged := map[string]bool{}
-	for _, p := range prs {
-		merged[p.TaskID] = p.State == store.PRMerged
+	for id, p := range prs {
+		merged[id] = p.State == store.PRMerged
 	}
 	open := func(ticket string) linear.Work {
 		t, ok := byTicket[ticket]
 		switch {
 		case !ok:
 			return linear.WorkNone
-		case merged[t.ID] || t.Stage == store.StageLanded:
+		case merged[t.ID] && t.Stage != store.StageRollout || t.Stage == store.StageLanded:
 			return linear.WorkMerged
 		case t.Stage != store.StageClosed:
 			return linear.WorkOpen

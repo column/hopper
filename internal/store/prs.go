@@ -66,7 +66,37 @@ func (tx Tx) GetPR(ctx context.Context, taskID string) (*PR, error) {
 
 // ListPRs returns every PR hopper has read, by task.
 func (s *Store) ListPRs(ctx context.Context) ([]PR, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	return listPRs(ctx, s.db)
+}
+
+// ListTasksWithPRs reads the tasks filter lists and every task's PR, by task
+// ID, at one moment: a PR's merge and the stage it moves its task to are
+// written together, so one is never seen without the other.
+func (s *Store) ListTasksWithPRs(ctx context.Context, filter TaskFilter) ([]Task, map[string]PR, error) {
+	var (
+		tasks []Task
+		prs   []PR
+	)
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		if tasks, err = listTasks(ctx, tx, filter); err != nil {
+			return err
+		}
+		prs, err = listPRs(ctx, tx)
+		return err
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	byTask := make(map[string]PR, len(prs))
+	for _, p := range prs {
+		byTask[p.TaskID] = p
+	}
+	return tasks, byTask, nil
+}
+
+func listPRs(ctx context.Context, q querier) ([]PR, error) {
+	rows, err := q.QueryContext(ctx, `
 SELECT `+prColumns+`
 FROM pr
 ORDER BY task_id`)

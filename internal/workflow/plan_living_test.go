@@ -2,11 +2,13 @@ package workflow
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/column/hopper/internal/plan"
 	"github.com/column/hopper/internal/request"
@@ -50,7 +52,26 @@ func newLivingPlan(t *testing.T) *livingPlan {
 		t.Fatal(err)
 	}
 	parent := parents[slices.IndexFunc(parents, func(pa store.Parent) bool { return pa.Ticket == p.Ticket })]
-	return &livingPlan{startRig: r, fake: fake, plan: p, planner: sess, parent: parent.ID, tickets: view.Tickets}
+	l := &livingPlan{startRig: r, fake: fake, plan: p, planner: sess, parent: parent.ID, tickets: view.Tickets}
+	l.plannerRead()
+	return l
+}
+
+// plannerRead has the planner read every message waiting for it.
+func (l *livingPlan) plannerRead() {
+	l.t.Helper()
+	msgs, err := l.store.ListMessages(l.ctx, store.MessageFilter{TaskID: l.plan.ID, State: store.MessagePending})
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	for _, m := range msgs {
+		if _, err := l.store.UpdateMessage(l.ctx, m.ID, store.EventMessageDelivered, func(m *store.Message) error {
+			m.State = store.MessageDelivered
+			return nil
+		}); err != nil {
+			l.t.Fatal(err)
+		}
+	}
 }
 
 // child makes the task of the plan's ticket i, in stage, with an idle
@@ -409,6 +430,144 @@ func TestALandedTicketUnblocksTheNextBeforeItsCloseCard(t *testing.T) {
 	l.setStage(schema.ID, store.StageLanded)
 	if waits := blockedBy(); len(waits) != 0 {
 		t.Errorf("after its blocker landed on main, with Linear still In Progress: %+v", waits)
+	}
+}
+
+// TestSuggestionsWakeThePlannerInBatches: a burst of suggestions is one
+// wake; one after it waits until 15 minutes after the planner was given that
+// wake, however late it was delivered; a wake queued before the planner
+// raised its revision is held at delivery until Ben answers it, and one
+// while the revision card is open is not queued.
+func TestSuggestionsWakeThePlannerInBatches(t *testing.T) {
+	t.Parallel()
+	l := newLivingPlan(t)
+	_, sess := l.child(0, store.StageCoding)
+	suggest := func(what string) {
+		t.Helper()
+		if _, err := l.flow.Suggest(l.ctx, Suggestion{SessionID: sess.ID, What: what, Why: "x"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wakes := func(state store.MessageState) int {
+		t.Helper()
+		msgs, err := l.store.ListMessages(l.ctx, store.MessageFilter{TaskID: l.plan.ID, Kind: MessagePlanSuggested, State: state})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(msgs)
+	}
+	if _, err := l.store.UpdateSession(l.ctx, l.planner.ID, store.EventSessionStarted, func(s *store.Session) error {
+		s.TmuxName, s.NativeID, s.TurnState = "tmux-planner", "native-planner", store.TurnIdle
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	deliver := func() {
+		t.Helper()
+		if err := l.flow.Deliver(l.ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 5 {
+		suggest(fmt.Sprintf("idea %d", i))
+		l.now = l.now.Add(10 * time.Second)
+	}
+	if n := wakes(""); n != 1 {
+		t.Fatalf("five suggestions in a minute woke the planner %d times", n)
+	}
+
+	// The first wake reaches the planner 14 minutes after it was queued.
+	l.now = l.now.Add(14 * time.Minute)
+	deliver()
+	if n := wakes(store.MessageDelivered); n != 1 {
+		t.Fatalf("delivered wakes = %d, want 1", n)
+	}
+	suggest("a sixth, after the planner read the first")
+	l.now = l.now.Add(2 * time.Minute)
+	l.pollPlans()
+	if n := wakes(""); n != 1 {
+		t.Fatalf("woke again %d times, 16 minutes after the first was queued but 2 after it was read", n)
+	}
+	l.now = l.now.Add(13 * time.Minute)
+	l.pollPlans()
+	if n := wakes(store.MessagePending); n != 1 {
+		t.Fatalf("pending wakes = %d; want the sixth's 15 minutes after the first was read", n)
+	}
+
+	// Before that wake is delivered, Ben's turn has the planner raise its
+	// revision: the wake waits for his answer.
+	doc := l.showDoc("PLAN-2.md", "# Widgets\n\n## Changelog\n\n- sg-1 to sg-6: none taken.\n")
+	card, err := l.flow.ReadyFor(l.ctx, ReadyCall{SessionID: l.planner.ID, Stage: request.StageRevision, Summary: "None taken", DocID: doc,
+		Answers: []string{"sg-1", "sg-2", "sg-3", "sg-4", "sg-5", "sg-6"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deliver()
+	if n := wakes(store.MessagePending); n != 1 {
+		t.Fatalf("pending wakes = %d with the revision card open; want the wake held", n)
+	}
+	suggest("one while the revision card is up")
+	l.now = l.now.Add(time.Hour)
+	l.pollPlans()
+	if n := wakes(""); n != 2 {
+		t.Fatalf("wakes = %d while the revision card was open; want no new one", n)
+	}
+	l.approve(card)
+	deliver()
+	if n := wakes(store.MessageDelivered); n != 2 {
+		t.Fatalf("delivered wakes = %d once Ben answered the revision; want the held one", n)
+	}
+}
+
+// TestAMergedTicketInRolloutStillBlocksTheNext: a merge with rollout left
+// does not settle the ticket, whatever Linear says, until the coder's
+// hopper done moves it on.
+func TestAMergedTicketInRolloutStillBlocksTheNext(t *testing.T) {
+	t.Parallel()
+	l := newLivingPlan(t)
+	schema, _ := l.child(0, store.StageCoding)
+	api, _ := l.child(1, store.StageQueued)
+	l.fake.SetState(l.tickets[0].Identifier, "Done")
+	l.fake.SetState(l.tickets[1].Identifier, "Todo")
+	if err := l.store.InTx(l.ctx, func(tx store.Tx) error {
+		_, err := tx.SavePR(l.ctx, store.PR{TaskID: schema.ID, Number: 7, URL: "https://github.com/column/hopper/pull/7", State: store.PRMerged})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	l.setStage(schema.ID, store.StageRollout)
+	blockedBy := func() []store.Wait {
+		t.Helper()
+		parent, err := l.store.GetParent(l.ctx, l.parent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lp, issues, err := l.flow.linear.IssueChildren(l.ctx, l.plan.Ticket, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := l.flow.ApplyIssues(l.ctx, Seen{Parent: *parent, Linear: lp, Issues: issues}); err != nil {
+			t.Fatal(err)
+		}
+		waits, err := l.store.ListWaits(l.ctx, store.WaitFilter{TaskID: api.ID, Kind: store.WaitBlockedBy})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return waits
+	}
+	if waits := blockedBy(); len(waits) != 1 || waits[0].Key != l.tickets[0].Identifier {
+		t.Fatalf("while its blocker rolls out: %+v", waits)
+	}
+	p, err := l.store.GetPlan(l.ctx, l.plan.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ended, err := l.flow.planTicketsState(l.ctx, *l.plan, p); err != nil || slices.Contains(ended, l.tickets[0].Identifier) {
+		t.Errorf("ended = %v, %v; a ticket rolling out is not ended", ended, err)
+	}
+	l.setStage(schema.ID, store.StagePR)
+	if waits := blockedBy(); len(waits) != 0 {
+		t.Errorf("after its rollout: %+v", waits)
 	}
 }
 

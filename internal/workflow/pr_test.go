@@ -3,6 +3,7 @@ package workflow
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"slices"
@@ -26,6 +27,8 @@ type recordingGH struct {
 	list string
 	// members is what reading a team's members prints.
 	members string
+	// files are the paths the PR changes.
+	files []string
 }
 
 func (g *recordingGH) Run(_ context.Context, _ string, args ...string) ([]byte, error) {
@@ -38,6 +41,13 @@ func (g *recordingGH) Run(_ context.Context, _ string, args ...string) ([]byte, 
 	}
 	if len(args) > 1 && args[0] == "api" && strings.Contains(args[1], "/teams/") {
 		return []byte(cmp.Or(g.members, "[]")), nil
+	}
+	if len(args) > 1 && args[0] == "api" && strings.Contains(args[1], "/files?") {
+		out := []map[string]string{}
+		for _, f := range g.files {
+			out = append(out, map[string]string{"filename": f})
+		}
+		return json.Marshal(out)
 	}
 	return nil, nil
 }
@@ -82,6 +92,8 @@ func newPRRig(t *testing.T, repo string) *prRig {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// The coder took its kickoff and is idle, as it is once it opened the PR.
+	r.deliverAll()
 	return r
 }
 
@@ -238,6 +250,98 @@ func TestThePRIsFollowedFromCIToMerge(t *testing.T) {
 	p, err := r.store.GetPR(r.ctx, r.task.ID)
 	if err != nil || p.State != store.PRMerged || !slices.Equal(p.Reviewers, []string{pr.ReviewbotLogin, "alice"}) {
 		t.Errorf("pr = %+v, %v", p, err)
+	}
+}
+
+// TestAMergeWithRolloutLeftWaitsForDone: a PR merged while the brief has
+// an open todo moves the task to rollout, with a message to the coder and no
+// retro or close card; once the todos are done, hopper done moves it on and
+// the next look raises the retro and then the close card.
+func TestAMergeWithRolloutLeftWaitsForDone(t *testing.T) {
+	t.Parallel()
+	r := newPRRig(t, "reviewers: skip")
+	sess := r.sessionOf(r.task.ID)
+	todo, err := r.flow.AddTodo(r.ctx, sess, "Apply the WAF rules", store.TodoNotStarted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged := openPR(func(s *pr.Status) { s.State = pr.Merged })
+	r.apply(merged)
+	if got := r.task0(r.task.ID); got.Stage != store.StageRollout {
+		t.Fatalf("stage = %s, want rollout", got.Stage)
+	}
+	if open := r.open(); len(open) != 0 {
+		t.Errorf("open = %+v, want no close card in rollout", open)
+	}
+	msgs, err := r.store.ListMessages(r.ctx, store.MessageFilter{TaskID: r.task.ID, Kind: MessageRollout})
+	if err != nil || len(msgs) != 1 || !strings.Contains(msgs[0].Body, "rollout is left: open todos (Apply the WAF rules)") {
+		t.Fatalf("rollout messages = %+v, %v", msgs, err)
+	}
+	if retros, err := r.store.ListMessages(r.ctx, store.MessageFilter{TaskID: r.task.ID, Kind: MessageRetro}); err != nil || len(retros) != 0 {
+		t.Errorf("retro asked at the merge: %+v, %v", retros, err)
+	}
+	r.deliverAll()
+	r.apply(merged)
+	if got := r.task0(r.task.ID); got.Stage != store.StageRollout || len(r.open()) != 0 {
+		t.Errorf("a later look moved it on: %s, %+v", got.Stage, r.open())
+	}
+	if _, err := r.flow.Done(r.ctx, sess, "Applied."); !errors.Is(err, validate.ErrInvalid) {
+		t.Fatalf("done with a todo open: %v", err)
+	}
+	if _, err := r.flow.FinishTodo(r.ctx, sess, todo.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	res, err := r.flow.Done(r.ctx, sess, "Applied.")
+	if err != nil || !res.RolledOut || res.Request != nil {
+		t.Fatalf("done = %+v, %v; want the rollout ended and no done card", res, err)
+	}
+	if got := r.task0(r.task.ID); got.Stage != store.StagePR {
+		t.Errorf("stage after done = %s, want pr", got.Stage)
+	}
+	r.apply(merged)
+	takeRetro(t, r.store, r.flow, r.task.ID, nil)
+	if c := payloadOf[request.Close](t, r.only(store.RequestClose)); c.PR.Number != 7 {
+		t.Errorf("close card = %+v", c)
+	}
+}
+
+// TestAMergeChangingTerraformWaitsForDone: with no todo open, a PR whose
+// diff has a terraform directory still has its apply left.
+func TestAMergeChangingTerraformWaitsForDone(t *testing.T) {
+	t.Parallel()
+	r := newPRRig(t, "reviewers: skip")
+	// GitHub's list of the PR's files is what counts, not the worktree:
+	// an adopted PR's branch may never have been checked out here.
+	r.gh.files = []string{"README.md", "infra/terraform/waf/main.tf"}
+	r.gh.fail = "/files?"
+	merged := openPR(func(s *pr.Status) { s.State = pr.Merged })
+	if err := r.flow.ApplyPR(r.ctx, r.task.ID, merged); err == nil {
+		t.Fatal("a merge whose files GitHub would not list was applied")
+	}
+	if got := r.task0(r.task.ID); got.Stage != store.StagePR {
+		t.Fatalf("stage = %s after the files failed, want pr", got.Stage)
+	}
+	if p, err := r.store.GetPR(r.ctx, r.task.ID); err == nil && p.State == store.PRMerged {
+		t.Fatal("the merge was recorded though its files were not read; the next look would not retry")
+	}
+	r.gh.fail = ""
+	r.apply(merged)
+	if got := r.task0(r.task.ID); got.Stage != store.StageRollout {
+		t.Fatalf("stage = %s, want rollout", got.Stage)
+	}
+	msgs, err := r.store.ListMessages(r.ctx, store.MessageFilter{TaskID: r.task.ID, Kind: MessageRollout})
+	if err != nil || len(msgs) != 1 || !strings.Contains(msgs[0].Body, "infra/terraform/waf/main.tf") {
+		t.Fatalf("rollout messages = %+v, %v", msgs, err)
+	}
+	if close := r.open(); len(close) != 0 {
+		t.Errorf("cards in rollout: %+v", close)
+	}
+}
+
+func TestTerraformFiles(t *testing.T) {
+	got := terraformFiles([]string{"terraform/a.tf", "infra/terraform/b.tf", "terraform.md", "docs/terraformish/c", "terraform"})
+	if want := []string{"terraform/a.tf", "infra/terraform/b.tf"}; !slices.Equal(got, want) {
+		t.Errorf("terraformFiles = %q, want %q", got, want)
 	}
 }
 
@@ -436,7 +540,51 @@ func TestKeepOpenNeedsAReasonAndDoesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := r.task0(r.task.ID); got.Stage != store.StagePR || len(r.stopped) != 0 || len(r.linear.Posted()) != 0 {
-		t.Errorf("keep open did something: %+v, stopped %v", got, r.stopped)
+		t.Errorf("keep open closed something: %+v, stopped %v", got, r.stopped)
+	}
+}
+
+// TestBensNoteOnAPRCardReachesTheCoder: text on an option hopper does not
+// act on goes to the coder as a message, for the close, merge and reviewers
+// cards alike; an option with no text sends nothing.
+func TestBensNoteOnAPRCardReachesTheCoder(t *testing.T) {
+	t.Parallel()
+	r := newPRRig(t, "")
+	r.apply(openPR(nil))
+	if err := r.answer(r.only(store.RequestReviewers).ID, request.Answer{Option: request.OptionNoReviewers, Text: "Fix the flaky test first."}); err != nil {
+		t.Fatal(err)
+	}
+	r.deliverAll()
+	clean := func(s *pr.Status) { s.CI, s.MergeState, s.ReviewDecision = pr.CIPassing, "CLEAN", "APPROVED" }
+	r.apply(openPR(clean))
+	if err := r.answer(r.only(store.RequestMerge).ID, request.Answer{Option: request.OptionNotYet, Text: "Did you check the logs?"}); err != nil {
+		t.Fatal(err)
+	}
+	r.deliverAll()
+	r.apply(openPR(func(s *pr.Status) { clean(s); s.HeadSHA = "def" }))
+	if err := r.answer(r.only(store.RequestMerge).ID, request.Answer{Option: request.OptionNotYet}); err != nil {
+		t.Fatal(err)
+	}
+	r.apply(openPR(func(s *pr.Status) { s.State, s.HeadSHA = pr.Merged, "def" }))
+	takeRetro(t, r.store, r.flow, r.task.ID, nil)
+	if err := r.answer(r.only(store.RequestClose).ID, request.Answer{Option: request.OptionKeepOpen, Text: "Do we need to apply?"}); err != nil {
+		t.Fatal(err)
+	}
+	msgs, err := r.store.ListMessages(r.ctx, store.MessageFilter{TaskID: r.task.ID, Kind: MessageCardNote})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, m := range msgs {
+		got = append(got, m.Body)
+	}
+	want := []string{
+		`Ben answered hopper's card "Pick reviewers for PR #7" with "Nobody for now", and wrote for you: Fix the flaky test first.`,
+		`Ben answered hopper's card "Merge PR #7?" with "Not yet", and wrote for you: Did you check the logs?`,
+		`Ben answered hopper's card "Close ENG-1: PR #7 merged" with "Keep open", and wrote for you: Do we need to apply?`,
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("notes to the coder =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
 

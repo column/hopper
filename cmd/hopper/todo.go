@@ -115,7 +115,7 @@ var doneCmd = &cobra.Command{
 	Long: "Raise the card \"All done. Anything else?\" for this chat or task, with a --summary of what it did, then end your turn. " +
 		"Every todo must be done or dropped first. Ben closes it from the card, or what he writes comes to you as his next message. " +
 		"On a ticket, finished code needs only the end of your turn, which takes it on to review; done is for a task with nothing left for that flow, " +
-		"such as one whose work is already on main or needed no change. A plan moves on with hopper ready.",
+		"such as one whose work is already on main or needed no change. After a merge that left rollout, done ends it and brings the close card. A plan moves on with hopper ready.",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		summary, _ := cmd.Flags().GetString("summary")
@@ -127,9 +127,16 @@ var doneCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		var r store.Request
+		var r struct {
+			ID        string `json:"id"`
+			RolledOut bool   `json:"rolled_out"`
+		}
 		if err := c.Call(cmd.Context(), "task.done", map[string]any{"session_id": sessionID, "summary": summary}, &r); err != nil {
 			return err
+		}
+		if r.RolledOut {
+			fmt.Println("Rollout done. hopper asks for the retro, then raises the close card for Ben. End your turn now.")
+			return nil
 		}
 		fmt.Printf("Raised %s: All done. Anything else? End your turn now; Ben's answer arrives as your next message, or he closes it.\n", r.ID)
 		return nil

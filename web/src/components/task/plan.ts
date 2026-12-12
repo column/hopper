@@ -5,6 +5,7 @@ import type { ChipTone } from "./stage";
 // state in Linear once finished there, or why it has no task yet.
 export function ticketStatus(t: PlanTicket): { label: string; tone: ChipTone } {
   if (t.landed_sha) return { label: "Landed", tone: "good" };
+  if (t.stage === "rollout" && !t.closed) return { label: `Rolling out #${t.pr_number}`, tone: "plain" };
   if (t.pr_state === "merged") return { label: `Merged #${t.pr_number}`, tone: "good" };
   if (t.closed || t.stage === "closed" || t.finished === "canceled") return { label: "Dropped", tone: "plain" };
   if (t.finished === "completed") return { label: "Done in Linear", tone: "good" };

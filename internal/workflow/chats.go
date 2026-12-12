@@ -472,6 +472,9 @@ func (s *Service) Say(ctx context.Context, taskID, text string) (*store.Task, er
 		if err := s.Queue(ctx, tx, store.Message{TaskID: t.ID, Role: store.SessionRoleMain, Kind: MessageSay, Body: text}); err != nil {
 			return err
 		}
+		if err := holdAll(ctx, tx, t.ID, "Ben messaged the coder"); err != nil {
+			return err
+		}
 		title := titleFrom(text)
 		if t.Kind != store.TaskKindChat || t.Title != chatTitle || title == "" {
 			return nil

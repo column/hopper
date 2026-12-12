@@ -25,6 +25,7 @@ func (s *Service) beforeTurnEndSteps() []beforeStep {
 
 func (s *Service) afterTurnEndSteps() []afterStep {
 	return []afterStep{
+		s.releaseHeldAtTurnEnd,
 		s.pausedHere,
 		s.retroEnded,
 		s.deliverNext,

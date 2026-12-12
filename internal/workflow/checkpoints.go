@@ -143,8 +143,11 @@ func raiseBeforePR(
 	review request.Review,
 	diff *diffSnapshot,
 ) error {
-	_, err := raiseBenCard(ctx, tx, taskID, coder, review, diff)
-	return err
+	id, err := raiseBenCard(ctx, tx, taskID, coder, review, diff)
+	if err != nil {
+		return err
+	}
+	return holdIfBusy(ctx, tx, taskID, id)
 }
 
 // raiseBenCard raises Ben's review card and returns its ID.

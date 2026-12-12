@@ -7,7 +7,7 @@ import { BarRow, InBar } from "~/components/action/bar";
 import { useClaim, useKeys } from "~/lib/keys";
 import { Markdown } from "~/review/Blocks";
 import { Action, Actions, BarActions, CardText, ErrorText, Fields, Status, type Submit, TextBox, useSend } from "./common";
-import { ciText, closeCommentLimit, liveCI, closeDoes, commentCleared, keepOpenLimit, maxPicks, parseLogins, requestDoes, shortSHA, toggle, whyText } from "./pulls";
+import { cardNoteLimit, ciText, closeCommentLimit, liveCI, closeDoes, commentCleared, keepOpenLimit, maxPicks, parseLogins, requestDoes, shortSHA, toggle, whyText } from "./pulls";
 
 interface Props {
   request: Request;
@@ -53,16 +53,17 @@ export function Reviewers({ request, active, submit, pr }: PRProps) {
   const people = [...suggested, ...added.filter((who) => !suggested.includes(who))];
   const [picks, setPicks] = useState<string[]>([]);
   const [adding, setAdding] = useState(false);
+  const [noting, setNoting] = useState(false);
   const [addError, setAddError] = useState("");
   const { sending, error, send } = useSend(submit);
 
   const request_ = () => picks.length > 0 && !sending && void send({ option: 1, picks });
-  const nobody = () => !sending && void send({ option: 2 });
+  const nobody = () => !sending && setNoting(true);
   const pick = (who: string) => setPicks((p) => (p.includes(who) || p.length < maxPicks ? toggle(p, who) : p));
 
   useClaim(["n", "t"], active);
   useKeys((e) => {
-    if (!active || sending || adding) return false;
+    if (!active || sending || adding || noting) return false;
     // j and k move through the queue, so a number toggles that person.
     const n = Number(e.key);
     if (Number.isInteger(n) && n >= 1 && n <= Math.min(people.length, 9)) {
@@ -127,7 +128,18 @@ export function Reviewers({ request, active, submit, pr }: PRProps) {
       </ItemBox>
       {active && (
         <InBar>
-          {adding && !sending ? (
+          {noting && !sending ? (
+            <TextBox
+              label="Nobody for now. A note for the coder, if any"
+              limit={cardNoteLimit}
+              optional
+              onCancel={() => setNoting(false)}
+              onSend={(text) => {
+                setNoting(false);
+                void send(text ? { option: 2, text } : { option: 2 });
+              }}
+            />
+          ) : adding && !sending ? (
             <>
               <TextBox label="GitHub logins or org/team, separated by commas" limit={400} onCancel={() => setAdding(false)} onSend={add} />
               {addError && <ErrorText>{addError}</ErrorText>}
@@ -151,7 +163,7 @@ export function Reviewers({ request, active, submit, pr }: PRProps) {
                 Type a login that isn't listed; it is added and picked
               </BarRow>
               <BarRow button={<Action keyLabel="n" label="Nobody for now" disabled={sending} onClick={nobody} />}>
-                Ask nobody; the card comes back if GitHub still needs a review
+                Ask nobody, with a note for the coder if you like; the card comes back if GitHub still needs a review
               </BarRow>
             </BarActions>
           )}
@@ -165,13 +177,14 @@ export function Reviewers({ request, active, submit, pr }: PRProps) {
 // Merge asks Ben to merge the PR; the daemon squash-merges it.
 export function Merge({ request, active, submit, pr }: PRProps) {
   const c = request.payload as MergeCard;
+  const [noting, setNoting] = useState(false);
   const { sending, error, send } = useSend(submit);
   const merge = () => !sending && void send({ option: 1 });
-  const notYet = () => !sending && void send({ option: 2 });
+  const notYet = () => !sending && setNoting(true);
 
   useClaim(["n"], active);
   useKeys((e) => {
-    if (!active || sending) return false;
+    if (!active || sending || noting) return false;
     if (e.key === "Enter") {
       merge();
       return true;
@@ -198,14 +211,27 @@ export function Merge({ request, active, submit, pr }: PRProps) {
       <Fields rows={rows} />
       {active && (
         <InBar>
-          <BarActions>
-            <BarRow button={<Action keyLabel="⏎" label="Merge" primary disabled={sending} onClick={merge} />}>
-              Squash-merge PR #{c.pr.number} at {shortSHA(c.head)}; the branch stays until you close the task
-            </BarRow>
-            <BarRow button={<Action keyLabel="n" label="Not yet" disabled={sending} onClick={notYet} />}>
-              Leave it open; a new commit on the PR brings the card back
-            </BarRow>
-          </BarActions>
+          {noting && !sending ? (
+            <TextBox
+              label="Not yet. A note for the coder, if any"
+              limit={cardNoteLimit}
+              optional
+              onCancel={() => setNoting(false)}
+              onSend={(text) => {
+                setNoting(false);
+                void send(text ? { option: 2, text } : { option: 2 });
+              }}
+            />
+          ) : (
+            <BarActions>
+              <BarRow button={<Action keyLabel="⏎" label="Merge" primary disabled={sending} onClick={merge} />}>
+                Squash-merge PR #{c.pr.number} at {shortSHA(c.head)}; the branch stays until you close the task
+              </BarRow>
+              <BarRow button={<Action keyLabel="n" label="Not yet" disabled={sending} onClick={notYet} />}>
+                Leave it open, with a note for the coder if you like; a new commit on the PR brings the card back
+              </BarRow>
+            </BarActions>
+          )}
           <Status sending={sending} error={error} />
         </InBar>
       )}
@@ -296,7 +322,7 @@ export function Close({ request, active, submit }: Props) {
         <InBar>
           {keeping && !sending ? (
             <TextBox
-              label="Why keep it open? The task stays, and nothing is posted"
+              label="Why keep it open? It goes to the coder; nothing is posted"
               limit={keepOpenLimit}
               onCancel={() => setKeeping(false)}
               onSend={(text) => {
@@ -315,7 +341,7 @@ export function Close({ request, active, submit }: Props) {
                 </BarRow>
               )}
               <BarRow button={<Action keyLabel="o" label="Keep open" disabled={sending || editing} onClick={() => setKeeping(true)} />}>
-                Write why; the task stays as it is
+                Write why for the coder; the task stays as it is
               </BarRow>
             </BarActions>
           )}

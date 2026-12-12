@@ -34,7 +34,10 @@ func (s *Service) Send(ctx context.Context, id, text string) (int, error) {
 	var queued *store.Message
 	err = s.store.InTx(ctx, func(tx store.Tx) error {
 		queued, err = s.queue(ctx, tx, store.Message{TaskID: sess.TaskID, Role: sess.Role, Kind: MessageSend, Body: text})
-		return err
+		if err != nil || sess.Role != store.SessionRoleMain {
+			return err
+		}
+		return holdAll(ctx, tx, sess.TaskID, "Ben sent the coder a message")
 	})
 	if err != nil {
 		return 0, err

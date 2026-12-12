@@ -123,7 +123,7 @@ func TestTurnEndStepsAreInTheDesignedOrder(t *testing.T) {
 	if want := []string{"briefWritten"}; !slices.Equal(before, want) {
 		t.Errorf("before a turn ends: %q, want %q", before, want)
 	}
-	if want := []string{"pausedHere", "retroEnded", "deliverNext", "reviewerSilent", "loopNext", "nextRound", "startReview", "raiseReview"}; !slices.Equal(after, want) {
+	if want := []string{"releaseHeldAtTurnEnd", "pausedHere", "retroEnded", "deliverNext", "reviewerSilent", "loopNext", "nextRound", "startReview", "raiseReview"}; !slices.Equal(after, want) {
 		t.Errorf("after a turn ends: %q, want %q", after, want)
 	}
 }

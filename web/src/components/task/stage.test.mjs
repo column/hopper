@@ -113,6 +113,8 @@ test("the queue's icon stands for the chip", () => {
   assert.deepEqual(icon(row({ stage: "review" })), ["review", "plain"]);
   assert.deepEqual(icon(row({ pr: pr({ ci: "failing", waits: [] }) })), ["pr", "bad"]);
   assert.deepEqual(icon(row({ stage: "closed", pr: pr({ state: "merged" }) })), ["merged", "good"]);
+  assert.deepEqual(icon(row({ stage: "rollout", pr: pr({ state: "merged" }) })), ["pr", "plain"]);
+  assert.equal(statusIcon(row({ stage: "rollout", pr: pr({ state: "merged" }) }), now).label, "Merged #40242 · rolling out");
   assert.deepEqual(icon(row({ stage: "landing", landed_sha: "abcdef1234" })), ["landed", "good"]);
   assert.equal(statusIcon(row({ pr: pr({ ci: "passing", waits: [], review: "APPROVED", reviews: [{ login: "alice", state: "APPROVED" }] }) }), now).label, "PR #40242 · approved by alice · CI passed");
 });

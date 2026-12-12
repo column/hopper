@@ -32,11 +32,19 @@ func takeRetro(t *testing.T, st *store.Store, flow *Service, taskID string, duri
 	if err != nil || len(msgs) != 1 {
 		t.Fatalf("pending retro prompts = %+v, %v; want one", msgs, err)
 	}
-	if _, err := st.UpdateMessage(ctx, msgs[0].ID, store.EventMessageDelivered, func(m *store.Message) error {
-		m.State = store.MessageDelivered
-		return nil
-	}); err != nil {
+	// The coder reads what came before the prompt too, as the outbox would
+	// deliver it.
+	pending, err := st.ListMessages(ctx, store.MessageFilter{TaskID: taskID, Role: store.SessionRoleMain, State: store.MessagePending})
+	if err != nil {
 		t.Fatal(err)
+	}
+	for _, m := range pending {
+		if _, err := st.UpdateMessage(ctx, m.ID, store.EventMessageDelivered, func(m *store.Message) error {
+			m.State = store.MessageDelivered
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := st.UpdateSession(ctx, sess.ID, store.EventSessionTurnStarted, func(s *store.Session) error {
 		s.Turn++
