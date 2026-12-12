@@ -118,3 +118,9 @@ test("the queue's icon stands for the chip", () => {
   assert.deepEqual(icon(row({ stage: "landing", landed_sha: "abcdef1234" })), ["landed", "good"]);
   assert.equal(statusIcon(row({ pr: pr({ ci: "passing", waits: [], review: "APPROVED", reviews: [{ login: "alice", state: "APPROVED" }] }) }), now).label, "PR #40242 · approved by alice · CI passed");
 });
+
+test("a ticket validating its checks says so, and a failed check first", () => {
+  const landed = row({ stage: "landed", landed_sha: "abc1234", step: "validating" });
+  assert.deepEqual(stageChip({ ...landed, checks: [{ state: "running" }] }, now), { label: "Validating", tone: "plain" });
+  assert.deepEqual(stageChip({ ...landed, checks: [{ state: "passed" }, { state: "failed" }] }, now), { label: "Check failed", tone: "bad" });
+});

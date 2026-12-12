@@ -86,10 +86,16 @@ func (s *Service) autoAnswerFor(ctx context.Context, r store.Request) (request.A
 		return request.Answer{}, false, err
 	}
 	switch shape := shape.(type) {
-	case *request.Close:
+	case *request.Close, *request.Done:
+		// A ticket validating its checks waits for them, not for a card.
+		v, err := s.validatingNow(ctx, r.TaskID)
+		if err != nil || v {
+			return request.Answer{}, false, err
+		}
+		if _, done := shape.(*request.Done); done {
+			return request.Answer{Option: request.OptionDoneClose}, true, nil
+		}
 		return request.Answer{Option: request.OptionClose}, true, nil
-	case *request.Done:
-		return request.Answer{Option: request.OptionDoneClose}, true, nil
 	case *request.Merge:
 		return request.Answer{Option: request.OptionMerge}, !settings.BeforeMerge, nil
 	case *request.Review:
@@ -125,6 +131,9 @@ func (s *Service) autoAnswerQuestion(ctx context.Context, r store.Request, q req
 		return request.Answer{Option: 1}, true, nil
 	}
 	switch q.Action {
+	case request.ActionCheckFailed:
+		// A failure in production is Ben's call.
+		return request.Answer{}, false, nil
 	case request.ActionRetroFollowUps, request.ActionRetroHopper:
 		// A plan's ticket files what its retro found without a card; one
 		// raised is a filing that failed, which waits for Ben.

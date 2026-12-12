@@ -13,7 +13,8 @@ import (
 // a clip: the brief's Clipboard shows it already.
 // Sessions, messages and the brief's own events are not among them, and of
 // timers only a wait counts: a later's to_todo or a plan's plan_wake does not
-// hold its owner, so it changes nothing the brief says.
+// hold its owner, so it changes nothing the brief says. A check's timer is
+// not one either; the check's own events are.
 var briefChanges = []store.EventType{
 	store.EventRequestRaised,
 	store.EventRequestAnswered,
@@ -32,6 +33,7 @@ var briefChanges = []store.EventType{
 	store.EventCommentPosted,
 	store.EventTicketMoved,
 	store.EventPRUpdated,
+	store.EventCheckUpdated,
 }
 
 // briefWritten blocks the main session's turn from ending when the brief is

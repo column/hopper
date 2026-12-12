@@ -913,6 +913,13 @@ func (s *Service) answerPRCard(ctx context.Context, req store.Request, shape req
 		if a.Option != request.OptionClose {
 			break
 		}
+		if !s.claim(closeClaim(req.TaskID)) {
+			return nil, validate.Errorf("%s is busy: a check is being added or it is closing; try again", req.TaskID)
+		}
+		defer s.release(closeClaim(req.TaskID))
+		if err := s.refuseWhileValidating(ctx, req.TaskID); err != nil {
+			return nil, err
+		}
 		var err error
 		if step, err = s.closeTask(ctx, req.TaskID, closeOptions{card: req.ID, comment: c.CommentFor(a)}); err != nil {
 			return nil, fmt.Errorf("close %s (the card is still open): %w", req.TaskID, err)

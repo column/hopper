@@ -49,7 +49,7 @@ hopper landed <commit>
 ```
 - hopper checks that origin's main has the commit and moves the task to stage landed.
 - **If it refuses and says not to deploy** (the commit is not the approved change, or its rebase is still in review), the reviewer agent has it. It is on main already, but **do not deploy it**, and don't ask Ben to record it: end your turn. hopper tells you what to do once it is approved.
-- **With no deploy command**, this ends the work: rewrite the brief first (step 7), then run it, and end your turn. hopper then asks you for a retro, and raises Ben's close card after it, with a comment for the ticket from your brief.
+- **With no deploy command**, this ends the shipping: rewrite the brief first (step 7), then run it, and end your turn. hopper then sends you the ticket's checks due at deploy+0 (step 8), then asks you for a retro, and raises Ben's close card after it, with a comment for the ticket from your brief.
 
 ### 6. Deploy
 - Deploy only after `hopper landed` accepted the commit. Never deploy work hopper refused.
@@ -59,12 +59,17 @@ hopper landed <commit>
   git checkout --detach origin/main
   ```
 - Run the deploy command from the worktree's root. It may restart hopper's daemon; your session keeps running.
-- **If it succeeds:** rewrite the brief (step 7), then run `hopper deployed`, which ends the work. hopper then asks you for a retro, and raises Ben's close card after it.
+- **If it succeeds:** rewrite the brief (step 7), then run `hopper deployed`, which ends the shipping. hopper then sends you the ticket's checks due at deploy+0 (step 8), then asks you for a retro, and raises Ben's close card after it.
 - **If it fails because of your change:** fix forward as in step 4: the fix goes to Ben with `hopper ready ben` before it lands. Don't run `hopper deployed` for the broken land.
 - **If it fails for anything else:** ask Ben with `hopper ask`, with what it printed, and end your turn.
 
 ### 7. All done
-Before the step that ends the work, rewrite the brief (`hopper brief set`). hopper's page shows the landed commit and the deploy by itself, and the close card's comment for the ticket starts with them, so the status says only what they don't: what shipped, and anything Ben should know before he closes the task. Then end your turn. Closing the task from Ben's card moves the ticket; don't do anything else.
+Before the step that ends the shipping, rewrite the brief (`hopper brief set`). hopper's page shows the landed commit and the deploy by itself, and the close card's comment for the ticket starts with them, so the status says only what they don't: what shipped, and anything Ben should know before he closes the task. Then end your turn. Closing the task from Ben's card moves the ticket; don't do anything else.
+
+### 8. Validate
+- With checks due at deploy+0 (`hopper validate ls`), hopper sends them to you once the deploy is recorded (`Validating: ...`). Run each against what is live, not your worktree, then report it: `hopper validate pass <id> --evidence "<what you ran and what it showed>"`, or `hopper validate fail <id> --evidence "..."`.
+- Once every one has passed, hopper asks you for the retro. A failure goes to Ben, who sends the work back to you (it comes back in coding, and the fix ships as a new land and deploy) or accepts it. After `fail`, end your turn.
+- With no checks yet and a change Ben would notice in production, add one before you run `hopper landed` or `hopper deployed`: `hopper validate add "<what proves it>"`.
 
 ## Response style
 

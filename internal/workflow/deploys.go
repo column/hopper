@@ -36,6 +36,9 @@ func (s *Service) recordDeploy(ctx context.Context, tx store.Tx, d store.Deploy)
 	if err != nil {
 		return err
 	}
+	if err := tx.DateChecks(ctx, rec.TaskID, rec.ID); err != nil {
+		return err
+	}
 	if n > 0 {
 		s.wakeTimers()
 	}
@@ -43,10 +46,15 @@ func (s *Service) recordDeploy(ctx context.Context, tx store.Tx, d store.Deploy)
 	return nil
 }
 
-// afterDeploy is what follows a ticket's deploy: its retro, then its close
-// card (card), which it returns as closeAfterRetro does.
+// afterDeploy is what follows a ticket's deploy: its checks due at the
+// deploy, then its retro, then its close card (card), which it returns as
+// closeAfterRetro does.
 func (s *Service) afterDeploy(ctx context.Context, t store.Task, card *request.Close) (closeStep, error) {
-	return s.closeAfterRetro(ctx, t, card)
+	step, err := s.closeAfterRetro(ctx, t, card)
+	if err != nil {
+		return nil, err
+	}
+	return holdForChecks(t, card, step)
 }
 
 // reopenShipped starts the next ship attempt of task t when its coder sends
@@ -278,9 +286,11 @@ func deployedNow(t store.Task, deploys []store.Deploy) bool {
 	return slices.ContainsFunc(deploys, func(d store.Deploy) bool { return d.TaskID == t.ID && d.Attempt == t.ShipAttempt })
 }
 
-// stepOf is task t's step, given every deploy hopper knows of.
-func stepOf(t store.Task, deploys []store.Deploy) task.Step {
-	return task.StepOf(string(t.Kind), string(t.Stage), deployedNow(t, deploys))
+// stepOf is task t's step, given every deploy hopper knows of and its
+// checks.
+func stepOf(t store.Task, deploys []store.Deploy, cs []store.Check) task.Step {
+	deployed := deployedNow(t, deploys)
+	return task.StepOf(string(t.Kind), string(t.Stage), deployed, stepChecks(cs, deployed))
 }
 
 // commitURL is the commit's page on GitHub, or "" for a repo not on it.

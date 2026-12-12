@@ -30,6 +30,7 @@ const (
 	Later   = "latr"
 	Timer   = "timr"
 	Deploy  = "dply"
+	Check   = "chck"
 )
 
 // epoch is KSUID's: 2014-05-13T16:53:20Z, so its 32-bit seconds last into 2150.

@@ -42,6 +42,9 @@ const (
 	// TimerPlanWake wakes a plan's agent for the suggestions its children
 	// made since its last wake.
 	TimerPlanWake TimerKind = "plan_wake"
+	// TimerCheck sends its payload's check to the coder: it comes due at
+	// an offset after the task's deploy.
+	TimerCheck TimerKind = "check"
 )
 
 // TicketTimer is the payload of a to_todo timer. StartAfter is the plan

@@ -1226,12 +1226,16 @@ func (s *Service) planChildren(ctx context.Context, t store.Task) ([]planChild, 
 	if err != nil {
 		return nil, err
 	}
+	open, err := s.store.ListChecks(ctx, store.CheckFilter{States: unresolvedChecks})
+	if err != nil {
+		return nil, err
+	}
 	var children []planChild
 	for _, tk := range tasks {
 		if tk.ParentID != parentID || tk.ID == t.ID {
 			continue
 		}
-		c := planChild{task: tk, step: stepOf(tk, deploys)}
+		c := planChild{task: tk, step: stepOf(tk, deploys, checksOf(open, tk.ID))}
 		if p, ok := prs[tk.ID]; ok {
 			c.pr = &p
 		}

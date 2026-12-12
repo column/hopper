@@ -51,6 +51,10 @@ const (
 	// ActionRetroHopper asks whether to file what a task's retro found about
 	// hopper, the question's notes, in the hopper project.
 	ActionRetroHopper Action = "retro_hopper"
+	// ActionCheckFailed asks, when the coder reported a check of the live
+	// work failed, whether to send the work back to the coder or accept it.
+	// Its key names the check.
+	ActionCheckFailed Action = "check_failed"
 )
 
 type Question struct {
@@ -80,7 +84,7 @@ func (q *Question) Validate() error {
 	}
 	switch q.Action {
 	case "", ActionStartFailed, ActionLoopCap, ActionReviewerSilent, ActionCIFailed, ActionPRComments, ActionConflict, ActionNoPR,
-		ActionLinearComment, ActionPlanFiling, ActionPlanPause, ActionRetroFollowUps, ActionRetroHopper:
+		ActionLinearComment, ActionPlanFiling, ActionPlanPause, ActionRetroFollowUps, ActionRetroHopper, ActionCheckFailed:
 		return nil
 	default:
 		return validate.Errorf("unknown question action %q", q.Action)

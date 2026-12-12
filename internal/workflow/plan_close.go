@@ -27,6 +27,12 @@ func (s *Service) closePlanTickets(ctx context.Context) error {
 		if t.Kind != store.TaskKindTask || t.HeldClose == "" || t.Retro == store.RetroAsked || t.Stage == store.StageClosed {
 			continue
 		}
+		if waiting, err := s.validating(ctx, t); err != nil || waiting {
+			if err != nil {
+				errs = append(errs, err)
+			}
+			continue
+		}
 		plan, err := s.store.PlanFor(ctx, t.ID)
 		if err != nil {
 			errs = append(errs, err)

@@ -22,6 +22,10 @@ export function stageChip(row: Row, now: number): Chip | null {
   if (row.kind === "chat") return null;
   if (row.kind === "plan") return planChip(row);
   const pr = row.pr;
+  if (row.step === "validating") {
+    if (row.checks?.some((c) => c.state === "failed")) return { label: "Check failed", tone: "bad" };
+    return { label: "Validating", tone: "plain" };
+  }
   if (row.stage === "rollout" && !row.closed_at) return { label: `Merged #${pr?.number ?? ""} · rolling out`, tone: "plain", href: pr?.url };
   if (pr?.state === "merged") return { label: `Merged #${pr.number}`, tone: "good", href: pr.url };
   if (row.landed_sha) return { label: deployed(row) ? "Deployed" : `Landed ${row.landed_sha.slice(0, 7)}`, tone: "good" };

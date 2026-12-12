@@ -41,6 +41,7 @@ func (s *Service) timerKinds() map[store.TimerKind]timerKind {
 		store.TimerWait:     {fire: s.fireWait},
 		store.TimerToTodo:   {prepare: s.moveToTodo, fire: s.fireToTodo},
 		store.TimerPlanWake: {fire: s.firePlanWake},
+		store.TimerCheck:    {fire: s.fireCheck},
 	}
 }
 
@@ -83,7 +84,8 @@ func (s *Service) PollTimers(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// errNotDue is a timer whose due time moved after the poll read it.
+// errNotDue is a timer whose due time moved after the poll read it, or
+// whose handler found its owner not ready for it.
 var errNotDue = errors.New("timer not due")
 
 // fireTimer fires t through its kind, now if it is still due, or at once
@@ -132,6 +134,11 @@ func (s *Service) fireTimer(ctx context.Context, t store.Timer, early bool) (boo
 		queued, err = kind.fire(ctx, tx, ft)
 		return err
 	})
+	if errors.Is(err, errNotDue) {
+		// The handler found its owner not ready for it: the timer stays
+		// pending for the next poll.
+		return false, nil
+	}
 	if err != nil {
 		return false, fmt.Errorf("fire %s timer %s of %s: %w", t.Kind, t.ID, t.OwnerID, err)
 	}

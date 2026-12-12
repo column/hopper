@@ -62,6 +62,8 @@ type closeOptions struct {
 	// stage, when set, is the stage the task must still be at: a task that
 	// moved on since the close was decided is left alone.
 	stage store.Stage
+	// byHand is Ben ending the ticket, which cancels its unresolved checks.
+	byHand bool
 }
 
 // errMovedOn is a close refused because the task left the stage it was
@@ -98,7 +100,18 @@ func (s *Service) closeByHand(ctx context.Context, taskID string, o closeOptions
 	if err := s.checkUnpushed(ctx, *t, o.WorktreeChoice); err != nil {
 		return nil, err
 	}
+	if !s.claim(closeClaim(taskID)) {
+		return nil, validate.Errorf("%s is busy: a check is being added or it is closing; try again", taskID)
+	}
+	defer s.release(closeClaim(taskID))
+	if o.card != "" {
+		// A close from the done card waits for the checks; Close task does not.
+		if err := s.refuseWhileValidating(ctx, taskID); err != nil {
+			return nil, err
+		}
+	}
 	defer s.markClosing(taskID)()
+	o.byHand = true
 	step, err := s.closeTask(ctx, taskID, o)
 	if err != nil {
 		return nil, fmt.Errorf("close %s: %w", taskID, err)
@@ -310,6 +323,11 @@ func (s *Service) closeTask(ctx context.Context, taskID string, o closeOptions) 
 		}
 		if commentID != "" {
 			if err := tx.RecordPosted(ctx, commentID, taskID, t.Ticket); err != nil {
+				return err
+			}
+		}
+		if o.byHand {
+			if err := cancelChecks(ctx, tx, taskID); err != nil {
 				return err
 			}
 		}

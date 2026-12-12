@@ -37,6 +37,12 @@ func (s *Service) Done(ctx context.Context, sessionID, summary string) (*DoneRes
 	if err != nil {
 		return nil, fmt.Errorf("encode done card: %w", err)
 	}
+	if v, err := s.validatingNow(ctx, t.ID); err != nil {
+		return nil, err
+	} else if v {
+		return nil, validate.Errorf("%s is validating: report each check hopper sent you with `hopper validate pass` or `fail` "+
+			"(`hopper validate ls` lists them); the retro and the close follow", t.ID)
+	}
 	merged, err := s.rolloutPR(ctx, *t)
 	if err != nil {
 		return nil, err

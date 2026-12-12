@@ -4,25 +4,29 @@ import "testing"
 
 func TestStepOf(t *testing.T) {
 	for _, c := range []struct {
-		kind, stage string
-		deployed    bool
-		want        Step
+		kind, stage          string
+		deployed, validating bool
+		want                 Step
 	}{
-		{"task", "queued", false, StepTodo},
-		{"task", "coding", false, StepCoding},
-		{"task", "review", false, StepCoding},
-		{"task", "pr", false, StepShipping},
-		{"task", "rollout", false, StepShipping},
-		{"task", "landing", false, StepShipping},
-		{"task", "landed", false, StepShipping},
-		{"task", "landed", true, StepDone},
-		{"task", "pr", true, StepDone},
-		{"task", "closed", false, StepDone},
-		{"plan", "implementing", false, ""},
-		{"chat", "", false, ""},
+		{"task", "queued", false, false, StepTodo},
+		{"task", "coding", false, false, StepCoding},
+		{"task", "review", false, false, StepCoding},
+		{"task", "pr", false, false, StepShipping},
+		{"task", "rollout", false, false, StepShipping},
+		{"task", "landing", false, false, StepShipping},
+		{"task", "landed", false, false, StepShipping},
+		{"task", "landed", true, false, StepDone},
+		{"task", "pr", true, false, StepDone},
+		{"task", "closed", false, false, StepDone},
+		{"task", "landed", true, true, StepValidating},
+		{"task", "pr", false, true, StepValidating},
+		{"task", "closed", false, true, StepValidating},
+		{"task", "coding", false, true, StepCoding},
+		{"plan", "implementing", false, false, ""},
+		{"chat", "", false, false, ""},
 	} {
-		if got := StepOf(c.kind, c.stage, c.deployed); got != c.want {
-			t.Errorf("StepOf(%s, %s, %v) = %q, want %q", c.kind, c.stage, c.deployed, got, c.want)
+		if got := StepOf(c.kind, c.stage, c.deployed, c.validating); got != c.want {
+			t.Errorf("StepOf(%s, %s, %v, %v) = %q, want %q", c.kind, c.stage, c.deployed, c.validating, got, c.want)
 		}
 	}
 }

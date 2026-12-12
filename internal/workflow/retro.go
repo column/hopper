@@ -276,6 +276,10 @@ func releaseClose(ctx context.Context, tx store.Tx, taskID, answering string) er
 	if t.HeldClose == "" || t.Retro != store.RetroDone || t.Stage == store.StageClosed {
 		return nil
 	}
+	if hold, err := checksHoldClose(ctx, tx, taskID); err != nil || hold {
+		// The last check due at the deploy to pass raises it.
+		return err
+	}
 	if plan, err := tx.PlanFor(ctx, taskID); err != nil || plan != "" {
 		// closePlanTickets closes a plan's ticket without a card.
 		return err

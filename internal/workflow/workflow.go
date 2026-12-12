@@ -438,6 +438,13 @@ func (s *Service) Answer(
 		}
 		return answered, 0, nil
 	}
+	if ok && q.Action == request.ActionCheckFailed {
+		answered, err := s.answerCheckFailed(ctx, *req, a)
+		if err != nil {
+			return nil, 0, err
+		}
+		return answered, 0, nil
+	}
 	if ok && isRetroAction(q.Action) {
 		answered, err := s.answerRetro(ctx, *req, a)
 		if err != nil {
@@ -609,6 +616,8 @@ type TaskView struct {
 	Step task.Step `json:"step,omitempty"`
 	// Deploys are where each of its ship attempts ended, oldest first.
 	Deploys []store.Deploy `json:"deploys"`
+	// Checks are what proves it works once live, oldest first.
+	Checks []store.Check `json:"checks"`
 }
 
 // PRView is the task's PR as the watcher last read it, the PR waits the task
@@ -766,10 +775,15 @@ func (s *Service) taskView(ctx context.Context, t store.Task, q *startQueue) (Ta
 	if err != nil {
 		return TaskView{}, err
 	}
+	cs, err := s.store.ListChecks(ctx, store.CheckFilter{TaskID: t.ID})
+	if err != nil {
+		return TaskView{}, err
+	}
 	verdict := task.Reduce(in)
 	return TaskView{
-		Step:         stepOf(t, deploys),
+		Step:         stepOf(t, deploys, cs),
 		Deploys:      deploys,
+		Checks:       cs,
 		OpeningSince: opening,
 		Settings:     settings,
 		PROpen:       t.PRURL != "" && p != nil && p.State == store.PROpen,

@@ -22,6 +22,7 @@ hopper is how you reach Ben. He is not watching this terminal: he reads your tas
 - `hopper run -f <file>`: anything this session can't run itself: an `aws`, `kubectl` or internalappsproxy write, or any check on Ben's laptop, read-only ones included. Never paste a command for him to copy. `hopper run withdraw <r-id>` takes one back. See `references/runs.md`.
 - `hopper grant -f <file>`: a scope of runs for a multi-step change, such as a nodegroup roll; never for one run. See `references/grants.md`.
 - `hopper wait --until <15m|18:10|"2026-12-12 09:00"> --reason "<why>"`: nothing to do until a time, at most 7 days away. Then end your turn; hopper wakes you with "Wait over". Never use your harness's sleep, loop or wakeup.
+- `hopper validate add "<what proves it>" [--at deploy+0]`, `validate pass|fail <id> --evidence "..."`, `validate ls`: checks of the live work. hopper sends the ones due after the deploy; the `code` skill says when to add them.
 - `hopper later "<title>" --at <3d|2026-12-18> --context-file <file> [--parent ENG-123]`: work for another day is a Backlog ticket, which hopper moves to Todo at that time. Its agent starts from the ticket alone, so the context says what to do and how.
 
 ## On the page

@@ -46,6 +46,8 @@ export interface Row {
   // where each attempt ended, oldest first.
   ship_attempt?: number;
   deploys?: Deploy[];
+  // checks are what proves the ticket works once live, oldest first.
+  checks?: Check[];
   settings?: TaskSettings;
   // A paused ticket of a plan: when and why. It stops at the end of its
   // turn, keeps its worktree, and waits to be resumed.
@@ -67,6 +69,22 @@ export interface Deploy {
   at: string;
   note?: string;
 }
+
+// Check is something the coder runs against the live work, offset (in
+// nanoseconds) after the deploy; due_at is set once the deploy dates it.
+export interface Check {
+  id: string;
+  what: string;
+  offset: number;
+  state: CheckState;
+  evidence?: string;
+  deploy_id?: string;
+  created_at: string;
+  decided_at?: string;
+  due_at?: string;
+}
+
+export type CheckState = "waiting" | "running" | "failed" | "passed" | "accepted" | "sent_back" | "cancelled";
 
 // PRView is the task's PR as the GitHub watcher last read it, and what the
 // task waits on in it. ci is none, pending, passing, failing or unknown

@@ -113,6 +113,18 @@ ORDER BY task_id, attempt`, taskID, taskID)
 	return deploys, nil
 }
 
+// GetDeploy reads deploy id, or ErrNotFound.
+func (tx Tx) GetDeploy(ctx context.Context, id string) (*Deploy, error) {
+	d, err := scanDeploy(tx.tx.QueryRowContext(ctx, `
+SELECT `+deployColumns+`
+FROM deploy
+WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("deploy %s: %w", id, ErrNotFound)
+	}
+	return d, err
+}
+
 func deployOf(ctx context.Context, q querier, taskID string, attempt int) (*Deploy, error) {
 	d, err := scanDeploy(q.QueryRowContext(ctx, `
 SELECT `+deployColumns+`
