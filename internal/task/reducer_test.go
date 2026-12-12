@@ -34,10 +34,10 @@ func TestReduce(t *testing.T) {
 			wantState: NeedsYou, wantReason: "oldest (+2 more)", wantSince: t0,
 		},
 		{
-			rule: 2, name: "an ask from the laptop wins over a run's wait",
+			rule: 2, name: "an ask from the laptop is the task's wait, over a run's",
 			in: Input{Stage: "coding", Sessions: idle, Waits: []Wait{{Reason: "Run on bastion: roll the pods", Since: t0}},
 				Asks: []Request{{Title: "Enter your YubiKey PIN: the bastion for 4 approved steps is waiting on it", CreatedAt: t0.Add(time.Minute)}}},
-			wantState: NeedsYou, wantReason: "Enter your YubiKey PIN: the bastion for 4 approved steps is waiting on it", wantSince: t0.Add(time.Minute),
+			wantState: Waiting, wantReason: "Enter your YubiKey PIN: the bastion for 4 approved steps is waiting on it", wantSince: t0.Add(time.Minute),
 		},
 		{
 			rule: 2, name: "an open request wins over a running turn",

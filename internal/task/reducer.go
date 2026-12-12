@@ -45,8 +45,9 @@ type Input struct {
 	CreatedAt    time.Time
 	Sessions     []Session
 	OpenRequests []Request
-	// Asks are what hopper up reports Ben must do at the laptop for a run,
-	// which are not requests.
+	// Asks are what hopper up reports Ben must do at the laptop for a run:
+	// the bastion's start, PIN or touch. One prompt at the top left of the
+	// page serves every task, so a task waits on it rather than needing him.
 	Asks      []Request
 	BriefTodo []string
 	// BriefDone counts the todos finished; with none open, the task is
@@ -89,13 +90,17 @@ const (
 // snooze (1) is not a rule of its own: a task held until a time is a date
 // wait, which shows as waiting.
 func Reduce(in Input) Verdict {
-	if asks := append(slices.Clone(in.OpenRequests), in.Asks...); len(asks) > 0 {
-		oldest := slices.MinFunc(asks, func(a, b Request) int { return a.CreatedAt.Compare(b.CreatedAt) })
-		return Verdict{NeedsYou, countMore(oldest.Title, len(asks)), oldest.CreatedAt}
+	if len(in.OpenRequests) > 0 {
+		oldest := slices.MinFunc(in.OpenRequests, func(a, b Request) int { return a.CreatedAt.Compare(b.CreatedAt) })
+		return Verdict{NeedsYou, countMore(oldest.Title, len(in.OpenRequests)), oldest.CreatedAt}
 	}
 	running := slices.DeleteFunc(slices.Clone(in.Sessions), func(s Session) bool { return !s.Running })
 	if len(running) > 0 {
 		return Verdict{Working, workingReason(in.Stage, in.BriefTodo), lastEvent(in.CreatedAt, running)}
+	}
+	if len(in.Asks) > 0 {
+		oldest := slices.MinFunc(in.Asks, func(a, b Request) int { return a.CreatedAt.Compare(b.CreatedAt) })
+		return Verdict{Waiting, countMore(oldest.Title, len(in.Asks)), oldest.CreatedAt}
 	}
 	if in.Paused != "" {
 		return Verdict{Waiting, "Paused: " + in.Paused, in.PausedAt}

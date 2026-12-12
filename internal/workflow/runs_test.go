@@ -447,7 +447,7 @@ func TestUnfinishedRunsListsWhatTheLaptopMayStillActOn(t *testing.T) {
 	}
 }
 
-func TestAnAskFromTheLaptopPutsTheTaskInNeedsYouUntilItIsCleared(t *testing.T) {
+func TestAnAskFromTheLaptopIsTheTasksWaitUntilItIsCleared(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	_, steps := h.raiseTwoStepRun()
@@ -461,8 +461,8 @@ func TestAnAskFromTheLaptopPutsTheTaskInNeedsYouUntilItIsCleared(t *testing.T) {
 	if err := h.flow.SetAsks(h.ctx, []Ask{pin, gone}); err != nil {
 		t.Fatal(err)
 	}
-	if v := h.view(); v.State != task.NeedsYou || v.Reason != pin.Reason {
-		t.Errorf("with the PIN asked for: %s %q; want needs you, saying so", v.State, v.Reason)
+	if v := h.view(); v.State != task.Waiting || v.Reason != pin.Reason+" (top left)" {
+		t.Errorf("with the PIN asked for: %s %q; want waiting, pointing at the page's bastion prompt", v.State, v.Reason)
 	}
 	if err := h.flow.SetAsks(h.ctx, nil); err != nil {
 		t.Fatal(err)

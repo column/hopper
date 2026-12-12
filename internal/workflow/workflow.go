@@ -668,11 +668,11 @@ func (s *Service) taskView(ctx context.Context, t store.Task, q *startQueue) (Ta
 		waits = []store.Wait{{Reason: "Waiting on GitHub: " + p.message, CreatedAt: p.since}}
 	}
 	for _, w := range waits {
+		reason := w.Reason
 		if w.Kind == store.WaitBen {
-			in.Asks = append(in.Asks, task.Request{Title: w.Reason, CreatedAt: w.CreatedAt})
+			in.Asks = append(in.Asks, task.Request{Title: reason + " (top left)", CreatedAt: w.CreatedAt})
 			continue
 		}
-		reason := w.Reason
 		if w.Kind == store.WaitDate {
 			reason = dateWaitReason(w, s.now())
 		}

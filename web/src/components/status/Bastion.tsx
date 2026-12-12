@@ -5,7 +5,6 @@ import { cn } from "@/lib/utils";
 import { type BastionStatus, bastionAction, enterPIN, type RunStatus } from "~/api/client";
 import { useLive } from "~/api/live";
 import { useRunList } from "~/api/queries";
-import { BarRow } from "~/components/action/bar";
 import { Action } from "~/components/requests/common";
 import { useKeys } from "~/lib/keys";
 import { BAD, MUTED, WARN } from "./classes";
@@ -44,8 +43,8 @@ function tasksRunning(runs: RunStatus[]): number {
 }
 
 // BastionClock is the queue's status of the bastion, while hopper holds
-// one: minutes left in its hour, how many tasks run on it, and a stop. Each
-// task asks for the rest in its own bar.
+// one: minutes left in its hour, how many tasks run on it, and a stop.
+// BastionPrompt, beneath it, asks for the rest.
 export function BastionClock({ status, now }: { status: BastionStatus; now: number }) {
   const runs = useRunList().data ?? [];
   switch (status.state) {
@@ -117,38 +116,56 @@ function StopBastion({ running }: { running: number }) {
 
 export interface BastionNeed {
   status: BastionStatus;
-  // Approved steps of the task's runs waiting for the bastion, the same in
-  // other tasks, and the task's runs hopper cannot show until it has read
-  // the bastion's targets.
+  // Approved steps waiting for the bastion, how many tasks they are in, and
+  // the runs hopper cannot show until it has read the bastion's targets.
   steps: number;
-  elsewhere: number;
+  tasks: number;
   unresolved: number;
 }
 
-// useBastionNeed is what the task needs of the bastion before its runs can
-// be shown or run, or null if nothing.
-export function useBastionNeed(taskId: string): BastionNeed | null {
+// useBastionNeed is what runs need of the bastion before they can be shown
+// or run: every task's, or one task's when taskId is given; null if nothing.
+export function useBastionNeed(taskId?: string): BastionNeed | null {
   const { bastion } = useLive();
-  const all = (useRunList().data ?? []).filter((r) => r.site === "bastion");
+  const runs = (useRunList().data ?? []).filter((r) => r.site === "bastion" && (taskId === undefined || r.task_id === taskId));
   if (!bastion || bastion.state === "up" || bastion.state === "stopping") return null;
   // A step still running when the connection dropped waits on the reconnect,
   // through its PIN and touch.
   const reconnecting = bastion.state === "lost" || bastion.state === "starting";
-  const waiting = (runs: RunStatus[]) =>
-    runs.reduce((n, r) => n + r.steps.filter((s) => s.state === "approved" || (reconnecting && s.state === "running")).length, 0);
-  const runs = all.filter((r) => r.task_id === taskId);
-  const steps = waiting(runs);
+  const waiting = (r: RunStatus) => r.steps.filter((s) => s.state === "approved" || (reconnecting && s.state === "running")).length;
+  const steps = runs.reduce((n, r) => n + waiting(r), 0);
   const unresolved = bastion.knows_targets ? 0 : runs.filter((r) => r.next > 0 && r.problem).length;
   if (steps === 0 && unresolved === 0) return null;
-  return { status: bastion, steps, elsewhere: waiting(all) - steps, unresolved };
+  const tasks = new Set(runs.filter((r) => waiting(r) > 0 || (!bastion.knows_targets && r.next > 0 && r.problem)).map((r) => r.task_id)).size;
+  return { status: bastion, steps, tasks, unresolved };
 }
 
-// TaskBastion is the task's ask of the bastion, in its bar: start it,
-// reconnect it, or answer its PIN or touch.
+// TaskBastion is a task's pointer to the bastion prompt, which is global: one
+// start, PIN and touch serves every task's runs.
 export function TaskBastion({ need }: { need: BastionNeed }) {
+  const { status, steps } = need;
+  const these = steps > 0 ? plural(steps, "step", "steps") : "This run";
+  const ask =
+    status.state === "lost" ? "reconnect it" : status.pin_prompt ? "enter your PIN" : status.state === "starting" ? "it is starting" : "start it";
+  return (
+    <p className="mb-3 text-note text-muted-foreground">
+      {steps > 0 ? `${these} waiting on the bastion` : `${these} waits on the bastion`}: {ask} at the top left
+    </p>
+  );
+}
+
+// BastionPrompt is the page's one ask of the bastion, over the queue: start
+// it, reconnect it, or answer its PIN or touch, for every task's runs.
+export function BastionPrompt() {
+  const need = useBastionNeed();
+  if (!need) return null;
+  return <BastionAsk need={need} />;
+}
+
+function BastionAsk({ need }: { need: BastionNeed }) {
   const { busy, error, act } = useAction();
-  const { status, steps, elsewhere, unresolved } = need;
-  const these = steps > 0 ? `these ${plural(steps, "step", "steps")}` : "this run";
+  const { status, steps, tasks, unresolved } = need;
+  const these = steps > 0 ? `${plural(steps, "step", "steps")}${tasks > 1 ? ` in ${tasks} tasks` : ""}` : unresolved === 1 ? "a run" : "runs";
   const offer = status.state === "down" || status.state === "lost";
   const [pinFocus, setPinFocus] = useState(0);
 
@@ -164,12 +181,13 @@ export function TaskBastion({ need }: { need: BastionNeed }) {
     return false;
   });
 
+  const box = "grid gap-2 border-b bg-amber-50 px-4 py-3 text-note dark:bg-amber-500/10";
   if (status.state === "starting") {
     if (status.pin_prompt) {
       return (
-        <div className="mb-3 grid gap-2">
-          <p className="flex items-center gap-2 text-note">
-            Enter your YubiKey PIN: the bastion for {these} is waiting on it
+        <div className={box}>
+          <p className="flex items-center gap-2">
+            Enter your YubiKey PIN for the bastion ({these})
             <Kbd title="Puts the cursor in the PIN field">p</Kbd>
           </p>
           <PINField prompt={status.pin_prompt} focus={pinFocus} />
@@ -178,33 +196,35 @@ export function TaskBastion({ need }: { need: BastionNeed }) {
     }
     const touch = /touch|user presence/i.test(status.message ?? "");
     return (
-      <p className="mb-3 text-note">
-        {touch ? `Touch your YubiKey: the bastion for ${these} is waiting on it` : <span className={MUTED}>Starting the bastion for {these}</span>}
-        {!touch && status.message && <span className={cn(MUTED, "ml-2 font-mono text-meta")}>{status.message}</span>}
-      </p>
+      <div className={box}>
+        {touch ? (
+          <p className="font-medium">Touch your YubiKey for the bastion ({these})</p>
+        ) : (
+          <p className={MUTED}>
+            Starting the bastion ({these})
+            {status.message && <span className="ml-2 font-mono text-meta">{status.message}</span>}
+          </p>
+        )}
+      </div>
     );
   }
   if (!offer) return null;
   const lost = status.state === "lost";
   const why = lost
-    ? `Reconnect the bastion: ${these} ${steps === 1 ? "is" : "are"} waiting on it`
+    ? `Reconnect the bastion: ${these} waiting on it`
     : steps > 0
-      ? `Start a bastion: needed to run ${these}; it stops on its own once idle, or after an hour`
-      : `Start a bastion: hopper reads its accounts and clusters to show ${unresolved === 1 ? "this run" : "these runs"}`;
+      ? `Start a bastion: ${these} waiting on it. It stops once idle, or after an hour`
+      : `Start a bastion: hopper reads its accounts to show ${these}`;
   return (
-    <div className="mb-3 grid gap-2">
-      <BarRow button={<Action keyLabel="b" label={lost ? "Reconnect" : "Start bastion"} primary disabled={busy} onClick={() => void act("start")} />}>
-        <span className="text-foreground">{why}</span>
-      </BarRow>
-      {!lost && steps > 0 && (
-        <BarRow button={<Action label="Don't start" disabled={busy} onClick={() => void act("decline")} />}>
-          {elsewhere > 0
-            ? `Fail every approved step waiting on it: these, and ${plural(elsewhere, "step", "steps")} of other tasks`
-            : "Fail the approved steps waiting on it"}
-        </BarRow>
-      )}
-      {status.problem && <p className={cn("text-note", BAD)}>{status.problem}</p>}
-      {error && <p className={cn("text-note", BAD)}>{error}</p>}
+    <div className={box}>
+      <p>{why}</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <Action keyLabel="b" label={lost ? "Reconnect" : "Start bastion"} primary disabled={busy} onClick={() => void act("start")} />
+        {!lost && steps > 0 && <Action label="Don't start" disabled={busy} onClick={() => void act("decline")} />}
+      </div>
+      {!lost && steps > 0 && <p className={cn(MUTED, "text-meta")}>Don't start fails every approved step waiting on it.</p>}
+      {status.problem && <p className={BAD}>{status.problem}</p>}
+      {error && <p className={BAD}>{error}</p>}
     </div>
   );
 }
