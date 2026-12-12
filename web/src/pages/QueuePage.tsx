@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useDefaultLayout } from "react-resizable-panels";
 import { useNavigate, useParams } from "react-router";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
-import { type Answer, type ApiError, type Request, type Row, sendPageNote, type TailnetView } from "~/api/client";
+import { type Answer, type ApiError, type Request, sendPageNote, type TailnetView } from "~/api/client";
 import { useLive } from "~/api/live";
 import { useAnswer, useTask, useView } from "~/api/queries";
 import { Mark } from "~/components/layout/Mark";
@@ -13,9 +13,11 @@ import { ParentForm } from "~/chat/ParentForm";
 import { QueueActions } from "~/chat/QueueActions";
 import { QuickTaskForm } from "~/chat/QuickTaskForm";
 import { noCardNote, noteKey } from "~/components/queue/nocard";
-import { nextNeedsYou, nextWaiting, openCards, orderTasks, parentsOf } from "~/components/queue/order";
+import { openCards, orderTasks, parentsOf } from "~/components/queue/order";
+import { homeOf, nextNeedsYouItem, nextToAnswer, planOf, type RailItem, railItems, taskPath, upPath } from "~/components/home/home";
+import { HomeList } from "~/components/home/HomeList";
+import { RailList } from "~/components/home/RailList";
 import { Appear } from "~/components/action/grow";
-import { QueueList } from "~/components/queue/QueueList";
 import { ErrorText } from "~/components/requests/common";
 import { SettingsPane } from "~/components/settings/SettingsPane";
 import { GrantsStrip } from "~/components/status/Grants";
@@ -25,6 +27,7 @@ import { UpdateNotice } from "~/components/status/Update";
 import { TaskPane } from "~/components/task/TaskPane";
 import { useTerminal } from "~/components/terminal/useTerminal";
 import { showBadge } from "~/lib/badge";
+import { useFallbackKeys } from "~/lib/keys";
 import { CritView } from "~/review/CritView";
 import { shownTask } from "./followed";
 
@@ -43,9 +46,11 @@ function useNow(): number {
   return now;
 }
 
-// QueuePage is the whole page: the queue, and the selected task beside it.
-// In review, Crit takes everything right of the queue.
-export function QueuePage({ review = false }: { review?: boolean }) {
+// QueuePage is the whole page. Home (no task) lists the plans in flight and
+// the tasks and chats, full width. A plan or task shows beside the rail of
+// the same list, the plan Ben is on open to its tickets. In review, Crit
+// takes everything right of the rail.
+export function QueuePage({ review = false, plan = false }: { review?: boolean; plan?: boolean }) {
   const { taskId, docId } = useParams();
   const navigate = useNavigate();
   const now = useNow();
@@ -72,6 +77,9 @@ export function QueuePage({ review = false }: { review?: boolean }) {
   useEffect(() => {
     if (waiting !== null) void showBadge(navigator, waiting);
   }, [waiting]);
+  const home = useMemo(() => homeOf(view.data, sent, parents), [view.data, sent, parents]);
+  const rows = view.data?.rows ?? [];
+  const isPlan = (id: string) => home.plans.some((p) => p.task_id === id) || rows.some((r) => r.id === id && r.kind === "plan");
   const lastIndex = useRef(0);
   const closedNext = useRef<string | null>(null);
   const queued = tasks.find((t) => t.id === taskId) ?? null;
@@ -83,12 +91,15 @@ export function QueuePage({ review = false }: { review?: boolean }) {
   if (queued) seen.current.queued = true;
   const { row, hold } = shownTask(queued, seen.current.queued, taskId, { task: detail.data?.task, pending: detail.isPending });
   const cards = row ? openCards(row, sent) : [];
+  const expanded = planOf(home.plans, taskId, row)?.task_id ?? (plan ? taskId : undefined) ?? null;
+  const items = useMemo(() => railItems(home, view.data?.rows ?? [], expanded), [home, view.data, expanded]);
   const select = (id: string) => {
     setActiveId(null);
     setWatched(null);
     setNotice(null);
-    navigate(`/tasks/${id}`, { replace: true });
+    navigate(taskPath(id, isPlan(id)), { replace: true });
   };
+  const selectItem = (item: RailItem) => pick(item.id);
   // pick is Ben choosing a task, which closes a form; the selection moving on
   // by itself leaves a draft alone.
   const pick = (id: string) => {
@@ -98,38 +109,56 @@ export function QueuePage({ review = false }: { review?: boolean }) {
     select(id);
   };
 
-  // The first task is selected until Ben picks one. When the selected task
-  // leaves the list, its neighbour takes its place: for one Ben closed, the
-  // row below it when he closed it, else the one above, since the list can
-  // reorder while it closes; otherwise the row now where it was.
-  const index = tasks.findIndex((t) => t.id === taskId);
+  // A plan has its own route: an old /tasks link to one moves there, and a
+  // /plans link to a task or chat moves back.
+  useEffect(() => {
+    if (!row || row.id !== taskId || (row.kind === "plan") === plan) return;
+    const doc = docId ? `/docs/${docId}` : "";
+    navigate(`${taskPath(row.id, row.kind === "plan")}${doc}`, { replace: true });
+  }, [row?.id, row?.kind, plan, docId]);
+
+  // u goes up: from a ticket to its plan, from a plan or a task home.
+  useFallbackKeys((e) => {
+    if (e.key !== "u" || !taskId) return false;
+    setComposing(null);
+    navigate(upPath(home.plans, taskId, row));
+    return true;
+  });
+
+  // When the selected task leaves the rail, its neighbour takes its place:
+  // for one Ben closed, the row below it when he closed it, else the one
+  // above, since the list can reorder while it closes; otherwise the row now
+  // where it was. Home selects nothing.
+  const index = items.findIndex((i) => i.id === taskId);
   if (index >= 0) lastIndex.current = index;
   const closing = (id: string) => {
-    const at = tasks.findIndex((t) => t.id === id);
-    closedNext.current = at < 0 ? null : (tasks[at + 1] ?? tasks[at - 1])?.id ?? null;
+    const at = items.findIndex((i) => i.id === id);
+    closedNext.current = at < 0 ? null : (items[at + 1] ?? items[at - 1])?.id ?? null;
   };
   useEffect(() => {
-    if (!view.data || row || hold || tasks.length === 0) return;
-    const next = tasks.find((t) => t.id === closedNext.current) ?? tasks[Math.min(lastIndex.current, tasks.length - 1)];
+    if (!taskId || !view.data || row || hold || items.length === 0) return;
+    const next = items.find((i) => i.id === closedNext.current) ?? items[Math.min(lastIndex.current, items.length - 1)];
     closedNext.current = null;
     setMovedTo(next.id);
     select(next.id);
-  }, [view.data, row, hold, tasks]);
+  }, [taskId, view.data, row, hold, items]);
 
-  // When the selected task leaves needs you, Ben is done with it for now:
-  // the task now in its place in needs you takes the selection. With nothing
-  // left that needs him, it stays.
-  const shown = useRef<{ id: string; state: Row["state"]; index: number } | null>(null);
+  // When the row Ben is on stops needing him, he is done with it for now:
+  // the next row in the rail that needs him takes the selection. A plan
+  // needs him while it or one of its tickets has a card. With nothing left
+  // that needs him, it stays.
+  const current = index >= 0 ? items[index] : null;
+  const shown = useRef<{ id: string; needsYou: boolean; index: number } | null>(null);
   useEffect(() => {
-    if (!row) return;
+    if (!current) return;
     const was = shown.current;
-    shown.current = { id: row.id, state: row.state, index };
-    if (was?.id !== row.id || was.state !== "needs you" || row.state === "needs you") return;
-    const next = nextNeedsYou(tasks, was.index);
+    shown.current = { id: current.id, needsYou: current.needsYou, index };
+    if (was?.id !== current.id || !was.needsYou || current.needsYou) return;
+    const next = nextNeedsYouItem(items, was.index);
     if (!next) return;
     setMovedTo(next.id);
     select(next.id);
-  }, [row?.id, row?.state, tasks]);
+  }, [current?.id, current?.needsYou, items]);
 
   // A task that shows Needs you with no card is reported once, so the
   // daemon's log says whether a card went missing and why.
@@ -149,13 +178,14 @@ export function QueuePage({ review = false }: { review?: boolean }) {
       return next;
     });
 
-  // Answering moves on straight away: to the task's next card, else to the
-  // next task still waiting. The answered card leaves once the daemon closes it.
+  // Answering moves on straight away: nowhere while the row Ben is on (a
+  // plan with its tickets) has cards left, else to the next row of the rail
+  // with one. The answered card leaves once the daemon closes it.
   const moveOn = (req: Request) => {
     markSent(req.id, true);
     const after = new Set(sent).add(req.id);
-    if (req.task_id !== taskId || (row && openCards(row, after).length > 0)) return;
-    const next = nextWaiting(tasks, req.task_id, after);
+    if (req.task_id !== taskId) return;
+    const next = nextToAnswer(items, rows, req.task_id, after);
     if (!next) return;
     setMovedTo(next.id);
     select(next.id);
@@ -188,6 +218,45 @@ export function QueuePage({ review = false }: { review?: boolean }) {
     }
   };
 
+  const actions = (
+    <QueueActions
+      onNewChat={() => setComposing("chat")}
+      onNewTask={() => setComposing("task")}
+      onNewPlan={() => setComposing("plan")}
+      onNewParent={() => setComposing("parent")}
+      onLater={() => setComposing("later")}
+      onSettings={() => setComposing("settings")}
+      later={laters.length}
+    />
+  );
+  const forms = (
+    <>
+      {composing === "chat" && <NewChatForm onChat={(r) => pick(r.id)} onCancel={() => setComposing(null)} />}
+      {composing === "task" && <QuickTaskForm selected={row} onFiled={(r) => pick(r.id)} onCancel={() => setComposing(null)} />}
+      {composing === "plan" && <NewPlanForm selected={row} onStarted={(r) => pick(r.id)} onCancel={() => setComposing(null)} />}
+      {composing === "parent" && <ParentForm onCancel={() => setComposing(null)} />}
+      {composing === "settings" && <SettingsPane now={now} onClose={() => setComposing(null)} />}
+      {composing === "later" && <LaterPane laters={laters} now={now} onClose={() => setComposing(null)} />}
+    </>
+  );
+
+  if (!taskId) {
+    return (
+      <div className="flex h-svh flex-col border-t bg-background">
+        <UpdateNotice />
+        <TailnetNotice view={tailnet} />
+        <GrantsStrip now={now} />
+        <div className="relative isolate flex min-h-0 flex-1 flex-col">
+          <Mark width={120} className="pointer-events-none absolute bottom-5 left-5 -z-10 opacity-[0.18] dark:opacity-[0.22]" />
+          {actions}
+          <QueueStatus now={now} />
+          {view.error && <ErrorText className="m-3">{describe(view.error, tailnet)}</ErrorText>}
+          {composing ? <div className="flex min-h-0 flex-1 flex-col">{forms}</div> : view.data && <HomeList home={home} rows={rows} sent={sent} now={now} onOpen={selectItem} />}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex h-svh flex-col border-t bg-background">
       <UpdateNotice />
@@ -202,26 +271,13 @@ export function QueuePage({ review = false }: { review?: boolean }) {
         <ResizablePanel id="queue" defaultSize="22%" minSize="264px" className={`${PANE} relative isolate bg-gray-50 dark:bg-sidebar`}>
           <Mark width={120} className="pointer-events-none absolute bottom-5 left-5 -z-10 opacity-[0.18] dark:opacity-[0.22]" />
           {view.error && <ErrorText className="m-3">{describe(view.error, tailnet)}</ErrorText>}
-          <QueueActions
-            onNewChat={() => setComposing("chat")}
-            onNewTask={() => setComposing("task")}
-            onNewPlan={() => setComposing("plan")}
-            onNewParent={() => setComposing("parent")}
-            onLater={() => setComposing("later")}
-            onSettings={() => setComposing("settings")}
-            later={laters.length}
-          />
+          {actions}
           <QueueStatus now={now} />
-          {view.data && <QueueList tasks={tasks} selectedId={row?.id ?? null} sent={sent} now={now} parents={parents} onSelect={pick} />}
+          {view.data && <RailList items={items} rows={rows} selectedId={row?.id ?? taskId} sent={sent} now={now} onSelect={selectItem} />}
         </ResizablePanel>
         <ResizableHandle className={HANDLE} />
         <ResizablePanel id="task" defaultSize="78%" minSize="480px" className={PANE}>
-          {composing === "chat" && <NewChatForm onChat={(r) => pick(r.id)} onCancel={() => setComposing(null)} />}
-          {composing === "task" && <QuickTaskForm selected={row} onFiled={(r) => pick(r.id)} onCancel={() => setComposing(null)} />}
-          {composing === "plan" && <NewPlanForm selected={row} onStarted={(r) => pick(r.id)} onCancel={() => setComposing(null)} />}
-          {composing === "parent" && <ParentForm onCancel={() => setComposing(null)} />}
-          {composing === "settings" && <SettingsPane now={now} onClose={() => setComposing(null)} />}
-          {composing === "later" && <LaterPane laters={laters} now={now} onClose={() => setComposing(null)} />}
+          {forms}
           {row && !composing && review && <CritView key={row.id} row={row} detail={detail.data ?? null} />}
           {row && !composing && !review && (
             <PaneSwitch key={row.id} moved={movedTo === row.id}>

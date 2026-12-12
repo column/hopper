@@ -236,6 +236,8 @@ func TestPageAndAssetsAreServedWithoutTheCookie(t *testing.T) {
 		"/":                   "<title>hopper</title>",
 		"/tasks/t-1":          "<title>hopper</title>",
 		"/tasks/t-1/docs/d-1": "<title>hopper</title>",
+		"/plans/t-1":          "<title>hopper</title>",
+		"/plans/t-1/docs/d-1": "<title>hopper</title>",
 		"/assets/app.js":      "console.log",
 	} {
 		resp, body := h.do(call{method: "GET", path: path})

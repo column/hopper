@@ -1,0 +1,146 @@
+package workflow
+
+import (
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/column/hopper/internal/request"
+	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/task"
+)
+
+func (l *livingPlan) summaries() []PlanSummary {
+	l.t.Helper()
+	open, err := l.store.ListTasks(l.ctx, store.TaskFilter{})
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	views, err := l.flow.TaskViews(l.ctx, open)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	sums, err := l.flow.PlanSummaries(l.ctx, views)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	return sums
+}
+
+// TestHomeSummarizesEachPlan: a plan's summary counts its tickets by step
+// as its page does, the cards waiting on Ben across it, and its brief.
+func TestHomeSummarizesEachPlan(t *testing.T) {
+	t.Parallel()
+	l := newLivingPlan(t)
+	schema, _ := l.child(0, store.StageLanded)
+	coding, sess := l.child(1, store.StageCoding)
+	shipTask(t, l.store, schema.ID)
+	if _, err := l.flow.Ask(l.ctx, sess.ID, request.Question{Text: "Which table?", Options: []string{"a", "b"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.store.UpdateBrief(l.ctx, l.plan.ID, store.EventBriefUpdated, func(b *store.Brief) error {
+		b.Goal, b.Where, b.Next = "Ship it", "Schema landed", "Review the API"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	sums := l.summaries()
+	if len(sums) != 1 {
+		t.Fatalf("summaries = %+v", sums)
+	}
+	s := sums[0]
+	if s.TaskID != l.plan.ID || s.Ticket != l.plan.Ticket || s.Where != "Schema landed" || s.Goal != "Ship it" || s.Next != "Review the API" {
+		t.Errorf("summary = %+v", s)
+	}
+	view, err := l.flow.PlanView(l.ctx, *l.task(l.plan.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []StepCount{{task.StepCoding, 1}, {task.StepDone, 1}}; !equalCounts(s.Steps, want) || !equalCounts(view.Steps, want) {
+		t.Errorf("counts = %+v on home, %+v on the plan, want %+v", s.Steps, view.Steps, want)
+	}
+	if s.Waiting != 1 {
+		t.Errorf("waiting = %d, want the coder's question", s.Waiting)
+	}
+	if want := []string{schema.ID, coding.ID}; !slices.Equal(s.Tickets, want) {
+		t.Errorf("tickets = %v, want %v", s.Tickets, want)
+	}
+	if len(s.Reopened) != 0 {
+		t.Errorf("reopened = %v on an open plan", s.Reopened)
+	}
+}
+
+// TestHomeDropsADonePlanUnlessSomethingWaits: a plan that reached done
+// leaves home, as it does when Ben closes it, unless a later check reopened
+// one of its tickets, which it names, or a card of its own waits on Ben.
+func TestHomeDropsADonePlanUnlessSomethingWaits(t *testing.T) {
+	t.Parallel()
+	l := newLivingPlan(t)
+	first, _ := l.child(0, store.StageLanded)
+	second, _ := l.child(1, store.StageLanded)
+	shipTask(t, l.store, first.ID)
+	shipTask(t, l.store, second.ID)
+	closed := time.Now()
+	for _, id := range []string{first.ID, second.ID} {
+		if _, err := l.store.UpdateTask(l.ctx, id, func(t *store.Task) error {
+			t.ClosedAt = closed
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := l.store.UpdateTask(l.ctx, l.plan.ID, func(t *store.Task) error {
+		t.Stage = store.StageDone
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if sums := l.summaries(); len(sums) != 0 {
+		t.Fatalf("a done plan with every ticket done is listed: %+v", sums)
+	}
+
+	if _, err := l.flow.Ask(l.ctx, l.planner.ID, request.Question{Text: "Close it?", Options: []string{"Yes", "No"}}); err != nil {
+		t.Fatal(err)
+	}
+	if sums := l.summaries(); len(sums) != 1 || sums[0].Waiting != 1 {
+		t.Fatalf("summaries = %+v, want the done plan while its card waits", sums)
+	}
+	cards, err := l.store.ListRequests(l.ctx, store.RequestFilter{TaskID: l.plan.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cards {
+		if _, err := l.store.UpdateRequest(l.ctx, c.ID, store.EventRequestCancelled, func(r *store.Request) error {
+			r.State = store.RequestCancelled
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	closedSecond := *l.task(second.ID)
+	if err := l.store.InTx(l.ctx, func(tx store.Tx) error {
+		_, err := reopenToCheck(l.ctx, tx, closedSecond)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sums := l.summaries()
+	if len(sums) != 1 || !slices.Equal(sums[0].Reopened, []string{second.Ticket}) || !slices.Equal(sums[0].Tickets, []string{second.ID}) {
+		t.Fatalf("summaries = %+v, want the plan with %s reopened", sums, second.Ticket)
+	}
+	if sums[0].ParentID != l.parent {
+		t.Errorf("parent = %q, want %q", sums[0].ParentID, l.parent)
+	}
+
+	if _, err := l.store.UpdateTask(l.ctx, l.plan.ID, func(t *store.Task) error {
+		t.ClosedAt = closed
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if sums := l.summaries(); len(sums) != 1 {
+		t.Fatalf("a closed plan with a reopened ticket is not listed: %+v", sums)
+	}
+}

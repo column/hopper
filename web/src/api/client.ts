@@ -143,6 +143,31 @@ export interface View {
   groups?: { parent: Parent | null; tasks: string[] }[];
   // laters are the tickets waiting in Backlog for their time, soonest first.
   laters?: Later[];
+  // plans are the plans home lists; their tickets' rows are in rows too.
+  plans?: PlanSummary[];
+}
+
+// PlanSummary is a plan as home lists it: the open plans, and a done one
+// while a later check has one of its tickets open again.
+export interface PlanSummary {
+  task_id: string;
+  ticket: string;
+  title: string;
+  stage: string;
+  goal: string;
+  where: string;
+  next: string;
+  auto: boolean;
+  steps: { step: Step; count: number }[];
+  // waiting counts the open cards for Ben on the plan and its tickets.
+  waiting: number;
+  pending_checks: string[];
+  // tickets are its open tickets' task IDs, in the plan's order.
+  tickets: string[];
+  // reopened names a done plan's tickets a later check reopened.
+  reopened: string[];
+  // parent_id is the parent its tickets are filed under, closed ones too.
+  parent_id?: string;
 }
 
 // Later is a ticket a task filed in Backlog for work that cannot happen now,

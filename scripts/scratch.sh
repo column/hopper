@@ -6,7 +6,8 @@
 #
 #   scripts/scratch.sh up [dir]      build, start, pair; prints the page's URL
 #   scripts/scratch.sh env [dir]     the exports that point the CLI at it
-#   scripts/scratch.sh seed [dir]    two chats with cards and a queued task, for the page
+#   scripts/scratch.sh seed [dir]    two chats with cards, a queued task, and two plans
+#                                    with tickets at several steps, for the page
 #   scripts/scratch.sh down [dir]    stop what up started, by PID, and remove dir
 #
 # dir defaults to $TMPDIR/hopper-scratch-<port>; up prints it. PORT picks the
@@ -31,6 +32,28 @@ unset TMUX TMUX_PANE HOPPER_SESSION
 EOF
 }
 
+# start_daemon starts the scratch daemon and waits for it to answer.
+start_daemon() {
+	eval "$(envs)"
+	CLAUDE_CONFIG_DIR="$dir/claude" CODEX_HOME="$dir/codex" HOME="$dir/user" \
+		env -u LINEAR_API_KEY -u GH_TOKEN -u GITHUB_TOKEN \
+		nohup "$dir/bin/hopper" daemon --dev --listen "127.0.0.1:$port" --config "$dir/config.yaml" \
+		--harness "claude=$dir/bin/fakeagent --script $dir/fakeagent-claude.json" \
+		--harness "codex=$dir/bin/fakeagent --script $dir/fakeagent-codex.json" \
+		>>"$dir/daemon.log" 2>&1 &
+	echo "daemon $!" >>"$dir/pids"
+	i=0
+	until "$dir/bin/hopper" events --limit 1 >/dev/null 2>&1; do
+		i=$((i + 1))
+		if [ $i -gt 50 ]; then
+			echo "scratch: the daemon did not answer within 10s; $dir/daemon.log:" >&2
+			tail -20 "$dir/daemon.log" >&2
+			exit 1
+		fi
+		sleep 0.2
+	done
+}
+
 case "$cmd" in
 env)
 	envs
@@ -49,6 +72,7 @@ up)
 	go build -o "$dir/bin/fakeagent" ./internal/testkit/fakeagent/cmd/fakeagent
 	go build -o "$dir/bin/gh" ./internal/testkit/fakegh/cmd/gh
 	go build -o "$dir/bin/crit" ./internal/testkit/fakecrit/cmd/fakecrit
+	go build -o "$dir/bin/seedplans" ./internal/testkit/planseed/cmd/seedplans
 
 	# A bare origin and the main checkout the config names, as gitorigin makes.
 	export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
@@ -76,24 +100,8 @@ EOF
 EOF
 	done
 
-	eval "$(envs)"
-	export CLAUDE_CONFIG_DIR="$dir/claude" CODEX_HOME="$dir/codex"
-	unset LINEAR_API_KEY GH_TOKEN GITHUB_TOKEN
-	HOME="$dir/user" nohup "$dir/bin/hopper" daemon --dev --listen "127.0.0.1:$port" --config "$dir/config.yaml" \
-		--harness "claude=$dir/bin/fakeagent --script $dir/fakeagent-claude.json" \
-		--harness "codex=$dir/bin/fakeagent --script $dir/fakeagent-codex.json" \
-		>"$dir/daemon.log" 2>&1 &
-	echo "daemon $!" >"$dir/pids"
-	i=0
-	until "$dir/bin/hopper" events --limit 1 >/dev/null 2>&1; do
-		i=$((i + 1))
-		if [ $i -gt 50 ]; then
-			echo "scratch: the daemon did not answer within 10s; $dir/daemon.log:" >&2
-			tail -20 "$dir/daemon.log" >&2
-			exit 1
-		fi
-		sleep 0.2
-	done
+	: >"$dir/pids"
+	start_daemon
 	token=$("$dir/bin/hopper" pair | head -1)
 	HOPPER_HOME="$dir/client" "$dir/bin/hopper" up --pair "http://127.0.0.1:$port" -- "$token" >/dev/null
 	HOPPER_HOME="$dir/client" nohup "$dir/bin/hopper" up --no-window --listen "127.0.0.1:$((port + 1))" >"$dir/up.log" 2>&1 &
@@ -136,6 +144,13 @@ seed)
 	HOPPER_SESSION=$s2 hopper todo add "Reproduce the race" --done
 	HOPPER_SESSION=$s2 hopper done --summary "Fixed the race: the fetch now waits for the push."
 	hopper task new --repo scratch --title "Add a dark mode toggle"
+	# The store takes one writer, so the plans go in while the daemon is down.
+	daemon=$(awk '$1 == "daemon" { pid = $2 } END { print pid }' "$dir/pids")
+	kill "$daemon"
+	while kill -0 "$daemon" 2>/dev/null; do sleep 0.2; done
+	grep -v '^daemon ' "$dir/pids" >"$dir/pids.tmp" && mv "$dir/pids.tmp" "$dir/pids"
+	"$dir/bin/seedplans" "$dir/home/hopper.db" scratch
+	start_daemon
 	;;
 down)
 	if [ -f "$dir/pids" ]; then

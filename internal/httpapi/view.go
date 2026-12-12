@@ -32,12 +32,14 @@ type Row struct {
 // Groups list every task row's ID once, under its parent; Chats lists the
 // chat rows' IDs, in the order of the rows. Spare chats are not shown.
 // Laters are the tickets waiting in Backlog for their time, soonest first.
+// Plans are the plans home lists; their tickets' rows are in Rows too.
 type View struct {
-	Seq    int64         `json:"seq"`
-	Rows   []Row         `json:"rows"`
-	Groups []Group       `json:"groups"`
-	Chats  []string      `json:"chats"`
-	Laters []store.Later `json:"laters"`
+	Seq    int64                  `json:"seq"`
+	Rows   []Row                  `json:"rows"`
+	Groups []Group                `json:"groups"`
+	Chats  []string               `json:"chats"`
+	Laters []store.Later          `json:"laters"`
+	Plans  []workflow.PlanSummary `json:"plans"`
 }
 
 type TaskDetail struct {
@@ -114,7 +116,11 @@ func (srv *Server) view(ctx context.Context, _ *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return View{Seq: seq, Rows: rows, Groups: groups, Chats: chats, Laters: laters}, nil
+	plans, err := srv.flow.PlanSummaries(ctx, views)
+	if err != nil {
+		return nil, err
+	}
+	return View{Seq: seq, Rows: rows, Groups: groups, Chats: chats, Laters: laters, Plans: plans}, nil
 }
 
 func (srv *Server) taskDetail(ctx context.Context, r *http.Request) (any, error) {

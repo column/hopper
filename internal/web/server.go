@@ -210,6 +210,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /tasks/{id}", s.index)
 	mux.HandleFunc("GET /tasks/{id}/docs/{doc}", s.index)
 	mux.HandleFunc("GET /tasks/{id}/review", s.index)
+	mux.HandleFunc("GET /plans/{id}", s.index)
+	mux.HandleFunc("GET /plans/{id}/docs/{doc}", s.index)
 	mux.Handle("GET /assets/", immutable(http.FileServerFS(s.assets)))
 	for name, contentType := range appFiles {
 		mux.HandleFunc("GET /"+name, s.appFile(name, contentType))

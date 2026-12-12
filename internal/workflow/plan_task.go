@@ -1140,10 +1140,7 @@ func (s *Service) PlanView(ctx context.Context, t store.Task) (*PlanView, error)
 	}
 	v := &PlanView{
 		Prompt: p.Prompt, DocID: p.DocID, TicketsDocID: p.TicketsDocID, FilingError: p.FilingError, Filing: s.isFiling(t.ID), Auto: p.Auto, Changes: changes,
-		Tickets: []PlanTicketView{}, Suggestions: newestFirst(p.Suggestions), RetroDocID: p.RetroDocID,
-	}
-	for _, ft := range p.Filed {
-		v.Tickets = append(v.Tickets, PlanTicketView{ID: ft.ID, Identifier: ft.Identifier, Title: ft.Title, URL: ft.URL, Repo: ft.Repo, Hold: ft.Hold, BlockedBy: nonNilStrings(ft.BlockedBy), Finished: ft.Finished})
+		Suggestions: newestFirst(p.Suggestions), RetroDocID: p.RetroDocID,
 	}
 	children, err := s.planChildren(ctx, t)
 	if err != nil {
@@ -1152,39 +1149,8 @@ func (s *Service) PlanView(ctx context.Context, t store.Task) (*PlanView, error)
 	if v.Decided, err = s.decidedFor(ctx, t, children, time.Time{}); err != nil {
 		return nil, err
 	}
-	for _, c := range children {
-		i := slices.IndexFunc(v.Tickets, func(tv PlanTicketView) bool { return tv.Identifier == c.task.Ticket })
-		if i < 0 {
-			v.Tickets = append(v.Tickets, PlanTicketView{Identifier: c.task.Ticket, Title: c.task.Title, Repo: c.task.Repo, BlockedBy: nonNilStrings(c.blockedBy)})
-			i = len(v.Tickets) - 1
-		}
-		tv := &v.Tickets[i]
-		tv.TaskID, tv.Stage, tv.PRURL, tv.LandedSHA, tv.Closed = c.task.ID, string(c.task.Stage), c.task.PRURL, c.task.LandedSHA, !c.task.ClosedAt.IsZero()
-		tv.PauseReason, tv.Step, tv.PendingChecks = c.task.PauseReason, c.step, c.pendingChecks
-		if c.pr != nil {
-			tv.PRURL, tv.PRNumber, tv.PRState = c.pr.URL, c.pr.Number, string(c.pr.State)
-		}
-		if tv.Title == "" {
-			tv.Title = c.task.Title
-		}
-	}
-	for i := range v.Tickets {
-		if v.Tickets[i].TaskID == "" {
-			v.Tickets[i].Step = task.StepTodo
-			if v.Tickets[i].Finished != "" {
-				v.Tickets[i].Step = task.StepDone
-			}
-		}
-	}
+	v.Tickets = planTicketsOf(*p, children)
 	v.Steps = stepCounts(v.Tickets)
-	for i := range v.Tickets {
-		v.Tickets[i].Blocks = []string{}
-		for _, other := range v.Tickets {
-			if slices.Contains(other.BlockedBy, v.Tickets[i].Identifier) {
-				v.Tickets[i].Blocks = append(v.Tickets[i].Blocks, other.Identifier)
-			}
-		}
-	}
 	return v, nil
 }
 
@@ -1214,52 +1180,126 @@ func stepCounts(tickets []PlanTicketView) []StepCount {
 	return counts
 }
 
+// planTicketsOf is every ticket under plan p, as both its page and home count
+// them: the tickets it filed, in its order, then the tasks under its ticket
+// it didn't file. A filed ticket with no task yet is todo, or done once
+// Linear has it finished.
+func planTicketsOf(p store.Plan, children []planChild) []PlanTicketView {
+	tickets := []PlanTicketView{}
+	for _, ft := range p.Filed {
+		tickets = append(tickets, PlanTicketView{ID: ft.ID, Identifier: ft.Identifier, Title: ft.Title, URL: ft.URL, Repo: ft.Repo, Hold: ft.Hold, BlockedBy: nonNilStrings(ft.BlockedBy), Finished: ft.Finished})
+	}
+	for _, c := range children {
+		i := slices.IndexFunc(tickets, func(tv PlanTicketView) bool { return tv.Identifier == c.task.Ticket })
+		if i < 0 {
+			tickets = append(tickets, PlanTicketView{Identifier: c.task.Ticket, Title: c.task.Title, Repo: c.task.Repo, BlockedBy: nonNilStrings(c.blockedBy)})
+			i = len(tickets) - 1
+		}
+		tv := &tickets[i]
+		tv.TaskID, tv.Stage, tv.PRURL, tv.LandedSHA, tv.Closed = c.task.ID, string(c.task.Stage), c.task.PRURL, c.task.LandedSHA, !c.task.ClosedAt.IsZero()
+		tv.PauseReason, tv.Step, tv.PendingChecks = c.task.PauseReason, c.step, c.pendingChecks
+		if c.pr != nil {
+			tv.PRURL, tv.PRNumber, tv.PRState = c.pr.URL, c.pr.Number, string(c.pr.State)
+		}
+		if tv.Title == "" {
+			tv.Title = c.task.Title
+		}
+	}
+	for i := range tickets {
+		if tickets[i].TaskID == "" {
+			tickets[i].Step = task.StepTodo
+			if tickets[i].Finished != "" {
+				tickets[i].Step = task.StepDone
+			}
+		}
+		tickets[i].Blocks = []string{}
+		for _, other := range tickets {
+			if slices.Contains(other.BlockedBy, tickets[i].Identifier) {
+				tickets[i].Blocks = append(tickets[i].Blocks, other.Identifier)
+			}
+		}
+	}
+	return tickets
+}
+
 // planChildren are the tasks under the plan's ticket, closed ones too, with
 // their PRs and what a queued one still waits on.
 func (s *Service) planChildren(ctx context.Context, t store.Task) ([]planChild, error) {
-	parents, err := s.store.ListParents(ctx, store.ParentFilter{IncludeUntracked: true})
+	in, err := s.readPlanInputs(ctx)
 	if err != nil {
 		return nil, err
 	}
-	i := slices.IndexFunc(parents, func(p store.Parent) bool { return p.Kind == store.ParentIssue && p.Ticket == t.Ticket })
+	return in.childrenOf(t), nil
+}
+
+// planInputs is what a plan's children are cut from, read once for every
+// plan the view lists.
+type planInputs struct {
+	parents  []store.Parent
+	tasks    []store.Task
+	prs      map[string]store.PR
+	deploys  []store.Deploy
+	open     []store.Check
+	blockers map[string][]string
+}
+
+func (s *Service) readPlanInputs(ctx context.Context) (planInputs, error) {
+	var in planInputs
+	var err error
+	if in.parents, err = s.store.ListParents(ctx, store.ParentFilter{IncludeUntracked: true}); err != nil {
+		return in, err
+	}
+	if in.tasks, in.prs, err = s.store.ListTasksWithPRs(ctx, store.TaskFilter{IncludeClosed: true}); err != nil {
+		return in, err
+	}
+	if in.deploys, err = s.store.ListDeploys(ctx, ""); err != nil {
+		return in, err
+	}
+	if in.open, err = s.store.ListChecks(ctx, store.CheckFilter{States: unresolvedChecks}); err != nil {
+		return in, err
+	}
+	waits, err := s.store.ListWaits(ctx, store.WaitFilter{Kind: store.WaitBlockedBy})
+	if err != nil {
+		return in, err
+	}
+	in.blockers = map[string][]string{}
+	for _, w := range waits {
+		if w.Key != blockersUnknown {
+			in.blockers[w.TaskID] = append(in.blockers[w.TaskID], w.Key)
+		}
+	}
+	return in, nil
+}
+
+// parentOf is the parent its tickets are filed under: the issue of plan t's
+// own ticket, or "" when there is none.
+func (in planInputs) parentOf(t store.Task) string {
+	i := slices.IndexFunc(in.parents, func(p store.Parent) bool { return p.Kind == store.ParentIssue && p.Ticket == t.Ticket })
 	if i < 0 || t.Ticket == "" {
-		return nil, nil
+		return ""
 	}
-	parentID := parents[i].ID
-	tasks, prs, err := s.store.ListTasksWithPRs(ctx, store.TaskFilter{IncludeClosed: true})
-	if err != nil {
-		return nil, err
-	}
-	deploys, err := s.store.ListDeploys(ctx, "")
-	if err != nil {
-		return nil, err
-	}
-	open, err := s.store.ListChecks(ctx, store.CheckFilter{States: unresolvedChecks})
-	if err != nil {
-		return nil, err
+	return in.parents[i].ID
+}
+
+// childrenOf cuts plan t's children from what in read.
+func (in planInputs) childrenOf(t store.Task) []planChild {
+	parentID := in.parentOf(t)
+	if parentID == "" {
+		return nil
 	}
 	var children []planChild
-	for _, tk := range tasks {
+	for _, tk := range in.tasks {
 		if tk.ParentID != parentID || tk.ID == t.ID {
 			continue
 		}
-		own := checksOf(open, tk.ID)
-		c := planChild{task: tk, step: stepOf(tk, deploys, own), pendingChecks: pendingChecks(own)}
-		if p, ok := prs[tk.ID]; ok {
+		own := checksOf(in.open, tk.ID)
+		c := planChild{task: tk, step: stepOf(tk, in.deploys, own), pendingChecks: pendingChecks(own), blockedBy: in.blockers[tk.ID]}
+		if p, ok := in.prs[tk.ID]; ok {
 			c.pr = &p
-		}
-		waits, err := s.store.ListWaits(ctx, store.WaitFilter{TaskID: tk.ID})
-		if err != nil {
-			return nil, err
-		}
-		for _, w := range waits {
-			if w.Kind == store.WaitBlockedBy && w.Key != blockersUnknown {
-				c.blockedBy = append(c.blockedBy, w.Key)
-			}
 		}
 		children = append(children, c)
 	}
-	return children, nil
+	return children
 }
 
 func nonNilStrings(s []string) []string {
