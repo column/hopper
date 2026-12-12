@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/column/hopper/internal/pr"
+	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/validate"
 )
@@ -344,5 +345,104 @@ func TestClosingByHandRemovesPushedWork(t *testing.T) {
 	}
 	if _, err := os.Stat(r.task.Worktree); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("worktree still there: %v", err)
+	}
+}
+
+// closeCardOf lands and deploys the harness's task, takes its retro, and
+// returns the close card that leaves for Ben.
+func closeCardOf(t *testing.T, h *harness) store.Request {
+	t.Helper()
+	h.landAndDeploy()
+	takeRetro(t, h.store, h.flow, h.task.ID, nil)
+	i := slices.IndexFunc(h.open(), func(r store.Request) bool { return r.Type == store.RequestClose })
+	if i < 0 {
+		t.Fatalf("open = %+v, want the close card", h.open())
+	}
+	return h.open()[i]
+}
+
+// TestReadyWaitsWhileBensCloseCardCloses: the coder's hopper ready during
+// the close Ben's card started is refused, so the task does not move on
+// while its sessions and worktree are torn down.
+func TestReadyWaitsWhileBensCloseCardCloses(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	card := closeCardOf(t, h)
+	var readyErr error
+	h.flow.stopSessions = func(ctx context.Context, _ string) error {
+		_, readyErr = h.flow.ReadyFor(ctx, ReadyCall{SessionID: h.sess.ID, Stage: request.StageCoding})
+		return nil
+	}
+	h.flow.linear = nil
+	if _, _, err := h.flow.Answer(h.ctx, card.ID, request.Answer{Option: request.OptionClose}); err != nil {
+		t.Fatal(err)
+	}
+	wantInvalid(t, readyErr, "hopper is closing "+h.task.ID)
+	if got := h.task0(); got.Stage != store.StageClosed {
+		t.Errorf("stage = %s, want closed", got.Stage)
+	}
+}
+
+// TestBensCloseCardWaitsForAReady: Ben's close answered while the coder's
+// hopper ready holds the task is refused and leaves the card open, so the
+// close does not tear the task down mid-ready.
+func TestBensCloseCardWaitsForAReady(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	card := closeCardOf(t, h)
+	if !h.flow.claim(closeClaim(h.task.ID)) {
+		t.Fatal("the close claim was taken")
+	}
+	stopped := false
+	h.flow.stopSessions = func(context.Context, string) error { stopped = true; return nil }
+	h.flow.linear = nil
+	_, _, err := h.flow.Answer(h.ctx, card.ID, request.Answer{Option: request.OptionClose})
+	wantInvalid(t, err, "is busy")
+	if stopped {
+		t.Error("the close stopped the sessions while the ready held the task")
+	}
+	if got := h.task0(); got.Stage == store.StageClosed {
+		t.Error("the task closed while the ready held it")
+	}
+	if got := h.request(card.ID); got.State != store.RequestOpen {
+		t.Errorf("the close card is %s, want it open to answer again", got.State)
+	}
+	h.flow.release(closeClaim(h.task.ID))
+	if _, _, err := h.flow.Answer(h.ctx, card.ID, request.Answer{Option: request.OptionClose}); err != nil {
+		t.Fatalf("answering again once the ready finished: %v", err)
+	}
+	if got := h.task0(); got.Stage != store.StageClosed {
+		t.Errorf("stage = %s, want closed", got.Stage)
+	}
+}
+
+// TestAStaleCloseAnswerLeavesATaskBackInCoding: a ready that cancels the
+// close card after Answer read it open, and finishes before the close takes
+// the claim, leaves the answer stale: it is refused before any teardown.
+func TestAStaleCloseAnswerLeavesATaskBackInCoding(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	card := closeCardOf(t, h)
+	shape, err := request.Decode(card.Type, card.Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.flow.ReadyFor(h.ctx, ReadyCall{SessionID: h.sess.ID, Stage: request.StageCoding}); err != nil {
+		t.Fatal(err)
+	}
+	stopped := false
+	h.flow.stopSessions = func(context.Context, string) error { stopped = true; return nil }
+	h.flow.linear = nil
+	_, err = h.flow.answerPRCard(h.ctx, card, shape, request.Answer{Option: request.OptionClose})
+	wantInvalid(t, err, "already cancelled")
+	if stopped {
+		t.Error("the stale close stopped the task's sessions")
+	}
+	got := h.task0()
+	if got.Stage != store.StageCoding {
+		t.Errorf("stage = %s, want coding", got.Stage)
+	}
+	if _, err := os.Stat(got.Worktree); err != nil {
+		t.Errorf("the worktree is gone: %v", err)
 	}
 }

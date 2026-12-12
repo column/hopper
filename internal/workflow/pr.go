@@ -925,10 +925,18 @@ func (s *Service) answerPRCard(ctx context.Context, req store.Request, shape req
 			return nil, validate.Errorf("%s is busy: a check is being added or it is closing; try again", req.TaskID)
 		}
 		defer s.release(closeClaim(req.TaskID))
+		// A ready may have cancelled the card and moved the task on before
+		// the claim was ours; closing on the stale card would tear it down.
+		cur, err := s.store.GetRequest(ctx, req.ID)
+		if err != nil {
+			return nil, err
+		}
+		if cur.State != store.RequestOpen {
+			return nil, validate.Errorf("%s is already %s", req.ID, cur.State)
+		}
 		if err := s.refuseWhileValidating(ctx, req.TaskID); err != nil {
 			return nil, err
 		}
-		var err error
 		if step, err = s.closeTask(ctx, req.TaskID, closeOptions{card: req.ID, comment: c.CommentFor(a)}); err != nil {
 			return nil, fmt.Errorf("close %s (the card is still open): %w", req.TaskID, err)
 		}
