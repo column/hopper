@@ -435,11 +435,11 @@ func (s *Service) prCards(
 				})
 			})
 		case pr.AskPRComments:
+			// PR comments are notes on the task's page, where Ben sends them to
+			// the coder or dismisses them; they raise no card.
 			notes := commentNotes(now)
 			cards = append(cards, func(ctx context.Context, tx store.Tx) error {
-				return noteCard(ctx, tx, t.ID, request.ActionPRComments, notes, func(shown []store.Note) request.Question {
-					return prCommentsCard(now.Number, shown)
-				})
+				return recordNotes(ctx, tx, t.ID, notes)
 			})
 		case pr.SendRebase:
 			cards = append(cards, s.sendRebase(t.ID, now.Number, now.HeadSHA))

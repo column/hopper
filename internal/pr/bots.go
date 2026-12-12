@@ -27,7 +27,8 @@ var (
 	codexFooter = regexp.MustCompile(`(?m)^\s*Useful\? React with 👍 / 👎\.?\s*$`)
 )
 
-// triage decides how a comment reaches Ben. A bot's chatter is dropped, a
+// triage decides how a comment reaches Ben. A bot's chatter, and any app's
+// comment that isn't on a line of code, is dropped, a
 // Codex review with no findings is a quiet comment, and a Codex finding is
 // its priority, title and text. Every comment kept is turned into markdown.
 // A bot's marker counts only where the bot puts it, so a person quoting one
@@ -46,6 +47,10 @@ func triage(c Comment) (Comment, bool) {
 		c.Author, c.Body, c.Quiet = CodexAuthor, CodexNoFindings, true
 	case strings.HasSuffix(body, markCodexFinding):
 		c.Author, c.Body = CodexAuthor, codexFinding(c.Body)
+	case c.bot && c.Path == "":
+		// Another app's comment on the PR, such as a preview link or a
+		// plan's result, asks nothing; a line comment points at code.
+		return c, false
 	}
 	c.Body = Markdown(c.Body)
 	return c, c.Body != ""

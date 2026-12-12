@@ -143,6 +143,8 @@ type Comment struct {
 	// Quiet is a comment Ben sees as a note that asks nothing of him, such
 	// as a bot's review that found nothing.
 	Quiet bool `json:"quiet,omitempty"`
+	// bot is a comment a GitHub App wrote.
+	bot bool
 }
 
 // Review is a submitted review: APPROVED, CHANGES_REQUESTED, COMMENTED or

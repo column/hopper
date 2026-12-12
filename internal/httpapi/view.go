@@ -368,6 +368,25 @@ func (srv *Server) removeClip(ctx context.Context, r *http.Request) (any, error)
 	return struct{}{}, srv.flow.RemoveTaskClip(ctx, r.PathValue("id"), body.Label)
 }
 
+// settlePRComments is Ben sending the task's new PR comments to the coder, or
+// dismissing them.
+func (srv *Server) settlePRComments(ctx context.Context, r *http.Request) (any, error) {
+	var body struct {
+		Send *bool `json:"send"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		return nil, err
+	}
+	if body.Send == nil {
+		return nil, &api.Error{Code: api.CodeInvalidParams, Message: "invalid request body: missing send"}
+	}
+	n, err := srv.flow.SettlePRComments(ctx, r.PathValue("id"), *body.Send)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]int{"settled": n}, nil
+}
+
 // removeLink is Ben removing a link an agent added to the task.
 func (srv *Server) removeLink(ctx context.Context, r *http.Request) (any, error) {
 	var body struct {

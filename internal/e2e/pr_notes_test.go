@@ -113,22 +113,25 @@ func TestPRNotes(t *testing.T) {
 	d.waitFor("two pr_comments notes, and Codex's clean review as info", func() bool {
 		return slices.Equal(d.notes(task, "pr_comments"), []string{"comment:601 new", "comment:605 info", "review_comment:701 new"})
 	})
-	card := d.prCardOf(task, "question", "pr_comments")
-	if card.Payload.Text != "alice and dependabot[bot] commented on PR #1" {
-		t.Errorf("pr_comments question = %+v", card.Payload)
-	}
 
 	d.gh.UpdatePR(1, func(p *fakegh.PR) {
-		p.Comments = append(p.Comments, fakegh.Comment{ID: 603, Author: "carol", Body: "And rename the test.", At: at.Add(2 * time.Second)})
+		p.Comments = append(p.Comments,
+			fakegh.Comment{ID: 603, Author: "carol", Body: "And rename the test.", At: at.Add(2 * time.Second)},
+			fakegh.Comment{ID: 606, Author: "github-actions", Body: "📖 [Storybook](https://example.github.io/)", At: at.Add(2 * time.Second)})
 	})
-	d.waitFor("the third comment joins the question", func() bool {
-		qs := d.questions(task, "pr_comments")
-		return len(qs) == 1 && len(qs[0].Payload.Notes) == 3
+	d.waitFor("the third comment is a note, and the app's preview link is not", func() bool {
+		return slices.Equal(d.notes(task, "pr_comments"), []string{"comment:601 new", "comment:603 new", "comment:605 info", "review_comment:701 new"})
 	})
-	if qs := d.questions(task, "pr_comments"); qs[0].ID != card.ID {
-		t.Errorf("a new pr_comments question %s replaced %s", qs[0].ID, card.ID)
+	if qs := d.questions(task, "pr_comments"); len(qs) != 0 {
+		t.Errorf("PR comments raised %+v", qs)
 	}
-	d.answer(task, card, map[string]any{"option": 1})
+	var settled struct {
+		Settled int `json:"settled"`
+	}
+	d.http("POST", "/v1/tasks/"+task+"/pr-comments", map[string]any{"send": true}, &settled)
+	if settled.Settled != 3 {
+		t.Errorf("settled = %d, want 3", settled.Settled)
+	}
 	d.waitFor("the coder is sent the comments", func() bool {
 		prompts := d.coderPrompts(task)
 		return len(prompts) > 0 && strings.HasPrefix(prompts[len(prompts)-1], "Use the `pr` skill for PR #1 (https://github.com/column/hopper/pull/1). Ben sent you 3 comments on it:")

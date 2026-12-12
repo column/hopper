@@ -1,12 +1,19 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, Eye, X } from "lucide-react";
 import { useState } from "react";
-import { type Doc, removeClip, removeLink, setDocHidden } from "~/api/client";
+import {
+  type Doc,
+  removeClip,
+  removeLink,
+  setDocHidden,
+  settlePRComments,
+} from "~/api/client";
 import { keys } from "~/api/queries";
 
 export const isHidden = (d: Doc) => !!d.hidden_at;
 
-// useTaskEdit hides or shows a task's docs and removes its links and clips, then reads
+// useTaskEdit hides or shows a task's docs, removes its links and clips, and
+// sends or dismisses its PR comments, then reads
 // the task again. A failure is kept for the caller to show.
 export function useTaskEdit(taskId: string) {
   const client = useQueryClient();
@@ -26,12 +33,22 @@ export function useTaskEdit(taskId: string) {
     show: (id: string) => run(() => setDocHidden(id, false)),
     unlink: (url: string) => run(() => removeLink(taskId, url)),
     unclip: (label: string) => run(() => removeClip(taskId, label)),
+    settlePRComments: (send: boolean) =>
+      run(() => settlePRComments(taskId, send)),
   };
 }
 
 // RemoveButton is the × beside an item, shown while the row is hovered or
 // focused (the row has the group class).
-export function RemoveButton({ label, onClick, className = "" }: { label: string; onClick: () => void; className?: string }) {
+export function RemoveButton({
+  label,
+  onClick,
+  className = "",
+}: {
+  label: string;
+  onClick: () => void;
+  className?: string;
+}) {
   return (
     <button
       type="button"
@@ -50,12 +67,23 @@ export function RemoveButton({ label, onClick, className = "" }: { label: string
 export function HiddenDocs({ taskId, docs }: { taskId: string; docs: Doc[] }) {
   const [open, setOpen] = useState(false);
   const edit = useTaskEdit(taskId);
-  const hidden = docs.filter(isHidden).sort((a, b) => Date.parse(b.hidden_at ?? "") - Date.parse(a.hidden_at ?? ""));
+  const hidden = docs
+    .filter(isHidden)
+    .sort(
+      (a, b) => Date.parse(b.hidden_at ?? "") - Date.parse(a.hidden_at ?? ""),
+    );
   if (hidden.length === 0) return null;
   return (
     <div className="mt-4 text-meta text-muted-foreground">
-      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex items-center gap-1 hover:text-foreground">
-        <ChevronRight className={`size-3.5 transition-transform ${open ? "rotate-90" : ""}`} />
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        className="flex items-center gap-1 hover:text-foreground"
+      >
+        <ChevronRight
+          className={`size-3.5 transition-transform ${open ? "rotate-90" : ""}`}
+        />
         {hidden.length} hidden
       </button>
       {open && (

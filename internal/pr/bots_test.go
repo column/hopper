@@ -26,8 +26,15 @@ func codexSummary(state string) string {
 
 func TestCommentsTriageBots(t *testing.T) {
 	type c = map[string]any
+	apps := map[string]bool{"linear-code": true, "chatgpt-codex-connector": true, "github-actions": true}
+	who := func(login string) c {
+		if apps[login] {
+			return c{"login": login, "__typename": "Bot"}
+		}
+		return c{"login": login, "__typename": "User"}
+	}
 	comment := func(id int, author, body string) c {
-		return c{"databaseId": id, "url": "u", "body": body, "createdAt": "2026-12-09T12:00:00Z", "author": c{"login": author}}
+		return c{"databaseId": id, "url": "u", "body": body, "createdAt": "2026-12-09T12:00:00Z", "author": who(author)}
 	}
 	node := c{
 		"author": c{"login": "ben"},
@@ -40,14 +47,22 @@ func TestCommentsTriageBots(t *testing.T) {
 				`"security_review":{"has_any_findings":true,"status":"completed"}}`)),
 			comment(606, "alice", "Can this reuse the cursor?"),
 			comment(607, "alice", "Keep `<!-- linear-linkback -->` out of the template."),
+			comment(608, "github-actions", "📖 [Storybook](https://example.github.io/) · [Build Artifact](https://github.com/x)"),
+			comment(609, "github-actions", "<!-- terraform-datadog-plan -->\n### Datadog Terraform plan: success"),
 		}},
 		"reviews": c{"nodes": []c{
 			{"databaseId": 501, "url": "u", "state": "COMMENTED", "body": codexReceiptBody, "submittedAt": "2026-12-09T12:01:00Z",
-				"author":   c{"login": "chatgpt-codex-connector"},
+				"author":   who("chatgpt-codex-connector"),
 				"comments": c{"totalCount": 1, "nodes": []c{comment(701, "chatgpt-codex-connector", codexFindingBody)}}},
 			{"databaseId": 502, "url": "u", "state": "COMMENTED", "body": codexReceiptBody, "submittedAt": "2026-12-09T12:02:00Z",
-				"author":   c{"login": "chatgpt-codex-connector"},
+				"author":   who("chatgpt-codex-connector"),
 				"comments": c{"totalCount": 3, "nodes": []c{}}},
+			{"databaseId": 503, "url": "u", "state": "COMMENTED", "body": "Lint found two issues.", "submittedAt": "2026-12-09T12:03:00Z",
+				"author": who("github-actions"),
+				"comments": c{"totalCount": 1, "nodes": []c{{"databaseId": 702, "url": "u", "body": "Unused variable.", "path": "a.go",
+					"createdAt": "2026-12-09T12:03:00Z", "author": who("github-actions")}}}},
+			{"databaseId": 504, "url": "u", "state": "APPROVED", "body": "Prompt-only change; low risk.", "submittedAt": "2026-12-09T12:04:00Z",
+				"author": who("column-reviewbot"), "comments": c{"totalCount": 0, "nodes": []c{}}},
 		}},
 	}
 	raw, err := json.Marshal(node)
@@ -69,6 +84,8 @@ func TestCommentsTriageBots(t *testing.T) {
 		"comment:607 alice loud Keep `<!-- linear-linkback -->` out of the template.",
 		"review_comment:701 Codex loud P2: Apply the rule to incoming transfers too\n\nThe incoming leg falls through to the UTC date.",
 		"review:502 chatgpt-codex-connector loud (3 more line comments in this review on GitHub)",
+		"review_comment:702 github-actions loud Unused variable.",
+		"review:504 column-reviewbot quiet Prompt-only change; low risk.",
 	}
 	var lines []string
 	for _, cm := range got {

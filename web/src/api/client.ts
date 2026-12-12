@@ -2,7 +2,17 @@ import type { Anchor } from "~/review/anchors";
 
 export type State = "needs you" | "working" | "waiting";
 
-export type RequestType = "question" | "review" | "run" | "run_grant" | "reviewers" | "merge" | "close" | "done" | "error" | "problem";
+export type RequestType =
+  | "question"
+  | "review"
+  | "run"
+  | "run_grant"
+  | "reviewers"
+  | "merge"
+  | "close"
+  | "done"
+  | "error"
+  | "problem";
 
 export interface Request {
   id: string;
@@ -335,7 +345,8 @@ export interface Doc {
 
 export type { Anchor };
 
-export type CommentState = "draft" | "sending" | "sent" | "answered" | "resolved";
+export type CommentState =
+  "draft" | "sending" | "sent" | "answered" | "resolved";
 
 export interface Comment {
   id: string;
@@ -361,7 +372,8 @@ export interface Thread {
 
 export type Role = Session["role"];
 
-export type AgentState = "starting" | "working" | "idle" | "stopped" | "gave_up";
+export type AgentState =
+  "starting" | "working" | "idle" | "stopped" | "gave_up";
 
 // Agent is who holds a task's role, and where its session stands.
 export interface Agent {
@@ -436,7 +448,16 @@ export interface HTTPView {
   body?: string;
 }
 
-export type StepState = "awaiting approval" | "approved" | "running" | "succeeded" | "failed" | "denied" | "skipped" | "omitted" | "unknown";
+export type StepState =
+  | "awaiting approval"
+  | "approved"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "denied"
+  | "skipped"
+  | "omitted"
+  | "unknown";
 
 export interface StepStatus {
   step: number;
@@ -490,11 +511,19 @@ export interface RunStatus {
 }
 
 export function finalState(s: StepState): boolean {
-  return s === "succeeded" || s === "failed" || s === "denied" || s === "skipped" || s === "omitted" || s === "unknown";
+  return (
+    s === "succeeded" ||
+    s === "failed" ||
+    s === "denied" ||
+    s === "skipped" ||
+    s === "omitted" ||
+    s === "unknown"
+  );
 }
 
 // An answer is an option, text, or both; a reviewers card adds its picks.
-export type Answer = { option: number; text?: string; picks?: string[] } | { text: string };
+export type Answer =
+  { option: number; text?: string; picks?: string[] } | { text: string };
 
 // PRLink is the pull request a PR card is about.
 export interface PRLink {
@@ -622,17 +651,28 @@ export class ApiError extends Error {
 }
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
-  const resp = await fetch(path, { ...init, headers: { "Content-Type": "application/json", ...init?.headers } });
+  const resp = await fetch(path, {
+    ...init,
+    headers: { "Content-Type": "application/json", ...init?.headers },
+  });
   const body = await resp.text();
   let parsed: unknown;
   try {
     parsed = JSON.parse(body);
   } catch {
-    throw new ApiError(resp.status, "invalid_reply", body.trim() || resp.statusText);
+    throw new ApiError(
+      resp.status,
+      "invalid_reply",
+      body.trim() || resp.statusText,
+    );
   }
   if (!resp.ok) {
     const err = parsed as { code?: string; message?: string };
-    throw new ApiError(resp.status, err.code ?? "error", err.message ?? resp.statusText);
+    throw new ApiError(
+      resp.status,
+      err.code ?? "error",
+      err.message ?? resp.statusText,
+    );
   }
   return parsed as T;
 }
@@ -654,8 +694,14 @@ export function answer(requestId: string, a: Answer): Promise<unknown> {
 
 // getUnpushed says what work closing the task by hand would delete with its
 // worktree; empty when there is none.
-export function getUnpushed(taskId: string, signal?: AbortSignal): Promise<{ unpushed: string }> {
-  return call<{ unpushed: string }>(`/api/tasks/${encodeURIComponent(taskId)}/unpushed`, { signal });
+export function getUnpushed(
+  taskId: string,
+  signal?: AbortSignal,
+): Promise<{ unpushed: string }> {
+  return call<{ unpushed: string }>(
+    `/api/tasks/${encodeURIComponent(taskId)}/unpushed`,
+    { signal },
+  );
 }
 
 // CloseOpts says what closing does with a worktree that holds unpushed work:
@@ -667,18 +713,27 @@ export interface CloseOpts {
 
 // closeTask closes a task with no open PR, as its close card would.
 export function closeTask(taskId: string, opts: CloseOpts): Promise<unknown> {
-  return call<unknown>(`/api/tasks/${encodeURIComponent(taskId)}/actions/close`, { method: "POST", body: JSON.stringify(opts) });
+  return call<unknown>(
+    `/api/tasks/${encodeURIComponent(taskId)}/actions/close`,
+    { method: "POST", body: JSON.stringify(opts) },
+  );
 }
 
 // closeChat ends a chat: its session stops and its worktree goes.
 export function closeChat(chatId: string, opts: CloseOpts): Promise<unknown> {
-  return call<unknown>(`/api/chats/${encodeURIComponent(chatId)}/close`, { method: "POST", body: JSON.stringify(opts) });
+  return call<unknown>(`/api/chats/${encodeURIComponent(chatId)}/close`, {
+    method: "POST",
+    body: JSON.stringify(opts),
+  });
 }
 
 // createChat starts a chat in repo, or the default repo, claiming the repo's
 // warm spare when one is ready.
 export function createChat(repo = ""): Promise<Row> {
-  return call<Row>("/api/tasks", { method: "POST", body: JSON.stringify({ kind: "chat", repo }) });
+  return call<Row>("/api/tasks", {
+    method: "POST",
+    body: JSON.stringify({ kind: "chat", repo }),
+  });
 }
 
 // ChatRepo is a repo a chat can start in; spare says one is kept warm for it.
@@ -705,17 +760,29 @@ export interface ConfigSetting {
   running?: boolean | number | string | string[];
 }
 
-export function getConfigSettings(signal?: AbortSignal): Promise<ConfigSetting[]> {
+export function getConfigSettings(
+  signal?: AbortSignal,
+): Promise<ConfigSetting[]> {
   return call<ConfigSetting[]>("/api/settings", { signal });
 }
 
 // setConfigSetting saves one setting and answers with every setting.
-export function setConfigSetting(path: string[], value: ConfigSetting["value"]): Promise<ConfigSetting[]> {
-  return call<ConfigSetting[]>("/api/settings", { method: "POST", body: JSON.stringify({ path, value }) });
+export function setConfigSetting(
+  path: string[],
+  value: ConfigSetting["value"],
+): Promise<ConfigSetting[]> {
+  return call<ConfigSetting[]>("/api/settings", {
+    method: "POST",
+    body: JSON.stringify({ path, value }),
+  });
 }
 
 // sendPageNote logs what the page reports about itself in the daemon's log.
-export function sendPageNote(n: { note: string; task_id: string; fields: Record<string, string> }): Promise<unknown> {
+export function sendPageNote(n: {
+  note: string;
+  task_id: string;
+  fields: Record<string, string>;
+}): Promise<unknown> {
   return call("/api/page-notes", { method: "POST", body: JSON.stringify(n) });
 }
 
@@ -724,7 +791,10 @@ export function listRepos(signal?: AbortSignal): Promise<ChatRepo[]> {
 }
 
 export function createQuickTask(q: QuickTask): Promise<Row> {
-  return call<Row>("/api/tasks", { method: "POST", body: JSON.stringify({ kind: "task", ...q }) });
+  return call<Row>("/api/tasks", {
+    method: "POST",
+    body: JSON.stringify({ kind: "task", ...q }),
+  });
 }
 
 // NewPlan is a plan Ben starts: its ticket is filed in Backlog under parent
@@ -738,24 +808,36 @@ export interface NewPlan {
 }
 
 export function createPlan(p: NewPlan): Promise<Row> {
-  return call<Row>("/api/tasks", { method: "POST", body: JSON.stringify({ kind: "plan", ...p }) });
+  return call<Row>("/api/tasks", {
+    method: "POST",
+    body: JSON.stringify({ kind: "plan", ...p }),
+  });
 }
 
 // makePlan makes a queued or coding task a plan on its ticket; note is what
 // Ben wants from it, beside the ticket.
 export function makePlan(taskId: string, note: string): Promise<Row> {
-  return call<Row>(`/api/tasks/${encodeURIComponent(taskId)}/actions/plan`, { method: "POST", body: JSON.stringify({ note }) });
+  return call<Row>(`/api/tasks/${encodeURIComponent(taskId)}/actions/plan`, {
+    method: "POST",
+    body: JSON.stringify({ note }),
+  });
 }
 
 // say queues Ben's text for a chat's agent.
 export function say(taskId: string, text: string): Promise<Row> {
-  return call<Row>(`/api/tasks/${encodeURIComponent(taskId)}/actions/say`, { method: "POST", body: JSON.stringify({ text }) });
+  return call<Row>(`/api/tasks/${encodeURIComponent(taskId)}/actions/say`, {
+    method: "POST",
+    body: JSON.stringify({ text }),
+  });
 }
 
 // ask queues Ben's question for the task's coder, which answers it with
 // hopper answer.
 export function promote(taskId: string, p: Promotion): Promise<Row> {
-  return call<Row>(`/api/tasks/${encodeURIComponent(taskId)}/actions/promote`, { method: "POST", body: JSON.stringify(p) });
+  return call<Row>(`/api/tasks/${encodeURIComponent(taskId)}/actions/promote`, {
+    method: "POST",
+    body: JSON.stringify(p),
+  });
 }
 
 export function listParents(signal?: AbortSignal): Promise<Parent[]> {
@@ -765,29 +847,45 @@ export function listParents(signal?: AbortSignal): Promise<Parent[]> {
 // trackParent tracks a parent issue by its ticket (ENG-123), or a project by
 // its URL or slug ID.
 export function trackParent(ref: string): Promise<Parent> {
-  return call<Parent>("/api/parents", { method: "POST", body: JSON.stringify({ ref }) });
+  return call<Parent>("/api/parents", {
+    method: "POST",
+    body: JSON.stringify({ ref }),
+  });
 }
 
 // addTodo adds a todo Ben wrote to a task, and tells its agent.
 export function addTodo(taskId: string, text: string): Promise<Todo> {
-  return call<Todo>(`/api/tasks/${encodeURIComponent(taskId)}/actions/todo`, { method: "POST", body: JSON.stringify({ text }) });
+  return call<Todo>(`/api/tasks/${encodeURIComponent(taskId)}/actions/todo`, {
+    method: "POST",
+    body: JSON.stringify({ text }),
+  });
 }
 
 // untrackParent stops ingest for a parent; its tasks stay as they are.
 export function untrackParent(id: string): Promise<Parent> {
-  return call<Parent>(`/api/parents/${encodeURIComponent(id)}`, { method: "DELETE" });
+  return call<Parent>(`/api/parents/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
 }
 
 // setParentRepo sets the repo a parent's tickets without a repo: label run
 // in; an empty repo is the default.
 export function setParentRepo(id: string, repo: string): Promise<Parent> {
-  return call<Parent>(`/api/parents/${encodeURIComponent(id)}/repo`, { method: "POST", body: JSON.stringify({ repo }) });
+  return call<Parent>(`/api/parents/${encodeURIComponent(id)}/repo`, {
+    method: "POST",
+    body: JSON.stringify({ repo }),
+  });
 }
 
 // laterAction moves a later's ticket to Todo now (wake), or stops hopper
 // moving it (drop), leaving the ticket where it is.
-export function laterAction(id: string, action: "wake" | "drop"): Promise<Later> {
-  return call<Later>(`/api/laters/${encodeURIComponent(id)}/${action}`, { method: "POST" });
+export function laterAction(
+  id: string,
+  action: "wake" | "drop",
+): Promise<Later> {
+  return call<Later>(`/api/laters/${encodeURIComponent(id)}/${action}`, {
+    method: "POST",
+  });
 }
 
 // NewParent is a parent issue Ben files in a project: a tracked one's ID or
@@ -800,51 +898,105 @@ export interface NewParent {
 
 // createParent files the parent issue in Backlog and tracks it.
 export function createParent(p: NewParent): Promise<Parent> {
-  return call<Parent>("/api/parents/create", { method: "POST", body: JSON.stringify(p) });
+  return call<Parent>("/api/parents/create", {
+    method: "POST",
+    body: JSON.stringify(p),
+  });
 }
 
 // uploadImage saves an image Ben dropped or pasted into a session's terminal
 // on the box, and returns where.
-export function uploadImage(sessionId: string, image: Blob): Promise<{ path: string }> {
-  return call<{ path: string }>(`/api/sessions/${encodeURIComponent(sessionId)}/uploads`, {
-    method: "POST",
-    body: image,
-    headers: { "Content-Type": image.type || "application/octet-stream" },
-  });
+export function uploadImage(
+  sessionId: string,
+  image: Blob,
+): Promise<{ path: string }> {
+  return call<{ path: string }>(
+    `/api/sessions/${encodeURIComponent(sessionId)}/uploads`,
+    {
+      method: "POST",
+      body: image,
+      headers: { "Content-Type": image.type || "application/octet-stream" },
+    },
+  );
 }
 
-export function setSetting(taskId: string, setting: SettingName, on: boolean): Promise<TaskSettings> {
-  return call<TaskSettings>(`/api/tasks/${encodeURIComponent(taskId)}/settings`, { method: "POST", body: JSON.stringify({ setting, on }) });
+export function setSetting(
+  taskId: string,
+  setting: SettingName,
+  on: boolean,
+): Promise<TaskSettings> {
+  return call<TaskSettings>(
+    `/api/tasks/${encodeURIComponent(taskId)}/settings`,
+    { method: "POST", body: JSON.stringify({ setting, on }) },
+  );
 }
 
 export function setDocHidden(id: string, hidden: boolean): Promise<Doc> {
-  return call<Doc>(`/api/docs/${encodeURIComponent(id)}/hidden`, { method: "POST", body: JSON.stringify({ hidden }) });
+  return call<Doc>(`/api/docs/${encodeURIComponent(id)}/hidden`, {
+    method: "POST",
+    body: JSON.stringify({ hidden }),
+  });
 }
 
 export function removeLink(taskId: string, url: string): Promise<unknown> {
-  return call(`/api/tasks/${encodeURIComponent(taskId)}/links/remove`, { method: "POST", body: JSON.stringify({ url }) });
+  return call(`/api/tasks/${encodeURIComponent(taskId)}/links/remove`, {
+    method: "POST",
+    body: JSON.stringify({ url }),
+  });
+}
+
+// settlePRComments sends the task's new PR comments to the coder, or
+// dismisses them.
+export function settlePRComments(
+  taskId: string,
+  send: boolean,
+): Promise<{ settled: number }> {
+  return call<{ settled: number }>(
+    `/api/tasks/${encodeURIComponent(taskId)}/pr-comments`,
+    { method: "POST", body: JSON.stringify({ send }) },
+  );
 }
 
 export function removeClip(taskId: string, label: string): Promise<unknown> {
-  return call(`/api/tasks/${encodeURIComponent(taskId)}/clips/remove`, { method: "POST", body: JSON.stringify({ label }) });
+  return call(`/api/tasks/${encodeURIComponent(taskId)}/clips/remove`, {
+    method: "POST",
+    body: JSON.stringify({ label }),
+  });
 }
 
-export function draftComment(d: { doc_id?: string; thread_id?: string; anchor?: Anchor; quote?: string; body: string }): Promise<Comment> {
-  return call<Comment>("/api/comments", { method: "POST", body: JSON.stringify(d) });
+export function draftComment(d: {
+  doc_id?: string;
+  thread_id?: string;
+  anchor?: Anchor;
+  quote?: string;
+  body: string;
+}): Promise<Comment> {
+  return call<Comment>("/api/comments", {
+    method: "POST",
+    body: JSON.stringify(d),
+  });
 }
 
 export function editComment(id: string, body: string): Promise<Comment> {
-  return call<Comment>(`/api/comments/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ body }) });
+  return call<Comment>(`/api/comments/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ body }),
+  });
 }
 
 export function resolveThread(id: string): Promise<Comment> {
-  return call<Comment>(`/api/comments/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ state: "resolved" }) });
+  return call<Comment>(`/api/comments/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ state: "resolved" }),
+  });
 }
 
 // sendComments sends Ben's drafts: as his answer to the task's open review
 // card, or straight to its agent when none is open.
 export function sendComments(taskId: string): Promise<unknown> {
-  return call(`/api/tasks/${encodeURIComponent(taskId)}/comments/send`, { method: "POST" });
+  return call(`/api/tasks/${encodeURIComponent(taskId)}/comments/send`, {
+    method: "POST",
+  });
 }
 
 export function deleteComment(id: string): Promise<unknown> {
@@ -859,12 +1011,19 @@ export interface CritReview {
 }
 
 export function openCrit(taskId: string): Promise<CritReview> {
-  return call<CritReview>(`/api/tasks/${encodeURIComponent(taskId)}/crit`, { method: "POST" });
+  return call<CritReview>(`/api/tasks/${encodeURIComponent(taskId)}/crit`, {
+    method: "POST",
+  });
 }
 
 // getDocRaw reads a doc's file as text.
-export async function getDocRaw(id: string, signal?: AbortSignal): Promise<string> {
-  const resp = await fetch(`/api/docs/${encodeURIComponent(id)}/raw`, { signal });
+export async function getDocRaw(
+  id: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  const resp = await fetch(`/api/docs/${encodeURIComponent(id)}/raw`, {
+    signal,
+  });
   const body = await resp.text();
   if (resp.ok) return body;
   let message = body.trim() || resp.statusText;
@@ -876,7 +1035,12 @@ export async function getDocRaw(id: string, signal?: AbortSignal): Promise<strin
   throw new ApiError(resp.status, "error", message);
 }
 
-export function switchAgent(taskId: string, role: Role, harness: string, model: string): Promise<unknown> {
+export function switchAgent(
+  taskId: string,
+  role: Role,
+  harness: string,
+  model: string,
+): Promise<unknown> {
   return call(`/api/tasks/${encodeURIComponent(taskId)}/actions/agent`, {
     method: "POST",
     body: JSON.stringify({ role, harness, model }),
@@ -885,28 +1049,44 @@ export function switchAgent(taskId: string, role: Role, harness: string, model: 
 
 // resumeTask lifts a paused ticket's pause; its agent reads the note first.
 export function resumeTask(taskId: string, note: string): Promise<unknown> {
-  return call(`/api/tasks/${encodeURIComponent(taskId)}/actions/resume`, { method: "POST", body: JSON.stringify({ note }) });
+  return call(`/api/tasks/${encodeURIComponent(taskId)}/actions/resume`, {
+    method: "POST",
+    body: JSON.stringify({ note }),
+  });
 }
 
 // setPlanAuto turns a plan's auto mode on or off.
 export function setPlanAuto(taskId: string, on: boolean): Promise<unknown> {
-  return call(`/api/tasks/${encodeURIComponent(taskId)}/plan/auto`, { method: "POST", body: JSON.stringify({ on }) });
+  return call(`/api/tasks/${encodeURIComponent(taskId)}/plan/auto`, {
+    method: "POST",
+    body: JSON.stringify({ on }),
+  });
 }
 
 export function restartTask(taskId: string): Promise<unknown> {
-  return call(`/api/tasks/${encodeURIComponent(taskId)}/actions/restart`, { method: "POST" });
+  return call(`/api/tasks/${encodeURIComponent(taskId)}/actions/restart`, {
+    method: "POST",
+  });
 }
 
 export function getBastion(signal?: AbortSignal): Promise<BastionStatus> {
   return call<BastionStatus>("/api/bastion", { signal });
 }
 
-export function bastionAction(action: "start" | "stop" | "decline"): Promise<BastionStatus> {
-  return call<BastionStatus>(`/api/bastion/${action}`, { method: "POST", body: "{}" });
+export function bastionAction(
+  action: "start" | "stop" | "decline",
+): Promise<BastionStatus> {
+  return call<BastionStatus>(`/api/bastion/${action}`, {
+    method: "POST",
+    body: "{}",
+  });
 }
 
 export function enterPIN(pin: string): Promise<BastionStatus> {
-  return call<BastionStatus>("/api/bastion/pin", { method: "POST", body: JSON.stringify({ pin }) });
+  return call<BastionStatus>("/api/bastion/pin", {
+    method: "POST",
+    body: JSON.stringify({ pin }),
+  });
 }
 
 export function listRuns(signal?: AbortSignal): Promise<RunStatus[]> {
@@ -917,14 +1097,23 @@ export function getRun(id: string, signal?: AbortSignal): Promise<RunStatus> {
   return call<RunStatus>(`/api/runs/${encodeURIComponent(id)}`, { signal });
 }
 
-export function getTaskRuns(taskId: string, signal?: AbortSignal): Promise<RunStatus[]> {
-  return call<RunStatus[]>(`/api/tasks/${encodeURIComponent(taskId)}/runs`, { signal });
+export function getTaskRuns(
+  taskId: string,
+  signal?: AbortSignal,
+): Promise<RunStatus[]> {
+  return call<RunStatus[]>(`/api/tasks/${encodeURIComponent(taskId)}/runs`, {
+    signal,
+  });
 }
 
 // approveRun sends the digest of the run as the page showed it, and the steps
 // Ben selected; the rest never run. hopper up refuses it if the run would now
 // compose or resolve to anything else.
-export function approveRun(id: string, digest: string, steps: number[]): Promise<RunStatus> {
+export function approveRun(
+  id: string,
+  digest: string,
+  steps: number[],
+): Promise<RunStatus> {
   return call<RunStatus>(`/api/runs/${encodeURIComponent(id)}/approve`, {
     method: "POST",
     body: JSON.stringify({ digest, steps }),
@@ -986,7 +1175,12 @@ export function getGrants(signal?: AbortSignal): Promise<GrantsView> {
 
 // approveGrant approves a grant as the card showed it, for a duration and
 // run cap that may only be lower than asked.
-export function approveGrant(id: string, digest: string, duration: string, maxRuns: number): Promise<Grant> {
+export function approveGrant(
+  id: string,
+  digest: string,
+  duration: string,
+  maxRuns: number,
+): Promise<Grant> {
   return call<Grant>(`/api/grants/requests/${encodeURIComponent(id)}/approve`, {
     method: "POST",
     body: JSON.stringify({ digest, duration, max_runs: maxRuns }),
@@ -994,11 +1188,16 @@ export function approveGrant(id: string, digest: string, duration: string, maxRu
 }
 
 export function denyGrant(id: string, reason: string): Promise<void> {
-  return call<void>(`/api/grants/requests/${encodeURIComponent(id)}/deny`, { method: "POST", body: JSON.stringify({ reason }) });
+  return call<void>(`/api/grants/requests/${encodeURIComponent(id)}/deny`, {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+  });
 }
 
 export function revokeGrant(id: string): Promise<Grant> {
-  return call<Grant>(`/api/grants/${encodeURIComponent(id)}/revoke`, { method: "POST" });
+  return call<Grant>(`/api/grants/${encodeURIComponent(id)}/revoke`, {
+    method: "POST",
+  });
 }
 
 export function denyRun(id: string, reason: string): Promise<RunStatus> {
@@ -1023,11 +1222,20 @@ export interface OutputHandlers {
 }
 
 // streamOutput follows one step's output until the step ends.
-export function streamOutput(runId: string, step: number, h: OutputHandlers): () => void {
-  const source = new EventSource(`/api/runs/${encodeURIComponent(runId)}/steps/${step}/output`);
+export function streamOutput(
+  runId: string,
+  step: number,
+  h: OutputHandlers,
+): () => void {
+  const source = new EventSource(
+    `/api/runs/${encodeURIComponent(runId)}/steps/${step}/output`,
+  );
   source.onopen = h.reset;
   source.addEventListener("output", (e) => {
-    const o = JSON.parse((e as MessageEvent).data) as { text: string; skipped?: number };
+    const o = JSON.parse((e as MessageEvent).data) as {
+      text: string;
+      skipped?: number;
+    };
     h.output(o.text, o.skipped ?? 0);
   });
   source.addEventListener("state", (e) => {
@@ -1039,11 +1247,17 @@ export function streamOutput(runId: string, step: number, h: OutputHandlers): ()
 }
 
 export function confirmSwitch(tailnet: string): Promise<TailnetView> {
-  return call<TailnetView>("/api/tailnet/switch", { method: "POST", body: JSON.stringify({ tailnet }) });
+  return call<TailnetView>("/api/tailnet/switch", {
+    method: "POST",
+    body: JSON.stringify({ tailnet }),
+  });
 }
 
 export function setSwitchMode(mode: SwitchMode): Promise<TailnetView> {
-  return call<TailnetView>("/api/tailnet/mode", { method: "POST", body: JSON.stringify({ mode }) });
+  return call<TailnetView>("/api/tailnet/mode", {
+    method: "POST",
+    body: JSON.stringify({ mode }),
+  });
 }
 
 export function releaseHeld(): Promise<TailnetView> {
@@ -1112,13 +1326,23 @@ export function subscribe(h: StreamHandlers): () => void {
       s.close();
       void retry();
     };
-    s.addEventListener("link", (e) => h.link(JSON.parse((e as MessageEvent).data)));
-    s.addEventListener("change", (e) => h.change(JSON.parse((e as MessageEvent).data)));
-    s.addEventListener("bastion", (e) => h.bastion(JSON.parse((e as MessageEvent).data)));
+    s.addEventListener("link", (e) =>
+      h.link(JSON.parse((e as MessageEvent).data)),
+    );
+    s.addEventListener("change", (e) =>
+      h.change(JSON.parse((e as MessageEvent).data)),
+    );
+    s.addEventListener("bastion", (e) =>
+      h.bastion(JSON.parse((e as MessageEvent).data)),
+    );
     s.addEventListener("runs", h.runs);
     s.addEventListener("run_grants", h.runGrants);
-    s.addEventListener("tailnet", (e) => h.tailnet(JSON.parse((e as MessageEvent).data)));
-    s.addEventListener("update", (e) => h.update(JSON.parse((e as MessageEvent).data)));
+    s.addEventListener("tailnet", (e) =>
+      h.tailnet(JSON.parse((e as MessageEvent).data)),
+    );
+    s.addEventListener("update", (e) =>
+      h.update(JSON.parse((e as MessageEvent).data)),
+    );
   };
   connect();
   return () => {

@@ -60,33 +60,6 @@ func checkNotes(now pr.Status) []store.Note {
 	return notes
 }
 
-func prCommentsCard(number int, shown []store.Note) request.Question {
-	authors := commentAuthors(shown)
-	var who string
-	switch len(authors) {
-	case 1:
-		who = authors[0]
-	case 2:
-		who = authors[0] + " and " + authors[1]
-	case 3:
-		who = fmt.Sprintf("%s, %s and %s", authors[0], authors[1], authors[2])
-	default:
-		who = fmt.Sprintf("%s, %s and %d others", authors[0], authors[1], len(authors)-2)
-	}
-	tail := " Send queues them for the coder in one message; Leave it dismisses them."
-	if len(shown) > 1 {
-		tail = fmt.Sprintf(" (+%d more)%s", len(shown)-1, tail)
-	}
-	return request.Question{
-		Text:    request.QuestionWithin(fmt.Sprintf("%s commented on PR #%d", who, number)),
-		Options: []string{optionSendComments, optionLeaveIt},
-		Context: quoted(shown[0].Body, tail),
-		Action:  request.ActionPRComments,
-		Key:     "pr_comments",
-		Notes:   noteIDs(shown),
-	}
-}
-
 func ciFailedCard(number int, key string, shown []store.Note) request.Question {
 	// Rerun comes last: it appears when a rerunnable check joins the card,
 	// and the options before it keep their numbers.
@@ -116,15 +89,6 @@ func notedChecks(notes []store.Note) []pr.Check {
 		checks = append(checks, pr.Check{ID: n.ExternalID, Name: n.Body, URL: n.URL, App: n.Author})
 	}
 	return checks
-}
-
-func quoted(body, tail string) string {
-	quote := strings.Join(strings.Fields(body), " ")
-	room := min(cardQuoteLimit, cardContextLimit-len([]rune(tail))-2)
-	if runes := []rune(quote); len(runes) > room {
-		quote = string(runes[:room-1]) + "…"
-	}
-	return "“" + quote + "”" + tail
 }
 
 func clip(s string, limit int) string {
@@ -192,6 +156,63 @@ func (s *Service) answerNoteCard(ctx context.Context, req store.Request, action 
 		slog.Info("raised a CI rerun on the laptop", "task", req.TaskID, "run", r.ID)
 	}
 	return answered, nil
+}
+
+// SettlePRComments is Ben, on the task's page, sending its new PR comments to
+// the coder in one message, or dismissing them. It closes a PR comments card
+// raised before they moved to the page. It returns how many it settled.
+func (s *Service) SettlePRComments(ctx context.Context, taskID string, send bool) (int, error) {
+	if _, err := s.store.GetTask(ctx, taskID); err != nil {
+		return 0, err
+	}
+	var settled int
+	err := s.store.InTx(ctx, func(tx store.Tx) error {
+		all, err := tx.ListNotes(ctx, taskID)
+		if err != nil {
+			return err
+		}
+		var ids []string
+		for _, n := range all {
+			if n.Source == store.NotePRComments && n.State == store.NoteNew {
+				ids = append(ids, n.ID)
+			}
+		}
+		if len(ids) == 0 {
+			return validate.Errorf("task %s has no new PR comments", taskID)
+		}
+		state := store.NoteDismissed
+		if send {
+			state = store.NoteSent
+		}
+		done, err := settleNotes(ctx, tx, ids, state)
+		if err != nil {
+			return err
+		}
+		settled = len(done)
+		if open, _, err := openNoteCard(ctx, tx, taskID, request.ActionPRComments); err != nil {
+			return err
+		} else if open != nil {
+			if err := cancelRequest(ctx, tx, open.ID); err != nil {
+				return err
+			}
+		}
+		if !send {
+			return nil
+		}
+		p, err := tx.GetPR(ctx, taskID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		return s.Queue(ctx, tx, store.Message{TaskID: taskID, Role: store.SessionRoleMain, Kind: MessagePRComments, Body: prCommentsMessage(p, done)})
+	})
+	if err != nil {
+		return 0, fmt.Errorf("settle PR comments on %s: %w", taskID, err)
+	}
+	if send {
+		s.wakeOutbox()
+	}
+	slog.Info("Ben settled PR comments", "task", taskID, "send", send, "count", settled)
+	return settled, nil
 }
 
 // settlePRComments queues the card's comments for the coder in one message,

@@ -50,36 +50,25 @@ func prComment(id, author, body string) pr.Comment {
 	return pr.Comment{ID: id, Author: author, Body: body, URL: "https://github.com/column/hopper/pull/7#" + id, At: time.Now()}
 }
 
-// TestPRCommentsAreNotesOnOneCard: each new comment is a note; the task has
-// one pr_comments card, which later comments join; Send queues one message
-// listing them, and a comment already noted is not asked about again.
-func TestPRCommentsAreNotesOnOneCard(t *testing.T) {
+// TestPRCommentsAreNotesOnThePage: each new comment is a note on the task's
+// page and raises no card; sending them queues one message listing them, and
+// a comment already noted is not noted again.
+func TestPRCommentsAreNotesOnThePage(t *testing.T) {
 	t.Parallel()
 	r := newPRRig(t, "reviewers: skip")
 	two := []pr.Comment{prComment("comment:1", "alice", "Can this reuse the cursor?"), prComment("review_comment:2", "column-reviewbot", "Off by one.")}
 	r.apply(openPR(func(s *pr.Status) { s.Comments = two }))
-	card := r.only(store.RequestQuestion)
-	q := payloadOf[request.Question](t, card)
-	if q.Action != request.ActionPRComments || q.Text != "alice and column-reviewbot commented on PR #7" || len(q.Notes) != 2 ||
-		!strings.HasPrefix(q.Context, "“Can this reuse the cursor?” (+1 more)") {
-		t.Errorf("question = %+v", q)
-	}
-
 	three := append(slices.Clone(two), prComment("review:3", "carol", "Looks fine otherwise."))
 	r.apply(openPR(func(s *pr.Status) { s.Comments = three }))
-	joined := r.only(store.RequestQuestion)
-	if joined.ID != card.ID {
-		t.Fatalf("a later comment raised a second card %s beside %s", joined.ID, card.ID)
-	}
-	if q := payloadOf[request.Question](t, joined); len(q.Notes) != 3 || !strings.HasPrefix(q.Text, "alice, column-reviewbot and carol commented") {
-		t.Errorf("question after the third comment = %+v", q)
+	if open := r.open(); len(open) != 0 {
+		t.Errorf("PR comments raised %+v", open)
 	}
 	if got, want := r.notes(store.NotePRComments), []string{"comment:1 new", "review_comment:2 new", "review:3 new"}; !slices.Equal(got, want) {
 		t.Errorf("notes = %v, want %v", got, want)
 	}
 
-	if err := r.answer(card.ID, request.Answer{Option: 1}); err != nil {
-		t.Fatal(err)
+	if n, err := r.flow.SettlePRComments(r.ctx, r.task.ID, true); err != nil || n != 3 {
+		t.Fatalf("send = %d, %v; want 3 sent", n, err)
 	}
 	msgs := r.pending(MessagePRComments)
 	if len(msgs) != 1 {
@@ -94,44 +83,70 @@ func TestPRCommentsAreNotesOnOneCard(t *testing.T) {
 		t.Errorf("notes after Send = %v", got)
 	}
 	r.apply(openPR(func(s *pr.Status) { s.Comments = three }))
-	if open := r.open(); len(open) != 0 {
-		t.Errorf("comments already sent asked about again: %+v", open)
+	if _, err := r.flow.SettlePRComments(r.ctx, r.task.ID, true); !errors.Is(err, validate.ErrInvalid) {
+		t.Errorf("a second send with nothing new: %v, want refused", err)
 	}
 }
 
-// TestQuietCommentIsANoteWithoutACard: a bot's review that found nothing is
-// an info note and raises no card; a real comment after it raises one that
-// shows only the real comment.
-func TestQuietCommentIsANoteWithoutACard(t *testing.T) {
+// TestQuietCommentIsInfo: a bot's review that found nothing is an info note,
+// which sending leaves out.
+func TestQuietCommentIsInfo(t *testing.T) {
 	t.Parallel()
 	r := newPRRig(t, "reviewers: skip")
 	quiet := prComment("comment:1", pr.CodexAuthor, pr.CodexNoFindings)
 	quiet.Quiet = true
-	r.apply(openPR(func(s *pr.Status) { s.Comments = []pr.Comment{quiet} }))
+	r.apply(openPR(func(s *pr.Status) { s.Comments = []pr.Comment{quiet, prComment("comment:2", "alice", "Nit.")} }))
 	if open := r.open(); len(open) != 0 {
-		t.Errorf("a quiet comment raised %+v", open)
+		t.Errorf("comments raised %+v", open)
 	}
-	if got := r.notes(store.NotePRComments); !slices.Equal(got, []string{"comment:1 info"}) {
+	if got := r.notes(store.NotePRComments); !slices.Equal(got, []string{"comment:1 info", "comment:2 new"}) {
 		t.Errorf("notes = %v, want the quiet comment as info", got)
 	}
-	r.apply(openPR(func(s *pr.Status) { s.Comments = []pr.Comment{quiet, prComment("comment:2", "alice", "Nit.")} }))
-	if q := payloadOf[request.Question](t, r.only(store.RequestQuestion)); q.Text != "alice commented on PR #7" || len(q.Notes) != 1 {
-		t.Errorf("question = %+v, want alice's comment alone", q)
+	if n, err := r.flow.SettlePRComments(r.ctx, r.task.ID, true); err != nil || n != 1 {
+		t.Errorf("send = %d, %v; want alice's comment alone", n, err)
 	}
 }
 
-func TestLeavingPRCommentsDismissesThem(t *testing.T) {
+func TestDismissingPRComments(t *testing.T) {
 	t.Parallel()
 	r := newPRRig(t, "reviewers: skip")
 	r.apply(openPR(func(s *pr.Status) { s.Comments = []pr.Comment{prComment("comment:1", "alice", "Nit.")} }))
-	if err := r.answer(r.only(store.RequestQuestion).ID, request.Answer{Option: 2}); err != nil {
+	if _, err := r.flow.SettlePRComments(r.ctx, r.task.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.notes(store.NotePRComments); !slices.Equal(got, []string{"comment:1 dismissed"}) {
 		t.Errorf("notes = %v", got)
 	}
 	if msgs := r.pending(MessagePRComments); len(msgs) != 0 {
-		t.Errorf("Leave it queued %+v", msgs)
+		t.Errorf("Dismiss queued %+v", msgs)
+	}
+}
+
+// TestSettlingClosesAnOldCommentsCard: a pr_comments card raised before
+// comments moved to the page closes when Ben settles them there, and still
+// works if he answers it instead.
+func TestSettlingClosesAnOldCommentsCard(t *testing.T) {
+	t.Parallel()
+	r := newPRRig(t, "reviewers: skip")
+	r.apply(openPR(func(s *pr.Status) { s.Comments = []pr.Comment{prComment("comment:1", "alice", "Nit.")} }))
+	notes, err := r.store.ListNotes(r.ctx, store.NoteFilter{TaskID: r.task.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := request.Question{Text: "alice commented on PR #7", Options: []string{optionSendComments, optionLeaveIt},
+		Action: request.ActionPRComments, Key: "pr_comments", Notes: noteIDs(notes)}
+	if err := r.store.InTx(r.ctx, func(tx store.Tx) error { return raiseCard(r.task.ID, store.RequestQuestion, &old)(r.ctx, tx) }); err != nil {
+		t.Fatal(err)
+	}
+	r.only(store.RequestQuestion)
+	if _, err := r.flow.SettlePRComments(r.ctx, r.task.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if open := r.open(); len(open) != 0 {
+		t.Errorf("the old card is still open: %+v", open)
+	}
+	if msgs := r.pending(MessagePRComments); len(msgs) != 1 {
+		t.Errorf("messages = %+v, want one", msgs)
 	}
 }
 

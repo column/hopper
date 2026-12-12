@@ -58,7 +58,7 @@ fragment prFields on PullRequest {
       state
       body
       submittedAt
-      author { login }
+      author { login __typename }
       comments(first: 50) {
         totalCount
         nodes {
@@ -67,7 +67,7 @@ fragment prFields on PullRequest {
           body
           path
           createdAt
-          author { login }
+          author { login __typename }
         }
       }
     }
@@ -78,7 +78,7 @@ fragment prFields on PullRequest {
       url
       body
       createdAt
-      author { login }
+      author { login __typename }
     }
   }
 }
@@ -221,8 +221,14 @@ func (c commentNode) author() string {
 	return c.Author.Login
 }
 
+// bot is whether a GitHub App wrote it, such as github-actions or Codex.
+func (c commentNode) bot() bool {
+	return c.Author != nil && c.Author.Typename == "Bot"
+}
+
 type login struct {
-	Login string `json:"login"`
+	Login    string `json:"login"`
+	Typename string `json:"__typename"`
 }
 
 type prNode struct {
@@ -372,22 +378,25 @@ func (n *prNode) status() Status {
 // The author is the agent, answering.
 func (n *prNode) comments(author string) []Comment {
 	var out []Comment
-	add := func(kind string, c commentNode, at time.Time) {
+	// app is whether a GitHub App wrote it: triage drops an app's comment
+	// unless it points at code.
+	add := func(kind string, c commentNode, at time.Time, app bool) {
 		who := c.author()
 		if who == "" || who == author || strings.TrimSpace(c.Body) == "" || c.DatabaseID == 0 {
 			return
 		}
-		cm, ok := triage(Comment{ID: kind + ":" + strconv.FormatInt(c.DatabaseID, 10), Author: who, Body: c.Body, URL: c.URL, Path: c.Path, At: at})
+		cm, ok := triage(Comment{ID: kind + ":" + strconv.FormatInt(c.DatabaseID, 10), Author: who, Body: c.Body, URL: c.URL, Path: c.Path, At: at,
+			Quiet: kind == "review" && c.State == "APPROVED", bot: app})
 		if ok {
 			out = append(out, cm)
 		}
 	}
 	for _, c := range n.Comments.Nodes {
-		add("comment", c, c.CreatedAt)
+		add("comment", c, c.CreatedAt, c.bot())
 	}
 	for _, r := range n.Reviews.Nodes {
 		for _, c := range r.Comments.Nodes {
-			add("review_comment", c, c.CreatedAt)
+			add("review_comment", c, c.CreatedAt, c.bot())
 		}
 		// A deferral is reviewbot handing the PR to a person, which the
 		// reviewers card already shows.
@@ -398,14 +407,15 @@ func (n *prNode) comments(author string) []Comment {
 		if codexReceipt(review.Body) {
 			review.Body = ""
 		}
-		if more := r.Comments.TotalCount - len(r.Comments.Nodes); more > 0 {
+		more := r.Comments.TotalCount - len(r.Comments.Nodes)
+		if more > 0 {
 			tail := "1 more line comment"
 			if more > 1 {
 				tail = fmt.Sprintf("%d more line comments", more)
 			}
 			review.Body = strings.TrimSpace(review.Body + "\n\n(" + tail + " in this review on GitHub)")
 		}
-		add("review", review, r.SubmittedAt)
+		add("review", review, r.SubmittedAt, r.bot() && more == 0)
 	}
 	slices.SortStableFunc(out, func(a, b Comment) int { return a.At.Compare(b.At) })
 	return out

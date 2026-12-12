@@ -63,6 +63,17 @@ func noteCard(
 	return err
 }
 
+// recordNotes records notes for the task without putting them on a card.
+func recordNotes(ctx context.Context, tx store.Tx, taskID string, notes []store.Note) error {
+	for _, n := range notes {
+		n.TaskID = taskID
+		if _, _, err := tx.CreateNote(ctx, n); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // openNoteCard is the task's open daemon question with the action, if any.
 func openNoteCard(ctx context.Context, tx store.Tx, taskID string, action request.Action) (*store.Request, *request.Question, error) {
 	open, err := tx.ListRequests(ctx, store.RequestFilter{TaskID: taskID, Type: store.RequestQuestion})

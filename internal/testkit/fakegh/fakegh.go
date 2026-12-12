@@ -601,7 +601,7 @@ func node(p PR, forbid Forbid, alias string) (map[string]any, []map[string]any) 
 	}
 	reviews := []any{}
 	for _, r := range p.Reviews {
-		review := map[string]any{"state": r.State, "body": r.Body, "submittedAt": r.At.Format(time.RFC3339), "author": map[string]any{"login": r.Author}}
+		review := map[string]any{"state": r.State, "body": r.Body, "submittedAt": r.At.Format(time.RFC3339), "author": actor(r.Author)}
 		if r.ID != 0 {
 			review["databaseId"], review["url"] = r.ID, fmt.Sprintf("%s#pullrequestreview-%d", p.URL(), r.ID)
 		}
@@ -649,5 +649,19 @@ func cmpOr(a, b string) string {
 
 func commentNode(c Comment, url string) map[string]any {
 	return map[string]any{"databaseId": c.ID, "url": url, "body": c.Body, "createdAt": c.At.Format(time.RFC3339),
-		"author": map[string]any{"login": c.Author}}
+		"author": actor(c.Author)}
+}
+
+// apps are the GitHub Apps that comment on column's PRs. GitHub names an
+// app's login without the "[bot]" a REST login carries.
+var apps = map[string]bool{"github-actions": true, "linear-code": true, "chatgpt-codex-connector": true}
+
+// actor is a comment's author as GitHub answers it: a Bot for an app or a
+// login ending in "[bot]", else a User.
+func actor(login string) map[string]any {
+	kind := "User"
+	if apps[login] || strings.HasSuffix(login, "[bot]") {
+		kind = "Bot"
+	}
+	return map[string]any{"login": login, "__typename": kind}
 }

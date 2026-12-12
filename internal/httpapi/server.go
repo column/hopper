@@ -106,6 +106,7 @@ func (srv *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/docs/{id}/hidden", serveJSON(srv.setDocHidden))
 	mux.HandleFunc("POST /v1/tasks/{id}/links/remove", serveJSON(srv.removeLink))
 	mux.HandleFunc("POST /v1/tasks/{id}/clips/remove", serveJSON(srv.removeClip))
+	mux.HandleFunc("POST /v1/tasks/{id}/pr-comments", serveJSON(srv.settlePRComments))
 	mux.HandleFunc("POST /v1/comments", serveJSON(srv.draftComment))
 	mux.HandleFunc("PATCH /v1/comments/{id}", serveJSON(srv.changeComment))
 	mux.HandleFunc("DELETE /v1/comments/{id}", serveJSON(srv.deleteComment))
