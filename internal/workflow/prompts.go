@@ -19,7 +19,7 @@ func autoAnswered(id string, shape request.Shape, a request.Answer) string {
 		return fmt.Sprintf("Ben runs this plan in auto mode, so hopper approved your review %s for him. "+
 			"Go ahead with your proposed next step: %s. He reads every answer hopper gave on his behalf later.", id, rv.Next)
 	}
-	return fmt.Sprintf("Ben runs this plan in auto mode, so hopper answered the card %s (%q) for him with its first option: %s. "+
+	return fmt.Sprintf("Ben runs this plan in auto mode, so hopper answered the card %s (%q) for him: %s. "+
 		"Go on with it; he reads every answer hopper gave on his behalf later. "+
 		"If it truly cannot go on without him, say why in your brief's status, carry on with what you can, and end your turn.",
 		id, shape.Title(), a.Choice(shape.Choices()))

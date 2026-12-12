@@ -129,6 +129,10 @@ func (s *Service) autoAnswerQuestion(ctx context.Context, r store.Request, q req
 		// A plan's ticket files what its retro found without a card; one
 		// raised is a filing that failed, which waits for Ben.
 		return request.Answer{}, false, nil
+	case request.ActionPlanFiling:
+		// Filing again files the same file, so a ticket that differs from
+		// Linear fails the same way each time: the plan's agent fixes it.
+		return request.Answer{Option: optionBackToSlicing}, true, nil
 	case request.ActionLoopCap:
 		l, err := s.store.GetLoop(ctx, r.TaskID)
 		if errors.Is(err, store.ErrNotFound) {
@@ -140,9 +144,9 @@ func (s *Service) autoAnswerQuestion(ctx context.Context, r store.Request, q req
 		return request.Answer{Option: optionOneMore}, l.Extended < maxAutoRounds, nil
 	case request.ActionStartFailed, request.ActionReviewerSilent, request.ActionLinearComment,
 		request.ActionCIFailed, request.ActionPRComments, request.ActionConflict, request.ActionNoPR,
-		request.ActionPlanFiling, request.ActionPlanPause:
+		request.ActionPlanPause:
 		// The first option sends the work on: retry, send it to the agent,
-		// rebase again, file again.
+		// rebase again.
 		return request.Answer{Option: 1}, true, nil
 	}
 	return request.Answer{}, false, nil

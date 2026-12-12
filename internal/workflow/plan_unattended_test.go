@@ -112,6 +112,18 @@ func TestHopperLeavesAnAutoPlansRevisionThatChangesADecisionToBen(t *testing.T) 
 	}
 }
 
+func TestHopperSendsAnAutoPlansFailedFilingBackToItsAgent(t *testing.T) {
+	t.Parallel()
+	l := newLivingPlan(t)
+	l.setAuto(true)
+	q := request.Question{Text: "Filing failed: linear does not match the plan", Options: []string{"File again", "Back to slicing"}, Action: request.ActionPlanFiling}
+	r := l.storedRequest(store.RequestQuestion, &q)
+	r.RaisedBy = store.RaisedByDaemon
+	if a, ok, err := l.flow.autoAnswerFor(l.ctx, r); err != nil || !ok || a.Option != optionBackToSlicing {
+		t.Fatalf("hopper answers a failed filing with %+v, %v (%v); filing the same file again fails the same way, so the agent fixes it", a, ok, err)
+	}
+}
+
 func (l *livingPlan) request(id string) *store.Request {
 	l.t.Helper()
 	r, err := l.store.GetRequest(l.ctx, id)
