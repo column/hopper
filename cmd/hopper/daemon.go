@@ -335,6 +335,7 @@ func runDaemon(
 	loops["github watcher"] = ghwatch.New(ghwatch.Deps{Store: st, Flow: flow, GH: ghRead, Interval: cfg.GitHub.Poll}).Run
 	if lin != nil {
 		loops["linear ingest"] = ingest.New(ingest.Deps{Store: st, Flow: flow, Linear: lin, Interval: cfg.Linear.Poll}).Run
+		loops["prod-live deploys"] = flow.RunProdDeploys
 	} else {
 		slog.Warn("LINEAR_API_KEY is not set: tracked parents are not read and tickets are not moved")
 	}

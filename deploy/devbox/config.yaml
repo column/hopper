@@ -16,8 +16,10 @@ default_repo: column
 # land: pr (the default) opens a PR once Ben approves the work; main has the
 # coder land it on main with land_command ({title} is "<ticket>: <title>"),
 # then run deploy_command, if there is one, with no PR.
+# prod_deploy_comment: a merged PR ships when the deploy bot's prod-live
+# comment on its ticket says every service deployed, not at the merge.
 repos:
-  column:  {path: ~/column,  github: column/column,  vendor: true, reviewers: ask, reviewbot: true}
+  column:  {path: ~/column,  github: column/column,  vendor: true, reviewers: ask, reviewbot: true, prod_deploy_comment: true}
   hopper:
     path: ~/hopper
     github: column/hopper

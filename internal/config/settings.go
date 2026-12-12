@@ -126,6 +126,8 @@ func settingDefs(c Config) []settingDef {
 				func(c Config) any { return repo(c).LandCommand }},
 			settingDef{Setting{Path: p("deploy_command"), Group: group, Label: "Deploy command", Kind: KindText, Live: true},
 				func(c Config) any { return repo(c).DeployCommand }},
+			settingDef{Setting{Path: p("prod_deploy_comment"), Group: group, Label: "Ends on the prod-live comment", Help: "A merged PR ships when the deploy bot comments that every service deployed.", Kind: KindBool, Live: true},
+				func(c Config) any { return repo(c).ProdDeployComment }},
 			settingDef{Setting{Path: p("vendor"), Group: group, Label: "Vendor", Help: "Run go mod vendor in each new worktree.", Kind: KindBool, Live: true},
 				func(c Config) any { return repo(c).Vendor }},
 			settingDef{Setting{Path: p("path"), Group: group, Label: "Checkout", Kind: KindText},
@@ -187,6 +189,7 @@ func (c Config) WithLive(next Config) Config {
 	for name, r := range c.repos {
 		if n, ok := next.repos[name]; ok {
 			r.Vendor, r.Reviewers, r.Reviewbot, r.Land, r.LandCommand, r.DeployCommand = n.Vendor, n.Reviewers, n.Reviewbot, n.Land, n.LandCommand, n.DeployCommand
+			r.ProdDeployComment = n.ProdDeployComment
 		}
 		out.repos[name] = r
 	}

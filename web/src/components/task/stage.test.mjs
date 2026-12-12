@@ -84,6 +84,14 @@ test("a stale read says so, and a merged or closed PR ends the line", () => {
   assert.equal(label(row({ pr: pr({ state: "closed" }) })), "PR #40242 closed");
 });
 
+test("a merged PR waiting for its prod-live deploy says what the deploy bot said", () => {
+  const waiting = row({ step: "shipping", pr: pr({ state: "merged", prod_live: "prod-live: api deployed, worker failed" }) });
+  const chip = stageChip(waiting, now);
+  assert.deepEqual([chip.label, chip.tone], ["Merged #40242 · prod-live: api deployed, worker failed", "plain"]);
+  // Once the deploy is recorded the step is done, and the merge is the line.
+  assert.equal(label(row({ step: "done", pr: pr({ state: "merged", prod_live: "prod-live: api deployed" }) })), "Merged #40242");
+});
+
 test("the status leaves out what an open PR's chip says", () => {
   const p = pr();
   assert.equal(statusBesideChip(`PR open: ${p.url}. Waiting on CI and review.`, p), "");

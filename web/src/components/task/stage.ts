@@ -36,6 +36,8 @@ function baseChip(row: Row, now: number): Chip | null {
     return { label: "Validating", tone: "plain" };
   }
   if (row.stage === "rollout" && !row.closed_at) return { label: `Merged #${pr?.number ?? ""} · rolling out`, tone: "plain", href: pr?.url };
+  if (pr?.state === "merged" && pr.prod_live && row.step === "shipping")
+    return { label: `Merged #${pr.number} · ${pr.prod_live}`, tone: "plain", href: pr.url };
   if (pr?.state === "merged") return { label: `Merged #${pr.number}`, tone: "good", href: pr.url };
   if (row.landed_sha) return { label: deployed(row) ? "Deployed" : `Landed ${row.landed_sha.slice(0, 7)}`, tone: "good" };
   if (row.closed_at || row.stage === "closed") return { label: "Closed", tone: "plain" };

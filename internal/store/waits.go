@@ -26,6 +26,10 @@ const WaitBen WaitKind = "ben"
 // Linear; its key names why.
 const WaitTicket WaitKind = "ticket"
 
+// WaitProdLive holds a merged PR whose ticket has no full prod-live deploy
+// yet; its key and reason are the partial picture.
+const WaitProdLive WaitKind = "prod-live"
+
 // The key of WaitBlockedBy is the blocking ticket; of the others, the PR number.
 const (
 	WaitBlockedBy WaitKind = "blocked-by"

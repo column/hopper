@@ -54,16 +54,30 @@ func (c *Client) Viewer(ctx context.Context) (User, error) {
 // than maxPages is an error, so a caller never moves past comments it did not
 // see.
 func (c *Client) CommentsSince(ctx context.Context, parentID string, project bool, since time.Time) ([]IssueComment, error) {
+	issue := map[string]any{"parent": map[string]any{"id": map[string]any{"eq": parentID}}}
+	if project {
+		issue = map[string]any{"project": map[string]any{"id": map[string]any{"eq": parentID}}}
+	}
+	return c.commentsSince(ctx, issue, since)
+}
+
+// TicketCommentsSince reads the comments created after since on one issue,
+// oldest first, with the same limit as CommentsSince.
+func (c *Client) TicketCommentsSince(ctx context.Context, identifier string, since time.Time) ([]IssueComment, error) {
+	issue, err := c.Issue(ctx, identifier)
+	if err != nil {
+		return nil, err
+	}
+	return c.commentsSince(ctx, map[string]any{"id": map[string]any{"eq": issue.ID}}, since)
+}
+
+func (c *Client) commentsSince(ctx context.Context, issue map[string]any, since time.Time) ([]IssueComment, error) {
 	q := `query Comments($filter: CommentFilter, $first: Int!, $after: String) {
 	comments(first: $first, after: $after, filter: $filter) {
 		pageInfo { hasNextPage endCursor }
 		nodes { id body url createdAt issue { identifier } user { id name } botActor { name } }
 	}
 }`
-	issue := map[string]any{"parent": map[string]any{"id": map[string]any{"eq": parentID}}}
-	if project {
-		issue = map[string]any{"project": map[string]any{"id": map[string]any{"eq": parentID}}}
-	}
 	filter := map[string]any{
 		"issue":     issue,
 		"createdAt": map[string]any{"gt": since.UTC().Format(time.RFC3339Nano)},

@@ -55,6 +55,10 @@ const (
 	// work failed, whether to send the work back to the coder or accept it.
 	// Its key names the check.
 	ActionCheckFailed Action = "check_failed"
+	// ActionProdLive asks, when a merged PR has gone 3 days without a full
+	// prod-live deploy, whether to keep waiting or record the merge as its
+	// deploy. Its key names the ship attempt.
+	ActionProdLive Action = "prod_live"
 )
 
 type Question struct {
@@ -84,7 +88,8 @@ func (q *Question) Validate() error {
 	}
 	switch q.Action {
 	case "", ActionStartFailed, ActionLoopCap, ActionReviewerSilent, ActionCIFailed, ActionPRComments, ActionConflict, ActionNoPR,
-		ActionLinearComment, ActionPlanFiling, ActionPlanPause, ActionRetroFollowUps, ActionRetroHopper, ActionCheckFailed:
+		ActionLinearComment, ActionPlanFiling, ActionPlanPause, ActionRetroFollowUps, ActionRetroHopper, ActionCheckFailed,
+		ActionProdLive:
 		return nil
 	default:
 		return validate.Errorf("unknown question action %q", q.Action)

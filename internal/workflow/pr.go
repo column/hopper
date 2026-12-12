@@ -119,7 +119,13 @@ func (s *Service) ApplyPR(ctx context.Context, taskID string, now pr.Status) err
 	if err != nil {
 		return err
 	}
-	if rollout != "" {
+	awaitsRelease, err := s.awaitsRelease(ctx, *t, repo, now, rollout)
+	if err != nil {
+		return err
+	}
+	if rollout != "" || awaitsRelease {
+		// The close comes once the rollout or the prod-live deploy is
+		// recorded, at a later look.
 		steps = slices.DeleteFunc(steps, func(st pr.Step) bool { return st.Kind == pr.AskClose })
 	}
 	cards, retry, err := s.prCards(ctx, *t, prev, now, repo, policy, steps)
@@ -173,7 +179,7 @@ func (s *Service) ApplyPR(ctx context.Context, taskID string, now pr.Status) err
 			}
 			return s.Queue(ctx, tx, store.Message{TaskID: t.ID, Role: store.SessionRoleMain, Kind: MessageRollout, Body: rolloutMessage(now.Number, rollout)})
 		}
-		if now.State == pr.Merged && rollout == "" {
+		if now.State == pr.Merged && rollout == "" && !awaitsRelease {
 			return s.recordDeploy(ctx, tx, mergeDeploy(*t, repo, now))
 		}
 		return nil
@@ -221,7 +227,9 @@ func (s *Service) rolloutOnMerge(ctx context.Context, t store.Task, now pr.Statu
 		return "", err
 	}
 	var left []string
-	if len(b.Todo) > 0 {
+	// A ticket's app PR in a prod_deploy_comment repo ships on its prod-live
+	// deploy, which the watcher reads in stage pr; open todos don't hold it.
+	if len(b.Todo) > 0 && !(s.prRepo(t).ProdDeployComment && t.Ticket != "") {
 		left = append(left, "open todos ("+strings.Join(b.Todo, "; ")+")")
 	}
 	ref, ok := pr.ParseURL(now.URL)

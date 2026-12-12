@@ -102,6 +102,9 @@ export interface PRView {
   failing: string[];
   checked_at: string;
   waits: ("ci" | "reviewers" | "merge")[];
+  // While a merged PR waits for its prod-live deploy: what the deploy bot
+  // has said so far ("prod-live: api deployed, worker failed").
+  prod_live?: string;
   // After this the read is stale: the watcher has not read the PR for
   // several polls.
   stale_after: string;

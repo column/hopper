@@ -4,6 +4,7 @@
 package fakelinear
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,8 +43,10 @@ type Issue struct {
 // Comment is a comment on an issue. Mine marks one written by the key's own
 // user, Viewer; Author names anyone else.
 type Comment struct {
-	ID        string
-	Author    string
+	ID     string
+	Author string
+	// UserID is the author's user ID; empty is one made from Author.
+	UserID    string
 	Body      string
 	Bot       bool
 	Mine      bool
@@ -588,8 +591,15 @@ func (s *Server) commentsPage(vars map[string]any) (map[string]any, error) {
 	}
 	parentID, _ := dig(filter, "issue", "parent", "id", "eq").(string)
 	projectID, _ := dig(filter, "issue", "project", "id", "eq").(string)
+	issueID, _ := dig(filter, "issue", "id", "eq").(string)
 	var in func(*Issue) bool
 	switch {
+	case issueID != "":
+		one := s.issueByID(issueID)
+		if one == nil {
+			return nil, fmt.Errorf("fakelinear: no issue with ID %s", issueID)
+		}
+		in = func(i *Issue) bool { return i == one }
 	case parentID != "":
 		p := s.issue(parentID)
 		if p == nil {
@@ -599,7 +609,7 @@ func (s *Server) commentsPage(vars map[string]any) (map[string]any, error) {
 	case projectID != "":
 		in = func(i *Issue) bool { return i.Project == projectID }
 	default:
-		return nil, fmt.Errorf("fakelinear: comments wants filter.issue.parent.id.eq or filter.issue.project.id.eq, got %v", filter)
+		return nil, fmt.Errorf("fakelinear: comments wants filter.issue.parent.id.eq, filter.issue.project.id.eq or filter.issue.id.eq, got %v", filter)
 	}
 	var all []any
 	for _, i := range s.issues {
@@ -620,7 +630,7 @@ func (s *Server) commentsPage(vars map[string]any) (map[string]any, error) {
 			case c.Mine:
 				node["user"] = map[string]any{"id": Viewer.ID, "name": Viewer.Name}
 			default:
-				node["user"] = map[string]any{"id": "user-" + strings.ToLower(strings.ReplaceAll(c.Author, " ", "-")), "name": c.Author}
+				node["user"] = map[string]any{"id": cmp.Or(c.UserID, "user-"+strings.ToLower(strings.ReplaceAll(c.Author, " ", "-"))), "name": c.Author}
 			}
 			all = append(all, node)
 		}

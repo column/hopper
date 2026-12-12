@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/column/hopper/internal/git"
+	"github.com/column/hopper/internal/pr"
 	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/validate"
@@ -337,6 +338,14 @@ func (s *Service) readyCloseCard(ctx context.Context, t store.Task, summary stri
 		return nil, err
 	}
 	if p != nil && p.State == store.PRMerged {
+		waiting, err := s.awaitsRelease(ctx, t, s.prRepo(t), pr.Status{State: pr.Merged}, "")
+		if err != nil {
+			return nil, err
+		}
+		if waiting {
+			return nil, validate.Errorf("PR #%d merged and its shipping has not ended: hopper raises the close once the deploy bot comments on %s "+
+				"that every service is live in prod, or Ben records the merge as the deploy after 3 days", p.Number, t.Ticket)
+		}
 		return &request.Close{PR: request.PR{Number: p.Number, URL: p.URL}, Ticket: t.Ticket, Key: fmt.Sprintf("close:%d", p.Number),
 			Comment: request.CommentWithin(fmt.Sprintf("Merged in %s.\n\n%s", p.URL, summary)), CloseState: s.config().Linear.CloseState}, nil
 	}

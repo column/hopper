@@ -131,8 +131,9 @@ func (s *Service) autoAnswerQuestion(ctx context.Context, r store.Request, q req
 		return request.Answer{Option: 1}, true, nil
 	}
 	switch q.Action {
-	case request.ActionCheckFailed:
-		// A failure in production is Ben's call.
+	case request.ActionCheckFailed, request.ActionProdLive:
+		// A failure in production, or a deploy that may not have happened,
+		// is Ben's call.
 		return request.Answer{}, false, nil
 	case request.ActionRetroFollowUps, request.ActionRetroHopper:
 		// A plan's ticket files what its retro found without a card; one

@@ -82,6 +82,9 @@ type Repo struct {
 	// asks for it. {title} in LandCommand is the ticket's ID and title.
 	LandCommand   string
 	DeployCommand string
+	// ProdDeployComment says a merged PR's shipping ends on the deploy
+	// bot's prod-live comment on its ticket, not at the merge.
+	ProdDeployComment bool
 }
 
 type Agents struct {
@@ -252,6 +255,9 @@ type repoFile struct {
 	Land          string `yaml:"land"`
 	LandCommand   string `yaml:"land_command"`
 	DeployCommand string `yaml:"deploy_command"`
+	// ProdDeployComment is column's: its release deploy comments on the
+	// ticket.
+	ProdDeployComment bool `yaml:"prod_deploy_comment"`
 }
 
 type agentFile struct {
@@ -375,6 +381,8 @@ func fromFile(f file, home string) (Config, error) {
 		landCommand, deployCommand := strings.TrimSpace(r.LandCommand), strings.TrimSpace(r.DeployCommand)
 		check(land != LandMain || landCommand != "", key+".land_command", "must be set with land: main")
 		check(deployCommand == "" || landCommand != "", key+".deploy_command", "needs a land_command to deploy what it lands")
+		check(!r.ProdDeployComment || land == LandPR, key+".prod_deploy_comment", "is for a repo that lands by PR")
+		check(!r.ProdDeployComment || r.GitHub != "", key+".prod_deploy_comment", "needs github, the repo its PRs merge in")
 		cfg.repos[name] = Repo{
 			Name:          name,
 			Path:          expandHome(r.Path, home),
@@ -385,6 +393,8 @@ func fromFile(f file, home string) (Config, error) {
 			Land:          land,
 			LandCommand:   landCommand,
 			DeployCommand: deployCommand,
+
+			ProdDeployComment: r.ProdDeployComment,
 		}
 	}
 	if cfg.DefaultRepo != "" {

@@ -163,6 +163,9 @@ func TestErrorsNameTheKey(t *testing.T) {
 		{"an unknown land value", "repos:\n  x: {path: /x, land: push}\n", `repos.x.land: must be pr or main, got "push"`},
 		{"land main without a command", "repos:\n  x: {path: /x, land: main}\n", "repos.x.land_command: must be set with land: main"},
 		{"a deploy command without a land command", "repos:\n  x: {path: /x, deploy_command: make deploy}\n", "repos.x.deploy_command: needs a land_command to deploy what it lands"},
+		{"a prod-live comment on a land: main repo", "repos:\n  x: {path: /x, github: a/x, land: main, land_command: make land, prod_deploy_comment: true}\n",
+			"repos.x.prod_deploy_comment: is for a repo that lands by PR"},
+		{"a prod-live comment with no GitHub repo", "repos:\n  x: {path: /x, prod_deploy_comment: true}\n", "repos.x.prod_deploy_comment: needs github"},
 		{"an unknown harness", "agents: {coder: {harness: gemini}}\n", `agents.coder.harness: "gemini" is not a harness`},
 		{"a harness with no command", "harness:\n  codex: {command: []}\n", "harness.codex.command: must name a program"},
 		{"a bad duration", "linear: {poll: soon}\n", "soon"},
@@ -224,7 +227,7 @@ func TestARepoLandsOnMainWithItsCommands(t *testing.T) {
 	cfg, err := parse([]byte(`repos:
   hopper: {path: ~/hopper, land: main, land_command: 'make land TITLE="{title}"', deploy_command: make deploy-local}
   tape: {path: ~/tape, land: main, land_command: make land}
-  column: {path: ~/column}
+  column: {path: ~/column, github: column/column, prod_deploy_comment: true}
   site: {path: ~/site, land_command: make land}
 `), home)
 	if err != nil {
@@ -237,10 +240,10 @@ func TestARepoLandsOnMainWithItsCommands(t *testing.T) {
 	if tape, _ := cfg.Repo("tape"); tape.Land != LandMain || tape.DeployCommand != "" {
 		t.Errorf("tape, with no deploy command: %+v", tape)
 	}
-	if column, _ := cfg.Repo("column"); column.Land != LandPR || column.LandCommand != "" {
+	if column, _ := cfg.Repo("column"); column.Land != LandPR || column.LandCommand != "" || !column.ProdDeployComment {
 		t.Errorf("column takes the default, pr: %+v", column)
 	}
-	if site, _ := cfg.Repo("site"); site.Land != LandPR || site.LandCommand != "make land" {
+	if site, _ := cfg.Repo("site"); site.Land != LandPR || site.LandCommand != "make land" || site.ProdDeployComment {
 		t.Errorf("site opens PRs by default and lands when Ben asks: %+v", site)
 	}
 }

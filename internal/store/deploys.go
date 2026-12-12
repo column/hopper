@@ -41,9 +41,11 @@ type Deploy struct {
 	Ref     string     `json:"ref,omitempty"`
 	At      time.Time  `json:"at"`
 	Note    string     `json:"note,omitempty"`
+	// PR is the merged PR's URL, for a deploy that shipped one.
+	PR string `json:"pr,omitempty"`
 }
 
-const deployColumns = `id, task_id, attempt, repo, kind, sha, ref, at, note`
+const deployColumns = `id, task_id, attempt, repo, kind, sha, ref, at, note, pr`
 
 // RecordDeploy records d as the deploy of its task's current ship attempt,
 // at d.At or tx's time. It returns the attempt's deploy and whether this
@@ -69,8 +71,8 @@ func (tx Tx) RecordDeploy(ctx context.Context, d Deploy) (*Deploy, bool, error) 
 	d.At = storedTime(d.At)
 	if _, err := tx.tx.ExecContext(ctx, `
 INSERT INTO deploy (`+deployColumns+`)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		d.ID, d.TaskID, d.Attempt, d.Repo, d.Kind, d.SHA, d.Ref, formatTime(d.At), d.Note); err != nil {
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		d.ID, d.TaskID, d.Attempt, d.Repo, d.Kind, d.SHA, d.Ref, formatTime(d.At), d.Note, d.PR); err != nil {
 		return nil, false, fmt.Errorf("insert deploy of %s: %w", d.TaskID, err)
 	}
 	return &d, true, appendJSONEvent(ctx, tx.tx, tx.now, d.TaskID, EventDeployRecorded, &d)
@@ -143,7 +145,7 @@ func scanDeploy(row rowScanner) (*Deploy, error) {
 		d  Deploy
 		at string
 	)
-	err := row.Scan(&d.ID, &d.TaskID, &d.Attempt, &d.Repo, &d.Kind, &d.SHA, &d.Ref, &at, &d.Note)
+	err := row.Scan(&d.ID, &d.TaskID, &d.Attempt, &d.Repo, &d.Kind, &d.SHA, &d.Ref, &at, &d.Note, &d.PR)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}

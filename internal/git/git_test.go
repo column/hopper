@@ -54,6 +54,28 @@ func TestRefExists(t *testing.T) {
 	}
 }
 
+func TestIsAncestor(t *testing.T) {
+	ctx := context.Background()
+	o := gitorigin.New(t)
+	first := o.Commit("main", "first", map[string]string{"a.txt": "a\n"})
+	second := o.Commit("main", "second", map[string]string{"a.txt": "b\n"})
+	if err := Fetch(ctx, o.Clone); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		a, b string
+		want bool
+	}{{first, second, true}, {second, second, true}, {second, first, false}} {
+		got, err := IsAncestor(ctx, o.Clone, tt.a, tt.b)
+		if err != nil || got != tt.want {
+			t.Errorf("IsAncestor(%.7s, %.7s) = %v, %v; want %v", tt.a, tt.b, got, err, tt.want)
+		}
+	}
+	if _, err := IsAncestor(ctx, o.Clone, first, strings.Repeat("f", 40)); err == nil {
+		t.Error("a commit the clone does not have is not an error")
+	}
+}
+
 func TestOriginHead(t *testing.T) {
 	ctx := context.Background()
 	o := gitorigin.New(t)

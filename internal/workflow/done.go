@@ -43,9 +43,18 @@ func (s *Service) Done(ctx context.Context, sessionID, summary string) (*DoneRes
 		return nil, validate.Errorf("%s is validating: report each check hopper sent you with `hopper validate pass` or `fail` "+
 			"(`hopper validate ls` lists them); the retro and the close follow", t.ID)
 	}
+	if err := s.refuseBeforeRelease(ctx, *t); err != nil {
+		return nil, err
+	}
 	merged, err := s.rolloutPR(ctx, *t)
 	if err != nil {
 		return nil, err
+	}
+	ships := true
+	if merged != nil {
+		if ships, err = s.rolloutShips(ctx, *t, merged); err != nil {
+			return nil, validate.Errorf("%v; try hopper done again", err)
+		}
 	}
 	var raised *store.Request
 	rolledOut := false
@@ -60,9 +69,13 @@ func (s *Service) Done(ctx context.Context, sessionID, summary string) (*DoneRes
 		if cur.Stage == store.StageRollout {
 			// The merged PR's close card, with the retro before it, comes at
 			// the next look at the PR, as for a merge with nothing left.
+			// An app PR's prod-live deploy, which the watcher reads,
+			// ends its shipping instead.
 			rolledOut = true
-			if err := s.recordDeploy(ctx, tx, rolloutDeploy(*cur, s.prRepo(*cur), merged)); err != nil {
-				return err
+			if ships {
+				if err := s.recordDeploy(ctx, tx, rolloutDeploy(*cur, s.prRepo(*cur), merged)); err != nil {
+					return err
+				}
 			}
 			return toStage(ctx, tx, t.ID, store.StagePR)
 		}
@@ -123,6 +136,11 @@ func (s *Service) answerDone(ctx context.Context, req store.Request, a request.A
 			return nil, err
 		}
 		if t.Kind != store.TaskKindChat {
+			// A card raised before hopper saw the merge must not close a
+			// ticket whose prod-live deploy is still to come.
+			if err := s.refuseBeforeRelease(ctx, *t); err != nil {
+				return nil, err
+			}
 			var answered *store.Request
 			_, err := s.closeByHand(ctx, t.ID, closeOptions{card: req.ID}, func(ctx context.Context, step checkpointStep) error {
 				var err error

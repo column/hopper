@@ -73,6 +73,17 @@ func RefExists(ctx context.Context, dir, ref string) (bool, error) {
 	return err == nil, err
 }
 
+// IsAncestor reports whether commit a is b or one of its ancestors: whether
+// b contains a. A commit dir does not have is an error.
+func IsAncestor(ctx context.Context, dir, a, b string) (bool, error) {
+	_, err := Run(ctx, dir, "merge-base", "--is-ancestor", a, b)
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // Fetch updates origin's refs, dropping ones deleted there.
 func Fetch(ctx context.Context, dir string) error {
 	_, err := Run(ctx, dir, "fetch", "--prune", "origin")

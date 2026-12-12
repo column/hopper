@@ -119,6 +119,13 @@ type Service struct {
 	stopSession func(ctx context.Context, sessionID, reason string) error
 	// worktreeChanged reports whether a checkout changed at or after a time.
 	worktreeChanged func(ctx context.Context, dir string, since time.Time) (bool, error)
+	// ticketComments, gitFetch and isAncestor are the deploy watcher's reads:
+	// a ticket's comments, and the ancestry of the commits they name.
+	ticketComments func(ctx context.Context, ticket string, since time.Time) ([]linear.IssueComment, error)
+	gitFetch       func(ctx context.Context, dir string) error
+	isAncestor     func(ctx context.Context, dir, a, b string) (bool, error)
+	// deployBotUser is the Linear user whose comments are prod-live deploys.
+	deployBotUser string
 
 	deliveryWake chan struct{}
 	startWake    chan struct{}
@@ -211,6 +218,10 @@ func New(d Deps) *Service {
 		localAddrs:      net.InterfaceAddrs,
 		dialBox:         dialLocalPort,
 		worktreeChanged: git.ChangedSince,
+		ticketComments:  linearTicketComments(d.Linear),
+		gitFetch:        git.Fetch,
+		isAncestor:      git.IsAncestor,
+		deployBotUser:   deployBotUser,
 		gh:              d.GH,
 		ghRead:          d.GHRead,
 		stopSessions:    d.StopSessions,
@@ -438,6 +449,13 @@ func (s *Service) Answer(
 		}
 		return answered, 0, nil
 	}
+	if ok && q.Action == request.ActionProdLive {
+		answered, err := s.answerProdLive(ctx, *req, a)
+		if err != nil {
+			return nil, 0, err
+		}
+		return answered, 0, nil
+	}
 	if ok && q.Action == request.ActionCheckFailed {
 		answered, err := s.answerCheckFailed(ctx, *req, a)
 		if err != nil {
@@ -627,6 +645,9 @@ type PRView struct {
 	store.PR
 	Waits      []store.WaitKind `json:"waits"`
 	StaleAfter time.Time        `json:"stale_after"`
+	// ProdLive is the partial picture of a merged PR's prod-live deploy,
+	// while shipping waits for it.
+	ProdLive string `json:"prod_live,omitempty"`
 }
 
 const (
@@ -647,6 +668,8 @@ func (s *Service) prView(ctx context.Context, taskID string, waits []store.Wait)
 		switch w.Kind {
 		case store.WaitCI, store.WaitReviewers, store.WaitMerge:
 			v.Waits = append(v.Waits, w.Kind)
+		case store.WaitProdLive:
+			v.ProdLive = w.Reason
 		}
 	}
 	return v, nil

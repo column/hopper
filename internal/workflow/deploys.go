@@ -28,6 +28,9 @@ const upgradeDeployBackfill = "deploy_backfill"
 // which ends the attempt's shipping, and dates the task's timers that wait
 // for a deploy. An attempt that has its deploy keeps it.
 func (s *Service) recordDeploy(ctx context.Context, tx store.Tx, d store.Deploy) error {
+	if _, isPR := pr.ParseURL(d.Ref); isPR && d.PR == "" {
+		d.PR = d.Ref
+	}
 	rec, made, err := tx.RecordDeploy(ctx, d)
 	if err != nil || !made {
 		return err
@@ -87,6 +90,9 @@ func reopenShipped(ctx context.Context, tx store.Tx, t store.Task) error {
 			return err
 		}
 	}
+	if _, err := tx.UpdateWaits(ctx, t.ID, map[store.WaitKind][]store.Wait{store.WaitProdLive: nil}); err != nil {
+		return err
+	}
 	_, err = tx.UpdateTask(ctx, t.ID, func(next *store.Task) error {
 		next.LandedSHA = ""
 		next.DeployedAt = time.Time{}
@@ -111,7 +117,7 @@ func (s *Service) shippedBefore(ctx context.Context, t store.Task, url string) (
 	if err != nil {
 		return false, err
 	}
-	return slices.ContainsFunc(deploys, func(d store.Deploy) bool { return d.Attempt < t.ShipAttempt && d.Ref == url }), nil
+	return slices.ContainsFunc(deploys, func(d store.Deploy) bool { return d.Attempt < t.ShipAttempt && d.PR == url }), nil
 }
 
 // withMergeCommit fills p's merge commit and time from GitHub when it has

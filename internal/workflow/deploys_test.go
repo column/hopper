@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/column/hopper/internal/pr"
 	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/task"
@@ -37,6 +38,9 @@ func wantDeploys(t *testing.T, st *store.Store, taskID string, want ...store.Dep
 	for i, d := range got {
 		w := want[i]
 		w.ID, w.TaskID = d.ID, taskID
+		if _, isPR := pr.ParseURL(w.Ref); isPR && w.PR == "" {
+			w.PR = w.Ref
+		}
 		if w.At.IsZero() {
 			w.At = d.At
 		}

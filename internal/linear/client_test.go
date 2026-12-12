@@ -414,3 +414,33 @@ func TestFinishMovesStartedTicketsOnly(t *testing.T) {
 		t.Errorf("Finish of a missing issue = %v", err)
 	}
 }
+
+func TestTicketCommentsSinceReadsOneTicketAfterATime(t *testing.T) {
+	fake := fakelinear.New(t)
+	fake.AddIssue(fakelinear.Issue{Identifier: "ENG-1", Title: "The parent"})
+	fake.AddIssue(fakelinear.Issue{Identifier: "ENG-2", Title: "Ours", Parent: "ENG-1"})
+	fake.AddIssue(fakelinear.Issue{Identifier: "ENG-3", Title: "A sibling", Parent: "ENG-1"})
+	merged := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	fake.AddComment("ENG-2", fakelinear.Comment{Author: "Deploy Bot", Body: "before the merge", CreatedAt: merged.Add(-time.Hour)})
+	fake.AddComment("ENG-2", fakelinear.Comment{Author: "Deploy Bot", Body: "deployed", CreatedAt: merged.Add(time.Hour)})
+	fake.AddComment("ENG-3", fakelinear.Comment{Author: "Deploy Bot", Body: "another ticket's", CreatedAt: merged.Add(time.Hour)})
+	fake.AddComment("ENG-2", fakelinear.Comment{Author: "Deploy Bot", Body: "redeployed", CreatedAt: merged.Add(2 * time.Hour)})
+
+	got, err := client(fake).TicketCommentsSince(context.Background(), "ENG-2", merged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bodies []string
+	for _, c := range got {
+		if c.Issue != "ENG-2" || c.Author != "Deploy Bot" || c.URL == "" {
+			t.Errorf("comment = %+v", c)
+		}
+		bodies = append(bodies, c.Body)
+	}
+	if !slices.Equal(bodies, []string{"deployed", "redeployed"}) {
+		t.Errorf("bodies = %q, want ENG-2's two after the merge, oldest first", bodies)
+	}
+	if _, err := client(fake).TicketCommentsSince(context.Background(), "ENG-404", merged); !errors.Is(err, linear.ErrNotFound) {
+		t.Errorf("a missing ticket: %v, want not found", err)
+	}
+}
