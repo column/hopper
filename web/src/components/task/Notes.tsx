@@ -21,15 +21,7 @@ const quietTitle: Partial<Record<Note["state"], string>> = {
 // PRComments are the PR's review comments, newest first, with the new ones
 // sent to the coder or dismissed together. Apps' chatter never reaches here:
 // the daemon drops it.
-export function PRComments({
-  taskId,
-  notes,
-  now,
-}: {
-  taskId: string;
-  notes: Note[];
-  now: number;
-}) {
+export function PRComments({ taskId, notes, now }: { taskId: string; notes: Note[]; now: number }) {
   const edit = useTaskEdit(taskId);
   const comments = notes.filter((n) => n.source === "pr_comments").reverse();
   if (comments.length === 0) return null;
@@ -40,18 +32,10 @@ export function PRComments({
         <h3 className="flex-1 text-meta text-muted-foreground">PR comments</h3>
         {fresh > 0 && (
           <>
-            <Button
-              variant="ghost"
-              size="xs"
-              onClick={() => void edit.settlePRComments(false)}
-            >
+            <Button variant="ghost" size="xs" onClick={() => void edit.settlePRComments(false)}>
               Dismiss
             </Button>
-            <Button
-              variant="secondary"
-              size="xs"
-              onClick={() => void edit.settlePRComments(true)}
-            >
+            <Button variant="secondary" size="xs" onClick={() => void edit.settlePRComments(true)}>
               <Send />
               {fresh === 1 ? "Send to coder" : `Send ${fresh} to coder`}
             </Button>
@@ -59,9 +43,7 @@ export function PRComments({
         )}
       </div>
       <NoteList notes={comments} now={now} />
-      {edit.error && (
-        <p className="mt-1 text-meta text-red-600">{edit.error}</p>
-      )}
+      {edit.error && <p className="mt-1 text-meta text-red-600">{edit.error}</p>}
     </div>
   );
 }
@@ -71,9 +53,7 @@ export function PRComments({
 // comments, which PRComments shows. A nudged or info note is greyed: the agent
 // reads it in its ticket, or it asks nothing, so Ben need not act on it.
 export function Notes({ notes, now }: { notes: Note[]; now: number }) {
-  const newest = notes
-    .filter((n) => n.source !== "ci_failed" && n.source !== "pr_comments")
-    .reverse();
+  const newest = notes.filter((n) => n.source !== "ci_failed" && n.source !== "pr_comments").reverse();
   if (newest.length === 0) return null;
   return (
     <div>
@@ -89,28 +69,19 @@ function NoteList({ notes, now }: { notes: Note[]; now: number }) {
       {notes.map((n) => {
         const title = quietTitle[n.state];
         return (
-          <li
-            key={n.id}
-            title={title}
-            className={cn("text-note", title && "text-muted-foreground")}
-          >
-            <p className="text-meta text-muted-foreground">
-              {n.url ? (
-                <a
-                  href={n.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-0.5 underline-offset-2 hover:text-foreground hover:underline"
-                >
-                  {meta(n, now)}
-                  <ArrowUpRight className="size-3" />
-                </a>
-              ) : (
-                meta(n, now)
-              )}
-            </p>
-            <NoteBody note={n} />
-          </li>
+        <li key={n.id} title={title} className={cn("text-note", title && "text-muted-foreground")}>
+          <p className="text-meta text-muted-foreground">
+            {n.url ? (
+              <a href={n.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 underline-offset-2 hover:text-foreground hover:underline">
+                {meta(n, now)}
+                <ArrowUpRight className="size-3" />
+              </a>
+            ) : (
+              meta(n, now)
+            )}
+          </p>
+          <NoteBody note={n} />
+        </li>
         );
       })}
     </ul>
@@ -121,11 +92,7 @@ function NoteList({ notes, now }: { notes: Note[]; now: number }) {
 // so no HTML a comment carries reaches the page.
 function NoteBody({ note }: { note: Note }) {
   // A heading in a comment reads as a bold line at the note's size.
-  const blocks = splitBlocks(githubMarkdown(note.body)).map((b): Block =>
-    b.kind === "heading"
-      ? { ...b, kind: "paragraph", text: `**${b.text}**` }
-      : b,
-  );
+  const blocks = splitBlocks(githubMarkdown(note.body)).map((b): Block => (b.kind === "heading" ? { ...b, kind: "paragraph", text: `**${b.text}**` } : b));
   const more = blocks.length > bodyBlocks;
   return (
     <div className="mt-0.5 grid gap-1 [overflow-wrap:anywhere]">
@@ -134,12 +101,7 @@ function NoteBody({ note }: { note: Note }) {
       ))}
       {more &&
         (note.url ? (
-          <a
-            href={note.url}
-            target="_blank"
-            rel="noreferrer"
-            className="text-meta text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-          >
+          <a href={note.url} target="_blank" rel="noreferrer" className="text-meta text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
             More
           </a>
         ) : (
@@ -149,10 +111,7 @@ function NoteBody({ note }: { note: Note }) {
   );
 }
 
-const sourceNames: Record<string, string> = {
-  pr_comments: "GitHub",
-  linear: "Linear",
-};
+const sourceNames: Record<string, string> = { pr_comments: "GitHub", linear: "Linear" };
 
 // meta is who a note is from and when.
 function meta(n: Note, now: number) {

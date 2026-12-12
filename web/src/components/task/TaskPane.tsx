@@ -1,20 +1,8 @@
 import { useRef, useState } from "react";
 import { useDefaultLayout } from "react-resizable-panels";
-import {
-  ResizableHandle,
-  ResizablePanel,
-  ResizablePanelGroup,
-} from "@/components/ui/resizable";
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { cn } from "@/lib/utils";
-import type {
-  Answer,
-  Request,
-  Review,
-  Role,
-  Row,
-  Session,
-  TaskDetail,
-} from "~/api/client";
+import type { Answer, Request, Review, Role, Row, Session, TaskDetail } from "~/api/client";
 import { ChatActions } from "~/chat/ChatActions";
 import { BarTarget } from "~/components/action/bar";
 import { Grow } from "~/components/action/grow";
@@ -66,13 +54,9 @@ interface Props {
   onClosing: () => void;
 }
 
-const HANDLE =
-  "after:w-2 hover:bg-ring focus-visible:ring-0 focus-visible:bg-ring aria-[orientation=horizontal]:after:h-2";
+const HANDLE = "after:w-2 hover:bg-ring focus-visible:ring-0 focus-visible:bg-ring aria-[orientation=horizontal]:after:h-2";
 // The terminal tabs that are an agent, and the role each holds.
-const agentRole: Record<string, Role | undefined> = {
-  coder: "main",
-  reviewer: "review",
-};
+const agentRole: Record<string, Role | undefined> = { coder: "main", reviewer: "review" };
 const cardLabels: Record<Request["type"], string> = {
   question: "Question",
   review: "Review",
@@ -100,13 +84,8 @@ function shownInCards(requests: Request[]): Set<string> {
 }
 
 // The newest live session in a role; the daemon lists only live ones.
-function newest(
-  sessions: Session[],
-  role: Session["role"],
-): Session | undefined {
-  return sessions
-    .filter((s) => s.role === role)
-    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
+function newest(sessions: Session[], role: Session["role"]): Session | undefined {
+  return sessions.filter((s) => s.role === role).sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
 }
 
 // termTabs are the middle of the task: its agents, attached live, a shell in
@@ -116,64 +95,28 @@ function termTabs(row: Row, detail: TaskDetail | null): TermTab[] {
   const sessions = detail?.sessions ?? [];
   const coder = newest(sessions, "main");
   const reviewer = newest(sessions, "review");
-  const attach = (
-    id: string,
-    label: string,
-    s: Session | undefined,
-    shell: boolean,
-  ): TermTab => {
-    if (s && (shell || s.tmux_name))
-      return { id, label, kind: "xterm", sessionId: s.id, shell };
-    return {
-      id,
-      label,
-      kind: "none",
-      note: s
-        ? `The ${label.toLowerCase()} is starting`
-        : `No ${label.toLowerCase()} running`,
-    };
+  const attach = (id: string, label: string, s: Session | undefined, shell: boolean): TermTab => {
+    if (s && (shell || s.tmux_name)) return { id, label, kind: "xterm", sessionId: s.id, shell };
+    return { id, label, kind: "none", note: s ? `The ${label.toLowerCase()} is starting` : `No ${label.toLowerCase()} running` };
   };
   if (row.kind === "chat") {
     return [
       attach("coder", "Agent", coder, false),
-      coder
-        ? attach("shell", "Shell", coder, true)
-        : {
-            id: "shell",
-            label: "Shell",
-            kind: "none",
-            note: "The shell opens in the agent's worktree, once it runs",
-          },
+      coder ? attach("shell", "Shell", coder, true) : { id: "shell", label: "Shell", kind: "none", note: "The shell opens in the agent's worktree, once it runs" },
       { id: "runs", label: "Approved commands", kind: "runs" },
     ];
   }
   if (row.kind === "plan") {
     return [
       attach("coder", "Plan agent", coder, false),
-      coder
-        ? attach("shell", "Shell", coder, true)
-        : {
-            id: "shell",
-            label: "Shell",
-            kind: "none",
-            note: "The shell opens in the plan's directory, once its agent runs",
-          },
+      coder ? attach("shell", "Shell", coder, true) : { id: "shell", label: "Shell", kind: "none", note: "The shell opens in the plan's directory, once its agent runs" },
       { id: "runs", label: "Approved commands", kind: "runs" },
     ];
   }
   return [
     attach("coder", "Code agent", coder, false),
-    ...(reviewer || detail?.had_reviewer
-      ? [attach("reviewer", "Review agent", reviewer, false)]
-      : []),
-    coder
-      ? attach("shell", "Shell", coder, true)
-      : {
-          id: "shell",
-          label: "Shell",
-          kind: "none",
-          note: "The shell opens in the code agent's worktree, once it runs",
-        },
+    ...(reviewer || detail?.had_reviewer ? [attach("reviewer", "Review agent", reviewer, false)] : []),
+    coder ? attach("shell", "Shell", coder, true) : { id: "shell", label: "Shell", kind: "none", note: "The shell opens in the code agent's worktree, once it runs" },
     { id: "runs", label: "Approved commands", kind: "runs" },
   ];
 }
@@ -184,50 +127,20 @@ function termTabs(row: Row, detail: TaskDetail | null): TermTab[] {
 export function TaskPane(props: Props) {
   const { row, detail, docId, term } = props;
   const loaded = detail?.task.id === row.id ? detail : null;
-  const cols = useDefaultLayout({
-    id: "hopper-chat-split-v2",
-    storage: localStorage,
-  });
-  const doc =
-    docId && loaded ? loaded.docs.find((d) => d.id === docId) : undefined;
+  const cols = useDefaultLayout({ id: "hopper-chat-split-v2", storage: localStorage });
+  const doc = docId && loaded ? loaded.docs.find((d) => d.id === docId) : undefined;
   return (
     <div className="flex h-full min-h-0">
-      <ResizablePanelGroup
-        orientation="horizontal"
-        className="min-w-0 flex-1"
-        defaultLayout={cols.defaultLayout}
-        onLayoutChanged={cols.onLayoutChanged}
-      >
-        <ResizablePanel
-          id="actions"
-          defaultSize="36%"
-          minSize="320px"
-          className="flex min-h-0 flex-col"
-        >
+      <ResizablePanelGroup orientation="horizontal" className="min-w-0 flex-1" defaultLayout={cols.defaultLayout} onLayoutChanged={cols.onLayoutChanged}>
+        <ResizablePanel id="actions" defaultSize="36%" minSize="320px" className="flex min-h-0 flex-col">
           <ActionColumn {...props} />
         </ResizablePanel>
         <ResizableHandle className={HANDLE} />
-        <ResizablePanel
-          id="terminals"
-          defaultSize="64%"
-          minSize="360px"
-          className="flex min-h-0 flex-col"
-        >
+        <ResizablePanel id="terminals" defaultSize="64%" minSize="360px" className="flex min-h-0 flex-col">
           {doc && loaded ? (
-            <DocView
-              key={doc.id}
-              taskId={row.id}
-              doc={doc}
-              docs={loaded.docs}
-              threads={loaded.threads ?? []}
-            />
+            <DocView key={doc.id} taskId={row.id} doc={doc} docs={loaded.docs} threads={loaded.threads ?? []} />
           ) : (
-            <Terminals
-              row={row}
-              loaded={loaded}
-              term={term}
-              tabs={termTabs(row, loaded)}
-            />
+            <Terminals row={row} loaded={loaded} term={term} tabs={termTabs(row, loaded)} />
           )}
         </ResizablePanel>
       </ResizablePanelGroup>
@@ -238,17 +151,7 @@ export function TaskPane(props: Props) {
 
 // Terminals is the task's terminal tabs, with the agent controls beside an
 // agent's tab.
-function Terminals({
-  row,
-  loaded,
-  term,
-  tabs,
-}: {
-  row: Row;
-  loaded: TaskDetail | null;
-  term: TerminalState;
-  tabs: TermTab[];
-}) {
+function Terminals({ row, loaded, term, tabs }: { row: Row; loaded: TaskDetail | null; term: TerminalState; tabs: TermTab[] }) {
   return (
     <TerminalPane
       key={row.id}
@@ -277,15 +180,7 @@ function Terminals({
 
 // Watching shows the run Ben just approved while it runs, and leaves once
 // every step has ended: the Approved commands tab keeps it after that.
-function Watching({
-  request,
-  term,
-  onAnswer,
-}: {
-  request: Request;
-  term: TerminalState;
-  onAnswer: Props["onAnswer"];
-}) {
+function Watching({ request, term, onAnswer }: { request: Request; term: TerminalState; onAnswer: Props["onAnswer"] }) {
   const run = useRun(request.id);
   if (run.data && finished(run.data.steps)) return null;
   return (
@@ -294,45 +189,21 @@ function Watching({
         <TypeIcon type="run" className="size-3.5" />
         Run · approved
       </p>
-      <RequestCard
-        request={request}
-        active={false}
-        onAnswer={onAnswer}
-        onExecuting={term.onExecuting}
-        onOpen={term.showOutput}
-      />
+      <RequestCard request={request} active={false} onAnswer={onAnswer} onExecuting={term.onExecuting} onOpen={term.showOutput} />
     </section>
   );
 }
 
 // Header names the task and its ticket, or the chat and its repo, over its
 // cards.
-function Header({
-  row,
-  now,
-  error,
-}: {
-  row: Row;
-  now: number;
-  error: string | null;
-}) {
+function Header({ row, now, error }: { row: Row; now: number; error: string | null }) {
   return (
     <div className="border-b px-6 pt-5 pb-4">
-      <h2 className="text-heading font-medium text-blue-800 [overflow-wrap:anywhere] dark:text-white">
-        {row.title}
-      </h2>
+      <h2 className="text-heading font-medium text-blue-800 [overflow-wrap:anywhere] dark:text-white">{row.title}</h2>
       <div className="mt-2 flex min-w-0 items-center gap-2">
         {row.kind === "chat"
-          ? row.repo && (
-              <span className="shrink-0 text-note text-muted-foreground">
-                {row.repo}
-              </span>
-            )
-          : row.ticket && (
-              <span className="shrink-0 text-note text-muted-foreground tabular-nums">
-                {row.ticket}
-              </span>
-            )}
+          ? row.repo && <span className="shrink-0 text-note text-muted-foreground">{row.repo}</span>
+          : row.ticket && <span className="shrink-0 text-note text-muted-foreground tabular-nums">{row.ticket}</span>}
         <StageChip row={row} now={now} className="min-w-0" />
       </div>
       {error && <ErrorText>{error}</ErrorText>}
@@ -342,44 +213,18 @@ function Header({
 
 // BriefAndWork is what Ben reads on the task: its brief, its PR's CI, notes
 // from outside, links and docs.
-function BriefAndWork({
-  row,
-  now,
-  cards,
-  loaded,
-}: {
-  row: Row;
-  now: number;
-  cards: Request[];
-  loaded: TaskDetail;
-}) {
-  const brief = loaded.brief && {
-    ...loaded.brief,
-    status: statusBesideChip(loaded.brief.status, row.pr),
-  };
+function BriefAndWork({ row, now, cards, loaded }: { row: Row; now: number; cards: Request[]; loaded: TaskDetail }) {
+  const brief = loaded.brief && { ...loaded.brief, status: statusBesideChip(loaded.brief.status, row.pr) };
   return (
     <>
       <Paused row={row} now={now} />
       {loaded.plan && (
         <div className="border-b px-6 pt-5 pb-6">
-          <Plan
-            taskId={row.id}
-            plan={loaded.plan}
-            docs={loaded.docs ?? []}
-            now={now}
-            open={!row.closed_at && row.stage !== "done"}
-          />
+          <Plan taskId={row.id} plan={loaded.plan} docs={loaded.docs ?? []} now={now} open={!row.closed_at && row.stage !== "done"} />
         </div>
       )}
       <div className="border-b px-6 pt-5 pb-6 empty:hidden">
-        <Brief
-          taskId={row.id}
-          brief={brief}
-          todos={loaded.todos ?? []}
-          clips={loaded.clips ?? []}
-          open={!row.closed_at}
-          shown={shownInCards(row.requests)}
-        />
+        <Brief taskId={row.id} brief={brief} todos={loaded.todos ?? []} clips={loaded.clips ?? []} open={!row.closed_at} shown={shownInCards(row.requests)} />
       </div>
       <div className="border-b px-6 pt-5 pb-6 empty:hidden">
         <CI pr={row.pr} notes={loaded.notes ?? []} />
@@ -391,21 +236,9 @@ function BriefAndWork({
         <Notes notes={loaded.notes ?? []} now={now} />
       </div>
       <div className="px-6 pb-6 empty:hidden">
-        <Links
-          taskId={row.id}
-          links={loaded.links ?? []}
-          oKey={!cards.some((c) => c.type === "close")}
-        />
-        <Gallery
-          taskId={row.id}
-          docs={loaded.docs ?? []}
-          threads={loaded.threads ?? []}
-        />
-        <DocList
-          taskId={row.id}
-          docs={loaded.docs ?? []}
-          threads={loaded.threads ?? []}
-        />
+        <Links taskId={row.id} links={loaded.links ?? []} oKey={!cards.some((c) => c.type === "close")} />
+        <Gallery taskId={row.id} docs={loaded.docs ?? []} threads={loaded.threads ?? []} />
+        <DocList taskId={row.id} docs={loaded.docs ?? []} threads={loaded.threads ?? []} />
         <HiddenDocs taskId={row.id} docs={loaded.docs ?? []} />
       </div>
     </>
@@ -415,22 +248,7 @@ function BriefAndWork({
 // ActionColumn is the task: its header and brief, then at the bottom what it
 // asks of Ben, its open cards over the bar where the active card's actions are
 // pinned, each saying what it does.
-function ActionColumn({
-  row,
-  detail,
-  error,
-  now,
-  cards,
-  activeId,
-  notice,
-  term,
-  onActivate,
-  onAnswer,
-  onDecided,
-  watched,
-  onApproved,
-  onClosing,
-}: Props) {
+function ActionColumn({ row, detail, error, now, cards, activeId, notice, term, onActivate, onAnswer, onDecided, watched, onApproved, onClosing }: Props) {
   const [bar, setBar] = useState<HTMLElement | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [promoting, setPromoting] = useState(false);
@@ -441,51 +259,26 @@ function ActionColumn({
   const sections = useRef(new Map<string, HTMLElement>());
   useKeys((e) => {
     if (cards.length < 2 || (e.key !== "[" && e.key !== "]")) return false;
-    const next =
-      cards[
-        (cards.indexOf(active) + (e.key === "]" ? 1 : cards.length - 1)) %
-          cards.length
-      ];
+    const next = cards[(cards.indexOf(active) + (e.key === "]" ? 1 : cards.length - 1)) % cards.length];
     onActivate(next.id);
     sections.current.get(next.id)?.scrollIntoView({ block: "nearest" });
     return true;
   });
   const need = useBastionNeed(row.id);
-  const closes =
-    row.kind === "chat" ||
-    ((row.kind === "task" || row.kind === "plan") && row.stage !== "closed");
+  const closes = row.kind === "chat" || ((row.kind === "task" || row.kind === "plan") && row.stage !== "closed");
   const closeShown = closes && cards.length === 0 && !need;
   const loaded = detail?.task.id === row.id ? detail : null;
-  const watching =
-    watched?.task_id === row.id && !cards.some((c) => c.id === watched.id)
-      ? watched
-      : null;
-  const acting =
-    cards.length > 0 ||
-    row.state === "needs you" ||
-    closeShown ||
-    need !== null ||
-    notice !== null ||
-    promoting ||
-    planning;
+  const watching = watched?.task_id === row.id && !cards.some((c) => c.id === watched.id) ? watched : null;
+  const acting = cards.length > 0 || row.state === "needs you" || closeShown || need !== null || notice !== null || promoting || planning;
   return (
     <BarTarget.Provider value={bar}>
       <div className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto">
         <Header row={row} now={now} error={error} />
-        {loaded && (
-          <BriefAndWork row={row} now={now} cards={cards} loaded={loaded} />
-        )}
+        {loaded && <BriefAndWork row={row} now={now} cards={cards} loaded={loaded} />}
         {/* The open cards sit on the action bar, so what a card says stays beside its actions. */}
         <div className="sticky bottom-0 mt-auto flex shrink-0 flex-col bg-background">
           <div className="no-scrollbar max-h-[50vh] overflow-y-auto empty:hidden">
-            {watching && (
-              <Watching
-                key={watching.id}
-                request={watching}
-                term={term}
-                onAnswer={onAnswer}
-              />
-            )}
+            {watching && <Watching key={watching.id} request={watching} term={term} onAnswer={onAnswer} />}
             {cards.map((r) => (
               <section
                 key={r.id}
@@ -497,9 +290,7 @@ function ActionColumn({
                 onClick={() => onActivate(r.id)}
                 className={cn(
                   "border-t px-6 pt-5 pb-6",
-                  cards.length > 1 &&
-                    r === active &&
-                    "shadow-[inset_2px_0_0_var(--color-blue-500)]",
+                  cards.length > 1 && r === active && "shadow-[inset_2px_0_0_var(--color-blue-500)]",
                   r === active && r.type === "question" && "hidden",
                 )}
               >
@@ -523,73 +314,40 @@ function ActionColumn({
           {acting && (
             <div className="shrink-0 border-t bg-gray-50 dark:bg-[color-mix(in_srgb,white_3%,var(--color-background))]">
               <Grow className="px-6 py-3.5">
-                {notice && (
-                  <ErrorText className="mt-0 mb-2">
-                    Not sent: {notice}
-                  </ErrorText>
-                )}
-                {cards.length > 1 && !confirming && !planning && (
-                  <p className="mb-2 text-meta text-muted-foreground">
-                    Answering {cards.indexOf(active) + 1} of {cards.length}; [
-                    and ] switch cards
-                  </p>
-                )}
-                {need && <TaskBastion need={need} />}
-                {active?.type === "question" && !confirming && !planning && (
-                  <p className="mb-2 flex items-center gap-2 text-meta text-muted-foreground">
-                    <TypeIcon type="question" className="size-3.5" />
-                    {cardLabels.question} · {age(active.created_at, now)}
-                  </p>
-                )}
-                {cards.length === 0 && !need && row.state === "needs you" && (
-                  <p className={cn("text-note", closeShown && "mb-2.5")}>
-                    Needs you: {row.reason}
-                  </p>
-                )}
-                {row.kind === "chat" && (
-                  <div
-                    className={cn(
-                      "empty:hidden",
-                      !promoting && closeShown && "mb-2.5",
-                    )}
-                  >
-                    <ChatActions
-                      key={row.id}
-                      row={row}
-                      shown={cards.length === 0 && !need && !confirming}
-                      onPromoting={setPromoting}
-                    />
-                  </div>
-                )}
-                {closes && !promoting && !planning && (
-                  <div
-                    className={cn(cards.length > 0 && "empty:hidden mb-2.5")}
-                  >
-                    <Close
-                      key={row.id}
-                      row={row}
-                      detail={detail?.task.id === row.id ? detail : null}
-                      shown={closeShown}
-                      yieldD={active?.type === "run"}
-                      onClosing={onClosing}
-                      onConfirming={setConfirming}
-                    />
-                  </div>
-                )}
-                <div
-                  ref={setBar}
-                  className={cn((confirming || planning) && "hidden")}
-                />
-                {row.kind === "task" && (
-                  <div className={cn("empty:hidden", !planning && "mt-2.5")}>
-                    <MakePlan
-                      key={row.id}
-                      row={row}
-                      shown={!need && !confirming}
-                      onOpen={setPlanning}
-                    />
-                  </div>
-                )}
+              {notice && <ErrorText className="mt-0 mb-2">Not sent: {notice}</ErrorText>}
+              {cards.length > 1 && !confirming && !planning && <p className="mb-2 text-meta text-muted-foreground">Answering {cards.indexOf(active) + 1} of {cards.length}; [ and ] switch cards</p>}
+              {need && <TaskBastion need={need} />}
+              {active?.type === "question" && !confirming && !planning && (
+                <p className="mb-2 flex items-center gap-2 text-meta text-muted-foreground">
+                  <TypeIcon type="question" className="size-3.5" />
+                  {cardLabels.question} · {age(active.created_at, now)}
+                </p>
+              )}
+              {cards.length === 0 && !need && row.state === "needs you" && <p className={cn("text-note", closeShown && "mb-2.5")}>Needs you: {row.reason}</p>}
+              {row.kind === "chat" && (
+                <div className={cn("empty:hidden", !promoting && closeShown && "mb-2.5")}>
+                  <ChatActions key={row.id} row={row} shown={cards.length === 0 && !need && !confirming} onPromoting={setPromoting} />
+                </div>
+              )}
+              {closes && !promoting && !planning && (
+                <div className={cn(cards.length > 0 && "empty:hidden mb-2.5")}>
+                  <Close
+                    key={row.id}
+                    row={row}
+                    detail={detail?.task.id === row.id ? detail : null}
+                    shown={closeShown}
+                    yieldD={active?.type === "run"}
+                    onClosing={onClosing}
+                    onConfirming={setConfirming}
+                  />
+                </div>
+              )}
+              <div ref={setBar} className={cn((confirming || planning) && "hidden")} />
+              {row.kind === "task" && (
+                <div className={cn("empty:hidden", !planning && "mt-2.5")}>
+                  <MakePlan key={row.id} row={row} shown={!need && !confirming} onOpen={setPlanning} />
+                </div>
+              )}
               </Grow>
             </div>
           )}
