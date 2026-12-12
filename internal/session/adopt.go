@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 
 	"github.com/column/hopper/internal/store"
@@ -21,6 +22,8 @@ func (r *TmuxRunner) Find(ctx context.Context, id string) (Ref, bool, error) {
 	}
 	return ref, true, nil
 }
+
+var errAdopted = errors.New("the session was adopted already")
 
 // Adopt finishes the start of a session a daemon stopped mid-start left
 // unrecorded. If its tmux session is running, Adopt records it as launched
@@ -44,10 +47,19 @@ func (s *Service) Adopt(ctx context.Context, id string) (bool, error) {
 	if !found {
 		return false, s.end(ctx, sess.ID, "never launched")
 	}
-	if _, err := s.store.UpdateSession(ctx, sess.ID, store.EventSessionLaunched, func(sess *store.Session) error {
+	// Another caller may have adopted it since the read above: only the one
+	// that records the launch watches it.
+	_, err = s.store.UpdateSession(ctx, sess.ID, store.EventSessionLaunched, func(sess *store.Session) error {
+		if sess.TmuxName != "" {
+			return errAdopted
+		}
 		sess.TmuxName = ref.TmuxName
 		return nil
-	}); err != nil {
+	})
+	if errors.Is(err, errAdopted) {
+		return true, nil
+	}
+	if err != nil {
 		return false, err
 	}
 	s.runner.Watch(ref, adopted(*sess))

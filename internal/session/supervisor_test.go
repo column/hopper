@@ -395,12 +395,19 @@ func TestRolesThatNeedNoReplacementAreLeft(t *testing.T) {
 	r.die(unlaunched.ID, time.Second)
 	alive := r.task(store.StageCoding)
 	r.session(alive.ID, "n-3")
+	sentBack := r.task(store.StageCoding)
+	r.die(r.session(sentBack.ID, "n-4").ID, time.Hour)
+	for _, stage := range []store.Stage{store.StageQueued, store.StageCoding} {
+		if _, err := r.st.UpdateTask(r.ctx, sentBack.ID, func(t *store.Task) error { t.Stage = stage; return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
 	starts := len(r.runner.started)
 
 	r.supervise()
 
 	if len(r.runner.started) != starts {
-		t.Errorf("started %+v: queued, closed, never launched and live tasks need no replacement", r.runner.started[starts:])
+		t.Errorf("started %+v: queued, closed, never launched, live and sent back tasks need no replacement", r.runner.started[starts:])
 	}
 }
 
@@ -477,6 +484,19 @@ func TestAReplacementLeftUnlaunchedByAStoppedDaemonIsSettled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A ticket sent back has its old coder's launched session, but the start
+	// after the send-back is the start loop's to recover all the same.
+	sentBack := r.task(store.StageCoding)
+	r.die(r.session(sentBack.ID, "n-2").ID, time.Hour)
+	for _, stage := range []store.Stage{store.StageQueued, store.StageCoding} {
+		if _, err := r.st.UpdateTask(r.ctx, sentBack.ID, func(t *store.Task) error { t.Stage = stage; return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restarted, err := r.st.CreateSession(r.ctx, store.Session{TaskID: sentBack.ID, Harness: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	if err := r.svc.adoptOrphans(r.ctx, time.Now().Add(time.Second)); err != nil {
 		t.Fatal(err)
@@ -484,8 +504,10 @@ func TestAReplacementLeftUnlaunchedByAStoppedDaemonIsSettled(t *testing.T) {
 	if got, _ := r.st.GetSession(r.ctx, orphan.ID); !got.Ended() {
 		t.Errorf("orphaned replacement %+v is still live; its tmux session never ran", got)
 	}
-	if got, _ := r.st.GetSession(r.ctx, unlaunched.ID); got.Ended() {
-		t.Errorf("a first start's row %+v was ended; it is the start loop's to recover", got)
+	for _, id := range []string{unlaunched.ID, restarted.ID} {
+		if got, _ := r.st.GetSession(r.ctx, id); got.Ended() {
+			t.Errorf("a start's row %+v was ended; it is the start loop's to recover", got)
+		}
 	}
 	r.supervise()
 	if got := r.newest(task.ID); got.Ended() || got.TmuxName == "" {

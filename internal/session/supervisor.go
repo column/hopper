@@ -175,7 +175,10 @@ func (s *Service) superviseRole(ctx context.Context, t store.Task, role store.Se
 	defer release()
 
 	sessions, err := s.roleSessions(ctx, t.ID, role)
-	if err != nil || !slices.ContainsFunc(sessions, func(sess store.Session) bool { return sess.TmuxName != "" }) {
+	if err != nil {
+		return err
+	}
+	if launched, err := s.launchedSinceInLine(ctx, t.ID, sessions); err != nil || !launched {
 		return err
 	}
 	dead := sessions[len(sessions)-1]
@@ -363,8 +366,14 @@ func (s *Service) adoptOrphans(ctx context.Context, before time.Time) error {
 			errs = append(errs, err)
 			continue
 		}
-		// A first start that never launched is the start loop's to recover.
-		if !slices.ContainsFunc(sessions, func(other store.Session) bool { return other.TmuxName != "" }) {
+		// A start that never launched, a ticket's first or one after it was
+		// sent back, is the start loop's to recover.
+		launched, err := s.launchedSinceInLine(ctx, sess.TaskID, sessions)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if !launched {
 			continue
 		}
 		if _, err := s.Adopt(ctx, sess.ID); err != nil {
@@ -494,6 +503,21 @@ func (s *Service) roleSessions(ctx context.Context, taskID string, role store.Se
 		return nil, err
 	}
 	return slices.DeleteFunc(sessions, func(sess store.Session) bool { return sess.Role != role }), nil
+}
+
+// launchedSinceInLine reports whether one of sessions launched in tmux since
+// the task was last in line. A ticket sent back keeps its old coders'
+// sessions, but its role is the start loop's until the start launches one:
+// replacing an old one would race that start (workflow's launchedThisStart
+// is its side of this rule).
+func (s *Service) launchedSinceInLine(ctx context.Context, taskID string, sessions []store.Session) (bool, error) {
+	inLine, err := s.store.LastInStage(ctx, taskID, store.StageQueued)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(sessions, func(sess store.Session) bool {
+		return sess.TmuxName != "" && !sess.CreatedAt.Before(inLine)
+	}), nil
 }
 
 func liveOnly(sessions []store.Session) []store.Session {

@@ -18,6 +18,7 @@ import (
 	"github.com/column/hopper/internal/task"
 	"github.com/column/hopper/internal/testkit/gitorigin"
 	"github.com/column/hopper/internal/validate"
+	"github.com/column/hopper/internal/worktree"
 )
 
 // startRig is a workflow with a real store, a real origin and clone for the
@@ -665,6 +666,106 @@ func TestRecoveryLeavesTasksWhoseSessionLaunched(t *testing.T) {
 		if got := r.task(id); got.Stage != store.StageCoding {
 			t.Errorf("%s was put back in line: %+v", id, got)
 		}
+	}
+}
+
+// TestRecoveryCountsOnlyThisStartsSessions: a ticket sent back keeps its old
+// coder's ended session, which is not this start's launch. A daemon stopped
+// before the new start's session puts it back in line; one stopped after
+// leaves it coding.
+func TestRecoveryCountsOnlyThisStartsSessions(t *testing.T) {
+	t.Parallel()
+	r := newStartRig(t, "")
+	launched := r.queue("ENG-1", "launched")
+	interrupted := r.queue("ENG-2", "interrupted")
+	r.poll()
+	for _, q := range []*store.Task{launched, interrupted} {
+		r.sendBack(q.ID)
+	}
+
+	ctx, cancel := context.WithCancel(r.ctx)
+	r.flow.startSession = func(ctx context.Context, taskID string) (*store.Session, error) {
+		if taskID == launched.ID {
+			r.started = append(r.started, taskID)
+			return r.store.CreateSession(ctx, store.Session{TaskID: taskID, Role: store.SessionRoleMain, Harness: "fake", TmuxName: "tmux-again-" + taskID})
+		}
+		cancel()
+		return nil, ctx.Err()
+	}
+	if err := r.flow.PollStarts(ctx); err == nil {
+		t.Fatal("poll with the daemon stopping: no error")
+	}
+	for _, q := range []*store.Task{launched, interrupted} {
+		if got := r.task(q.ID); got.Stage != store.StageCoding {
+			t.Fatalf("%s before the restart: %+v", q.Ticket, got)
+		}
+	}
+
+	r.restart()
+	r.started = nil
+	if err := r.flow.RecoverStarts(r.ctx); err != nil {
+		t.Fatalf("recover: %v", err)
+	}
+	if got := r.task(interrupted.ID); got.Stage != store.StageQueued || got.StartError != errInterrupted.Error() {
+		t.Errorf("a task whose old coder's session counted as this start's: %+v", got)
+	}
+	if got := r.task(launched.ID); got.Stage != store.StageCoding {
+		t.Errorf("a task whose new coder launched was put back in line: %+v", got)
+	}
+	r.poll()
+	if !slices.Equal(r.started, []string{interrupted.ID}) {
+		t.Errorf("started %v, want only the interrupted task", r.started)
+	}
+}
+
+// TestRecoveryAdoptsTheRunningCoderOfASentBackTicket: a daemon stopped after
+// tmux launched the new coder of a ticket sent back, before it recorded the
+// launch, adopts that coder. The old coder's session is not this start's.
+func TestRecoveryAdoptsTheRunningCoderOfASentBackTicket(t *testing.T) {
+	t.Parallel()
+	r := newStartRig(t, "")
+	q := r.queue("ENG-1", "x")
+	r.poll()
+	r.sendBack(q.ID)
+	sess := r.interruptAfterLaunch(q)
+	r.running = map[string]bool{sess.ID: true}
+
+	r.restart()
+	r.started = nil
+	if err := r.flow.RecoverStarts(r.ctx); err != nil {
+		t.Fatalf("recover: %v", err)
+	}
+	if !slices.Equal(r.adopted, []string{sess.ID}) {
+		t.Errorf("adopted %v, want the new coder", r.adopted)
+	}
+	if got := r.task(q.ID); got.Stage != store.StageCoding {
+		t.Errorf("a task whose new coder is running was put back in line: %+v", got)
+	}
+	r.poll()
+	if len(r.started) != 0 {
+		t.Errorf("a second coder started: %v", r.started)
+	}
+}
+
+// sendBack ends the task's coder and puts it back in line without its
+// worktree, as sending a ticket back from checking does.
+func (r *startRig) sendBack(taskID string) {
+	r.t.Helper()
+	if _, err := r.store.UpdateSession(r.ctx, r.sessionOf(taskID), store.EventSessionEnded, func(s *store.Session) error {
+		s.EndedAt = r.now
+		return nil
+	}); err != nil {
+		r.t.Fatal(err)
+	}
+	w := r.task(taskID).Worktree
+	if _, err := r.store.UpdateTask(r.ctx, taskID, func(t *store.Task) error {
+		t.Stage, t.Worktree = store.StageQueued, ""
+		return nil
+	}); err != nil {
+		r.t.Fatal(err)
+	}
+	if err := worktree.Remove(r.ctx, worktree.Worktree{Repo: r.origin.Clone, Dir: w}); err != nil {
+		r.t.Fatalf("remove the worktree: %v", err)
 	}
 }
 

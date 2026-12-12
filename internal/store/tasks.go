@@ -444,6 +444,29 @@ func taskValues(t *Task) []any {
 	}
 }
 
+// LastInStage is when the task was last recorded in stage: its last create
+// or update while it was there. It is zero when the task was never in the
+// stage.
+func (s *Store) LastInStage(ctx context.Context, taskID string, stage Stage) (time.Time, error) {
+	var at string
+	err := s.db.QueryRowContext(ctx, `
+SELECT at
+FROM event
+WHERE
+    task_id = ?1
+    AND type IN (?2, ?3)
+    AND json_extract(payload, '$.stage') = ?4
+ORDER BY seq DESC
+LIMIT 1`, taskID, EventTaskCreated, EventTaskUpdated, stage).Scan(&at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, fmt.Errorf("read when %s was last in %s: %w", taskID, stage, err)
+	}
+	return parseTime(at)
+}
+
 // StageSince is when the task last moved into stage: its first create or
 // update in the stage after the last one in another. It is zero when the task
 // was never in the stage.

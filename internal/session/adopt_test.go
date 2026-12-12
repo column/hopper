@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/column/hopper/internal/store"
@@ -82,5 +83,56 @@ func TestFindMatchesTheNameStartSessionUses(t *testing.T) {
 	}
 	if _, found, err := r.runner.Find(ctx, "s-nope"); err != nil || found {
 		t.Errorf("find a session that does not exist: %v %v", found, err)
+	}
+}
+
+// racingRunner finds every session running in tmux, and runs during while it
+// looks, as another adopter would between Adopt's read and its write.
+type racingRunner struct {
+	*recordingRunner
+	during func()
+}
+
+func (f *racingRunner) Find(_ context.Context, id string) (Ref, bool, error) {
+	f.during()
+	return Ref{ID: id, TmuxName: id}, true, nil
+}
+
+// TestAdoptRecordsALaunchOnce: two adopters of one session both find it in
+// tmux; only the first records the launch and watches it.
+func TestAdoptRecordsALaunchOnce(t *testing.T) {
+	ctx := context.Background()
+	svc, _, first := newTestService(t)
+	runner := &racingRunner{recordingRunner: &recordingRunner{events: make(chan Event)}}
+	svc.runner = runner
+	sess, err := svc.store.CreateSession(ctx, store.Session{TaskID: first.TaskID, Role: store.SessionRoleMain, Harness: "fake"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner.during = func() {
+		runner.during = func() {}
+		if adopted, err := svc.Adopt(ctx, sess.ID); err != nil || !adopted {
+			t.Errorf("the other adopter: %v %v", adopted, err)
+		}
+	}
+
+	if adopted, err := svc.Adopt(ctx, sess.ID); err != nil || !adopted {
+		t.Fatalf("adopt: %v %v", adopted, err)
+	}
+	if len(runner.watched) != 1 {
+		t.Errorf("watched %v, want the session once", runner.watched)
+	}
+	events, err := svc.store.EventsAfter(ctx, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	launches := 0
+	for _, e := range events {
+		if e.Type == store.EventSessionLaunched && strings.Contains(string(e.Payload), sess.ID) {
+			launches++
+		}
+	}
+	if launches != 1 {
+		t.Errorf("%d launch events for %s, want 1", launches, sess.ID)
 	}
 }

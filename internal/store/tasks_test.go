@@ -110,3 +110,35 @@ func TestStageSince(t *testing.T) {
 		t.Errorf("StageSince after leaving and coming back = %v, %v; want %v", at, err, again)
 	}
 }
+
+func TestLastInStage(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t, filepath.Join(t.TempDir(), "hopper.db"))
+	defer closeTestStore(t, s)
+	task, err := s.CreateTask(ctx, Task{Title: "t", Stage: StageQueued})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if at, err := s.LastInStage(ctx, task.ID, StageChecking); err != nil || !at.IsZero() {
+		t.Errorf("LastInStage of a stage it was never in = %v, %v; want zero", at, err)
+	}
+	update := func(f func(*Task)) time.Time {
+		t.Helper()
+		if _, err := s.UpdateTask(ctx, task.ID, func(t *Task) error { f(t); return nil }); err != nil {
+			t.Fatal(err)
+		}
+		events, err := s.EventsAfter(ctx, 0, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return events[len(events)-1].At
+	}
+	update(func(t *Task) { t.Stage = StageCoding })
+	update(func(t *Task) { t.Stage = StageQueued })
+	last := update(func(t *Task) { t.StartError = "failed" })
+	update(func(t *Task) { t.Stage = StageCoding })
+	update(func(t *Task) { t.Title = "renamed" })
+	if at, err := s.LastInStage(ctx, task.ID, StageQueued); err != nil || !at.Equal(last) {
+		t.Errorf("LastInStage = %v, %v; want its last update while queued, at %v", at, err, last)
+	}
+}

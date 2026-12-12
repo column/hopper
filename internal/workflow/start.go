@@ -191,7 +191,7 @@ func (s *Service) RecoverStarts(ctx context.Context) error {
 }
 
 func (s *Service) recoverStart(ctx context.Context, t store.Task) error {
-	launched, err := s.sessionLaunched(ctx, t.ID)
+	launched, err := s.launchedThisStart(ctx, t.ID)
 	if err != nil {
 		return err
 	}
@@ -215,17 +215,35 @@ func (s *Service) recoverStart(ctx context.Context, t store.Task) error {
 // sessionLaunched reports whether one of the task's sessions launched in
 // tmux, adopting one whose launch was never recorded.
 func (s *Service) sessionLaunched(ctx context.Context, taskID string) (bool, error) {
-	return s.launchedSince(ctx, taskID, nil)
+	return s.launchedAmong(ctx, taskID, func(store.Session) bool { return true })
 }
 
 // launchedSince is sessionLaunched for the task's sessions not in before:
 // those of one start, not of a coder that ran before it.
 func (s *Service) launchedSince(ctx context.Context, taskID string, before map[string]bool) (bool, error) {
+	return s.launchedAmong(ctx, taskID, func(sess store.Session) bool { return !before[sess.ID] })
+}
+
+// launchedThisStart is sessionLaunched for the sessions created since the
+// task was last in line, since every start takes it from there: a ticket
+// sent back or reopened keeps its old coders' sessions, and they are not this
+// start's. The cut is not the move to coding, since a promoted chat or a task
+// moved back from review comes to coding with a coder it already had.
+func (s *Service) launchedThisStart(ctx context.Context, taskID string) (bool, error) {
+	since, err := s.store.LastInStage(ctx, taskID, store.StageQueued)
+	if err != nil {
+		return false, err
+	}
+	return s.launchedAmong(ctx, taskID, func(sess store.Session) bool { return !sess.CreatedAt.Before(since) })
+}
+
+// launchedAmong is sessionLaunched for the task's sessions that counts keeps.
+func (s *Service) launchedAmong(ctx context.Context, taskID string, counts func(store.Session) bool) (bool, error) {
 	sessions, err := s.store.ListSessions(ctx, store.SessionFilter{TaskID: taskID, IncludeEnded: true})
 	if err != nil {
 		return false, fmt.Errorf("list the task's sessions: %w", err)
 	}
-	sessions = slices.DeleteFunc(sessions, func(sess store.Session) bool { return before[sess.ID] })
+	sessions = slices.DeleteFunc(sessions, func(sess store.Session) bool { return !counts(sess) })
 	if slices.ContainsFunc(sessions, func(sess store.Session) bool { return sess.TmuxName != "" }) {
 		return true, nil
 	}
