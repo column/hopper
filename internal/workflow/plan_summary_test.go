@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"encoding/json"
 	"slices"
 	"testing"
 	"time"
@@ -142,5 +143,52 @@ func TestHomeDropsADonePlanUnlessSomethingWaits(t *testing.T) {
 	}
 	if sums := l.summaries(); len(sums) != 1 {
 		t.Fatalf("a closed plan with a reopened ticket is not listed: %+v", sums)
+	}
+}
+
+// TestHomeListsASubPlanOnItsOwn: a plan filed under another plan's ticket is
+// its own entry on home. Its cards don't count for the plan above it, and it
+// doesn't keep that plan on home once that plan is done.
+func TestHomeListsASubPlanOnItsOwn(t *testing.T) {
+	t.Parallel()
+	l := newLivingPlan(t)
+	sub, err := l.store.CreatePlanTask(l.ctx, store.Task{Ticket: "ENG-500", Title: "Sub-plan", ParentID: l.parent, Stage: store.StageImplementing}, "a plan of its own")
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal(request.Question{Text: "Which first?", Options: []string{"a", "b"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.store.CreateRequest(l.ctx, store.Request{TaskID: sub.ID, Type: store.RequestQuestion, Payload: payload, RaisedBy: store.RaisedByAgent}); err != nil {
+		t.Fatal(err)
+	}
+	byTicket := func() map[string]PlanSummary {
+		out := map[string]PlanSummary{}
+		for _, s := range l.summaries() {
+			out[s.Ticket] = s
+		}
+		return out
+	}
+	sums := byTicket()
+	if above := sums[l.plan.Ticket]; above.Waiting != 0 || slices.Contains(above.Tickets, sub.ID) {
+		t.Errorf("the plan above = %+v, want neither the sub-plan nor its card", above)
+	}
+	if own, ok := sums["ENG-500"]; !ok || own.Waiting != 1 {
+		t.Errorf("the sub-plan = %+v (listed %v), want its own entry with its card", own, ok)
+	}
+
+	if _, err := l.store.UpdateTask(l.ctx, l.plan.ID, func(t *store.Task) error {
+		t.Stage = store.StageDone
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sums = byTicket()
+	if above, ok := sums[l.plan.Ticket]; ok {
+		t.Errorf("a done plan is kept on home by the sub-plan under it: %+v", above)
+	}
+	if _, ok := sums["ENG-500"]; !ok {
+		t.Error("the sub-plan left home with the plan above it")
 	}
 }

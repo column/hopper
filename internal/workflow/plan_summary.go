@@ -96,10 +96,16 @@ func summarize(t store.Task, p store.Plan, children []planChild, cards map[strin
 		TaskID: t.ID, Ticket: t.Ticket, Title: t.Title, Stage: string(t.Stage), Auto: p.Auto, Steps: stepCounts(tickets),
 		Waiting: cards[t.ID], PendingChecks: []time.Time{}, Tickets: []string{}, Reopened: []string{},
 	}
+	// A plan filed under its ticket is home's own entry, with its cards:
+	// it is counted by step here, but neither opens nor reopens this plan.
+	subplans := map[string]bool{}
+	for _, c := range children {
+		subplans[c.task.ID] = c.task.Kind == store.TaskKindPlan
+	}
 	ended := t.Stage == store.StageDone || !t.ClosedAt.IsZero()
 	for _, tv := range tickets {
 		sum.PendingChecks = append(sum.PendingChecks, tv.PendingChecks...)
-		if tv.TaskID == "" || tv.Closed {
+		if tv.TaskID == "" || tv.Closed || subplans[tv.TaskID] {
 			continue
 		}
 		sum.Tickets = append(sum.Tickets, tv.TaskID)
