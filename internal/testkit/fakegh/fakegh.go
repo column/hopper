@@ -106,6 +106,8 @@ type Review struct {
 	Body   string    `json:"body,omitempty"`
 	At     time.Time `json:"at"`
 	ID     int64     `json:"id,omitempty"`
+	// Commit is the head it reviewed; empty is the PR's head now.
+	Commit string `json:"commit,omitempty"`
 	// Comments are the review's line comments, each with a Path.
 	Comments []Comment `json:"comments,omitempty"`
 }
@@ -624,7 +626,8 @@ func node(p PR, forbid Forbid, alias string) (map[string]any, []map[string]any) 
 	}
 	reviews := []any{}
 	for _, r := range p.Reviews {
-		review := map[string]any{"state": r.State, "body": r.Body, "submittedAt": r.At.Format(time.RFC3339), "author": actor(r.Author)}
+		review := map[string]any{"state": r.State, "body": r.Body, "submittedAt": r.At.Format(time.RFC3339), "author": actor(r.Author),
+			"commit": map[string]any{"oid": cmpOr(r.Commit, p.HeadSHA)}}
 		if r.ID != 0 {
 			review["databaseId"], review["url"] = r.ID, fmt.Sprintf("%s#pullrequestreview-%d", p.URL(), r.ID)
 		}

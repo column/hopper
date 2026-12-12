@@ -32,29 +32,41 @@ type PRReview struct {
 // Reviews are each reviewer's standing verdict; Failing are the failing
 // required checks' names.
 type PR struct {
-	TaskID     string     `json:"task_id"`
-	Number     int        `json:"number"`
-	URL        string     `json:"url"`
-	HeadSHA    string     `json:"head_sha"`
-	State      PRState    `json:"state"`
-	CI         string     `json:"ci"`
-	Mergeable  string     `json:"mergeable"`
-	Review     string     `json:"review"`
-	Reviewers  []string   `json:"reviewers"`
-	Reviews    []PRReview `json:"reviews"`
-	Failing    []string   `json:"failing"`
-	RebaseHead string     `json:"rebase_head,omitempty"`
-	CheckedAt  time.Time  `json:"checked_at"`
+	TaskID          string          `json:"task_id"`
+	Number          int             `json:"number"`
+	URL             string          `json:"url"`
+	HeadSHA         string          `json:"head_sha"`
+	State           PRState         `json:"state"`
+	CI              string          `json:"ci"`
+	Mergeable       string          `json:"mergeable"`
+	Review          string          `json:"review"`
+	Reviewers       []string        `json:"reviewers"`
+	Reviews         []PRReview      `json:"reviews"`
+	Failing         []string        `json:"failing"`
+	RebaseHead      string          `json:"rebase_head,omitempty"`
+	ReviewbotRounds ReviewbotRounds `json:"reviewbot_rounds,omitzero"`
+	CheckedAt       time.Time       `json:"checked_at"`
+}
+
+// ReviewbotRounds are the heads reviewbot requested changes on since it last
+// approved, and when that approval was.
+type ReviewbotRounds struct {
+	Heads []string  `json:"heads,omitempty"`
+	Since time.Time `json:"since,omitzero"`
+}
+
+func (r ReviewbotRounds) equal(o ReviewbotRounds) bool {
+	return slices.Equal(r.Heads, o.Heads) && r.Since.Equal(o.Since)
 }
 
 // same reports whether p and o differ only in when they were read.
 func (p PR) same(o PR) bool {
 	return p.Number == o.Number && p.URL == o.URL && p.HeadSHA == o.HeadSHA && p.State == o.State && p.CI == o.CI &&
 		p.Mergeable == o.Mergeable && p.Review == o.Review && slices.Equal(p.Reviewers, o.Reviewers) && slices.Equal(p.Reviews, o.Reviews) &&
-		slices.Equal(p.Failing, o.Failing) && p.RebaseHead == o.RebaseHead
+		slices.Equal(p.Failing, o.Failing) && p.RebaseHead == o.RebaseHead && p.ReviewbotRounds.equal(o.ReviewbotRounds)
 }
 
-const prColumns = `task_id, number, url, head_sha, state, ci, mergeable, review, reviewers, reviews, failing, rebase_head, checked_at`
+const prColumns = `task_id, number, url, head_sha, state, ci, mergeable, review, reviewers, reviews, failing, rebase_head, checked_at, reviewbot_rounds`
 
 func (s *Store) GetPR(ctx context.Context, taskID string) (*PR, error) {
 	return getPR(ctx, s.db, taskID)
@@ -153,9 +165,13 @@ func (tx Tx) SavePR(ctx context.Context, p PR) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("encode failing checks: %w", err)
 	}
+	rounds, err := json.Marshal(p.ReviewbotRounds)
+	if err != nil {
+		return false, fmt.Errorf("encode reviewbot rounds: %w", err)
+	}
 	_, err = tx.tx.ExecContext(ctx, `
 INSERT INTO pr (`+prColumns+`)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (task_id) DO UPDATE SET
     number = excluded.number,
     url = excluded.url,
@@ -168,9 +184,10 @@ ON CONFLICT (task_id) DO UPDATE SET
     reviews = excluded.reviews,
     failing = excluded.failing,
     rebase_head = excluded.rebase_head,
-    checked_at = excluded.checked_at`,
+    checked_at = excluded.checked_at,
+    reviewbot_rounds = excluded.reviewbot_rounds`,
 		p.TaskID, p.Number, p.URL, p.HeadSHA, p.State, p.CI, p.Mergeable, p.Review, string(reviewers), string(reviews), string(failing),
-		p.RebaseHead, formatTime(p.CheckedAt))
+		p.RebaseHead, formatTime(p.CheckedAt), string(rounds))
 	if err != nil {
 		return false, fmt.Errorf("save pr of %s: %w", p.TaskID, err)
 	}
@@ -197,11 +214,11 @@ WHERE task_id = ?`, taskID)
 
 func scanPR(row rowScanner) (*PR, error) {
 	var (
-		p                                      PR
-		reviewers, reviews, failing, checkedAt string
+		p                                              PR
+		reviewers, reviews, failing, checkedAt, rounds string
 	)
 	err := row.Scan(&p.TaskID, &p.Number, &p.URL, &p.HeadSHA, &p.State, &p.CI, &p.Mergeable, &p.Review,
-		&reviewers, &reviews, &failing, &p.RebaseHead, &checkedAt)
+		&reviewers, &reviews, &failing, &p.RebaseHead, &checkedAt, &rounds)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
@@ -216,6 +233,9 @@ func scanPR(row rowScanner) (*PR, error) {
 	}
 	if err := json.Unmarshal([]byte(failing), &p.Failing); err != nil {
 		return nil, fmt.Errorf("pr of %s failing: %w", p.TaskID, err)
+	}
+	if err := json.Unmarshal([]byte(rounds), &p.ReviewbotRounds); err != nil {
+		return nil, fmt.Errorf("pr of %s reviewbot rounds: %w", p.TaskID, err)
 	}
 	if p.CheckedAt, err = parseTime(checkedAt); err != nil {
 		return nil, fmt.Errorf("pr of %s checked_at: %w", p.TaskID, err)

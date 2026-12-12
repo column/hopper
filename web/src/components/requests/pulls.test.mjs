@@ -6,6 +6,7 @@ import { ciText, closeDoes, liveCI, commentCleared, parseLogins, requestDoes, to
 test("why the reviewers card is up", () => {
   assert.equal(whyText("reviewbot_deferred"), "column-reviewbot deferred to a person");
   assert.equal(whyText("review_required"), "GitHub still needs a review");
+  assert.equal(whyText("reviewbot_stuck"), "column-reviewbot still requests changes after two rounds");
   assert.equal(whyText("first"), "Nobody has been asked yet");
 });
 

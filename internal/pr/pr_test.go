@@ -86,7 +86,7 @@ const batchReply = `{"data":{
   "author":{"login":"ben"},"headRefOid":"abc","mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED","reviewDecision":"REVIEW_REQUIRED",
   "baseRef":{"refUpdateRule":{"requiredStatusCheckContexts":["build","lint"]},"rules":{"nodes":[{"parameters":{"requiredStatusChecks":[{"context":"e2e"}]}}]}},
   "reviewRequests":{"nodes":[{"requestedReviewer":{"__typename":"User","login":"column-reviewbot"}},{"asCodeOwner":true,"requestedReviewer":{"__typename":"Team","combinedSlug":"column/core-eng"}}]},
-  "reviews":{"nodes":[{"databaseId":501,"url":"https://github.com/column/hopper/pull/7#pullrequestreview-501","state":"COMMENTED","body":"Deferring.","submittedAt":"2026-12-09T12:00:00Z","author":{"login":"column-reviewbot"}},{"databaseId":502,"url":"https://github.com/column/hopper/pull/7#pullrequestreview-502","state":"COMMENTED","body":"Rename this.","submittedAt":"2026-12-09T12:07:00Z","author":{"login":"bob"}},
+  "reviews":{"nodes":[{"databaseId":501,"url":"https://github.com/column/hopper/pull/7#pullrequestreview-501","state":"COMMENTED","body":"Deferring.","submittedAt":"2026-12-09T12:00:00Z","author":{"login":"column-reviewbot"},"commit":{"oid":"abc"}},{"databaseId":502,"url":"https://github.com/column/hopper/pull/7#pullrequestreview-502","state":"COMMENTED","body":"Rename this.","submittedAt":"2026-12-09T12:07:00Z","author":{"login":"bob"}},
    {"databaseId":503,"url":"https://github.com/column/hopper/pull/7#pullrequestreview-503","state":"COMMENTED","body":"","submittedAt":"2026-12-09T11:59:00Z","author":{"login":"dave"},
     "comments":{"totalCount":2,"nodes":[
      {"databaseId":701,"url":"https://github.com/column/hopper/pull/7#discussion_r701","body":"Off by one here.","path":"internal/pr/next.go","createdAt":"2026-12-09T11:59:00Z","author":{"login":"dave"}}
@@ -129,7 +129,7 @@ func TestFetch(t *testing.T) {
 	for _, want := range []string{
 		`p0: repository(owner: "column", name: "hopper") { pullRequest(number: 7)`,
 		`p1: repository(owner: "column", name: "column") { pullRequest(number: 8)`,
-		"isRequired(pullRequestNumber: 9)", "mergeStateStatus", "reviewDecision",
+		"isRequired(pullRequestNumber: 9)", "mergeStateStatus", "reviewDecision", "commit { oid }",
 	} {
 		if !strings.Contains(query, want) {
 			t.Errorf("query lacks %q", want)
@@ -165,7 +165,7 @@ func TestFetch(t *testing.T) {
 	if !slices.Equal(open.Requested, []string{ReviewbotLogin, "column/core-eng"}) || !slices.Equal(open.CodeOwners, []string{"column/core-eng"}) {
 		t.Errorf("requested = %v, code owners = %v", open.Requested, open.CodeOwners)
 	}
-	if len(open.Reviews) != 3 || !deferred(open.Reviews[0]) {
+	if len(open.Reviews) != 3 || !deferred(open.Reviews[0]) || open.Reviews[0].Commit != "abc" || open.Reviews[1].Commit != "" {
 		t.Errorf("reviews = %+v", open.Reviews)
 	}
 	merged := got[refs[1]]

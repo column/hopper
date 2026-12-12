@@ -2,6 +2,7 @@ package pr
 
 import (
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -283,4 +284,181 @@ func TestApprovals(t *testing.T) {
 	if got := s.Verdicts(); !slices.Equal(got, want) {
 		t.Errorf("Verdicts = %v, want %v", got, want)
 	}
+}
+
+func TestNextPlanReviewbot(t *testing.T) {
+	t0 := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	open := func(head, decision string, reviews ...Review) Status {
+		return Status{Number: 7, Author: "ben", State: Open, HeadSHA: head, MergeState: "BLOCKED", CI: CIPassing,
+			ReviewDecision: decision, Reviews: reviews}
+	}
+	bot := func(state, commit string, at time.Duration) Review {
+		return Review{Author: ReviewbotLogin, State: state, Commit: commit, At: t0.Add(at)}
+	}
+	person := func(state string, at time.Duration) Review {
+		return Review{Author: "alice", State: state, At: t0.Add(at)}
+	}
+	plan := Policy{Reviewbot: true, InPlan: true, AutoMerge: true}
+	stamp3 := "column-reviewbot@" + strconv.FormatInt(t0.Add(3*time.Minute).Unix(), 10)
+	withRounds := func(s Stored, heads ...string) Stored {
+		s.ReviewbotRounds = Rounds{Heads: heads}
+		return s
+	}
+
+	tests := []struct {
+		name string
+		prev Stored
+		now  Status
+		p    Policy
+		want []Step
+	}{
+		{
+			name: "nobody asked yet", now: open("a", "REVIEW_REQUIRED"), p: plan,
+			want: []Step{{Kind: AskReviewers, Key: "reviewers:7:first", Why: WhyFirst}},
+		},
+		{
+			name: "a person approved before reviewbot looked: reviewbot is still asked", now: open("a", "APPROVED", person("APPROVED", 0)), p: plan,
+			want: []Step{{Kind: AskReviewers, Key: "reviewers:7:first", Why: WhyFirst}},
+		},
+		{
+			name: "reviewbot requested changes, coder not pushed yet", prev: asked("reviewers:7:first"),
+			now: open("a", "CHANGES_REQUESTED", bot("CHANGES_REQUESTED", "a", time.Minute)), p: plan,
+		},
+		{
+			name: "coder pushed an answer: reviewbot again", prev: asked("reviewers:7:first"),
+			now: open("b", "CHANGES_REQUESTED", bot("CHANGES_REQUESTED", "a", time.Minute)), p: plan,
+			want: []Step{{Kind: AskReviewers, Key: "reviewers:7:again:b", Why: WhyAgain}},
+		},
+		{
+			name: "a comment after its change request does not hide it", prev: asked("reviewers:7:first"),
+			now: open("b", "CHANGES_REQUESTED", bot("CHANGES_REQUESTED", "a", time.Minute), bot("COMMENTED", "a", 2*time.Minute)), p: plan,
+			want: []Step{{Kind: AskReviewers, Key: "reviewers:7:again:b", Why: WhyAgain}},
+		},
+		{
+			name: "second round still changes requested, coder pushed again", prev: asked("reviewers:7:first", "reviewers:7:again:b"),
+			now: open("c", "CHANGES_REQUESTED", bot("CHANGES_REQUESTED", "a", time.Minute), bot("CHANGES_REQUESTED", "b", 2*time.Minute)), p: plan,
+			want: []Step{{Kind: AskReviewers, Key: "reviewers:7:again:c", Why: WhyAgain}},
+		},
+		{
+			name: "two answered rounds and still changes requested: stuck", prev: asked("reviewers:7:first", "reviewers:7:again:b", "reviewers:7:again:c"),
+			now: open("c", "CHANGES_REQUESTED", bot("CHANGES_REQUESTED", "a", time.Minute), bot("CHANGES_REQUESTED", "b", 2*time.Minute),
+				bot("CHANGES_REQUESTED", "c", 3*time.Minute)), p: plan,
+			want: []Step{{Kind: AskReviewers, Key: "reviewers:7:stuck:c", Why: WhyStuck}},
+		},
+		{
+			name: "rounds GitHub no longer shows still count", prev: withRounds(asked("reviewers:7:first"), "a", "b"),
+			now: open("c", "CHANGES_REQUESTED", bot("CHANGES_REQUESTED", "c", 3*time.Minute)), p: plan,
+			want: []Step{{Kind: AskReviewers, Key: "reviewers:7:stuck:c", Why: WhyStuck}},
+		},
+		{
+			name: "an approval starts the count again", prev: withRounds(asked("reviewers:7:first"), "a", "b"),
+			now: open("d", "CHANGES_REQUESTED", bot("CHANGES_REQUESTED", "a", time.Minute), bot("CHANGES_REQUESTED", "b", 2*time.Minute),
+				bot("APPROVED", "c", 3*time.Minute), bot("CHANGES_REQUESTED", "d", 4*time.Minute)), p: plan,
+		},
+		{
+			name: "a dismissed approval does not bring the rounds before it back",
+			prev: Stored{Asked: map[string]bool{"reviewers:7:first": true}, ReviewbotRounds: Rounds{Since: t0.Add(3 * time.Minute)}},
+			now: open("d", "CHANGES_REQUESTED", bot("CHANGES_REQUESTED", "a", time.Minute), bot("CHANGES_REQUESTED", "b", 2*time.Minute),
+				bot("DISMISSED", "c", 3*time.Minute), bot("CHANGES_REQUESTED", "d", 4*time.Minute)), p: plan,
+		},
+		{
+			name: "two reviews of one head are one round", prev: asked("reviewers:7:first", "reviewers:7:again:b"),
+			now: open("b", "CHANGES_REQUESTED", bot("CHANGES_REQUESTED", "a", time.Minute), bot("CHANGES_REQUESTED", "b", 2*time.Minute),
+				bot("CHANGES_REQUESTED", "b", 3*time.Minute)), p: plan,
+		},
+		{
+			name: "reviewbot deferred", prev: asked("reviewers:7:first"),
+			now: open("a", "REVIEW_REQUIRED", Review{Author: ReviewbotLogin, State: "COMMENTED", Body: "Deferring: ledger code.", Commit: "a", At: t0.Add(3 * time.Minute)}), p: plan,
+			want: []Step{{Kind: AskReviewers, Key: "reviewers:7:deferred:" + stamp3, Why: WhyDeferred}},
+		},
+		{
+			name: "reviewbot approved, GitHub wants a person", prev: asked("reviewers:7:first"),
+			now: open("a", "REVIEW_REQUIRED", bot("APPROVED", "a", 3*time.Minute)), p: plan,
+			want: []Step{{Kind: AskReviewers, Key: "reviewers:7:required:" + stamp3, Why: WhyRequired}},
+		},
+		{
+			name: "a push dismissed reviewbot's approval: reviewbot again, not a person", prev: asked("reviewers:7:first"),
+			now: open("b", "REVIEW_REQUIRED", bot("DISMISSED", "a", 3*time.Minute)), p: plan,
+			want: []Step{{Kind: AskReviewers, Key: "reviewers:7:again:b:dismissed:" + stamp3, Why: WhyAgain}},
+		},
+		{
+			name: "an approval dismissed at a head reviewbot was asked about: reviewbot again", prev: asked("reviewers:7:first", "reviewers:7:again:b"),
+			now: open("b", "REVIEW_REQUIRED", bot("DISMISSED", "b", 3*time.Minute)), p: plan,
+			want: []Step{{Kind: AskReviewers, Key: "reviewers:7:again:b:dismissed:" + stamp3, Why: WhyAgain}},
+		},
+		{
+			name: "the same dismissal is asked about once", prev: asked("reviewers:7:first", "reviewers:7:again:b:dismissed:"+stamp3),
+			now: open("b", "REVIEW_REQUIRED", bot("DISMISSED", "b", 3*time.Minute)), p: plan,
+		},
+		{
+			name: "an approval of an older head GitHub wants renewed: reviewbot again", prev: asked("reviewers:7:first"),
+			now: open("b", "REVIEW_REQUIRED", bot("APPROVED", "a", 3*time.Minute)), p: plan,
+			want: []Step{{Kind: AskReviewers, Key: "reviewers:7:again:b", Why: WhyAgain}},
+		},
+		{
+			name: "reviewbot approved and that is enough", prev: asked("reviewers:7:first"),
+			now: open("a", "APPROVED", bot("APPROVED", "a", 3*time.Minute)), p: plan,
+		},
+		{
+			name: "outside a plan, a push after changes requested asks nobody", prev: asked("reviewers:7:first"),
+			now: open("b", "CHANGES_REQUESTED", bot("CHANGES_REQUESTED", "a", time.Minute)), p: Policy{Reviewbot: true, AutoMerge: true},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Next(tt.prev, tt.now, tt.p)
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("Next =\n  %+v\nwant\n  %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestReviewPassedOnAPlansTicket(t *testing.T) {
+	t0 := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	plan := Policy{Reviewbot: true, InPlan: true, AutoMerge: true}
+	r := func(who, state, body string, at time.Duration) Review {
+		return Review{Author: who, State: state, Body: body, Commit: "a", At: t0.Add(at)}
+	}
+	tests := []struct {
+		name    string
+		reviews []Review
+		rounds  []string
+		want    bool
+	}{
+		{name: "nobody reviewed"},
+		{name: "a person approved, reviewbot never looked", reviews: []Review{r("alice", "APPROVED", "", 0)}},
+		{name: "reviewbot approved", reviews: []Review{r(ReviewbotLogin, "APPROVED", "", 0)}, want: true},
+		{name: "reviewbot approved, then commented", reviews: []Review{r(ReviewbotLogin, "APPROVED", "", 0), r(ReviewbotLogin, "COMMENTED", "Nice.", time.Minute)}, want: true},
+		{name: "reviewbot's standing change request", reviews: []Review{r(ReviewbotLogin, "CHANGES_REQUESTED", "", 0)}},
+		{name: "reviewbot approved, a person requests changes",
+			reviews: []Review{r(ReviewbotLogin, "APPROVED", "", 0), r("alice", "CHANGES_REQUESTED", "", time.Minute)}},
+		{name: "reviewbot deferred, a person approved",
+			reviews: []Review{r(ReviewbotLogin, "COMMENTED", "Deferring.", 0), r("alice", "APPROVED", "", time.Minute)}, want: true},
+		{name: "a person approved, then reviewbot deferred",
+			reviews: []Review{r("alice", "APPROVED", "", 0), r(ReviewbotLogin, "COMMENTED", "Deferring.", time.Minute)}},
+		{name: "stuck, its change request dismissed, a person approved", rounds: []string{"a", "b", "c"},
+			reviews: []Review{r(ReviewbotLogin, "DISMISSED", "", 0), r("alice", "APPROVED", "", time.Minute)}, want: true},
+		{name: "stuck, change request standing, a person approved", rounds: []string{"a", "b", "c"},
+			reviews: []Review{r(ReviewbotLogin, "CHANGES_REQUESTED", "", 0), r("alice", "APPROVED", "", time.Minute)}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			now := Status{Number: 7, Author: "ben", HeadSHA: "a", Reviews: tt.reviews}
+			if got := ReviewPassed(now, plan, Rounds{Heads: tt.rounds}); got != tt.want {
+				t.Errorf("ReviewPassed = %v, want %v", got, tt.want)
+			}
+		})
+	}
+	if !ReviewPassed(Status{}, Policy{Reviewbot: true}, Rounds{}) {
+		t.Error("outside a plan GitHub's rules alone decide")
+	}
+}
+
+func asked(keys ...string) Stored {
+	s := Stored{Asked: map[string]bool{}}
+	for _, k := range keys {
+		s.Asked[k] = true
+	}
+	return s
 }

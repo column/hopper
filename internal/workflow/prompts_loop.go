@@ -203,13 +203,13 @@ func ciFailedMessage(p store.PR, checks []store.Note) string {
 	return b.String()
 }
 
-func prCommentsMessage(p *store.PR, comments []store.Note) string {
+func prCommentsMessage(p *store.PR, comments []store.Note, from string) string {
 	var b strings.Builder
 	on := "the PR"
 	if p != nil {
 		on = fmt.Sprintf("PR #%d (%s)", p.Number, p.URL)
 	}
-	fmt.Fprintf(&b, "Use the `pr` skill for %s. Ben sent you %s on it:", on, plural(len(comments), "a comment", "comments"))
+	fmt.Fprintf(&b, "Use the `pr` skill for %s. %s sent you %s on it:", on, from, plural(len(comments), "a comment", "comments"))
 	for _, c := range comments {
 		author := c.Author
 		if author == "" {

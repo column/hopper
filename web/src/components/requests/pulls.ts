@@ -7,7 +7,7 @@ export const cardNoteLimit = 1000;
 
 const login = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\/[A-Za-z0-9._-]{1,100})?$/;
 
-export type Why = "first" | "reviewbot_deferred" | "review_required";
+export type Why = "first" | "reviewbot_deferred" | "review_required" | "reviewbot_again" | "reviewbot_stuck";
 
 // whyText is why the reviewers card is up now.
 export function whyText(why: Why | string): string {
@@ -16,6 +16,10 @@ export function whyText(why: Why | string): string {
       return "column-reviewbot deferred to a person";
     case "review_required":
       return "GitHub still needs a review";
+    case "reviewbot_again":
+      return "The coder pushed since column-reviewbot's review";
+    case "reviewbot_stuck":
+      return "column-reviewbot still requests changes after two rounds";
     default:
       return "Nobody has been asked yet";
   }

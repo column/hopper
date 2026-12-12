@@ -150,9 +150,11 @@ type Comment struct {
 // Review is a submitted review: APPROVED, CHANGES_REQUESTED, COMMENTED or
 // DISMISSED.
 type Review struct {
-	Author string    `json:"author"`
-	State  string    `json:"state"`
-	Body   string    `json:"body,omitempty"`
+	Author string `json:"author"`
+	State  string `json:"state"`
+	Body   string `json:"body,omitempty"`
+	// Commit is the head the review was given on.
+	Commit string    `json:"commit,omitempty"`
 	At     time.Time `json:"at"`
 }
 

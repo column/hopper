@@ -666,7 +666,7 @@ func TestANoPRQuestionIsRetiredOnceThereIsAPR(t *testing.T) {
 	r.apply(pr.Status{})
 	stale := r.only(store.RequestQuestion)
 	if err := r.store.InTx(r.ctx, func(tx store.Tx) error {
-		_, err := tx.SavePR(r.ctx, storedPR(r.task.ID, openPR(nil)))
+		_, err := tx.SavePR(r.ctx, storedPR(r.task.ID, openPR(nil), pr.Rounds{}))
 		return err
 	}); err != nil {
 		t.Fatal(err)

@@ -53,6 +53,8 @@ const (
 	WhyFirst    Why = "first"
 	WhyDeferred Why = "reviewbot_deferred"
 	WhyRequired Why = "review_required"
+	WhyAgain    Why = "reviewbot_again"
+	WhyStuck    Why = "reviewbot_stuck"
 )
 
 // Reviewers is the before_reviewers card: Ben picks who reviews the PR, from
@@ -82,7 +84,7 @@ func (r *Reviewers) Validate() error {
 		}
 	}
 	switch r.Why {
-	case WhyFirst, WhyDeferred, WhyRequired:
+	case WhyFirst, WhyDeferred, WhyRequired, WhyAgain, WhyStuck:
 	default:
 		return validate.Errorf("unknown reason %q for a reviewers card", r.Why)
 	}
@@ -95,6 +97,10 @@ func (r *Reviewers) Title() string {
 		return fmt.Sprintf("Pick reviewers for PR #%d: reviewbot deferred to a person", r.PR.Number)
 	case WhyRequired:
 		return fmt.Sprintf("Pick reviewers for PR #%d: GitHub still wants a review", r.PR.Number)
+	case WhyAgain:
+		return fmt.Sprintf("Pick reviewers for PR #%d: the coder pushed since reviewbot's review", r.PR.Number)
+	case WhyStuck:
+		return fmt.Sprintf("Pick reviewers for PR #%d: reviewbot still requests changes", r.PR.Number)
 	}
 	return fmt.Sprintf("Pick reviewers for PR #%d", r.PR.Number)
 }

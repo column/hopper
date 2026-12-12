@@ -59,6 +59,7 @@ fragment prFields on PullRequest {
       body
       submittedAt
       author { login __typename }
+      commit { oid }
       comments(first: 50) {
         totalCount
         nodes {
@@ -196,6 +197,9 @@ func (it rollupItem) app() string {
 // the latest reviews carry every new line comment.
 type reviewNode struct {
 	commentNode
+	Commit *struct {
+		OID string `json:"oid"`
+	} `json:"commit"`
 	Comments struct {
 		TotalCount int           `json:"totalCount"`
 		Nodes      []commentNode `json:"nodes"`
@@ -367,7 +371,11 @@ func (n *prNode) status() Status {
 		if r.author() == "" {
 			continue
 		}
-		st.Reviews = append(st.Reviews, Review{Author: r.author(), State: r.State, Body: r.Body, At: r.SubmittedAt})
+		rv := Review{Author: r.author(), State: r.State, Body: r.Body, At: r.SubmittedAt}
+		if r.Commit != nil {
+			rv.Commit = r.Commit.OID
+		}
+		st.Reviews = append(st.Reviews, rv)
 	}
 	st.Comments = n.comments(st.Author)
 	return st

@@ -70,22 +70,29 @@ func (s *Service) ApplyPR(ctx context.Context, taskID string, now pr.Status) err
 	if err != nil {
 		return err
 	}
-	policy := pr.Policy{SkipReviewers: repo.Reviewers == config.ReviewersSkip, Reviewbot: repo.Reviewbot, AutoMerge: !settings.BeforeMerge}
+	plan, err := s.store.PlanFor(ctx, t.ID)
+	if err != nil {
+		return err
+	}
+	policy := pr.Policy{SkipReviewers: repo.Reviewers == config.ReviewersSkip, Reviewbot: repo.Reviewbot, AutoMerge: !settings.BeforeMerge,
+		InPlan: plan != ""}
 	if err := s.countIdlePoll(ctx, t.ID, now); err != nil {
 		return err
 	}
+	var headBefore string
+	var storedRounds pr.Rounds
+	if p, err := s.store.GetPR(ctx, t.ID); err == nil {
+		headBefore, storedRounds = p.HeadSHA, pr.Rounds{Heads: p.ReviewbotRounds.Heads, Since: p.ReviewbotRounds.Since}
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	rounds := pr.ReviewbotRounds(storedRounds, now.Reviews)
 	// Cards made moot go first, so Next sees them closed, and a held one is
 	// not brought back.
-	if err := s.store.InTx(ctx, func(tx store.Tx) error { return cancelStaleCards(ctx, tx, t.ID, now, policy) }); err != nil {
+	if err := s.store.InTx(ctx, func(tx store.Tx) error { return cancelStaleCards(ctx, tx, t.ID, now, policy, rounds) }); err != nil {
 		return err
 	}
 	if err := s.releaseHeld(ctx, t.ID, &now); err != nil {
-		return err
-	}
-	headBefore := ""
-	if p, err := s.store.GetPR(ctx, t.ID); err == nil {
-		headBefore = p.HeadSHA
-	} else if !errors.Is(err, store.ErrNotFound) {
 		return err
 	}
 	if err := s.refreshReviewersCard(ctx, t.ID, now, repo); err != nil {
@@ -95,6 +102,7 @@ func (s *Service) ApplyPR(ctx context.Context, taskID string, now pr.Status) err
 	if err != nil {
 		return err
 	}
+	prev.ReviewbotRounds = storedRounds
 	steps := pr.Next(prev, now, policy)
 	rollout, err := s.rolloutOnMerge(ctx, *t, now)
 	if err != nil {
@@ -103,7 +111,7 @@ func (s *Service) ApplyPR(ctx context.Context, taskID string, now pr.Status) err
 	if rollout != "" {
 		steps = slices.DeleteFunc(steps, func(st pr.Step) bool { return st.Kind == pr.AskClose })
 	}
-	cards, err := s.prCards(ctx, *t, prev, now, repo, steps)
+	cards, retry, err := s.prCards(ctx, *t, prev, now, repo, policy, steps)
 	if err != nil {
 		return err
 	}
@@ -118,7 +126,7 @@ func (s *Service) ApplyPR(ctx context.Context, taskID string, now pr.Status) err
 			return err
 		}
 		if now.Number != 0 {
-			changed, err := tx.SavePR(ctx, storedPR(t.ID, now))
+			changed, err := tx.SavePR(ctx, storedPR(t.ID, now, rounds))
 			if err != nil {
 				return err
 			}
@@ -158,6 +166,9 @@ func (s *Service) ApplyPR(ctx context.Context, taskID string, now pr.Status) err
 	})
 	if err != nil {
 		return err
+	}
+	if retry != nil {
+		return fmt.Errorf("ask reviewbot again at the next look: %w", retry)
 	}
 	if merged && rollout != "" {
 		slog.Info("PR merged with rollout left; the task waits for the coder's hopper done", "task", taskID, "pr", now.Number, "left", rollout)
@@ -361,16 +372,17 @@ func prCardOf(r store.Request) (pr.StepKind, string, request.Shape) {
 	return "", "", nil
 }
 
-func storedPR(taskID string, now pr.Status) store.PR {
+func storedPR(taskID string, now pr.Status, rounds pr.Rounds) store.PR {
 	p := store.PR{
-		TaskID:    taskID,
-		Number:    now.Number,
-		URL:       now.URL,
-		HeadSHA:   now.HeadSHA,
-		State:     store.PRState(now.State),
-		CI:        string(now.CI),
-		Mergeable: string(now.Mergeable),
-		Review:    now.ReviewDecision,
+		TaskID:          taskID,
+		Number:          now.Number,
+		URL:             now.URL,
+		HeadSHA:         now.HeadSHA,
+		State:           store.PRState(now.State),
+		CI:              string(now.CI),
+		Mergeable:       string(now.Mergeable),
+		Review:          now.ReviewDecision,
+		ReviewbotRounds: store.ReviewbotRounds{Heads: rounds.Heads, Since: rounds.Since},
 	}
 	for _, c := range now.Failing {
 		p.Failing = append(p.Failing, c.Name)
@@ -411,7 +423,7 @@ func prWaits(now pr.Status, steps []pr.Step) map[store.WaitKind][]store.Wait {
 // mergeable without a review or someone picked its reviewers there, a merge
 // card raised for a head the PR has moved on from, and a ci_failed question
 // once that head is not failing.
-func cancelStaleCards(ctx context.Context, tx store.Tx, taskID string, now pr.Status, p pr.Policy) error {
+func cancelStaleCards(ctx context.Context, tx store.Tx, taskID string, now pr.Status, p pr.Policy, rounds pr.Rounds) error {
 	open, err := tx.ListRequests(ctx, store.RequestFilter{TaskID: taskID, Held: true})
 	if err != nil {
 		return err
@@ -426,7 +438,13 @@ func cancelStaleCards(ctx context.Context, tx store.Tx, taskID string, now pr.St
 		case now.Number == 0 || now.State != pr.Open:
 			stale = true
 		case kind == pr.AskReviewers:
-			stale = pr.ReviewSettled(now, p) || now.Picked()
+			stale = pr.ReviewSettled(now, p, rounds) || now.Picked()
+			if p.InPlan && p.Reviewbot && !stale {
+				// A plan ticket's card says why reviewbot cannot review; once
+				// the reason changes, the card for the new one replaces it.
+				_, want := pr.ReviewersAsk(now, p, rounds)
+				stale = key != want
+			}
 		case kind == pr.AskMerge:
 			stale = card.(*request.Merge).Head != now.HeadSHA
 		case kind == pr.AskCIFailed:
@@ -458,22 +476,34 @@ func hasPR(now pr.Status) bool {
 
 // prCards builds the cards the steps ask for, reading what they show (the
 // brief, CODEOWNERS) before the transaction that raises them.
+//
+// retry is GitHub refusing to request reviewbot on a plan's ticket: no card
+// stands in for it, so the next look asks again, and ApplyPR returns it once
+// the rest is recorded.
 func (s *Service) prCards(
-	ctx context.Context, t store.Task, prev pr.Stored, now pr.Status, repo config.Repo, steps []pr.Step,
-) ([]checkpointStep, error) {
-	var cards []checkpointStep
+	ctx context.Context, t store.Task, prev pr.Stored, now pr.Status, repo config.Repo, p pr.Policy, steps []pr.Step,
+) (cards []checkpointStep, retry error, err error) {
 	link := request.PR{Number: now.Number, URL: now.URL, Title: request.PRTitleWithin(now.Title)}
 	settings, err := s.Settings(ctx, t.ID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for _, st := range steps {
 		switch st.Kind {
 		case pr.AskReviewers:
 			card := request.Reviewers{PR: link, CI: string(now.CI), Reviewbot: repo.Reviewbot, Why: request.Why(st.Why), Key: st.Key}
-			if !settings.BeforeReviewers {
+			reviewbotOnly := p.InPlan && p.Reviewbot
+			if !settings.BeforeReviewers && !(reviewbotOnly && pr.ForBen(st.Why)) {
 				card.Suggested = s.suggestReviewers(ctx, t, now, repo)
-				if step := s.autoReviewers(ctx, t.ID, now, card); step != nil {
+				step, err := s.autoReviewers(ctx, t.ID, now, card, reviewbotOnly)
+				if err != nil && reviewbotOnly {
+					retry = errors.Join(retry, err)
+					continue
+				}
+				if err != nil {
+					slog.Warn("ask for reviewers is off, but requesting them failed; asking Ben", "task", t.ID, "pr", now.Number, "err", err)
+				}
+				if step != nil {
 					cards = append(cards, step)
 					continue
 				}
@@ -483,12 +513,12 @@ func (s *Service) prCards(
 		case pr.AskMerge:
 			b, err := s.briefOrEmpty(ctx, t.ID)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			card := request.Merge{PR: link, CI: string(now.CI), Approvals: now.Approvals(), Head: now.HeadSHA, Key: st.Key,
 				Summary: request.MergeSummaryWithin(cmp.Or(strings.TrimSpace(b.Status), todoSummary(b), now.Title))}
 			if !settings.BeforeMerge {
-				if reviewersOutstanding(prev, now, steps) {
+				if reviewersOutstanding(prev, now, steps, p) {
 					slog.Info("ask before merging is off; waiting on reviewers before merging", "task", t.ID, "pr", now.Number)
 					continue
 				}
@@ -501,13 +531,13 @@ func (s *Service) prCards(
 		case pr.AskClose:
 			b, err := s.briefOrEmpty(ctx, t.ID)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			card := request.Close{PR: link, Ticket: t.Ticket, MergedAt: now.MergedAt, Key: st.Key,
 				Comment: closeComment(now, b), CloseState: s.config().Linear.CloseState}
 			step, err := s.closeAfterRetro(ctx, t, &card)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			cards = append(cards, step.step())
 		case pr.AskCIFailed:
@@ -519,8 +549,13 @@ func (s *Service) prCards(
 			})
 		case pr.AskPRComments:
 			// PR comments are notes on the task's page, where Ben sends them to
-			// the coder or dismisses them; they raise no card.
+			// the coder or dismisses them; they raise no card. A plan's ticket
+			// sends them on its own.
 			notes := commentNotes(now)
+			if p.InPlan {
+				cards = append(cards, s.autoSendComments(t.ID, now.Number, now.HeadSHA, notes))
+				continue
+			}
 			cards = append(cards, func(ctx context.Context, tx store.Tx) error {
 				return recordNotes(ctx, tx, t.ID, notes)
 			})
@@ -540,34 +575,40 @@ func (s *Service) prCards(
 			cards = append(cards, raiseCard(t.ID, store.RequestQuestion, &q))
 		}
 	}
-	return cards, nil
+	return cards, retry, nil
 }
 
 // autoReviewers asks GitHub for reviewers without Ben, because the task's
 // before_reviewers setting is off: reviewbot first when the repo has it,
-// otherwise the code owners it suggests. It returns the step that records
-// it, or nil when there is nobody to ask or GitHub refused, and Ben gets the
-// card instead.
-func (s *Service) autoReviewers(ctx context.Context, taskID string, now pr.Status, card request.Reviewers) checkpointStep {
-	picks := autoPicks(card)
+// otherwise the code owners it suggests; reviewbot only, every round, with
+// reviewbotOnly. It returns the step that records it, nil when there is
+// nobody to ask, or GitHub's refusal.
+func (s *Service) autoReviewers(
+	ctx context.Context,
+	taskID string,
+	now pr.Status,
+	card request.Reviewers,
+	reviewbotOnly bool,
+) (checkpointStep, error) {
+	picks := autoPicks(card, reviewbotOnly)
 	if len(picks) == 0 {
 		slog.Info("ask for reviewers is off, but there is nobody to ask; asking Ben", "task", taskID, "pr", now.Number)
-		return nil
+		return nil, nil
 	}
 	if err := s.callGH(ctx, func(ctx context.Context) error { return pr.RequestReviewers(ctx, s.gh, now.URL, picks) }); err != nil {
-		slog.Warn("ask for reviewers is off, but requesting them failed; asking Ben", "task", taskID, "pr", now.Number, "err", err)
-		return nil
+		return nil, fmt.Errorf("request %s on PR #%d: %w", strings.Join(picks, ", "), now.Number, err)
 	}
 	a := request.Answer{Option: request.OptionRequestReviewers, Picks: picks}
 	did := fmt.Sprintf("asked %s to review PR #%d", strings.Join(picks, ", "), now.Number)
 	return s.autoAnswered(taskID, store.RequestReviewers, &card, a, request.CheckpointBeforeReviewers, did,
-		s.awaitReviewers(taskID, now.Number, picks))
+		s.awaitReviewers(taskID, now.Number, picks)), nil
 }
 
 // autoPicks is who hopper asks on its own: reviewbot for the first review
-// when the repo has it; after that, or without it, the suggested code owners.
-func autoPicks(card request.Reviewers) []string {
-	if card.Reviewbot && card.Why == request.Why(pr.WhyFirst) {
+// when the repo has it, and for every review with reviewbotOnly; otherwise
+// the suggested code owners.
+func autoPicks(card request.Reviewers, reviewbotOnly bool) []string {
+	if reviewbotOnly || card.Reviewbot && card.Why == request.Why(pr.WhyFirst) {
 		return []string{pr.ReviewbotLogin}
 	}
 	var picks []string
@@ -604,9 +645,18 @@ func (s *Service) autoMerge(ctx context.Context, taskID string, now pr.Status, c
 // now or on Ben's open card, or asked and not yet answered. An automatic
 // merge waits for them, even when GitHub's rules would let it through; the
 // merge is asked again at the next poll.
-func reviewersOutstanding(prev pr.Stored, now pr.Status, steps []pr.Step) bool {
-	return prev.Open[pr.AskReviewers] || len(now.Requested) > 0 ||
-		slices.ContainsFunc(steps, func(st pr.Step) bool { return st.Kind == pr.AskReviewers })
+//
+// On a plan's ticket the review must have passed as well (pr.ReviewPassed),
+// and a code owner GitHub asked on its own is not waited on: when its review
+// is required, GitHub's review decision says so.
+func reviewersOutstanding(prev pr.Stored, now pr.Status, steps []pr.Step, p pr.Policy) bool {
+	if prev.Open[pr.AskReviewers] || slices.ContainsFunc(steps, func(st pr.Step) bool { return st.Kind == pr.AskReviewers }) {
+		return true
+	}
+	if p.InPlan && p.Reviewbot {
+		return now.Picked() || !pr.ReviewPassed(now, p, pr.ReviewbotRounds(prev.ReviewbotRounds, now.Reviews))
+	}
+	return len(now.Requested) > 0
 }
 
 // autoMergeable is GitHub saying the PR may merge with nothing outstanding:

@@ -17,8 +17,8 @@ import (
 )
 
 // ReviewbotLogin is the account that runs a reviewbot review when it is
-// requested as a reviewer. It approves or comments "Deferring…"; it never
-// requests changes.
+// requested as a reviewer. It approves, requests changes, or comments
+// "Deferring…" to hand the PR to a person.
 const ReviewbotLogin = "column-reviewbot"
 
 // codeownersPaths are where GitHub looks, in its order.

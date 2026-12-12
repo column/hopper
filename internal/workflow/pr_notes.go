@@ -203,7 +203,7 @@ func (s *Service) SettlePRComments(ctx context.Context, taskID string, send bool
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
-		return s.Queue(ctx, tx, store.Message{TaskID: taskID, Role: store.SessionRoleMain, Kind: MessagePRComments, Body: prCommentsMessage(p, done)})
+		return s.Queue(ctx, tx, store.Message{TaskID: taskID, Role: store.SessionRoleMain, Kind: MessagePRComments, Body: prCommentsMessage(p, done, "Ben")})
 	})
 	if err != nil {
 		return 0, fmt.Errorf("settle PR comments on %s: %w", taskID, err)
@@ -213,6 +213,54 @@ func (s *Service) SettlePRComments(ctx context.Context, taskID string, send bool
 	}
 	slog.Info("Ben settled PR comments", "task", taskID, "send", send, "count", settled)
 	return settled, nil
+}
+
+// prCommentsCard is the question that sends PR comments to the coder.
+func prCommentsCard(number int, key string, notes []store.Note) request.Question {
+	return request.Question{
+		Text:    request.QuestionWithin(fmt.Sprintf("New comments on PR #%d. Send them to the coder?", number)),
+		Options: []string{optionSendComments, optionLeaveIt},
+		Action:  request.ActionPRComments,
+		Key:     key,
+		Notes:   noteIDs(notes),
+	}
+}
+
+// autoSendComments records the PR's comments as notes and sends the new
+// ones to the coder without Ben, as a plan's ticket does: a pr_comments card
+// answered by auto records it, and the notes show on the page as sent.
+func (s *Service) autoSendComments(taskID string, number int, head string, notes []store.Note) checkpointStep {
+	return func(ctx context.Context, tx store.Tx) error {
+		var created []store.Note
+		for _, n := range notes {
+			n.TaskID = taskID
+			note, isNew, err := tx.CreateNote(ctx, n)
+			if err != nil {
+				return err
+			}
+			if isNew && note.State == store.NoteNew {
+				created = append(created, *note)
+			}
+		}
+		if len(created) == 0 {
+			return nil
+		}
+		q := prCommentsCard(number, "pr_comments:"+head, created)
+		if _, err := s.createAnswered(ctx, tx, taskID, store.RequestQuestion, &q, request.Answer{Option: 1}); err != nil {
+			return err
+		}
+		sent, err := settleNotes(ctx, tx, q.Notes, store.NoteSent)
+		if err != nil || len(sent) == 0 {
+			return err
+		}
+		p, err := tx.GetPR(ctx, taskID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		slog.Info("sent a plan ticket's PR comments to the coder", "task", taskID, "pr", number, "count", len(sent))
+		return s.Queue(ctx, tx, store.Message{TaskID: taskID, Role: store.SessionRoleMain, Kind: MessagePRComments,
+			Body: prCommentsMessage(p, sent, "hopper")})
+	}
 }
 
 // settlePRComments queues the card's comments for the coder in one message,
@@ -226,7 +274,7 @@ func (s *Service) settlePRComments(ctx context.Context, tx store.Tx, taskID stri
 	if err != nil || len(sent) == 0 {
 		return err
 	}
-	return s.Queue(ctx, tx, store.Message{TaskID: taskID, Role: store.SessionRoleMain, Kind: MessagePRComments, Body: prCommentsMessage(p, sent)})
+	return s.Queue(ctx, tx, store.Message{TaskID: taskID, Role: store.SessionRoleMain, Kind: MessagePRComments, Body: prCommentsMessage(p, sent, "Ben")})
 }
 
 // settleCIFailed queues the failing checks for the coder, raises runs on the
