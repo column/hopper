@@ -605,6 +605,10 @@ type TaskView struct {
 	OpeningSince time.Time `json:"opening_since,omitzero"`
 	// Settings are a task's toggles; a chat has none.
 	Settings *task.Settings `json:"settings,omitempty"`
+	// Step is where a ticket is on its path; a plan or chat has none.
+	Step task.Step `json:"step,omitempty"`
+	// Deploys are where each of its ship attempts ended, oldest first.
+	Deploys []store.Deploy `json:"deploys"`
 }
 
 // PRView is the task's PR as the watcher last read it, the PR waits the task
@@ -758,8 +762,14 @@ func (s *Service) taskView(ctx context.Context, t store.Task, q *startQueue) (Ta
 		}
 		settings = &folded
 	}
+	deploys, err := s.store.ListDeploys(ctx, t.ID)
+	if err != nil {
+		return TaskView{}, err
+	}
 	verdict := task.Reduce(in)
 	return TaskView{
+		Step:         stepOf(t, deploys),
+		Deploys:      deploys,
 		OpeningSince: opening,
 		Settings:     settings,
 		PROpen:       t.PRURL != "" && p != nil && p.State == store.PROpen,

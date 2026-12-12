@@ -15,6 +15,7 @@ import (
 	"github.com/column/hopper/internal/pr"
 	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/task"
 	"github.com/column/hopper/internal/testkit/fakelinear"
 	"github.com/column/hopper/internal/validate"
 )
@@ -29,6 +30,8 @@ type recordingGH struct {
 	members string
 	// files are the paths the PR changes.
 	files []string
+	// graphql is what a PR status query prints.
+	graphql string
 }
 
 func (g *recordingGH) Run(_ context.Context, _ string, args ...string) ([]byte, error) {
@@ -41,6 +44,9 @@ func (g *recordingGH) Run(_ context.Context, _ string, args ...string) ([]byte, 
 	}
 	if len(args) > 1 && args[0] == "api" && strings.Contains(args[1], "/teams/") {
 		return []byte(cmp.Or(g.members, "[]")), nil
+	}
+	if len(args) > 1 && args[0] == "api" && args[1] == "graphql" && g.graphql != "" {
+		return []byte(g.graphql), nil
 	}
 	if len(args) > 1 && args[0] == "api" && strings.Contains(args[1], "/files?") {
 		out := []map[string]string{}
@@ -237,10 +243,15 @@ func TestThePRIsFollowedFromCIToMerge(t *testing.T) {
 		t.Errorf("GitHub not showing the merge yet: waits %v, open %+v", got, open)
 	}
 
-	r.apply(openPR(func(s *pr.Status) { approved(s); s.State, s.MergedAt = pr.Merged, at.Add(2*time.Hour) }))
+	r.apply(openPR(func(s *pr.Status) {
+		approved(s)
+		s.State, s.MergedAt, s.MergeSHA = pr.Merged, at.Add(2*time.Hour), "m3rge"
+	}))
 	if got := r.waits(); got != nil {
 		t.Errorf("waits once merged = %v", got)
 	}
+	wantDeploys(t, r.store, r.task.ID, store.Deploy{Attempt: 1, Repo: "hopper", Kind: store.DeployMerge, SHA: "m3rge",
+		Ref: "https://github.com/column/hopper/pull/7", At: at.Add(2 * time.Hour)})
 	takeRetro(t, r.store, r.flow, r.task.ID, nil)
 	c := payloadOf[request.Close](t, r.only(store.RequestClose))
 	wantComment := "Merged in https://github.com/column/hopper/pull/7.\n\nFixed the thing.\n\nDone:\n- Fixed it\n- Tested it"
@@ -265,7 +276,7 @@ func TestAMergeWithRolloutLeftWaitsForDone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	merged := openPR(func(s *pr.Status) { s.State = pr.Merged })
+	merged := openPR(func(s *pr.Status) { s.State, s.MergeSHA = pr.Merged, "m3rge" })
 	r.apply(merged)
 	if got := r.task0(r.task.ID); got.Stage != store.StageRollout {
 		t.Fatalf("stage = %s, want rollout", got.Stage)
@@ -273,6 +284,7 @@ func TestAMergeWithRolloutLeftWaitsForDone(t *testing.T) {
 	if open := r.open(); len(open) != 0 {
 		t.Errorf("open = %+v, want no close card in rollout", open)
 	}
+	wantDeploys(t, r.store, r.task.ID)
 	msgs, err := r.store.ListMessages(r.ctx, store.MessageFilter{TaskID: r.task.ID, Kind: MessageRollout})
 	if err != nil || len(msgs) != 1 || !strings.Contains(msgs[0].Body, "rollout is left: open todos (Apply the WAF rules)") {
 		t.Fatalf("rollout messages = %+v, %v", msgs, err)
@@ -298,7 +310,10 @@ func TestAMergeWithRolloutLeftWaitsForDone(t *testing.T) {
 	if got := r.task0(r.task.ID); got.Stage != store.StagePR {
 		t.Errorf("stage after done = %s, want pr", got.Stage)
 	}
+	rollout := store.Deploy{Attempt: 1, Repo: "hopper", Kind: store.DeployRollout, SHA: "m3rge", Ref: "https://github.com/column/hopper/pull/7"}
+	wantDeploys(t, r.store, r.task.ID, rollout)
 	r.apply(merged)
+	wantDeploys(t, r.store, r.task.ID, rollout)
 	takeRetro(t, r.store, r.flow, r.task.ID, nil)
 	if c := payloadOf[request.Close](t, r.only(store.RequestClose)); c.PR.Number != 7 {
 		t.Errorf("close card = %+v", c)
@@ -804,5 +819,118 @@ func TestAnOpenReviewersCardTakesUpTheReviewTeam(t *testing.T) {
 	}
 	if reads != 1 {
 		t.Errorf("the team was read %d times, want once", reads)
+	}
+}
+
+// TestAPRRepoWithADeployCommandRollsOutAtTheMerge: merging does not deploy
+// it, so the merge goes to rollout naming the command, and the coder's
+// hopper done records the rollout as the deploy.
+func TestAPRRepoWithADeployCommandRollsOutAtTheMerge(t *testing.T) {
+	t.Parallel()
+	r := newPRRig(t, "reviewers: skip, land_command: make land, deploy_command: make deploy-app")
+	merged := openPR(func(s *pr.Status) { s.State, s.MergeSHA = pr.Merged, "m3rge" })
+	r.apply(merged)
+	if got := r.task0(r.task.ID); got.Stage != store.StageRollout {
+		t.Fatalf("stage = %s, want rollout", got.Stage)
+	}
+	msgs, err := r.store.ListMessages(r.ctx, store.MessageFilter{TaskID: r.task.ID, Kind: MessageRollout})
+	if err != nil || len(msgs) != 1 || !strings.Contains(msgs[0].Body, "`make deploy-app`") {
+		t.Fatalf("rollout messages = %+v, %v", msgs, err)
+	}
+	wantDeploys(t, r.store, r.task.ID)
+	if _, err := r.flow.Done(r.ctx, r.sessionOf(r.task.ID), "Deployed the app."); err != nil {
+		t.Fatal(err)
+	}
+	wantDeploys(t, r.store, r.task.ID, store.Deploy{Attempt: 1, Repo: "hopper", Kind: store.DeployRollout, SHA: "m3rge", Ref: "https://github.com/column/hopper/pull/7"})
+}
+
+// TestAShippedPRsFixIsTheNextAttemptWithItsOwnPR: a merged PR's task goes
+// back to coding as attempt 2, which sets the merged PR aside. GitHub still
+// lists that PR for the branch; it ships nothing for attempt 2, whose own
+// PR's merge is its deploy.
+func TestAShippedPRsFixIsTheNextAttemptWithItsOwnPR(t *testing.T) {
+	t.Parallel()
+	r := newPRRig(t, "reviewers: skip")
+	sess := r.sessionOf(r.task.ID)
+	first := openPR(func(s *pr.Status) { s.State, s.MergeSHA = pr.Merged, "m3rge" })
+	r.apply(first)
+	if _, err := r.flow.ReadyFor(r.ctx, ReadyCall{SessionID: sess, Stage: request.StageMerge, Summary: "x"}); err == nil {
+		t.Error("ready merge on a merged PR")
+	}
+	if _, err := r.flow.ReadyFor(r.ctx, ReadyCall{SessionID: sess, Stage: request.StageCoding}); err != nil {
+		t.Fatalf("ready coding after the merge shipped: %v", err)
+	}
+	tk := r.task0(r.task.ID)
+	if tk.ShipAttempt != 2 || tk.PRURL != "" || tk.Stage != store.StageCoding {
+		t.Fatalf("after ready coding: attempt %d, pr %q, stage %s", tk.ShipAttempt, tk.PRURL, tk.Stage)
+	}
+	if _, err := r.store.GetPR(r.ctx, r.task.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("the merged PR is still the task's: %v", err)
+	}
+	r.setStage(r.task.ID, store.StagePR)
+	r.apply(first)
+	if _, err := r.store.GetPR(r.ctx, r.task.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("the last attempt's PR was taken up again: %v", err)
+	}
+	if v, err := r.flow.TaskView(r.ctx, *r.task0(r.task.ID)); err != nil || v.Step != task.StepShipping {
+		t.Errorf("attempt 2 with only the old PR: step %q, %v", v.Step, err)
+	}
+	second := openPR(func(s *pr.Status) {
+		s.Number, s.URL, s.HeadSHA = 8, "https://github.com/column/hopper/pull/8", "def"
+		s.State, s.MergeSHA = pr.Merged, "f1x"
+	})
+	r.apply(second)
+	wantDeploys(t, r.store, r.task.ID,
+		store.Deploy{Attempt: 1, Repo: "hopper", Kind: store.DeployMerge, SHA: "m3rge", Ref: "https://github.com/column/hopper/pull/7"},
+		store.Deploy{Attempt: 2, Repo: "hopper", Kind: store.DeployMerge, SHA: "f1x", Ref: "https://github.com/column/hopper/pull/8"})
+}
+
+// TestARolloutFromBeforeTheUpgradeReadsItsMergeCommit: a PR merged before
+// hopper stored merge commits has none; hopper done reads it from GitHub
+// before it records the rollout, and refuses while GitHub won't say.
+func TestARolloutFromBeforeTheUpgradeReadsItsMergeCommit(t *testing.T) {
+	t.Parallel()
+	r := newPRRig(t, "reviewers: skip")
+	sess := r.sessionOf(r.task.ID)
+	todo, err := r.flow.AddTodo(r.ctx, sess, "Apply the WAF rules", store.TodoNotStarted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.apply(openPR(func(s *pr.Status) { s.State = pr.Merged }))
+	if _, err := r.flow.FinishTodo(r.ctx, sess, todo.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	r.gh.fail = "graphql"
+	if _, err := r.flow.Done(r.ctx, sess, "Applied."); !errors.Is(err, validate.ErrInvalid) {
+		t.Fatalf("done with GitHub failing: %v", err)
+	}
+	wantDeploys(t, r.store, r.task.ID)
+	r.gh.fail = ""
+	r.gh.graphql = `{"data":{"p0":{"pullRequest":{"number":7,"url":"https://github.com/column/hopper/pull/7","state":"MERGED",` +
+		`"headRefOid":"abc","mergedAt":"2026-12-09T12:00:00Z","mergeCommit":{"oid":"0ld"},"commits":{"nodes":[]}}}}}`
+	if _, err := r.flow.Done(r.ctx, sess, "Applied."); err != nil {
+		t.Fatal(err)
+	}
+	wantDeploys(t, r.store, r.task.ID, store.Deploy{Attempt: 1, Repo: "hopper", Kind: store.DeployRollout, SHA: "0ld", Ref: "https://github.com/column/hopper/pull/7"})
+}
+
+// TestTheRolloutNamesTheDeployBesideOtherWork: open todos and terraform
+// don't hide the repo's deploy command from the rollout message.
+func TestTheRolloutNamesTheDeployBesideOtherWork(t *testing.T) {
+	t.Parallel()
+	r := newPRRig(t, "reviewers: skip, land_command: make land, deploy_command: make deploy-app")
+	if _, err := r.flow.AddTodo(r.ctx, r.sessionOf(r.task.ID), "Apply the WAF rules", store.TodoNotStarted); err != nil {
+		t.Fatal(err)
+	}
+	r.gh.files = []string{"infra/terraform/waf/main.tf"}
+	r.apply(openPR(func(s *pr.Status) { s.State = pr.Merged }))
+	msgs, err := r.store.ListMessages(r.ctx, store.MessageFilter{TaskID: r.task.ID, Kind: MessageRollout})
+	if err != nil || len(msgs) != 1 {
+		t.Fatalf("rollout messages = %+v, %v", msgs, err)
+	}
+	for _, want := range []string{"open todos (Apply the WAF rules)", "infra/terraform/waf/main.tf", "`make deploy-app`"} {
+		if !strings.Contains(msgs[0].Body, want) {
+			t.Errorf("rollout message lacks %q:\n%s", want, msgs[0].Body)
+		}
 	}
 }

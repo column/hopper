@@ -17,6 +17,7 @@ import (
 	"github.com/column/hopper/internal/plan"
 	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/store"
+	"github.com/column/hopper/internal/task"
 	"github.com/column/hopper/internal/validate"
 	"github.com/column/hopper/internal/worktree"
 )
@@ -977,17 +978,12 @@ func (s *Service) answerPlanFiling(ctx context.Context, taskID string, option in
 }
 
 // planTicketsState splits the tickets under the plan into those still open
-// and those that ended, landed or dropped: its recorded tickets, finished in
-// Linear or whose task settled, and every child task (landed, merged or
-// closed).
+// and those that ended, done or dropped: every child task by its step, and
+// each recorded ticket with no task by its state in Linear.
 func (s *Service) planTicketsState(ctx context.Context, t store.Task, p *store.Plan) (open, ended []string, err error) {
 	children, err := s.planChildren(ctx, t)
 	if err != nil {
 		return nil, nil, err
-	}
-	merged := map[string]bool{}
-	for _, c := range children {
-		merged[c.task.ID] = c.pr != nil && c.pr.State == store.PRMerged
 	}
 	finished := map[string]bool{}
 	for _, ft := range p.Filed {
@@ -995,8 +991,7 @@ func (s *Service) planTicketsState(ctx context.Context, t store.Task, p *store.P
 	}
 	for _, c := range children {
 		id := cmp.Or(c.task.Ticket, c.task.ID)
-		// Linear may call a ticket done at merge, before its rollout.
-		if settled(c.task, merged) || finished[c.task.Ticket] && c.task.Stage != store.StageRollout {
+		if c.step == task.StepDone {
 			ended = append(ended, id)
 		} else {
 			open = append(open, id)
@@ -1046,12 +1041,6 @@ func finishedType(stateType string) string {
 	return ""
 }
 
-// settled reports whether a task's work is over: landed, merged with no
-// rollout left, or closed.
-func settled(t store.Task, merged map[string]bool) bool {
-	return t.Stage == store.StageLanded || t.Stage == store.StageClosed || merged[t.ID] && t.Stage != store.StageRollout
-}
-
 // childrenInLinear is every ticket under the plan's ticket in Linear. read
 // is false when Linear was read too recently to read again.
 func (s *Service) childrenInLinear(ctx context.Context, t store.Task) (children []linear.Child, read bool, err error) {
@@ -1094,6 +1083,14 @@ type PlanView struct {
 	RetroDocID  string                 `json:"retro_doc_id,omitempty"`
 	// Decided is what hopper decided for Ben on the plan, newest first.
 	Decided []Decided `json:"decided"`
+	// Steps counts the tickets at each step, in step order.
+	Steps []StepCount `json:"steps"`
+}
+
+// StepCount is how many of a plan's tickets are at Step.
+type StepCount struct {
+	Step  task.Step `json:"step"`
+	Count int       `json:"count"`
 }
 
 // PlanTicketView is a ticket under the plan: one it filed, or one filed
@@ -1118,6 +1115,9 @@ type PlanTicketView struct {
 	Finished   string   `json:"finished,omitempty"`
 	// PauseReason is set while the ticket's task is paused.
 	PauseReason string `json:"pause_reason,omitempty"`
+	// Step is its task's step; a ticket with no task is todo, or done once
+	// Linear has it finished.
+	Step task.Step `json:"step"`
 }
 
 // PlanView reads the plan's row, its changelog and the tasks under its
@@ -1153,7 +1153,7 @@ func (s *Service) PlanView(ctx context.Context, t store.Task) (*PlanView, error)
 		}
 		tv := &v.Tickets[i]
 		tv.TaskID, tv.Stage, tv.PRURL, tv.LandedSHA, tv.Closed = c.task.ID, string(c.task.Stage), c.task.PRURL, c.task.LandedSHA, !c.task.ClosedAt.IsZero()
-		tv.PauseReason = c.task.PauseReason
+		tv.PauseReason, tv.Step = c.task.PauseReason, c.step
 		if c.pr != nil {
 			tv.PRURL, tv.PRNumber, tv.PRState = c.pr.URL, c.pr.Number, string(c.pr.State)
 		}
@@ -1161,6 +1161,15 @@ func (s *Service) PlanView(ctx context.Context, t store.Task) (*PlanView, error)
 			tv.Title = c.task.Title
 		}
 	}
+	for i := range v.Tickets {
+		if v.Tickets[i].TaskID == "" {
+			v.Tickets[i].Step = task.StepTodo
+			if v.Tickets[i].Finished != "" {
+				v.Tickets[i].Step = task.StepDone
+			}
+		}
+	}
+	v.Steps = stepCounts(v.Tickets)
 	for i := range v.Tickets {
 		v.Tickets[i].Blocks = []string{}
 		for _, other := range v.Tickets {
@@ -1175,7 +1184,26 @@ func (s *Service) PlanView(ctx context.Context, t store.Task) (*PlanView, error)
 type planChild struct {
 	task      store.Task
 	pr        *store.PR
+	step      task.Step
 	blockedBy []string
+}
+
+// stepCounts counts tickets by step, in step order, leaving out steps no
+// ticket is at.
+func stepCounts(tickets []PlanTicketView) []StepCount {
+	counts := []StepCount{}
+	for _, st := range task.Steps {
+		n := 0
+		for _, tv := range tickets {
+			if tv.Step == st {
+				n++
+			}
+		}
+		if n > 0 {
+			counts = append(counts, StepCount{Step: st, Count: n})
+		}
+	}
+	return counts
 }
 
 // planChildren are the tasks under the plan's ticket, closed ones too, with
@@ -1194,12 +1222,16 @@ func (s *Service) planChildren(ctx context.Context, t store.Task) ([]planChild, 
 	if err != nil {
 		return nil, err
 	}
+	deploys, err := s.store.ListDeploys(ctx, "")
+	if err != nil {
+		return nil, err
+	}
 	var children []planChild
 	for _, tk := range tasks {
 		if tk.ParentID != parentID || tk.ID == t.ID {
 			continue
 		}
-		c := planChild{task: tk}
+		c := planChild{task: tk, step: stepOf(tk, deploys)}
 		if p, ok := prs[tk.ID]; ok {
 			c.pr = &p
 		}

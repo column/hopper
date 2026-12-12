@@ -7,7 +7,7 @@ import { type Decided, type Doc, type PlanSuggestion, type PlanTicket, type Plan
 import { keys } from "~/api/queries";
 import { ErrorText } from "~/components/requests/common";
 import { age } from "~/lib/time";
-import { decidedCard, decidedWhere, suggestionHeading, suggestionState, ticketCounts, ticketStatus, verdictLabel } from "./plan";
+import { decidedCard, decidedWhere, stepCounts, suggestionHeading, suggestionState, ticketLine, ticketStatus, verdictLabel } from "./plan";
 
 const toneText = { plain: "text-muted-foreground", good: "text-green-700 dark:text-green-400", warn: "text-amber-700 dark:text-amber-400", bad: "text-red-600" };
 
@@ -33,7 +33,7 @@ export function Plan({ taskId, plan, docs, now, open }: { taskId: string; plan: 
       {plan.filing_error && <ErrorText className="mt-0">Filing failed: {plan.filing_error}</ErrorText>}
       {plan.tickets.length > 0 && (
         <div>
-          <h3 className="mb-1.5 text-meta text-muted-foreground">Tickets · {ticketCounts(plan.tickets)}</h3>
+          <h3 className="mb-1.5 text-meta text-muted-foreground">Tickets · {stepCounts(plan.steps)}</h3>
           <ul className="grid gap-2.5 text-note">
             {plan.tickets.map((t) => (
               <Ticket key={t.identifier} t={t} />
@@ -154,10 +154,10 @@ function Ticket({ t }: { t: PlanTicket }) {
         <span className="min-w-0 truncate">{t.title}</span>
         {t.pr_url ? (
           <a href={t.pr_url} target="_blank" rel="noreferrer" className={cn("ml-auto shrink-0 text-meta", toneText[status.tone])}>
-            {status.label}
+            {ticketLine(t)}
           </a>
         ) : (
-          <span className={cn("ml-auto shrink-0 text-meta", toneText[status.tone])}>{status.label}</span>
+          <span className={cn("ml-auto shrink-0 text-meta", toneText[status.tone])}>{ticketLine(t)}</span>
         )}
       </div>
       {order.length > 0 && <p className="text-meta text-muted-foreground">{order.join(" · ")}</p>}

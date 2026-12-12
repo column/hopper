@@ -38,15 +38,34 @@ export interface Row {
   // opening_since is when the task moved to the pr stage, while its PR is not
   // open yet.
   opening_since?: string;
-  // A task whose repo lands on main: the commit it landed as, and when it
-  // was deployed.
+  // A task whose repo lands on main: the commit it landed as.
   landed_sha?: string;
-  deployed_at?: string;
+  // step is where a ticket is on its path; a plan or chat has none.
+  step?: Step;
+  // ship_attempt counts the times its work set out to ship, and deploys are
+  // where each attempt ended, oldest first.
+  ship_attempt?: number;
+  deploys?: Deploy[];
   settings?: TaskSettings;
   // A paused ticket of a plan: when and why. It stops at the end of its
   // turn, keeps its worktree, and waits to be resumed.
   paused_at?: string;
   pause_reason?: string;
+}
+
+// Step is where a ticket is on its one path.
+export type Step = "todo" | "coding" | "shipping" | "validating" | "done";
+
+// Deploy is where a ship attempt of a task ended: kind is deploy, land,
+// merge, release or rollout; sha the commit that went live.
+export interface Deploy {
+  id: string;
+  attempt: number;
+  kind: string;
+  sha?: string;
+  ref?: string;
+  at: string;
+  note?: string;
 }
 
 // PRView is the task's PR as the GitHub watcher last read it, and what the
@@ -228,6 +247,8 @@ export interface PlanView {
   retro_doc_id?: string;
   // decided is what hopper decided for Ben on the plan, newest first.
   decided?: Decided[];
+  // steps counts the tickets at each step, in step order.
+  steps?: { step: Step; count: number }[];
 }
 
 // Decided is one thing hopper decided for Ben on a plan: a card of the plan
@@ -295,6 +316,7 @@ export interface PlanTicket {
   // Linear has it finished.
   finished?: string;
   pause_reason?: string;
+  step?: Step;
 }
 
 // Said is one entry of a chat's thread: a message Ben sent, queued until the

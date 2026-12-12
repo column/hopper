@@ -256,6 +256,7 @@ func TestThePlannerHearsOfEachTicketThatLands(t *testing.T) {
 		t.Fatalf("told of a landing before one: %+v", landed)
 	}
 	l.setStage(schema.ID, store.StageLanded)
+	shipTask(t, l.store, schema.ID)
 	l.pollPlans()
 	l.pollPlans()
 	landed := l.pending(l.plan.ID, MessagePlanLanded)
@@ -625,6 +626,7 @@ func TestTheRetroWaitsOnBensDecisionsAndANewTicketCallsItOff(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		shipTask(t, l.store, c.ID)
 	}
 	l.pollPlans()
 	if retro := l.pending(l.plan.ID, MessagePlanRetro); len(retro) != 0 {

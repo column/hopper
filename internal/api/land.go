@@ -19,7 +19,11 @@ func (srv *Server) taskLanded(ctx context.Context, params json.RawMessage) (any,
 	if err := required("commit", p.Commit); err != nil {
 		return nil, err
 	}
-	return srv.flow.Landed(ctx, p.SessionID, p.Commit)
+	t, err := srv.flow.Landed(ctx, p.SessionID, p.Commit)
+	if err != nil {
+		return nil, err
+	}
+	return srv.flow.ShippedOf(ctx, t.ID)
 }
 
 func (srv *Server) taskDeployed(ctx context.Context, params json.RawMessage) (any, error) {
@@ -32,7 +36,11 @@ func (srv *Server) taskDeployed(ctx context.Context, params json.RawMessage) (an
 	if err := required("session_id", p.SessionID); err != nil {
 		return nil, err
 	}
-	return srv.flow.Deployed(ctx, p.SessionID)
+	t, err := srv.flow.Deployed(ctx, p.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	return srv.flow.ShippedOf(ctx, t.ID)
 }
 
 func (srv *Server) taskLandCheck(ctx context.Context, params json.RawMessage) (any, error) {

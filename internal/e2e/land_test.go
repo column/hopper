@@ -55,11 +55,24 @@ hopper deployed`, land, deploy)}},
 
 type landDetail struct {
 	Task struct {
-		Stage      string   `json:"stage"`
-		LandedSHA  string   `json:"landed_sha"`
-		DeployedAt string   `json:"deployed_at"`
-		Requests   []prCard `json:"requests"`
+		Stage     string `json:"stage"`
+		Step      string `json:"step"`
+		LandedSHA string `json:"landed_sha"`
+		Deploys   []struct {
+			Attempt int    `json:"attempt"`
+			Kind    string `json:"kind"`
+			SHA     string `json:"sha"`
+		} `json:"deploys"`
+		Requests []prCard `json:"requests"`
 	} `json:"task"`
+}
+
+// deployedAs reports whether the task is landed as sha, with that commit
+// recorded as attempt 1's deploy.
+func (d landDetail) deployedAs(sha string) bool {
+	t := d.Task
+	return t.Stage == "landed" && t.Step == "done" && t.LandedSHA == sha && len(t.Deploys) == 1 &&
+		t.Deploys[0].Attempt == 1 && t.Deploys[0].Kind == "deploy" && t.Deploys[0].SHA == sha
 }
 
 // TestApproveLandsOnMain takes a ticket in a repo that lands on main from
@@ -108,7 +121,7 @@ github: {poll: 250ms}
 	sha := origin.Head(origin.Bare, "refs/heads/main")
 	var detail landDetail
 	d.http("GET", "/v1/tasks/"+task, nil, &detail)
-	if detail.Task.Stage != "landed" || detail.Task.LandedSHA != sha || detail.Task.DeployedAt == "" {
+	if !detail.deployedAs(sha) {
 		t.Errorf("task = %+v, want landed as %s and deployed", detail.Task, sha)
 	}
 	if got := d.readFile(landed); got != "ENG-2: Rename x\n" {
@@ -195,7 +208,7 @@ github: {poll: 250ms}
 	sha := origin.Head(origin.Bare, "refs/heads/main")
 	var detail landDetail
 	d.http("GET", "/v1/tasks/"+task, nil, &detail)
-	if detail.Task.Stage != "landed" || detail.Task.LandedSHA != sha || detail.Task.DeployedAt == "" {
+	if !detail.deployedAs(sha) {
 		t.Errorf("task = %+v, want landed as %s and deployed", detail.Task, sha)
 	}
 	if got := d.readFile(deployed); got != sha+"\n" {

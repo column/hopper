@@ -37,6 +37,10 @@ func (s *Service) Done(ctx context.Context, sessionID, summary string) (*DoneRes
 	if err != nil {
 		return nil, fmt.Errorf("encode done card: %w", err)
 	}
+	merged, err := s.rolloutPR(ctx, *t)
+	if err != nil {
+		return nil, err
+	}
 	var raised *store.Request
 	rolledOut := false
 	err = s.store.InTx(ctx, func(tx store.Tx) error {
@@ -51,6 +55,9 @@ func (s *Service) Done(ctx context.Context, sessionID, summary string) (*DoneRes
 			// The merged PR's close card, with the retro before it, comes at
 			// the next look at the PR, as for a merge with nothing left.
 			rolledOut = true
+			if err := s.recordDeploy(ctx, tx, rolloutDeploy(*cur, s.prRepo(*cur), merged)); err != nil {
+				return err
+			}
 			return toStage(ctx, tx, t.ID, store.StagePR)
 		}
 		if err := cancelDoneCards(ctx, tx, t.ID); err != nil {

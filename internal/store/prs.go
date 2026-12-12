@@ -18,7 +18,12 @@ const (
 	PRClosed PRState = "closed"
 )
 
-const EventPRUpdated EventType = "pr.updated"
+const (
+	EventPRUpdated EventType = "pr.updated"
+	// EventPRForgotten is a task's merged PR set aside, as its next ship
+	// attempt opens one of its own.
+	EventPRForgotten EventType = "pr.forgotten"
+)
 
 // PRReview is a reviewer's last approving or change-requesting review of a
 // PR; State is GitHub's, APPROVED or CHANGES_REQUESTED.
@@ -45,7 +50,10 @@ type PR struct {
 	Failing         []string        `json:"failing"`
 	RebaseHead      string          `json:"rebase_head,omitempty"`
 	ReviewbotRounds ReviewbotRounds `json:"reviewbot_rounds,omitzero"`
-	CheckedAt       time.Time       `json:"checked_at"`
+	// MergeSHA and MergedAt are the merge commit and time of a merged PR.
+	MergeSHA  string    `json:"merge_sha,omitempty"`
+	MergedAt  time.Time `json:"merged_at,omitzero"`
+	CheckedAt time.Time `json:"checked_at"`
 }
 
 // ReviewbotRounds are the heads reviewbot requested changes on since it last
@@ -63,10 +71,11 @@ func (r ReviewbotRounds) equal(o ReviewbotRounds) bool {
 func (p PR) same(o PR) bool {
 	return p.Number == o.Number && p.URL == o.URL && p.HeadSHA == o.HeadSHA && p.State == o.State && p.CI == o.CI &&
 		p.Mergeable == o.Mergeable && p.Review == o.Review && slices.Equal(p.Reviewers, o.Reviewers) && slices.Equal(p.Reviews, o.Reviews) &&
-		slices.Equal(p.Failing, o.Failing) && p.RebaseHead == o.RebaseHead && p.ReviewbotRounds.equal(o.ReviewbotRounds)
+		slices.Equal(p.Failing, o.Failing) && p.RebaseHead == o.RebaseHead && p.ReviewbotRounds.equal(o.ReviewbotRounds) &&
+		p.MergeSHA == o.MergeSHA && p.MergedAt.Equal(o.MergedAt)
 }
 
-const prColumns = `task_id, number, url, head_sha, state, ci, mergeable, review, reviewers, reviews, failing, rebase_head, checked_at, reviewbot_rounds`
+const prColumns = `task_id, number, url, head_sha, state, ci, mergeable, review, reviewers, reviews, failing, rebase_head, checked_at, reviewbot_rounds, merge_sha, merged_at`
 
 func (s *Store) GetPR(ctx context.Context, taskID string) (*PR, error) {
 	return getPR(ctx, s.db, taskID)
@@ -149,6 +158,7 @@ func (tx Tx) SavePR(ctx context.Context, p PR) (bool, error) {
 		p.Failing = []string{}
 	}
 	p.CheckedAt = storedTime(tx.now)
+	p.MergedAt = storedTime(p.MergedAt)
 	prev, err := tx.GetPR(ctx, p.TaskID)
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return false, err
@@ -171,7 +181,7 @@ func (tx Tx) SavePR(ctx context.Context, p PR) (bool, error) {
 	}
 	_, err = tx.tx.ExecContext(ctx, `
 INSERT INTO pr (`+prColumns+`)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (task_id) DO UPDATE SET
     number = excluded.number,
     url = excluded.url,
@@ -185,9 +195,11 @@ ON CONFLICT (task_id) DO UPDATE SET
     failing = excluded.failing,
     rebase_head = excluded.rebase_head,
     checked_at = excluded.checked_at,
-    reviewbot_rounds = excluded.reviewbot_rounds`,
+    reviewbot_rounds = excluded.reviewbot_rounds,
+    merge_sha = excluded.merge_sha,
+    merged_at = excluded.merged_at`,
 		p.TaskID, p.Number, p.URL, p.HeadSHA, p.State, p.CI, p.Mergeable, p.Review, string(reviewers), string(reviews), string(failing),
-		p.RebaseHead, formatTime(p.CheckedAt), string(rounds))
+		p.RebaseHead, formatTime(p.CheckedAt), string(rounds), p.MergeSHA, formatTime(p.MergedAt))
 	if err != nil {
 		return false, fmt.Errorf("save pr of %s: %w", p.TaskID, err)
 	}
@@ -195,6 +207,19 @@ ON CONFLICT (task_id) DO UPDATE SET
 		return false, nil
 	}
 	return true, appendJSONEvent(ctx, tx.tx, tx.now, p.TaskID, EventPRUpdated, &p)
+}
+
+// ForgetPR removes the task's PR record, with a pr.forgotten event naming
+// it, so the watcher looks for its next PR.
+func (tx Tx) ForgetPR(ctx context.Context, taskID string) error {
+	p, err := tx.GetPR(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.tx.ExecContext(ctx, `DELETE FROM pr WHERE task_id = ?`, taskID); err != nil {
+		return fmt.Errorf("forget pr of %s: %w", taskID, err)
+	}
+	return appendJSONEvent(ctx, tx.tx, tx.now, taskID, EventPRForgotten, p)
 }
 
 func getPR(ctx context.Context, q querier, taskID string) (*PR, error) {
@@ -216,9 +241,10 @@ func scanPR(row rowScanner) (*PR, error) {
 	var (
 		p                                              PR
 		reviewers, reviews, failing, checkedAt, rounds string
+		mergedAt                                       string
 	)
 	err := row.Scan(&p.TaskID, &p.Number, &p.URL, &p.HeadSHA, &p.State, &p.CI, &p.Mergeable, &p.Review,
-		&reviewers, &reviews, &failing, &p.RebaseHead, &checkedAt, &rounds)
+		&reviewers, &reviews, &failing, &p.RebaseHead, &checkedAt, &rounds, &p.MergeSHA, &mergedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
@@ -239,6 +265,9 @@ func scanPR(row rowScanner) (*PR, error) {
 	}
 	if p.CheckedAt, err = parseTime(checkedAt); err != nil {
 		return nil, fmt.Errorf("pr of %s checked_at: %w", p.TaskID, err)
+	}
+	if p.MergedAt, err = parseTime(mergedAt); err != nil {
+		return nil, fmt.Errorf("pr of %s merged_at: %w", p.TaskID, err)
 	}
 	return &p, nil
 }

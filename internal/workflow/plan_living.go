@@ -573,7 +573,7 @@ func (s *Service) PauseChild(ctx context.Context, c PauseCall) (*PauseResult, er
 	if child.Paused() {
 		return nil, validate.Errorf("%s is paused already: %s", child.Ticket, child.PauseReason)
 	}
-	if settled(*child, nil) || child.Stage == store.StageLanding {
+	if child.Stage == store.StageLanded || child.Stage == store.StageClosed || child.Stage == store.StageLanding {
 		return nil, validate.Errorf("%s is %s; there is no work left to pause", child.Ticket, child.Stage)
 	}
 	who, err := s.pauser(ctx, c, pl.ID)

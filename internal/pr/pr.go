@@ -96,6 +96,8 @@ type Status struct {
 	CodeOwners []string  `json:"code_owners,omitempty"`
 	Reviews    []Review  `json:"reviews,omitempty"`
 	MergedAt   time.Time `json:"merged_at,omitzero"`
+	// MergeSHA is a merged PR's merge commit.
+	MergeSHA string `json:"merge_sha,omitempty"`
 	// Comments are what people and bots other than the PR's author wrote on
 	// it, oldest first.
 	Comments []Comment `json:"comments,omitempty"`

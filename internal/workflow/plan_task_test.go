@@ -196,6 +196,7 @@ func TestAPlanMovesFromShapingThroughFilingToDone(t *testing.T) {
 	if _, err := r.store.UpdateTask(r.ctx, schema.ID, func(t *store.Task) error { t.Stage = store.StageLanded; return nil }); err != nil {
 		t.Fatal(err)
 	}
+	shipTask(t, r.store, schema.ID)
 	fake.SetState(view.Tickets[1].Identifier, "Canceled")
 	r.pollPlans()
 	if st := r.task(p.ID).Stage; st != store.StageImplementing {
@@ -413,9 +414,11 @@ func TestAPlanWithEveryKnownTaskLandedWaitsOnAChildOnlyLinearHas(t *testing.T) {
 	parent := parents[slices.IndexFunc(parents, func(pa store.Parent) bool { return pa.Ticket == p.Ticket })]
 	view, _ := r.flow.PlanView(r.ctx, *r.task(p.ID))
 	for _, tv := range view.Tickets {
-		if _, err := r.store.CreateTask(r.ctx, store.Task{Ticket: tv.Identifier, Title: tv.Title, ParentID: parent.ID, Stage: store.StageLanded}); err != nil {
+		child, err := r.store.CreateTask(r.ctx, store.Task{Ticket: tv.Identifier, Title: tv.Title, ParentID: parent.ID, Stage: store.StageLanded})
+		if err != nil {
 			t.Fatal(err)
 		}
+		shipTask(t, r.store, child.ID)
 	}
 	fake.AddIssue(fakelinear.Issue{Identifier: "ENG-50", Title: "Extra", State: "Backlog", Parent: p.Ticket})
 

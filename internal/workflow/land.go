@@ -168,6 +168,11 @@ func (s *Service) Landed(ctx context.Context, sessionID, rev string) (*store.Tas
 		if repo.DeployCommand != "" {
 			return nil
 		}
+		if err := s.recordDeploy(ctx, tx, store.Deploy{
+			TaskID: t.ID, Repo: repo.Name, Kind: store.DeployLand, SHA: sha, Ref: commitURL(repo, sha),
+		}); err != nil {
+			return err
+		}
 		return closeCard(ctx, tx)
 	})
 	if err != nil {
@@ -221,7 +226,8 @@ func (s *Service) checkApproval(ctx context.Context, t store.Task, want request.
 }
 
 // Deployed records that the coder ran the repo's deploy command after
-// landing, which ends the work: Ben's close card is raised.
+// landing, which ends the work: the deploy is recorded and Ben's close card
+// is raised.
 func (s *Service) Deployed(ctx context.Context, sessionID string) (*store.Task, error) {
 	t, repo, err := s.landingTask(ctx, sessionID, "deployed")
 	if err != nil {
@@ -232,26 +238,24 @@ func (s *Service) Deployed(ctx context.Context, sessionID string) (*store.Task, 
 		return nil, validate.Errorf("repo %s has no deploy command; hopper landed was the last step", repo.Name)
 	case t.Stage != store.StageLanded:
 		return nil, validate.Errorf("%s is in stage %s; run hopper landed first", t.ID, t.Stage)
-	case !t.DeployedAt.IsZero():
-		return t, nil
+	}
+	if deployed, err := s.hasDeploy(ctx, *t); err != nil || deployed {
+		return t, err
 	}
 	closeCard, err := s.landedCloseCard(ctx, *t, repo, t.LandedSHA, true)
 	if err != nil {
 		return nil, err
 	}
-	var deployed *store.Task
 	err = s.store.InTx(ctx, func(tx store.Tx) error {
 		cur, err := tx.GetTask(ctx, t.ID)
 		if err != nil {
 			return err
 		}
-		if cur.Stage != store.StageLanded || !cur.DeployedAt.IsZero() {
+		if cur.Stage != store.StageLanded || cur.ShipAttempt != t.ShipAttempt || cur.LandedSHA != t.LandedSHA {
 			return validate.Errorf("%s moved on meanwhile", t.ID)
 		}
-		now := s.now()
-		if deployed, err = tx.UpdateTask(ctx, t.ID, func(t *store.Task) error {
-			t.DeployedAt = now
-			return nil
+		if err := s.recordDeploy(ctx, tx, store.Deploy{
+			TaskID: t.ID, Repo: repo.Name, Kind: store.DeployDeploy, SHA: t.LandedSHA, Ref: commitURL(repo, t.LandedSHA),
 		}); err != nil {
 			return err
 		}
@@ -261,7 +265,7 @@ func (s *Service) Deployed(ctx context.Context, sessionID string) (*store.Task, 
 		return nil, err
 	}
 	slog.Info("task deployed", "task", t.ID, "sha", t.LandedSHA)
-	return deployed, nil
+	return t, nil
 }
 
 // landingTask is the task of the coder session id, whose repo can land on main.
@@ -291,13 +295,10 @@ func (s *Service) landedCloseCard(ctx context.Context, t store.Task, repo config
 	if err != nil {
 		return nil, err
 	}
-	landed := request.Landed{SHA: sha, Deployed: deployed && repo.DeployCommand != ""}
-	if repo.GitHub != "" {
-		landed.URL = "https://github.com/" + repo.GitHub + "/commit/" + sha
-	}
+	landed := request.Landed{SHA: sha, Deployed: deployed && repo.DeployCommand != "", URL: commitURL(repo, sha)}
 	card := request.Close{Landed: &landed, Ticket: t.Ticket, Key: "close:landed:" + sha,
 		Comment: landedComment(landed, b), CloseState: s.config().Linear.CloseState}
-	step, err := s.closeAfterRetro(ctx, t, &card)
+	step, err := s.afterDeploy(ctx, t, &card)
 	if err != nil {
 		return nil, err
 	}

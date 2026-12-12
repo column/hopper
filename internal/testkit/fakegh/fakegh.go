@@ -7,6 +7,7 @@
 package fakegh
 
 import (
+	"crypto/sha1"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -80,7 +81,9 @@ type PR struct {
 	CodeOwners []string  `json:"code_owners,omitempty"`
 	Reviews    []Review  `json:"reviews,omitempty"`
 	MergedAt   time.Time `json:"merged_at,omitzero"`
-	Comments   []Comment `json:"comments,omitempty"`
+	// MergeCommit is the merge's commit, made up at the merge when not set.
+	MergeCommit string    `json:"merge_commit,omitempty"`
+	Comments    []Comment `json:"comments,omitempty"`
 	// Files are the paths the PR changes.
 	Files []string `json:"files,omitempty"`
 }
@@ -530,6 +533,9 @@ func prMerge(s *State, flags map[string][]string, pos []string) ([]byte, error) 
 		return nil, fmt.Errorf("Pull request %s#%d is not mergeable: the base branch policy prohibits the merge", p.Repo, p.Number)
 	}
 	p.State, p.MergeState, p.Mergeable, p.MergedAt = "MERGED", "UNKNOWN", "UNKNOWN", time.Now().UTC()
+	if p.MergeCommit == "" {
+		p.MergeCommit = fmt.Sprintf("%x", sha1.Sum([]byte("merge "+p.HeadSHA)))
+	}
 	return nil, nil
 }
 
@@ -642,7 +648,7 @@ func node(p PR, forbid Forbid, alias string) (map[string]any, []map[string]any) 
 	}
 	n := map[string]any{
 		"number": p.Number, "url": p.URL(), "title": p.Title, "state": p.State, "author": map[string]any{"login": p.Author},
-		"headRefOid": p.HeadSHA, "mergeable": p.Mergeable, "mergeStateStatus": p.MergeState, "reviewDecision": nil, "mergedAt": nil,
+		"headRefOid": p.HeadSHA, "mergeable": p.Mergeable, "mergeStateStatus": p.MergeState, "reviewDecision": nil, "mergedAt": nil, "mergeCommit": nil,
 		"baseRef": map[string]any{
 			"refUpdateRule": map[string]any{"requiredStatusCheckContexts": required},
 			"rules":         map[string]any{"nodes": []any{}},
@@ -662,6 +668,9 @@ func node(p PR, forbid Forbid, alias string) (map[string]any, []map[string]any) 
 	}
 	if !p.MergedAt.IsZero() {
 		n["mergedAt"] = p.MergedAt.Format(time.RFC3339)
+	}
+	if p.MergeCommit != "" {
+		n["mergeCommit"] = map[string]any{"oid": p.MergeCommit}
 	}
 	return n, refused
 }

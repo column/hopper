@@ -245,12 +245,7 @@ func TestReadyCloseAfterLanding(t *testing.T) {
 	}
 	_, err := h.readyFor(request.StageClose, "Landed the rename.")
 	wantInvalid(t, err, "is not deployed")
-	if _, err := h.store.UpdateTask(h.ctx, h.task.ID, func(t *store.Task) error {
-		t.DeployedAt = h.flow.now()
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
+	shipTask(t, h.store, h.task.ID)
 	id, err := h.readyFor(request.StageClose, "Landed the rename.")
 	if err != nil {
 		t.Fatal(err)
@@ -261,7 +256,7 @@ func TestReadyCloseAfterLanding(t *testing.T) {
 		t.Errorf("close card = %+v", c)
 	}
 	task, err := h.store.GetTask(h.ctx, h.task.ID)
-	if err != nil || task.Stage != store.StageLanded || task.LandedSHA != sha || task.DeployedAt.IsZero() {
+	if err != nil || task.Stage != store.StageLanded || task.LandedSHA != sha {
 		t.Fatalf("task after ready close = %+v, %v; want it still landed and deployed", task, err)
 	}
 	again, err := h.readyFor(request.StageClose, "Landed the rename, again.")

@@ -28,6 +28,7 @@ fragment prFields on PullRequest {
   mergeStateStatus
   reviewDecision
   mergedAt
+  mergeCommit { oid }
   baseRef {
     refUpdateRule { requiredStatusCheckContexts }
     rules(first: 100) {
@@ -246,7 +247,10 @@ type prNode struct {
 	MergeState     string    `json:"mergeStateStatus"`
 	ReviewDecision string    `json:"reviewDecision"`
 	MergedAt       time.Time `json:"mergedAt"`
-	BaseRef        *struct {
+	MergeCommit    *struct {
+		OID string `json:"oid"`
+	} `json:"mergeCommit"`
+	BaseRef *struct {
 		RefUpdateRule *struct {
 			RequiredStatusCheckContexts []string `json:"requiredStatusCheckContexts"`
 		} `json:"refUpdateRule"`
@@ -321,6 +325,9 @@ func (n *prNode) status() Status {
 	}
 	if n.Author != nil {
 		st.Author = n.Author.Login
+	}
+	if n.MergeCommit != nil && st.State == Merged {
+		st.MergeSHA = n.MergeCommit.OID
 	}
 	switch n.Mergeable {
 	case "MERGEABLE":

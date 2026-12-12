@@ -326,24 +326,25 @@ func TestThePlanWaitsForItsLastChildsRetroAndWhatItSuggests(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	planWaits := func(when string) {
+	planWaits := func(when string, apiDone bool) {
 		t.Helper()
 		l.pollPlans()
-		if p, _ := l.store.GetPlan(l.ctx, l.plan.ID); !slices.Contains(p.Heard, schema.Ticket) || !slices.Contains(p.Heard, api.Ticket) || p.RetroAsked {
-			t.Fatalf("%s: plan = %+v; want both landings heard and no retro asked", when, p)
+		if p, _ := l.store.GetPlan(l.ctx, l.plan.ID); !slices.Contains(p.Heard, schema.Ticket) || slices.Contains(p.Heard, api.Ticket) != apiDone || p.RetroAsked {
+			t.Fatalf("%s: plan = %+v; want the schema heard, the API heard %v, and no retro asked", when, p, apiDone)
 		}
 		if _, err := l.flow.PlanRetro(l.ctx, l.planner.ID, l.showDoc("RETRO.md", "# Retro\n")); !errors.Is(err, validate.ErrInvalid) {
 			t.Fatalf("%s: the plan's retro: %v", when, err)
 		}
 	}
-	planWaits("landed, not yet deployed")
+	// A landed ticket is shipping until its deploy.
+	planWaits("landed, not yet deployed", false)
 	if _, err := l.flow.Deployed(l.ctx, sess.ID); err != nil {
 		t.Fatal(err)
 	}
 	if got := l.task(api.ID).Retro; got != store.RetroAsked {
 		t.Fatalf("retro after the deploy = %q", got)
 	}
-	planWaits("during the child's retro")
+	planWaits("during the child's retro", true)
 
 	takeRetro(t, l.store, l.flow, api.ID, func(sess *store.Session) {
 		if _, err := l.flow.Suggest(l.ctx, Suggestion{SessionID: sess.ID, What: "Cache the widgets", Why: "Found in the retro"}); err != nil {

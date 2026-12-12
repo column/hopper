@@ -65,6 +65,17 @@ func (s *Service) ApplyPR(ctx context.Context, taskID string, now pr.Status) err
 	if t.Stage != store.StagePR || !t.ClosedAt.IsZero() {
 		return nil
 	}
+	if now.Number != 0 {
+		old, err := s.shippedBefore(ctx, *t, now.URL)
+		if err != nil {
+			return err
+		}
+		if old {
+			// The branch's merged PR shipped an earlier attempt; this one
+			// has none until its coder opens it.
+			now = pr.Status{}
+		}
+	}
 	repo := s.prRepo(*t)
 	settings, err := s.Settings(ctx, t.ID)
 	if err != nil {
@@ -162,6 +173,9 @@ func (s *Service) ApplyPR(ctx context.Context, taskID string, now pr.Status) err
 			}
 			return s.Queue(ctx, tx, store.Message{TaskID: t.ID, Role: store.SessionRoleMain, Kind: MessageRollout, Body: rolloutMessage(now.Number, rollout)})
 		}
+		if now.State == pr.Merged && rollout == "" {
+			return s.recordDeploy(ctx, tx, mergeDeploy(*t, repo, now))
+		}
 		return nil
 	})
 	if err != nil {
@@ -185,8 +199,9 @@ func (s *Service) ApplyPR(ctx context.Context, taskID string, now pr.Status) err
 }
 
 // rolloutOnMerge says what is left to roll out when this look is the one
-// that finds the PR merged: the brief's open todos, or terraform the PR
-// changes, which merging does not apply. It is empty when nothing is left,
+// that finds the PR merged: the brief's open todos, terraform the PR
+// changes, which merging does not apply, and the repo's deploy command,
+// which merging does not run. It is empty when nothing is left,
 // or the PR was merged before. When GitHub will not list the PR's files it
 // fails, so the merge is not recorded and the next look tries again.
 func (s *Service) rolloutOnMerge(ctx context.Context, t store.Task, now pr.Status) (string, error) {
@@ -205,8 +220,9 @@ func (s *Service) rolloutOnMerge(ctx context.Context, t store.Task, now pr.Statu
 	if err != nil {
 		return "", err
 	}
+	var left []string
 	if len(b.Todo) > 0 {
-		return "open todos (" + strings.Join(b.Todo, "; ") + ")", nil
+		left = append(left, "open todos ("+strings.Join(b.Todo, "; ")+")")
 	}
 	ref, ok := pr.ParseURL(now.URL)
 	reads := s.ghRead
@@ -223,9 +239,18 @@ func (s *Service) rolloutOnMerge(ctx context.Context, t store.Task, now pr.Statu
 		return "", fmt.Errorf("read the files PR %s changes, to see if terraform is left to apply: %w", now.URL, err)
 	}
 	if tf := terraformFiles(files); len(tf) > 0 {
-		return "terraform it changes, which merging does not apply (" + strings.Join(tf[:min(len(tf), 5)], ", ") + ")", nil
+		left = append(left, "terraform it changes, which merging does not apply ("+strings.Join(tf[:min(len(tf), 5)], ", ")+")")
 	}
-	return "", nil
+	if cmd := s.prRepo(t).DeployCommand; cmd != "" {
+		left = append(left, "the deploy, which merging does not do (`"+cmd+"`)")
+	}
+	return strings.Join(left, "; and "), nil
+}
+
+// mergeDeploy is the deploy a merged PR with nothing left to roll out
+// records: its merge.
+func mergeDeploy(t store.Task, repo config.Repo, now pr.Status) store.Deploy {
+	return store.Deploy{TaskID: t.ID, Repo: repo.Name, Kind: store.DeployMerge, SHA: now.MergeSHA, Ref: now.URL, At: now.MergedAt}
 }
 
 // terraformFiles are the files with a terraform directory in their path.
@@ -383,6 +408,8 @@ func storedPR(taskID string, now pr.Status, rounds pr.Rounds) store.PR {
 		Mergeable:       string(now.Mergeable),
 		Review:          now.ReviewDecision,
 		ReviewbotRounds: store.ReviewbotRounds{Heads: rounds.Heads, Since: rounds.Since},
+		MergeSHA:        now.MergeSHA,
+		MergedAt:        now.MergedAt,
 	}
 	for _, c := range now.Failing {
 		p.Failing = append(p.Failing, c.Name)
@@ -535,7 +562,7 @@ func (s *Service) prCards(
 			}
 			card := request.Close{PR: link, Ticket: t.Ticket, MergedAt: now.MergedAt, Key: st.Key,
 				Comment: closeComment(now, b), CloseState: s.config().Linear.CloseState}
-			step, err := s.closeAfterRetro(ctx, t, &card)
+			step, err := s.afterDeploy(ctx, t, &card)
 			if err != nil {
 				return nil, nil, err
 			}

@@ -150,6 +150,7 @@ func TestLandedThenDeployedRaisesTheCloseCard(t *testing.T) {
 	if open := h.open(); len(open) != 0 {
 		t.Errorf("open after landing a repo that deploys = %+v, want none until it is deployed", open)
 	}
+	wantDeploys(t, h.store, h.task.ID)
 	if again, err := h.flow.Landed(h.ctx, h.sess.ID, sha); err != nil || again.LandedSHA != sha {
 		t.Errorf("landed again = %v, %v; want the same task", again, err)
 	}
@@ -161,9 +162,11 @@ func TestLandedThenDeployedRaisesTheCloseCard(t *testing.T) {
 	if err != nil {
 		t.Fatalf("deployed: %v", err)
 	}
-	if deployed.Stage != store.StageLanded || deployed.DeployedAt.IsZero() {
-		t.Errorf("task = %s deployed at %v", deployed.Stage, deployed.DeployedAt)
+	if deployed.Stage != store.StageLanded {
+		t.Errorf("task = %s, want landed", deployed.Stage)
 	}
+	wantDeploys(t, h.store, h.task.ID, store.Deploy{Attempt: 1, Repo: "hopper", Kind: store.DeployDeploy, SHA: sha,
+		Ref: "https://github.com/column/hopper/commit/" + sha})
 	takeRetro(t, h.store, h.flow, h.task.ID, nil)
 	open := h.open()
 	if len(open) != 1 || open[0].Type != store.RequestClose {
@@ -202,6 +205,8 @@ func TestLandedWithoutADeployCommandRaisesTheCloseCard(t *testing.T) {
 	if _, err := h.flow.Landed(h.ctx, h.sess.ID, sha); err != nil {
 		t.Fatalf("landed: %v", err)
 	}
+	wantDeploys(t, h.store, h.task.ID, store.Deploy{Attempt: 1, Repo: "hopper", Kind: store.DeployLand, SHA: sha,
+		Ref: "https://github.com/column/hopper/commit/" + sha})
 	takeRetro(t, h.store, h.flow, h.task.ID, nil)
 	open := h.open()
 	if len(open) != 1 || open[0].Type != store.RequestClose {

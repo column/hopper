@@ -1,7 +1,7 @@
 // Run with `npm test`, which compiles plan.ts first.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { decidedCard, decidedWhere, plannable, suggestionHeading, suggestionState, ticketCounts, ticketStatus, verdictLabel } from "../../../.test-out/components/task/plan.js";
+import { decidedCard, decidedWhere, plannable, suggestionHeading, stepCounts, suggestionState, ticketLine, ticketStatus, verdictLabel } from "../../../.test-out/components/task/plan.js";
 
 const ticket = (over = {}) => ({ identifier: "ENG-8", title: "Schema", blocked_by: [], blocks: [], ...over });
 const label = (t) => ticketStatus(t).label;
@@ -27,12 +27,16 @@ test("a ticket finished in Linear says so over its task's stage", () => {
   assert.equal(label(ticket({ task_id: "t", stage: "queued", finished: "canceled" })), "Dropped");
 });
 
-test("the count is of the tickets landed or dropped", () => {
-  assert.equal(ticketCounts([]), "");
-  assert.equal(
-    ticketCounts([ticket({ task_id: "a", stage: "landed", landed_sha: "x" }), ticket({ task_id: "b", stage: "closed", closed: true }), ticket({ finished: "completed" }), ticket()]),
-    "3 of 4 landed or dropped",
-  );
+test("the count is of the tickets at each step", () => {
+  assert.equal(stepCounts(undefined), "");
+  assert.equal(stepCounts([{ step: "todo", count: 1 }, { step: "shipping", count: 2 }, { step: "done", count: 3 }]), "1 todo · 2 shipping · 3 done");
+});
+
+test("a ticket's line gives its step unless its status says it", () => {
+  assert.equal(ticketLine(ticket({ task_id: "t", stage: "coding", step: "coding" })), "Coding");
+  assert.equal(ticketLine(ticket({ task_id: "t", stage: "landed", landed_sha: "abc", step: "shipping" })), "Shipping · Landed");
+  assert.equal(ticketLine(ticket({ task_id: "t", stage: "pr", pr_number: 4, pr_state: "merged", step: "done" })), "Done · Merged #4");
+  assert.equal(ticketLine(ticket()), "No task yet");
 });
 
 test("only a queued or coding task with a ticket can be made a plan", () => {

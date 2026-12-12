@@ -315,6 +315,9 @@ func runDaemon(
 	})
 	sessions = session.NewService(st, runner, flow).WithSupervision(flow, cfg.Supervisor).WithReplies(flow)
 
+	if err := flow.BackfillDeploys(ctx); err != nil {
+		slog.Warn("backfill deploys; it runs again at the next start", "err", err)
+	}
 	if err := flow.RecoverComments(ctx); err != nil {
 		slog.Warn("recover comments being sent", "err", err)
 	}

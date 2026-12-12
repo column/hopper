@@ -24,7 +24,7 @@ export function stageChip(row: Row, now: number): Chip | null {
   const pr = row.pr;
   if (row.stage === "rollout" && !row.closed_at) return { label: `Merged #${pr?.number ?? ""} · rolling out`, tone: "plain", href: pr?.url };
   if (pr?.state === "merged") return { label: `Merged #${pr.number}`, tone: "good", href: pr.url };
-  if (row.landed_sha) return { label: row.deployed_at ? "Deployed" : `Landed ${row.landed_sha.slice(0, 7)}`, tone: "good" };
+  if (row.landed_sha) return { label: deployed(row) ? "Deployed" : `Landed ${row.landed_sha.slice(0, 7)}`, tone: "good" };
   if (row.closed_at || row.stage === "closed") return { label: "Closed", tone: "plain" };
   switch (row.stage) {
     case "queued":
@@ -40,6 +40,12 @@ export function stageChip(row: Row, now: number): Chip | null {
       return { label: "Landing", tone: "plain" };
   }
   return null;
+}
+
+// deployed says whether the task's current ship attempt was deployed with its
+// repo's deploy command.
+function deployed(row: Row): boolean {
+  return (row.deploys ?? []).some((d) => d.attempt === row.ship_attempt && d.kind === "deploy");
 }
 
 // StatusIcon is the queue's one-glyph stand-in for the chip: what the task

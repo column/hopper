@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/column/hopper/internal/git"
 	"github.com/column/hopper/internal/request"
@@ -104,7 +103,7 @@ func (s *Service) readyFor(ctx context.Context, c ReadyCall) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if closeCard, err = s.closeAfterRetro(ctx, *t, closing); err != nil {
+		if closeCard, err = s.afterDeploy(ctx, *t, closing); err != nil {
 			return "", err
 		}
 	}
@@ -127,7 +126,7 @@ func (s *Service) readyFor(ctx context.Context, c ReadyCall) (string, error) {
 			return err
 		}
 		if c.Stage == request.StageCoding || c.Stage == request.StageReview || c.Stage == request.StageBen {
-			if err := reopenLanded(ctx, tx, *cur); err != nil {
+			if err := reopenShipped(ctx, tx, *cur); err != nil {
 				return err
 			}
 		}
@@ -256,7 +255,13 @@ func (s *Service) readyTask(ctx context.Context, c ReadyCall) (*store.Task, *sto
 		}
 	}
 	if from := readyFrom[c.Stage]; !slices.Contains(from, t.Stage) {
-		return nil, nil, validate.Errorf("%s is in stage %s; hopper ready %s is for a task in stage %s", t.ID, t.Stage, c.Stage, joinStages(from))
+		shipped, err := s.shippedPR(ctx, *t, c.Stage)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !shipped {
+			return nil, nil, validate.Errorf("%s is in stage %s; hopper ready %s is for a task in stage %s", t.ID, t.Stage, c.Stage, joinStages(from))
+		}
 	}
 	if (c.Stage == request.StageReview || c.Stage == request.StageBen) && t.Worktree == "" {
 		return nil, nil, validate.Errorf("%s has no worktree", t.ID)
@@ -273,6 +278,16 @@ var readyFrom = map[request.ReadyStage][]store.Stage{
 	request.StageBen:    {store.StageCoding, store.StageReview, store.StageLanded},
 	request.StageMerge:  {store.StagePR},
 	request.StageClose:  {store.StagePR, store.StageLanded},
+}
+
+// shippedPR reports whether t is a PR task whose merge shipped, which a
+// fix sends back to coding or review as its next attempt, as for landed
+// work.
+func (s *Service) shippedPR(ctx context.Context, t store.Task, stage request.ReadyStage) (bool, error) {
+	if t.Stage != store.StagePR || !slices.Contains(readyFrom[stage], store.StageLanded) || stage == request.StageClose {
+		return false, nil
+	}
+	return s.hasDeploy(ctx, t)
 }
 
 func joinStages(stages []store.Stage) string {
@@ -306,13 +321,14 @@ func (s *Service) readyMergeCard(ctx context.Context, t store.Task, summary stri
 // close by hand.
 func (s *Service) readyCloseCard(ctx context.Context, t store.Task, summary string) (*request.Close, error) {
 	if repo, ok := s.landRepo(t); ok && t.Stage == store.StageLanded {
-		if repo.DeployCommand != "" && t.DeployedAt.IsZero() {
+		deployed, err := s.hasDeploy(ctx, t)
+		if err != nil {
+			return nil, err
+		}
+		if repo.DeployCommand != "" && !deployed {
 			return nil, validate.Errorf("%s landed and is not deployed; deploy it and run hopper deployed", t.ID)
 		}
-		landed := request.Landed{SHA: t.LandedSHA, Deployed: repo.DeployCommand != ""}
-		if repo.GitHub != "" {
-			landed.URL = "https://github.com/" + repo.GitHub + "/commit/" + t.LandedSHA
-		}
+		landed := request.Landed{SHA: t.LandedSHA, Deployed: repo.DeployCommand != "", URL: commitURL(repo, t.LandedSHA)}
 		return &request.Close{Landed: &landed, Ticket: t.Ticket, Key: "close:landed:" + t.LandedSHA, CloseState: s.config().Linear.CloseState,
 			Comment: request.CommentWithin(fmt.Sprintf("Landed on main in %s.\n\n%s", cmp.Or(landed.URL, landed.SHA), summary))}, nil
 	}
@@ -360,25 +376,6 @@ func cancelReadyCards(ctx context.Context, tx store.Tx, taskID string) error {
 		slog.Info("a ready card was replaced", "task", taskID, "request", r.ID, "type", r.Type)
 	}
 	return nil
-}
-
-// reopenLanded forgets that task t landed, when its coder sends a fix to
-// landed work back through review: the fix lands, and is deployed, as its own
-// commit, and the close card held for the landed commit no longer applies.
-func reopenLanded(ctx context.Context, tx store.Tx, t store.Task) error {
-	if t.Stage != store.StageLanded {
-		return nil
-	}
-	_, err := tx.UpdateTask(ctx, t.ID, func(t *store.Task) error {
-		t.LandedSHA = ""
-		t.DeployedAt = time.Time{}
-		t.HeldClose = ""
-		return nil
-	})
-	if err == nil {
-		slog.Info("the coder sent a fix to landed work back through review", "task", t.ID, "was", t.LandedSHA)
-	}
-	return err
 }
 
 func toStage(ctx context.Context, tx store.Tx, taskID string, stage store.Stage) error {

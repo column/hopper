@@ -146,29 +146,36 @@ func (s *Service) fireTimer(ctx context.Context, t store.Timer, early bool) (boo
 func (s *Service) ResolveTimers(ctx context.Context, ownerID, event string, at time.Time) (int, error) {
 	n := 0
 	err := s.store.InTx(ctx, func(tx store.Tx) error {
-		n = 0
-		pending, err := tx.ListTimers(ctx, store.TimerFilter{OwnerID: ownerID, State: store.TimerPending})
-		if err != nil {
-			return err
-		}
-		for _, t := range pending {
-			if t.AfterEvent != event || !t.DueAt.IsZero() {
-				continue
-			}
-			if _, err := tx.UpdateTimer(ctx, t.ID, func(t *store.Timer) error {
-				t.DueAt = at.Add(t.AfterOffset)
-				return nil
-			}); err != nil {
-				return err
-			}
-			n++
-		}
-		return nil
+		var err error
+		n, err = resolveTimers(ctx, tx, ownerID, event, at)
+		return err
 	})
-	if n > 0 {
+	if err == nil && n > 0 {
 		s.wakeTimers()
 	}
 	return n, err
+}
+
+// resolveTimers is ResolveTimers in tx; the caller wakes the timer loop.
+func resolveTimers(ctx context.Context, tx store.Tx, ownerID, event string, at time.Time) (int, error) {
+	pending, err := tx.ListTimers(ctx, store.TimerFilter{OwnerID: ownerID, State: store.TimerPending})
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, t := range pending {
+		if t.AfterEvent != event || !t.DueAt.IsZero() {
+			continue
+		}
+		if _, err := tx.UpdateTimer(ctx, t.ID, func(t *store.Timer) error {
+			t.DueAt = at.Add(t.AfterOffset)
+			return nil
+		}); err != nil {
+			return 0, err
+		}
+		n++
+	}
+	return n, nil
 }
 
 // cancelTimers cancels the owner's pending timers of kind and reports

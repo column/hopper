@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -26,6 +27,7 @@ The land skill says when to run it.`,
 			return err
 		}
 		fmt.Printf("%s landed on main as %s.\n", t.ID, t.LandedSHA)
+		printDeploy(t.Deploy)
 		return nil
 	},
 }
@@ -43,6 +45,7 @@ the task.`,
 			return err
 		}
 		fmt.Printf("%s is deployed at %s.\n", t.ID, t.LandedSHA)
+		printDeploy(t.Deploy)
 		return nil
 	},
 }
@@ -76,12 +79,20 @@ once the change is approved.`,
 	},
 }
 
-func callLand(cmd *cobra.Command, command, method string, params map[string]any) (*store.Task, error) {
-	var t store.Task
+func callLand(cmd *cobra.Command, command, method string, params map[string]any) (*workflow.Shipped, error) {
+	var t workflow.Shipped
 	if err := callAgent(cmd, command, method, params, &t); err != nil {
 		return nil, err
 	}
 	return &t, nil
+}
+
+// printDeploy says which deploy ended the task's shipping, once one has.
+func printDeploy(d *store.Deploy) {
+	if d == nil {
+		return
+	}
+	fmt.Printf("Deploy %s recorded: %s of %s, attempt %d, at %s.\n", d.ID, d.Kind, d.SHA, d.Attempt, d.At.Format(time.RFC3339))
 }
 
 // callAgent calls method as the session the command runs in.

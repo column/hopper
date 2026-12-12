@@ -1,4 +1,4 @@
-import type { Decided, PlanSuggestion, PlanTicket } from "../../api/client";
+import type { Decided, PlanSuggestion, PlanTicket, Step } from "../../api/client";
 import type { ChipTone } from "./stage";
 
 // ticketStatus is where a plan's ticket is: its task's stage, its PR, its
@@ -29,12 +29,18 @@ export function ticketStatus(t: PlanTicket): { label: string; tone: ChipTone } {
   return { label: stage.charAt(0).toUpperCase() + stage.slice(1), tone: "plain" };
 }
 
-// ticketCounts says how far the plan's tickets are: how many landed or were
-// dropped, of all of them.
-export function ticketCounts(tickets: PlanTicket[]): string {
-  if (tickets.length === 0) return "";
-  const settled = tickets.filter((t) => ticketStatus(t).tone === "good" || ticketStatus(t).label === "Dropped").length;
-  return `${settled} of ${tickets.length} landed or dropped`;
+// stepCounts says how far the plan's tickets are: how many are at each
+// step, in step order.
+export function stepCounts(steps: { step: Step; count: number }[] | undefined): string {
+  return (steps ?? []).map((s) => `${s.count} ${s.step}`).join(" · ");
+}
+
+// ticketLine is a ticket's step and where its work is, the step left out
+// when the status says the same.
+export function ticketLine(t: PlanTicket): string {
+  const status = ticketStatus(t).label;
+  if (!t.step || t.step === status.toLowerCase()) return status;
+  return `${t.step.charAt(0).toUpperCase()}${t.step.slice(1)} · ${status}`;
 }
 
 // plannable says whether a task can be made a plan: a queued or coding task
