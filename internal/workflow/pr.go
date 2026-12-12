@@ -106,7 +106,7 @@ func (s *Service) ApplyPR(ctx context.Context, taskID string, now pr.Status) err
 	if err := s.releaseHeld(ctx, t.ID, &now); err != nil {
 		return err
 	}
-	if err := s.refreshReviewersCard(ctx, t.ID, now, repo); err != nil {
+	if err := s.refreshReviewersCard(ctx, *t, now, repo, policy.InPlan); err != nil {
 		return err
 	}
 	prev, err := s.prStored(ctx, t.ID, now)
@@ -526,10 +526,11 @@ func (s *Service) prCards(
 	for _, st := range steps {
 		switch st.Kind {
 		case pr.AskReviewers:
-			card := request.Reviewers{PR: link, CI: string(now.CI), Reviewbot: repo.Reviewbot, Why: request.Why(st.Why), Key: st.Key}
+			people := pr.PeopleOnly(st.Why, p.InPlan)
+			card := request.Reviewers{PR: link, CI: string(now.CI), Reviewbot: repo.Reviewbot, People: people, Why: request.Why(st.Why), Key: st.Key}
 			reviewbotOnly := p.InPlan && p.Reviewbot
 			if !settings.BeforeReviewers && !(reviewbotOnly && pr.ForBen(st.Why)) {
-				card.Suggested = s.suggestReviewers(ctx, t, now, repo)
+				card.Suggested = s.suggestReviewers(ctx, t, now, repo.Reviewbot, people)
 				step, err := s.autoReviewers(ctx, t.ID, now, card, reviewbotOnly)
 				if err != nil && reviewbotOnly {
 					retry = errors.Join(retry, err)
@@ -543,7 +544,7 @@ func (s *Service) prCards(
 					continue
 				}
 			}
-			card.Suggested = s.reviewerChoices(ctx, t, now, repo)
+			card.Suggested = s.reviewerChoices(ctx, t, now, repo.Reviewbot, people)
 			cards = append(cards, raiseCard(t.ID, store.RequestReviewers, &card))
 		case pr.AskMerge:
 			b, err := s.briefOrEmpty(ctx, t.ID)
@@ -739,16 +740,16 @@ func createCard(ctx context.Context, tx store.Tx, taskID string, typ store.Reque
 	return r.ID, nil
 }
 
-// suggestReviewers is reviewbot, when the repo has it, then the code owners
-// of the files the PR changes, without the PR's author.
 // reviewerChoices is who Ben's reviewers card lists: the review team, when
 // the config names one and GitHub answers, else the suggested code owners.
+// reviewbot is the repo having it; a people-only card leaves it out, and
+// turns to the code owners when the team has nobody else to offer.
 // hopper's own picks never come from the team: it would ask all of it.
-func (s *Service) reviewerChoices(ctx context.Context, t store.Task, now pr.Status, repo config.Repo) []string {
-	if choices, ok := s.teamChoices(ctx, now, repo); ok {
+func (s *Service) reviewerChoices(ctx context.Context, t store.Task, now pr.Status, reviewbot, people bool) []string {
+	if choices, ok := s.teamChoices(ctx, now, reviewbot && !people); ok && (len(choices) > 0 || !people) {
 		return choices
 	}
-	return s.suggestReviewers(ctx, t, now, repo)
+	return s.suggestReviewers(ctx, t, now, reviewbot, people)
 }
 
 // teamReadEvery is how long the review team's members are kept before
@@ -757,7 +758,7 @@ const teamReadEvery = 10 * time.Minute
 
 // teamChoices is the review team's list for a card, and false when the config
 // names no team or GitHub will not say who is on it.
-func (s *Service) teamChoices(ctx context.Context, now pr.Status, repo config.Repo) ([]string, bool) {
+func (s *Service) teamChoices(ctx context.Context, now pr.Status, reviewbot bool) ([]string, bool) {
 	team := s.config().GitHub.ReviewTeam
 	reads := s.ghRead
 	if reads == nil {
@@ -782,17 +783,19 @@ func (s *Service) teamChoices(ctx context.Context, now pr.Status, repo config.Re
 		s.team, s.teamAt = read, s.now()
 		s.mu.Unlock()
 	}
-	choices := pr.TeamChoices(members, now.Author, repo.Reviewbot)
+	choices := pr.TeamChoices(members, now.Author, reviewbot)
 	return choices[:min(len(choices), request.MaxSuggestions)], true
 }
 
 // refreshReviewersCard keeps an open reviewers card's list the review team's,
-// as the team or the config changes after the card is raised.
-func (s *Service) refreshReviewersCard(ctx context.Context, taskID string, now pr.Status, repo config.Repo) error {
-	if s.config().GitHub.ReviewTeam == "" || now.Number == 0 {
+// as the team or the config changes after the card is raised, and people
+// only when the task's plan and the card's reason call for it, as for a card
+// raised before cards knew that.
+func (s *Service) refreshReviewersCard(ctx context.Context, t store.Task, now pr.Status, repo config.Repo, inPlan bool) error {
+	if now.Number == 0 {
 		return nil
 	}
-	open, err := s.store.ListRequests(ctx, store.RequestFilter{TaskID: taskID})
+	open, err := s.store.ListRequests(ctx, store.RequestFilter{TaskID: t.ID})
 	if err != nil {
 		return err
 	}
@@ -804,10 +807,23 @@ func (s *Service) refreshReviewersCard(ctx context.Context, taskID string, now p
 		if err := json.Unmarshal(r.Payload, &card); err != nil {
 			return fmt.Errorf("decode reviewers card %s: %w", r.ID, err)
 		}
-		choices, ok := s.teamChoices(ctx, now, repo)
-		if !ok || slices.Equal(card.Suggested, choices) {
+		people := pr.PeopleOnly(pr.Why(card.Why), inPlan)
+		changed := card.People != people
+		choices, ok := s.teamChoices(ctx, now, repo.Reviewbot && !people)
+		switch {
+		case ok && (len(choices) > 0 || !people):
+		case people && ok, changed:
+			// A team with nobody to offer a people-only card, or a card whose
+			// kind changed: the code owners, as a new card would list.
+			choices = s.suggestReviewers(ctx, t, now, repo.Reviewbot, people)
+		default:
+			// No team, or GitHub will not say who is on it: the list stands.
 			continue
 		}
+		if !changed && slices.Equal(card.Suggested, choices) {
+			continue
+		}
+		card.People = people
 		card.Suggested = choices
 		payload, err := json.Marshal(&card)
 		if err != nil {
@@ -822,18 +838,25 @@ func (s *Service) refreshReviewersCard(ctx context.Context, taskID string, now p
 		}); err != nil {
 			return err
 		}
-		slog.Info("reviewers card lists the review team", "task", taskID, "request", r.ID, "team", s.config().GitHub.ReviewTeam)
+		slog.Info("reviewers card's list refreshed", "task", t.ID, "request", r.ID, "team", s.config().GitHub.ReviewTeam, "people_only", people)
 	}
 	return nil
 }
 
-func (s *Service) suggestReviewers(ctx context.Context, t store.Task, now pr.Status, repo config.Repo) []string {
+// suggestReviewers is reviewbot, when the repo has it, then the code owners
+// of the files the PR changes, without the PR's author. A people-only card
+// never offers reviewbot, even when CODEOWNERS names it.
+func (s *Service) suggestReviewers(ctx context.Context, t store.Task, now pr.Status, reviewbot, people bool) []string {
 	var out []string
-	if repo.Reviewbot {
+	if reviewbot && !people {
 		out = append(out, pr.ReviewbotLogin)
 	}
+	except := append([]string{now.Author}, out...)
+	if people {
+		except = append(except, pr.ReviewbotLogin)
+	}
 	if t.Worktree != "" {
-		owners, err := pr.Suggest(ctx, t.Worktree, append([]string{now.Author}, out...)...)
+		owners, err := pr.Suggest(ctx, t.Worktree, except...)
 		if err != nil {
 			slog.Warn("read code owners for the reviewers card", "task", t.ID, "err", err)
 		}

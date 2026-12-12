@@ -822,6 +822,63 @@ func TestAnOpenReviewersCardTakesUpTheReviewTeam(t *testing.T) {
 	}
 }
 
+// codeowners gives the task a worktree whose branch changes a file and
+// carries a CODEOWNERS with rule.
+func (r *startRig) codeowners(taskID, rule string) {
+	r.t.Helper()
+	r.origin.Commit("eng-owners", "owners", map[string]string{".github/CODEOWNERS": rule + "\n", "x.go": "package x\n"})
+	dir := r.t.TempDir()
+	r.origin.Git(dir, "clone", "--quiet", "--branch", "eng-owners", r.origin.Bare, ".")
+	if _, err := r.store.UpdateTask(r.ctx, taskID, func(t *store.Task) error {
+		t.Worktree = dir
+		return nil
+	}); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// TestAStandaloneCardKeepsAnEmptyTeamAndCodeOwnersReviewbot: the people-only
+// fallback and exclusion are a plan's; a standalone task's card lists what
+// the team gives, and offers reviewbot when CODEOWNERS names it.
+func TestAStandaloneCardKeepsAnEmptyTeamAndCodeOwnersReviewbot(t *testing.T) {
+	t.Parallel()
+	team := newPRRig(t, "reviewers: ask")
+	team.reconfigure("repos:\n  hopper: {path: %s, github: column/hopper}\ngithub: {poll: 30s, review_team: column/core-eng}\n", team.origin.Clone)
+	team.gh.members = `[{"login":"ben"}]`
+	team.codeowners(team.task.ID, "* @alice")
+	team.apply(openPR(func(s *pr.Status) { s.ReviewDecision = "REVIEW_REQUIRED" }))
+	if rv := payloadOf[request.Reviewers](t, team.only(store.RequestReviewers)); len(rv.Suggested) != 0 || rv.People {
+		t.Errorf("with an empty team, suggested = %v, people %v; want nobody, as before", rv.Suggested, rv.People)
+	}
+
+	owners := newPRRig(t, "reviewers: ask")
+	owners.codeowners(owners.task.ID, "* @column-reviewbot")
+	owners.apply(openPR(func(s *pr.Status) { s.ReviewDecision = "REVIEW_REQUIRED" }))
+	if rv := payloadOf[request.Reviewers](t, owners.only(store.RequestReviewers)); !slices.Equal(rv.Suggested, []string{pr.ReviewbotLogin}) {
+		t.Errorf("with CODEOWNERS naming reviewbot, suggested = %v, want it", rv.Suggested)
+	}
+}
+
+// TestAnOpenReviewersCardFollowsTheRepoTurningReviewbotOff: a standalone
+// task's open card drops reviewbot when the repo's setting does.
+func TestAnOpenReviewersCardFollowsTheRepoTurningReviewbotOff(t *testing.T) {
+	t.Parallel()
+	r := newPRRig(t, "reviewbot: true")
+	r.reconfigure("repos:\n  hopper: {path: %s, github: column/hopper, reviewbot: true}\ngithub: {poll: 30s, review_team: column/core-eng}\n", r.origin.Clone)
+	r.gh.members = `[{"login":"zed"},{"login":"alice"}]`
+	r.apply(openPR(nil))
+	card := r.only(store.RequestReviewers)
+	if rv := payloadOf[request.Reviewers](t, card); !slices.Equal(rv.Suggested, []string{pr.ReviewbotLogin, "alice", "zed"}) {
+		t.Fatalf("suggested = %v", rv.Suggested)
+	}
+	r.reconfigure("repos:\n  hopper: {path: %s, github: column/hopper}\ngithub: {poll: 30s, review_team: column/core-eng}\n", r.origin.Clone)
+	r.apply(openPR(nil))
+	got := r.only(store.RequestReviewers)
+	if rv := payloadOf[request.Reviewers](t, got); got.ID != card.ID || !slices.Equal(rv.Suggested, []string{"alice", "zed"}) {
+		t.Errorf("card %s suggested = %v, want %s with alice, zed", got.ID, rv.Suggested, card.ID)
+	}
+}
+
 // TestAPRRepoWithADeployCommandRollsOutAtTheMerge: merging does not deploy
 // it, so the merge goes to rollout naming the command, and the coder's
 // hopper done records the rollout as the deploy.

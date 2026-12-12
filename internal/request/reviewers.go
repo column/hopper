@@ -64,9 +64,12 @@ type Reviewers struct {
 	CI        string   `json:"ci"`
 	Suggested []string `json:"suggested"`
 	// Reviewbot is whether reviewbot reviews this repo's PRs; it is then the
-	// first suggestion.
+	// first suggestion, unless People.
 	Reviewbot bool `json:"reviewbot"`
-	Why       Why  `json:"why"`
+	// People is a card raised because reviewbot cannot settle the PR: it
+	// suggests people only.
+	People bool `json:"people,omitempty"`
+	Why    Why  `json:"why"`
 	// Key names the occasion, so the same card is not raised twice.
 	Key string `json:"key"`
 }
@@ -92,6 +95,14 @@ func (r *Reviewers) Validate() error {
 }
 
 func (r *Reviewers) Title() string {
+	t := r.reasonTitle()
+	if r.People && len(r.Suggested) == 0 {
+		t += "; no review team or code owners to suggest, so type a login"
+	}
+	return t
+}
+
+func (r *Reviewers) reasonTitle() string {
 	switch r.Why {
 	case WhyDeferred:
 		return fmt.Sprintf("Pick reviewers for PR #%d: reviewbot deferred to a person", r.PR.Number)

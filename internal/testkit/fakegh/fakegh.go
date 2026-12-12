@@ -41,6 +41,8 @@ type State struct {
 	// CodeOwners are requested on every PR pr create opens, as a CODEOWNERS
 	// rule like `* @column/core-eng` has GitHub do.
 	CodeOwners []string `json:"code_owners,omitempty"`
+	// Teams are each team's member logins, by "org/slug".
+	Teams map[string][]string `json:"teams,omitempty"`
 }
 
 // Forbid is what GitHub refuses the token, as it does a fine-grained token
@@ -299,7 +301,24 @@ func run(s *State, args []string) ([]byte, error) {
 	if m := filesPath.FindStringSubmatch(args[1]); args[0] == "api" && m != nil {
 		return prFiles(s, m[1], m[2], m[3])
 	}
+	if m := membersPath.FindStringSubmatch(args[1]); args[0] == "api" && m != nil {
+		return teamMembers(s, m[1]+"/"+m[2])
+	}
 	return nil, fmt.Errorf("fakegh: unsupported command %q", args)
+}
+
+// teamMembers answers a team's members as GitHub's REST API does, and 404s
+// a team the state does not name.
+func teamMembers(s *State, team string) ([]byte, error) {
+	logins, ok := s.Teams[team]
+	if !ok {
+		return nil, errors.New("gh: Not Found (HTTP 404)")
+	}
+	members := make([]map[string]string, 0, len(logins))
+	for _, l := range logins {
+		members = append(members, map[string]string{"login": l})
+	}
+	return json.Marshal(members)
 }
 
 // partialError is a reply gh prints with exit status 1: GraphQL data beside
@@ -309,9 +328,10 @@ type partialError struct{ out []byte }
 func (e partialError) Error() string { return forbiddenMessage }
 
 var (
-	filesPath = regexp.MustCompile(`^repos/([^/]+/[^/]+)/pulls/(\d+)/files\?per_page=\d+&page=(\d+)$`)
-	runsPath  = regexp.MustCompile(`^repos/([^/]+/[^/]+)/actions/runs\?head_sha=([0-9a-zA-Z]+)`)
-	jobsPath  = regexp.MustCompile(`^repos/([^/]+/[^/]+)/actions/runs/(\d+)/jobs`)
+	membersPath = regexp.MustCompile(`^orgs/([^/]+)/teams/([^/]+)/members\?per_page=\d+$`)
+	filesPath   = regexp.MustCompile(`^repos/([^/]+/[^/]+)/pulls/(\d+)/files\?per_page=\d+&page=(\d+)$`)
+	runsPath    = regexp.MustCompile(`^repos/([^/]+/[^/]+)/actions/runs\?head_sha=([0-9a-zA-Z]+)`)
+	jobsPath    = regexp.MustCompile(`^repos/([^/]+/[^/]+)/actions/runs/(\d+)/jobs`)
 )
 
 // actions answers the Actions runs at a head, one run per PR whose checks

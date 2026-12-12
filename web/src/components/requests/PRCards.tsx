@@ -43,6 +43,10 @@ function ItemBox({ title, children }: { title: React.ReactNode; children: React.
   );
 }
 
+function emptyPeople(peopleOnly?: boolean): string {
+  return peopleOnly ? "No review team or code owners to suggest: add someone with t" : "No suggestions: add someone with t";
+}
+
 // Reviewers is a pick list: who to ask for a review on the PR.
 export function Reviewers({ request, active, submit, pr }: PRProps) {
   const c = request.payload as ReviewersCard;
@@ -103,7 +107,7 @@ export function Reviewers({ request, active, submit, pr }: PRProps) {
         PR #{c.pr.number} · {ciText(liveCI(c.ci, c.pr.number, pr))} · {whyText(c.why)}
       </Overview>
       <PRTitle pr={c.pr} />
-      <ItemBox title={people.length > 0 ? "Who to ask" : "No suggestions: add someone with t"}>
+      <ItemBox title={people.length > 0 ? "Who to ask" : emptyPeople(c.people)}>
         <ul className="mt-1.5 grid gap-0.5">
           {people.map((who, i) => (
             <li key={who}>

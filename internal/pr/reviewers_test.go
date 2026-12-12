@@ -41,3 +41,20 @@ func TestTeamMembers(t *testing.T) {
 		t.Error("a team without its org was read")
 	}
 }
+
+func TestPeopleOnly(t *testing.T) {
+	t.Parallel()
+	for _, why := range []Why{WhyStuck, WhyDeferred, WhyRequired} {
+		if !PeopleOnly(why, true) {
+			t.Errorf("%s on a plan's ticket: want people only", why)
+		}
+		if PeopleOnly(why, false) {
+			t.Errorf("%s on a standalone task: want reviewbot offered", why)
+		}
+	}
+	for _, why := range []Why{WhyFirst, WhyAgain} {
+		if PeopleOnly(why, true) {
+			t.Errorf("%s on a plan's ticket: want reviewbot offered", why)
+		}
+	}
+}

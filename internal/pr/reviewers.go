@@ -205,3 +205,10 @@ func TeamChoices(members []string, author string, reviewbot bool) []string {
 	slices.SortFunc(rest, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
 	return append(out, rest...)
 }
+
+// PeopleOnly is whether a reviewers card for why lists people only, without
+// reviewbot: on a plan's ticket, reviewbot is the only automatic reviewer, and
+// the cards Ben gets are the times it cannot settle the PR.
+func PeopleOnly(why Why, inPlan bool) bool {
+	return inPlan && ForBen(why)
+}

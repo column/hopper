@@ -663,6 +663,8 @@ export interface ReviewersCard {
   ci: string;
   suggested: string[];
   reviewbot: boolean;
+  // people: reviewbot can't settle the PR, so only people are suggested.
+  people?: boolean;
   why: string;
   key: string;
 }

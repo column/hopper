@@ -306,3 +306,138 @@ func TestADismissedApprovalKeepsReviewbotsCountReset(t *testing.T) {
 		t.Fatalf("stored rounds = %+v, %v; want ddd alone", p.ReviewbotRounds, err)
 	}
 }
+
+// stuckReviewersCard drives the plan's ticket until reviewbot has requested
+// changes StuckRounds times past the first, and returns the card Ben gets.
+func (r *planPR) stuckReviewersCard() request.Reviewers {
+	r.t.Helper()
+	_, rv := r.stuck()
+	return rv
+}
+
+func (r *planPR) stuck() (pr.Status, request.Reviewers) {
+	r.t.Helper()
+	now := openPR(func(s *pr.Status) { s.CI, s.ReviewDecision = pr.CIPassing, "CHANGES_REQUESTED" })
+	now.Reviews = []pr.Review{botReview("CHANGES_REQUESTED", "abc", time.Minute)}
+	r.apply(now)
+	for i, head := range []string{"def", "ghi"} {
+		now.HeadSHA = head
+		r.apply(now)
+		now.Reviews = append(now.Reviews, botReview("CHANGES_REQUESTED", head, time.Duration(i+2)*time.Minute))
+	}
+	r.apply(now)
+	return now, payloadOf[request.Reviewers](r.t, r.onlyOpenReviewers())
+}
+
+func (r *planPR) onlyOpenReviewers() store.Request {
+	r.t.Helper()
+	open, err := r.store.ListRequests(r.ctx, store.RequestFilter{TaskID: r.task.ID, Type: store.RequestReviewers})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	if len(open) != 1 {
+		r.t.Fatalf("open reviewers cards = %d, want 1", len(open))
+	}
+	return open[0]
+}
+
+// TestAPlansStuckCardWithNobodyToSuggestSaysSo: the card is there because
+// reviewbot cannot settle the PR, so it does not offer reviewbot, and with no
+// review team or code owners it says Ben types a login.
+func TestAPlansStuckCardWithNobodyToSuggestSaysSo(t *testing.T) {
+	t.Parallel()
+	r := newPlanPR(t)
+	rv := r.stuckReviewersCard()
+	if rv.Why != request.WhyStuck || !rv.People || len(rv.Suggested) != 0 {
+		t.Fatalf("card = why %s, people %v, suggested %v; want stuck, people only, nobody", rv.Why, rv.People, rv.Suggested)
+	}
+	if got := rv.Title(); !strings.Contains(got, "type a login") {
+		t.Errorf("title = %q, want it to say to type a login", got)
+	}
+	if err := request.ValidateAnswer(&rv, request.Answer{Option: request.OptionRequestReviewers, Picks: []string{"alice"}}); err != nil {
+		t.Errorf("a typed login: %v", err)
+	}
+}
+
+// TestAPlansDeferredCardListsTheReviewTeamWithoutReviewbot: the team's
+// people, kept so when the team is read again for the open card.
+func TestAPlansDeferredCardListsTheReviewTeamWithoutReviewbot(t *testing.T) {
+	t.Parallel()
+	r := newPlanPR(t)
+	r.reconfigure("repos:\n  hopper: {path: %s, github: column/hopper, reviewbot: true}\n  trellis: {path: /src/trellis}\ngithub: {poll: 30s, review_team: column/core-eng}\n", r.origin.Clone)
+	r.gh.members = `[{"login":"zed"},{"login":"column-reviewbot"},{"login":"alice"}]`
+	now := openPR(func(s *pr.Status) { s.CI, s.ReviewDecision = pr.CIPassing, "REVIEW_REQUIRED" })
+	r.apply(now)
+	now.Reviews = []pr.Review{{Author: pr.ReviewbotLogin, State: "COMMENTED", Body: "Deferring: it moves money.", Commit: "abc", At: time.Now()}}
+	r.apply(now)
+	rv := payloadOf[request.Reviewers](t, r.onlyOpenReviewers())
+	if want := []string{"alice", "zed"}; rv.Why != request.WhyDeferred || !slices.Equal(rv.Suggested, want) {
+		t.Fatalf("card = why %s, suggested %v; want deferred, %v", rv.Why, rv.Suggested, want)
+	}
+	if strings.Contains(rv.Title(), "type a login") {
+		t.Errorf("title = %q with people to suggest", rv.Title())
+	}
+	r.gh.members = `[{"login":"zed"},{"login":"column-reviewbot"},{"login":"bob"}]`
+	r.flow.mu.Lock()
+	r.flow.teamAt = time.Time{}
+	r.flow.mu.Unlock()
+	r.apply(now)
+	if rv := payloadOf[request.Reviewers](t, r.onlyOpenReviewers()); !slices.Equal(rv.Suggested, []string{"bob", "zed"}) {
+		t.Errorf("refreshed suggested = %v, want bob, zed without reviewbot", rv.Suggested)
+	}
+}
+
+// TestAPlansStuckCardLeavesReviewbotOutOfTheCodeOwners: a CODEOWNERS rule
+// naming reviewbot does not put it back on the card.
+func TestAPlansStuckCardLeavesReviewbotOutOfTheCodeOwners(t *testing.T) {
+	t.Parallel()
+	r := newPlanPR(t)
+	r.codeowners(r.task.ID, "* @column-reviewbot @alice")
+	if rv := r.stuckReviewersCard(); !slices.Equal(rv.Suggested, []string{"alice"}) {
+		t.Errorf("suggested = %v, want alice alone", rv.Suggested)
+	}
+}
+
+// TestAPlansStuckCardWithNobodyOnTheTeamListsTheCodeOwners: a team with
+// only the author and reviewbot on it has nobody to offer.
+func TestAPlansStuckCardWithNobodyOnTheTeamListsTheCodeOwners(t *testing.T) {
+	t.Parallel()
+	r := newPlanPR(t)
+	r.reconfigure("repos:\n  hopper: {path: %s, github: column/hopper, reviewbot: true}\n  trellis: {path: /src/trellis}\ngithub: {poll: 30s, review_team: column/core-eng}\n", r.origin.Clone)
+	r.gh.members = `[{"login":"ben"},{"login":"column-reviewbot"}]`
+	r.codeowners(r.task.ID, "* @alice")
+	now, rv := r.stuck()
+	if !slices.Equal(rv.Suggested, []string{"alice"}) {
+		t.Fatalf("suggested = %v, want the code owner alice", rv.Suggested)
+	}
+	r.apply(now)
+	if rv := payloadOf[request.Reviewers](t, r.onlyOpenReviewers()); !slices.Equal(rv.Suggested, []string{"alice"}) {
+		t.Errorf("after a refresh, suggested = %v, want alice", rv.Suggested)
+	}
+}
+
+// TestAPlansStuckCardRaisedBeforePeopleOnlyIsRefreshed: a card raised by
+// the release before offers reviewbot, with no review team to refresh from.
+func TestAPlansStuckCardRaisedBeforePeopleOnlyIsRefreshed(t *testing.T) {
+	t.Parallel()
+	r := newPlanPR(t)
+	now, rv := r.stuck()
+	card := r.onlyOpenReviewers()
+	rv.People, rv.Suggested = false, []string{pr.ReviewbotLogin}
+	payload, err := json.Marshal(&rv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.store.UpdateRequest(r.ctx, card.ID, store.EventRequestUpdated, func(q *store.Request) error {
+		q.Payload = payload
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r.apply(now)
+	got := r.onlyOpenReviewers()
+	rv = payloadOf[request.Reviewers](t, got)
+	if got.ID != card.ID || !rv.People || len(rv.Suggested) != 0 || !strings.Contains(rv.Title(), "type a login") {
+		t.Errorf("card %s = people %v, suggested %v, title %q; want %s refreshed to people only, nobody", got.ID, rv.People, rv.Suggested, rv.Title(), card.ID)
+	}
+}

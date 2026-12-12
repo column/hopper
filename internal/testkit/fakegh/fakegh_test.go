@@ -97,6 +97,14 @@ func TestHoppersCallsAgainstTheFake(t *testing.T) {
 		t.Errorf("Find after the merge = %+v, %v", found, err)
 	}
 
+	if _, err := pr.TeamMembers(ctx, cli, "column/core-eng"); err == nil {
+		t.Error("read the members of a team the state does not name")
+	}
+	fake.Update(func(s *fakegh.State) { s.Teams = map[string][]string{"column/core-eng": {"alice", "bob"}} })
+	if got, err := pr.TeamMembers(ctx, cli, "column/core-eng"); err != nil || !slices.Equal(got, []string{"alice", "bob"}) {
+		t.Errorf("team members = %v, %v", got, err)
+	}
+
 	fake.Update(func(s *fakegh.State) { s.RateLimited = 1 })
 	if _, _, err := pr.Fetch(ctx, cli, []pr.Ref{ref}); !errors.Is(err, gh.ErrRateLimit) {
 		t.Errorf("rate limited Fetch = %v", err)
