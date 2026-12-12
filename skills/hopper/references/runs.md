@@ -50,6 +50,7 @@ steps:
 
 - `args: [plan]` runs `terraform plan -lock=false`. The devbox keeps the plan file sealed: it holds state you must not read. Ben approves every plan, since a plan runs the commit's providers with the bastion's admin roles; no grant covers terraform.
 - `args: [apply, <run ID of the plan>]`, with the same `target`, applies exactly that saved plan, after Ben reads its output on the card. The root needs a remote backend: the bastion lasts an hour, so local state would be lost. If the state moved since the plan, terraform refuses it; plan again.
+- `target.profile` (optional) runs terraform as `AWS_PROFILE=<profile>`, for a root whose backend names no profile (its README says which, such as `AWS_PROFILE=prod` for `terraform/ecr-prod`). A plan and its apply use the same target.
 - Push first: the bastion fetches the commit from GitHub. The plan's full output is in the file the result names.
 
 A read the devbox role is denied, such as `wafv2 get-web-acl` or `check-capacity`, is denied on the laptop's ReadOnly SSO too: raise it on `site: bastion` straight away.

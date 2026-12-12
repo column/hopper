@@ -201,6 +201,12 @@ func describeTarget(t run.Target, c run.Command) string {
 		return "repo " + t.Repo
 	case run.ToolDepot:
 		return "org " + t.Org
+	case run.ToolTerraform:
+		where := fmt.Sprintf("root %s of %s at %s", t.Root, t.Repo, t.Ref)
+		if t.Profile != "" {
+			where += ", as profile " + t.Profile
+		}
+		return where
 	}
 	switch c.Namespace {
 	case "":

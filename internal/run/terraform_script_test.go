@@ -19,7 +19,7 @@ init)
 	mkdir -p .terraform
 	if [ -n "$FAKE_BACKEND" ]; then printf '%s' "$FAKE_BACKEND" > .terraform/terraform.tfstate; fi
 	;;
-apply) echo "fake: applied" ;;
+apply) echo "fake: applied as ${AWS_PROFILE:-default}" ;;
 esac
 `
 
@@ -88,12 +88,12 @@ func TestAnApplyNeedsStateThatOutlivesTheBastion(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			cmd := exec.CommandContext(ctx, "bash", TerraformScript, TerraformApply, ref, "terraform/scratch", "sha")
+			cmd := exec.CommandContext(ctx, "bash", TerraformScript, TerraformApply, ref, "terraform/scratch", "prod", "sha")
 			cmd.Dir = work
 			cmd.Env = append(os.Environ(), "HOME="+home, "FAKE_BACKEND="+tt.backend)
 			out, err := cmd.CombinedOutput()
 			if tt.refused == "" {
-				if err != nil || !strings.Contains(string(out), "fake: applied") {
+				if err != nil || !strings.Contains(string(out), "fake: applied as prod") {
 					t.Errorf("apply: %s: %v; want it applied", out, err)
 				}
 				return

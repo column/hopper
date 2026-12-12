@@ -27,7 +27,7 @@ func TestATerraformPlanRunsHoppersScriptOnTheBastion(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := commands[0]
-	want := []string{"bash", TerraformScript, TerraformPlan, testSHA, "terraform/scratch"}
+	want := []string{"bash", TerraformScript, TerraformPlan, testSHA, "terraform/scratch", "-"}
 	if !slices.Equal(c.Argv, want) || c.Tool != ToolTerraform || c.Action.Verb != TerraformPlan {
 		t.Fatalf("command = %+v; want argv %v", c, want)
 	}
@@ -50,7 +50,7 @@ func TestATerraformApplyCarriesItsPlansDigest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"bash", TerraformScript, TerraformApply, testSHA, "terraform/scratch", strings.Repeat("ab", 32)}
+	want := []string{"bash", TerraformScript, TerraformApply, testSHA, "terraform/scratch", "-", strings.Repeat("ab", 32)}
 	if !slices.Equal(commands[0].Argv, want) {
 		t.Errorf("argv = %v; want %v", commands[0].Argv, want)
 	}
@@ -75,7 +75,7 @@ func TestTerraformStepsRefuseWhatTheyCannotRun(t *testing.T) {
 		{"no root", SiteBastion, func(s *Step) { s.Target.Root = "" }, "target.root is required"},
 		{"a root out of the repo", SiteBastion, func(s *Step) { s.Target.Root = "terraform/../../etc" }, "is not a directory in the repo"},
 		{"an absolute root", SiteBastion, func(s *Step) { s.Target.Root = "/etc" }, "is not a directory in the repo"},
-		{"a profile", SiteBastion, func(s *Step) { s.Target.Profile = "prod" }, "target.profile does not apply to terraform"},
+		{"a bad profile", SiteBastion, func(s *Step) { s.Target.Profile = "-prod" }, "target.profile"},
 		{"destroy", SiteBastion, func(s *Step) { s.Args = Args{"destroy"} }, terraformShape},
 		{"plan flags", SiteBastion, func(s *Step) { s.Args = Args{"plan", "-target=x"} }, terraformShape},
 		{"apply of nothing", SiteBastion, func(s *Step) { s.Args = Args{"apply"} }, terraformShape},
@@ -122,5 +122,18 @@ func TestNoGrantCoversTerraform(t *testing.T) {
 			Reason:   "Plan the WAF roots as I change them",
 		}
 		checkGrantErr(t, g.Validate(), "Ben approves every plan and apply")
+	}
+}
+
+func TestATerraformStepRunsAsItsProfile(t *testing.T) {
+	step := terraformStep(TerraformPlan)
+	step.Target.Profile = "prod"
+	r := terraformRun(step)
+	commands, err := r.Compose()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"bash", TerraformScript, TerraformPlan, testSHA, "terraform/scratch", "prod"}; !slices.Equal(commands[0].Argv, want) {
+		t.Errorf("argv = %v; want %v", commands[0].Argv, want)
 	}
 }

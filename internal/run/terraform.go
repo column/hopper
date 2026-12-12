@@ -61,6 +61,10 @@ func (s Step) PlanRun() string {
 // composeTerraform runs hopper's terraform script on the bastion, which
 // checks out the pushed commit and runs terraform in the root. The plan's
 // sha256 is in an apply's arguments, so Ben's approval binds that plan file.
+// noProfile is the script's profile argument when the step names none: the
+// bastion's default credentials, or the profile the root's backend names.
+const noProfile = "-"
+
 func (s Step) composeTerraform(site Site) (Command, error) {
 	if site != SiteBastion {
 		return Command{}, validate.Errorf("terraform steps run only on the bastion, which clones %s and can read its state", TerraformRepo)
@@ -72,8 +76,15 @@ func (s Step) composeTerraform(site Site) (Command, error) {
 		return Command{}, validate.Errorf("a terraform step captures nothing; its output is saved on the devbox")
 	}
 	t := s.Target
-	if err := requireEmpty(ToolTerraform, map[string]string{"profile": t.Profile, "region": t.Region, "context": t.Context, "namespace": t.Namespace, "org": t.Org}); err != nil {
+	if err := requireEmpty(ToolTerraform, map[string]string{"region": t.Region, "context": t.Context, "namespace": t.Namespace, "org": t.Org}); err != nil {
 		return Command{}, err
+	}
+	profile := noProfile
+	if t.Profile != "" {
+		if err := checkTargetValue("profile", t.Profile, profilePattern, 128, "an AWS profile name, set as AWS_PROFILE for a root whose backend names none"); err != nil {
+			return Command{}, err
+		}
+		profile = t.Profile
 	}
 	if t.Repo != TerraformRepo {
 		return Command{}, validate.Errorf("target.repo must be %s, the only repo the bastion clones", TerraformRepo)
@@ -87,12 +98,12 @@ func (s Step) composeTerraform(site Site) (Command, error) {
 	argv := []string{"bash", TerraformScript}
 	switch {
 	case len(s.Args) == 1 && s.Args[0] == TerraformPlan:
-		argv = append(argv, TerraformPlan, t.Ref, t.Root)
+		argv = append(argv, TerraformPlan, t.Ref, t.Root, profile)
 	case len(s.Args) == 2 && s.Args[0] == TerraformApply:
 		if ids.Kind(s.Args[1]) != ids.Request {
 			return Command{}, validate.Errorf("terraform apply takes the ID of the run that planned it, such as %s_..., not %q", ids.Request, s.Args[1])
 		}
-		argv = append(argv, TerraformApply, t.Ref, t.Root)
+		argv = append(argv, TerraformApply, t.Ref, t.Root, profile)
 		if s.Plan != nil {
 			if !sha256Pattern.MatchString(s.Plan.SHA256) {
 				return Command{}, validate.Errorf("the plan's sha256 %q is not one", s.Plan.SHA256)
