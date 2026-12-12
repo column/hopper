@@ -35,6 +35,9 @@ type Update struct {
 	Version string `json:"version"`
 	Commit  string `json:"commit"`
 	Error   string `json:"error,omitempty"`
+	// Waiting says hopper up has the build and restarts into it once the
+	// run in flight ends; nothing is asked of Ben.
+	Waiting bool `json:"waiting,omitempty"`
 }
 
 // Change tells the page that the daemon recorded something, so it reads the

@@ -93,7 +93,7 @@ func (u *updater) tick(ctx context.Context) bool {
 		u.installed = b.Commit
 	}
 	if !u.quiesce() {
-		pending.Error = "a run is in flight; hopper up restarts into the update once it ends"
+		pending.Waiting = true
 		u.show(&pending)
 		return false
 	}

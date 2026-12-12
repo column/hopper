@@ -96,8 +96,8 @@ func TestHopperUpWaitsForARunBeforeRestarting(t *testing.T) {
 	if h.tick(context.Background()) || h.restarted {
 		t.Fatal("restarted during a run")
 	}
-	if h.shown == nil || h.shown.Commit != "bbbb" || h.shown.Error == "" {
-		t.Errorf("shown %+v, want the pending build and why it waits", h.shown)
+	if h.shown == nil || h.shown.Commit != "bbbb" || !h.shown.Waiting || h.shown.Error != "" {
+		t.Errorf("shown %+v, want the pending build waiting, with no error", h.shown)
 	}
 	h.isBusy = false
 	if !h.tick(context.Background()) || h.fetched != 1 {

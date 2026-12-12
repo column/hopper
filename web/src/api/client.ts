@@ -1239,11 +1239,13 @@ export interface StreamHandlers {
 }
 
 // PageUpdate is a daemon build this hopper up has not caught up with: about
-// to update itself, or, with error, unable to. Empty once it has caught up.
+// to update itself, waiting for a run to end first, or, with error, unable
+// to. Empty once it has caught up.
 export interface PageUpdate {
   version?: string;
   commit?: string;
   error?: string;
+  waiting?: boolean;
 }
 
 const firstRetry = 1000;
