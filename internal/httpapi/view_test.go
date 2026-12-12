@@ -95,7 +95,8 @@ func TestTaskDetail(t *testing.T) {
 	h := newHarness(t, Config{Dev: true})
 	tk, sess := h.task("detail")
 	question := h.ask(sess.ID, "Ship it?", "yes", "no")
-	if _, err := h.flow.SetBrief(ctx, sess.ID, brief.Fields{Goal: "ship the API", Status: "tests pass"}); err != nil {
+	live := "The API on main"
+	if _, err := h.flow.SetBrief(ctx, sess.ID, brief.Fields{Goal: "ship the API", Status: "tests pass", Next: "Deploy it", Live: &live}); err != nil {
 		t.Fatalf("set brief: %v", err)
 	}
 
@@ -104,8 +105,8 @@ func TestTaskDetail(t *testing.T) {
 	if detail.Task.ID != tk.ID || detail.Task.State != task.NeedsYou {
 		t.Errorf("task = %+v", detail.Task)
 	}
-	if detail.Brief == nil || detail.Brief.Goal != "ship the API" {
-		t.Errorf("brief = %+v, want the goal", detail.Brief)
+	if detail.Brief == nil || detail.Brief.Goal != "ship the API" || detail.Brief.Next != "Deploy it" || detail.Brief.Live != live {
+		t.Errorf("brief = %+v, want the goal, next and live", detail.Brief)
 	}
 	if len(detail.Task.Requests) != 1 || detail.Task.Requests[0].ID != question.ID {
 		t.Errorf("requests = %+v, want the question", detail.Task.Requests)

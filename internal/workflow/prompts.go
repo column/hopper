@@ -63,7 +63,7 @@ const noBriefSummary = "The turn ended with nothing asked, and the task has no b
 // briefMissing is the reason a Stop hook gives when it blocks a turn from
 // ending. The command is filled in with the current brief, and a chat's
 // title, so the agent edits it rather than starting over.
-func briefMissing(current brief.Fields, chat bool) string {
+func briefMissing(current brief.Fields, kind brief.Kind) string {
 	var cmd strings.Builder
 	cmd.WriteString("hopper brief set")
 	flag := func(name, value, placeholder string) {
@@ -72,10 +72,16 @@ func briefMissing(current brief.Fields, chat bool) string {
 		}
 		cmd.WriteString(" --" + name + " " + shellQuote(value))
 	}
-	if chat {
+	if kind == brief.KindChat {
 		flag("title", current.Title, "<what this chat is about, in a few words>")
 	}
 	flag("goal", current.Goal, "<one to three sentences: what this changes and why>")
+	if kind == brief.KindPlan {
+		flag("where", current.Where, "<where the plan stands>")
+	}
+	if kind != brief.KindChat {
+		flag("next", current.Next, "<the next step>")
+	}
 	if current.Status != "" {
 		flag("status", current.Status, "")
 	}

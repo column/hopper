@@ -456,8 +456,12 @@ func (s *Service) Threads(ctx context.Context, taskID string) ([]Thread, error) 
 // once the session has them, so the turn that raised the review is not held
 // for comments it never got.
 func (s *Service) answerWithComments(ctx context.Context, req *store.Request, a request.Answer) (*store.Request, int, error) {
+	owner, err := s.store.GetTask(ctx, req.TaskID)
+	if err != nil {
+		return nil, 0, err
+	}
 	var b *commentBatch
-	err := s.store.InTx(ctx, func(tx store.Tx) error {
+	err = s.store.InTx(ctx, func(tx store.Tx) error {
 		var err error
 		if b, err = draftBatch(ctx, tx, req.TaskID); err != nil {
 			return err
@@ -467,7 +471,11 @@ func (s *Service) answerWithComments(ctx context.Context, req *store.Request, a 
 	if err != nil {
 		return nil, 0, err
 	}
-	attempts, err := s.send(ctx, req.SessionID, reviewComments(req.ID, b.threads))
+	body := reviewComments(req.ID, b.threads)
+	if owner.Kind == store.TaskKindPlan {
+		body += "\n\n" + planBriefLine
+	}
+	attempts, err := s.send(ctx, req.SessionID, body)
 	if err != nil {
 		if undo := s.unsend(context.WithoutCancel(ctx), b.ids); undo != nil {
 			return nil, 0, fmt.Errorf("deliver the comments on %s: %w (and put them back as drafts: %w)", req.ID, err, undo)

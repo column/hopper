@@ -30,6 +30,9 @@ var briefSetCmd = &cobra.Command{
 		title, _ := flags.GetString("title")
 		goal, _ := flags.GetString("goal")
 		status, _ := flags.GetString("status")
+		next, _ := flags.GetString("next")
+		where, _ := flags.GetString("where")
+		decisions, _ := flags.GetStringArray("decision")
 		sessionID, err := agentSession("brief set")
 		if err != nil {
 			return err
@@ -40,6 +43,11 @@ var briefSetCmd = &cobra.Command{
 		}
 		params := map[string]any{
 			"session_id": sessionID, "title": title, "goal": goal, "status": status,
+			"next": next, "where": where, "decisions": decisions,
+		}
+		if flags.Changed("live") {
+			live, _ := flags.GetString("live")
+			params["live"] = live
 		}
 		var b store.Brief
 		if err := c.Call(cmd.Context(), "brief.set", params, &b); err != nil {
@@ -84,13 +92,12 @@ var briefShowCmd = &cobra.Command{
 func oldBriefFlags(cmd *cobra.Command) error {
 	const todos = "todos are their own records now: `hopper todo add \"<step>\"`, `hopper todo start <id>`, `hopper todo done <id>`, and `hopper todo ls` to see them"
 	for _, old := range []struct{ name, instead string }{
-		{"next", "--next is gone: " + todos},
 		{"decided", "--decided is gone: " + todos},
 		{"todo", "--todo is gone: " + todos},
 		{"done", "--done is gone: " + todos},
 	} {
 		if cmd.Flags().Changed(old.name) {
-			return fmt.Errorf("hopper brief set: %s. The flags are --goal and an optional --status; nothing was written", old.instead)
+			return fmt.Errorf("hopper brief set: %s. The flags are --goal, --next and an optional --status, with --live on a ticket and --where and --decision on a plan; nothing was written", old.instead)
 		}
 	}
 	return nil
@@ -108,8 +115,18 @@ func briefText(b *store.Brief) string {
 		out.WriteString(" (STALE: a turn ended without rewriting it)")
 	}
 	fmt.Fprintf(&out, "\n\nGoal:%s\n", fieldText(b.Goal))
-	if b.Status != "" {
-		fmt.Fprintf(&out, "\nStatus:%s\n", fieldText(b.Status))
+	for _, f := range []struct{ name, value string }{
+		{"Where it stands", b.Where}, {"Live", b.Live}, {"Next", b.Next}, {"Status", b.Status},
+	} {
+		if f.value != "" {
+			fmt.Fprintf(&out, "\n%s:%s\n", f.name, fieldText(f.value))
+		}
+	}
+	if len(b.Decisions) > 0 {
+		out.WriteString("\nDecisions:\n")
+		for _, d := range b.Decisions {
+			fmt.Fprintf(&out, "  %s: %s\n", d.ID, d.Text)
+		}
 	}
 	for _, list := range []struct {
 		name  string
@@ -140,7 +157,11 @@ func init() {
 	f.String("title", "", "A chat's title: what it is about, in a few words (a task takes its title from its ticket)")
 	f.String("goal", "", fmt.Sprintf("What this changes and why, in one to three sentences for a reader new to it (at most %d characters)", brief.GoalLimit))
 	f.String("status", "", fmt.Sprintf("Optional: a note the todos don't carry (at most %d characters)", brief.StatusLimit))
-	for _, old := range []string{"next", "decided", "todo", "done"} {
+	f.String("next", "", fmt.Sprintf("The next step; required on a ticket and a plan, rewritten every call (at most %d characters)", brief.NextLimit))
+	f.String("live", "", fmt.Sprintf("A ticket's: what is deployed, in Ben's words; kept until set again, \"\" clears it (at most %d characters)", brief.LiveLimit))
+	f.String("where", "", fmt.Sprintf("A plan's: where it stands; required on a plan (at most %d characters)", brief.WhereLimit))
+	f.StringArray("decision", nil, fmt.Sprintf("A plan's: a decision so far, \"D-<n>: <text>\", repeatable; any replaces the list, none keeps it (at most %d of %d characters)", brief.MaxDecisions, brief.DecisionLimit))
+	for _, old := range []string{"decided", "todo", "done"} {
 		f.StringArray(old, nil, "")
 		cobra.CheckErr(f.MarkHidden(old))
 	}

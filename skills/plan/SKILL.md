@@ -34,11 +34,21 @@ A plan can be one ticket: planning a hard ticket before anyone codes it. A plan 
 
 ### 1. Frame it
 
-Restate the goal in a few sentences and say how big you think it is. Set the brief (`hopper brief set --goal`, and `--title` in a chat) and add todos for the steps you expect. Read what already exists before asking anything: the code, `hopper ticket` for related tickets and their comments, and read-only queries where they settle a question.
+Restate the goal in a few sentences and say how big you think it is. Set the brief (see below, and `--title` in a chat) and add todos for the steps you expect. Read what already exists before asking anything: the code, `hopper ticket` for related tickets and their comments, and read-only queries where they settle a question.
 
 ### 2. Discover and decide
 
-Follow `references/questioning.md`: propose answers and let Ben correct them, and group independent questions into one card or one doc. Keep a decision log as you go: each decision that matters gets a number (D-1, D-2, ...), the choice, the option not taken, and why. Tickets cite decisions by number.
+Follow `references/questioning.md`: propose answers and let Ben correct them, and group independent questions into one card or one doc. Keep a decision log as you go: each decision that matters gets a number (D-1, D-2, ...), the choice, the option not taken, and why. Tickets cite decisions by number, and so does a card's `--context` when one applies ("Per D-3, ...").
+
+A plan's brief (`hopper brief set`) is what Ben reads on the plan's page, rewritten every turn:
+
+- `--goal` (400 characters): what the plan changes and why.
+- `--where` (400, required): where it stands, as "3 of 7 tickets done; briefs is in review".
+- `--next` (300, required): the plan's next step, as "Decide sg-4 once home lands". The page shows who has it.
+- `--decision "D-3: Chain every ticket"` (repeatable, up to 10 of 160 characters): the decisions so far, each starting with its D-n. The list is kept until you give any `--decision`, which replaces it, so give them all when one changes.
+- `--status` (400, optional): a note the rest doesn't carry.
+
+hopper asks for it when a ticket is done or dropped, when a ticket's checks finish, and when Ben decides something; a ticket only changing step does not wake you, since the page shows the counts.
 
 ### 3. Write the plan doc
 
@@ -104,11 +114,13 @@ While a plan task implements, a ticket starts as soon as its blockers land: ther
 hopper wakes you:
 
 - **On a suggestion.** `hopper plan suggestions` lists the ones Ben has not decided. Suggestions that arrive before you read them come in one message.
-- **When a ticket lands or is dropped.** Check that what comes next still makes sense: a ticket that has not started may need changing, or one running may need a word.
+- **When a ticket is done or dropped.** Check that what comes next still makes sense: a ticket that has not started may need changing, or one running may need a word.
+- **When a ticket's checks finish** against a deploy: passed, failed or accepted. A failed one waits for Ben's card on the ticket.
+- **When Ben decides something:** a revision approved, auto mode turned on or off, or an answer to one of your cards.
 - **On a comment on the plan's ticket.** Read it with `hopper ticket`.
 - **When every ticket has landed or been dropped,** for the retro (below).
 
-When nothing needs to change, update the brief and end your turn. Never widen a ticket that is running to take in a suggestion.
+When nothing needs to change, update the brief (`--where`, `--next`, and `--decision` if a decision changed) and end your turn. Never widen a ticket that is running to take in a suggestion.
 
 ### A revision: one card for the changes
 

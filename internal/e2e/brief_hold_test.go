@@ -18,7 +18,7 @@ func TestBriefHoldOnlyForChange(t *testing.T) {
 	parallel(t)
 	origin := gitorigin.New(t)
 	worktrees := filepath.Join(t.TempDir(), "worktrees")
-	brief := fakeagent.Step{Hopper: []string{"brief", "set", "--goal", "- g", "--status", "- where it stands"}}
+	brief := fakeagent.Step{Hopper: []string{"brief", "set", "--next", "Ship it", "--goal", "- g", "--status", "- where it stands"}}
 	d := startDaemonWith(t, setup{
 		config: fmt.Sprintf("worktrees_dir: %s\ndefault_repo: hopper\nrepos:\n  hopper: {path: %s}\n", worktrees, origin.Clone),
 		rules: []fakeagent.Rule{

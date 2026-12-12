@@ -121,6 +121,9 @@ func (h *harness) setBrief(f brief.Fields) {
 	h.t.Helper()
 	todo, done := f.Todo, f.Done
 	f.Todo, f.Done = nil, nil
+	if f.Next == "" {
+		f.Next = "the next step"
+	}
 	if _, err := h.flow.SetBrief(h.ctx, h.sess.ID, f); err != nil {
 		h.t.Fatalf("set brief: %v", err)
 	}
@@ -142,7 +145,7 @@ func TestTurnEndIsBlockedOnceWithoutABriefThenMarkedStale(t *testing.T) {
 	h.startTurn(h.sess.ID)
 
 	block := h.beforeTurnEnd()
-	if !strings.Contains(block, "hopper brief set --goal '<one to three sentences: what this changes and why>'\n\nThen bring the todos up to date") {
+	if !strings.Contains(block, "hopper brief set --goal '<one to three sentences: what this changes and why>' --next '<the next step>'\n\nThen bring the todos up to date") {
 		t.Errorf("first miss should block with the command; got %q", block)
 	}
 	if block := h.beforeTurnEnd(); block != "" {
@@ -166,7 +169,7 @@ func TestTurnEndIsBlockedOnceWithoutABriefThenMarkedStale(t *testing.T) {
 		t.Fatalf("ask: %v", err)
 	}
 	block = h.beforeTurnEnd()
-	want := `hopper brief set --goal 'the goal' --status 'it'\''s going'` + "\n"
+	want := `hopper brief set --goal 'the goal' --next 'the next step' --status 'it'\''s going'` + "\n"
 	if !strings.Contains(block, want) {
 		t.Errorf("block should carry the current brief as\n%s\ngot\n%s", want, block)
 	}

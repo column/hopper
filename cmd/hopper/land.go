@@ -92,7 +92,8 @@ func printDeploy(d *store.Deploy) {
 	if d == nil {
 		return
 	}
-	fmt.Printf("Deploy %s recorded: %s of %s, attempt %d, at %s.\n", d.ID, d.Kind, d.SHA, d.Attempt, d.At.Format(time.RFC3339))
+	fmt.Printf("Deploy %s recorded: %s of %s, attempt %d, at %s. Set `hopper brief set --live` to what is now live, in Ben's words.\n",
+		d.ID, d.Kind, d.SHA, d.Attempt, d.At.Format(time.RFC3339))
 }
 
 // callAgent calls method as the session the command runs in.

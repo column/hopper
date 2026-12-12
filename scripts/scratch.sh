@@ -71,7 +71,7 @@ EOF
 	for dialect in claude codex; do
 		cat >"$dir/fakeagent-$dialect.json" <<EOF
 {"dialect": "$dialect", "hopper": "$dir/bin/hopper", "log": "$dir/fakeagent.log",
- "rules": [{"when": "", "steps": [{"hopper": ["brief", "set", "--goal", "Scratch goal: {{text}}"]}],
+ "rules": [{"when": "", "steps": [{"hopper": ["brief", "set", "--goal", "Scratch goal: {{text}}", "--next", "Scratch next: {{text}}"]}],
             "reply": "Set the brief."}]}
 EOF
 	done

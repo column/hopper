@@ -90,7 +90,7 @@ func TestClipRefusals(t *testing.T) {
 func TestAClipLeavesTheBriefCurrent(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	if _, err := h.flow.SetBrief(h.ctx, h.sess.ID, brief.Fields{Goal: "- Draft the reply", Status: "- s"}); err != nil {
+	if _, err := h.flow.SetBrief(h.ctx, h.sess.ID, brief.Fields{Goal: "- Draft the reply", Status: "- s", Next: "Send it"}); err != nil {
 		t.Fatal(err)
 	}
 	h.startTurn(h.sess.ID)

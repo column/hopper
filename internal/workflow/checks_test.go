@@ -581,3 +581,132 @@ func TestACheckAndACloseTakeTurns(t *testing.T) {
 		t.Errorf("checks = %+v, want none", cs)
 	}
 }
+
+// TestThePlannerHearsOnceChecksOfADeployFinish: checks of a plan's ticket
+// that run together against one deploy wake the planner once, when the last
+// of them finishes, and again when Ben accepts a failed one, even once the
+// plan is done; each message asks for the plan brief.
+func TestThePlannerHearsOnceChecksOfADeployFinish(t *testing.T) {
+	t.Parallel()
+	l := newLivingPlan(t)
+	l.stopsSessions()
+	child, sess := l.child(0, store.StageLanded)
+	var added []*store.Check
+	for _, what := range []string{"the page loads", "the API answers"} {
+		c, err := l.flow.AddCheck(l.ctx, sess.ID, what, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		added = append(added, c)
+	}
+	sha := strings.Repeat("a", 40)
+	if err := l.store.InTx(l.ctx, func(tx store.Tx) error {
+		return l.flow.recordDeploy(l.ctx, tx, store.Deploy{TaskID: child.ID, Kind: store.DeployLand, SHA: sha})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	l.now = time.Now().Add(time.Second)
+	if err := l.flow.PollTimers(l.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.flow.ReportCheck(l.ctx, sess.ID, added[0].ID, true, "200"); err != nil {
+		t.Fatal(err)
+	}
+	if got := l.pending(l.plan.ID, MessagePlanCheckFinished); len(got) != 0 {
+		t.Fatalf("with a check still running the planner heard: %+v", got)
+	}
+	if _, err := l.flow.ReportCheck(l.ctx, sess.ID, added[1].ID, false, "502"); err != nil {
+		t.Fatal(err)
+	}
+	heard := l.pending(l.plan.ID, MessagePlanCheckFinished)
+	if len(heard) != 1 {
+		t.Fatalf("after both finished the planner heard %d messages, want 1", len(heard))
+	}
+	body := heard[0].Body
+	for _, want := range []string{child.Ticket, "land of aaaaaaa", added[0].ID + " passed: the page loads", added[1].ID + " failed: the API answers", planBriefLine} {
+		if !strings.Contains(body, want) {
+			t.Errorf("message lacks %q:\n%s", want, body)
+		}
+	}
+	cards, err := l.store.ListRequests(l.ctx, store.RequestFilter{TaskID: child.ID, Type: store.RequestQuestion})
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(cards, func(r store.Request) bool {
+		return payloadOf[request.Question](t, r).Action == request.ActionCheckFailed
+	})
+	if i < 0 {
+		t.Fatalf("no failed check card in %+v", cards)
+	}
+	// A plan that reached done still hears, until it is closed.
+	if _, err := l.store.UpdateTask(l.ctx, l.plan.ID, func(t *store.Task) error {
+		t.Stage = store.StageDone
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := l.flow.Answer(l.ctx, cards[i].ID, request.Answer{Option: 2}); err != nil {
+		t.Fatal(err)
+	}
+	heard = l.pending(l.plan.ID, MessagePlanCheckFinished)
+	if len(heard) != 2 || !strings.Contains(heard[1].Body, added[1].ID+" accepted") {
+		t.Errorf("after Accept the planner heard %+v", heard)
+	}
+}
+
+// TestThePlannerHearsOfAFailureSentBackWhileAnotherRan: a later check of a
+// reopened ticket fails while another of its deploy still runs, so the
+// planner hears nothing yet; Ben sends it back, which makes the other wait
+// for the fix, and the planner hears of the failure then.
+func TestThePlannerHearsOfAFailureSentBackWhileAnotherRan(t *testing.T) {
+	t.Parallel()
+	l := newLivingPlan(t)
+	l.stopsSessions()
+	child, sess := l.child(0, store.StageLanded)
+	var added []*store.Check
+	for _, what := range []string{"the nightly job ran", "the weekly report went out"} {
+		c, err := l.flow.AddCheck(l.ctx, sess.ID, what, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		added = append(added, c)
+	}
+	if err := l.store.InTx(l.ctx, func(tx store.Tx) error {
+		return l.flow.recordDeploy(l.ctx, tx, store.Deploy{TaskID: child.ID, Kind: store.DeployLand, SHA: strings.Repeat("a", 40)})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	l.now = time.Now().Add(time.Second)
+	if err := l.flow.PollTimers(l.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.flow.ReportCheck(l.ctx, sess.ID, added[0].ID, false, "no run since the deploy"); err != nil {
+		t.Fatal(err)
+	}
+	if got := l.pending(l.plan.ID, MessagePlanCheckFinished); len(got) != 0 {
+		t.Fatalf("with a check still running the planner heard: %+v", got)
+	}
+	if _, err := l.store.UpdateTask(l.ctx, child.ID, func(t *store.Task) error {
+		t.Stage = store.StageChecking
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cards, err := l.store.ListRequests(l.ctx, store.RequestFilter{TaskID: child.ID, Type: store.RequestQuestion})
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(cards, func(r store.Request) bool {
+		return payloadOf[request.Question](t, r).Action == request.ActionCheckFailed
+	})
+	if i < 0 {
+		t.Fatalf("no failed check card in %+v", cards)
+	}
+	if _, _, err := l.flow.Answer(l.ctx, cards[i].ID, request.Answer{Option: 1}); err != nil {
+		t.Fatal(err)
+	}
+	heard := l.pending(l.plan.ID, MessagePlanCheckFinished)
+	if len(heard) != 1 || !strings.Contains(heard[0].Body, added[0].ID+" sent back: the nightly job ran") {
+		t.Errorf("after Send back the planner heard %+v", heard)
+	}
+}

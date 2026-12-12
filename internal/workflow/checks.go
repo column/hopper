@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,6 +22,9 @@ const (
 	MessageChecks store.MessageKind = "checks"
 	// MessageCheckSentBack sends the coder a failed check Ben sent back.
 	MessageCheckSentBack store.MessageKind = "check_sent_back"
+	// MessagePlanCheckFinished tells a planner checks of one of its tickets
+	// finished.
+	MessagePlanCheckFinished store.MessageKind = "plan_check_finished"
 
 	checkWhatLimit     = 300
 	checkEvidenceLimit = 2000
@@ -138,6 +142,10 @@ func (s *Service) ReportCheck(ctx context.Context, sessionID, id string, passed 
 	if err != nil {
 		return nil, err
 	}
+	pl, err := s.planOfTask(ctx, c.TaskID)
+	if err != nil {
+		return nil, err
+	}
 	var reported *store.Check
 	err = s.store.InTx(ctx, func(tx store.Tx) error {
 		cur, err := tx.GetCheck(ctx, id)
@@ -154,6 +162,9 @@ func (s *Service) ReportCheck(ctx context.Context, sessionID, id string, passed 
 			}
 			return nil
 		}); err != nil {
+			return err
+		}
+		if err := s.tellPlanOfChecks(ctx, tx, pl, *reported); err != nil {
 			return err
 		}
 		if !passed {
@@ -529,6 +540,10 @@ func (s *Service) answerCheckFailed(ctx context.Context, req store.Request, a re
 		}
 		defer release()
 	}
+	pl, err := s.planOfTask(ctx, req.TaskID)
+	if err != nil {
+		return nil, err
+	}
 	answered, err := s.recordAnswer(ctx, req.ID, a, func(ctx context.Context, tx store.Tx) error {
 		c, err := tx.GetCheck(ctx, id)
 		if err != nil {
@@ -538,15 +553,19 @@ func (s *Service) answerCheckFailed(ctx context.Context, req store.Request, a re
 			return nil
 		}
 		if accept {
-			if _, err := tx.UpdateCheck(ctx, id, func(c *store.Check) error {
+			accepted, err := tx.UpdateCheck(ctx, id, func(c *store.Check) error {
 				c.State = checks.Accepted
 				return nil
-			}); err != nil {
+			})
+			if err != nil {
+				return err
+			}
+			if err := s.tellPlanOfChecks(ctx, tx, pl, *accepted); err != nil {
 				return err
 			}
 			return resume(ctx, tx)
 		}
-		return s.sendCheckBack(ctx, tx, *c)
+		return s.sendCheckBack(ctx, tx, pl, *c)
 	})
 	if err != nil {
 		return nil, err
@@ -560,7 +579,20 @@ func (s *Service) answerCheckFailed(ctx context.Context, req store.Request, a re
 // sendCheckBack sends failed check c back to the coder: the work starts its
 // next ship attempt in coding, with the check made again, waiting for that
 // attempt's deploy.
-func (s *Service) sendCheckBack(ctx context.Context, tx store.Tx, c store.Check) error {
+func (s *Service) sendCheckBack(ctx context.Context, tx store.Tx, pl *store.Task, c store.Check) error {
+	if err := s.sendCheckBackTo(ctx, tx, c); err != nil {
+		return err
+	}
+	sent, err := tx.GetCheck(ctx, c.ID)
+	if err != nil {
+		return err
+	}
+	return s.tellPlanOfChecks(ctx, tx, pl, *sent)
+}
+
+// sendCheckBackTo moves failed check c's work back to its coder, a new
+// attempt in coding, or the queue for a ticket reopened to check.
+func (s *Service) sendCheckBackTo(ctx context.Context, tx store.Tx, c store.Check) error {
 	if _, err := tx.UpdateCheck(ctx, c.ID, func(c *store.Check) error {
 		c.State = checks.SentBack
 		return nil
@@ -666,4 +698,62 @@ func stepChecks(cs []store.Check, deployed bool) bool {
 	return slices.ContainsFunc(cs, func(c store.Check) bool {
 		return c.State == checks.Running || c.State == checks.Failed || deployed && c.State == checks.Waiting && c.Offset == 0
 	})
+}
+
+// planOfTask is the plan the task's ticket is under, nil when none.
+func (s *Service) planOfTask(ctx context.Context, taskID string) (*store.Task, error) {
+	t, err := s.store.GetTask(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	return s.planOf(ctx, *t)
+}
+
+// finishedChecks are the states a check ends in that the planner hears of.
+var finishedChecks = []checks.State{checks.Passed, checks.Failed, checks.Accepted, checks.SentBack}
+
+// tellPlanOfChecks tells plan pl, until it is closed, that the checks of
+// c's ticket against c's deploy finished, once none of them is still
+// running: checks of one deploy that finish together make one message. A
+// failure Ben sends back while others still ran is told then, when they
+// are made to wait for the fix.
+func (s *Service) tellPlanOfChecks(ctx context.Context, tx store.Tx, pl *store.Task, c store.Check) error {
+	if pl == nil {
+		return nil
+	}
+	plan, err := tx.GetTask(ctx, pl.ID)
+	if err != nil {
+		return err
+	}
+	if !plan.ClosedAt.IsZero() {
+		return nil
+	}
+	all, err := tx.ListChecks(ctx, store.CheckFilter{TaskID: c.TaskID})
+	if err != nil {
+		return err
+	}
+	var finished []store.Check
+	for _, o := range all {
+		if o.DeployID != c.DeployID {
+			continue
+		}
+		if o.State == checks.Running {
+			return nil
+		}
+		if slices.Contains(finishedChecks, o.State) {
+			finished = append(finished, o)
+		}
+	}
+	t, err := tx.GetTask(ctx, c.TaskID)
+	if err != nil {
+		return err
+	}
+	var d *store.Deploy
+	if c.DeployID != "" {
+		if d, err = tx.GetDeploy(ctx, c.DeployID); err != nil {
+			return err
+		}
+	}
+	return s.Queue(ctx, tx, store.Message{TaskID: plan.ID, Role: store.SessionRoleMain, Kind: MessagePlanCheckFinished,
+		Body: planCheckFinished(plan.Ticket, cmp.Or(t.Ticket, t.ID), d, finished)})
 }

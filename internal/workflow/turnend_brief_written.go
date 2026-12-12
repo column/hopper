@@ -79,11 +79,10 @@ func (s *Service) briefWritten(ctx context.Context, sess *store.Session) (string
 		return "", err
 	}
 	f := fieldsOf(current)
-	chat := t.Kind == store.TaskKindChat
-	if chat && t.Title != chatTitle {
+	if t.Kind == store.TaskKindChat && t.Title != chatTitle {
 		f.Title = t.Title
 	}
-	return briefMissing(f, chat), nil
+	return briefMissing(f, briefKind(t.Kind)), nil
 }
 
 // changedSinceBrief reports whether the task's brief is unwritten, or

@@ -195,10 +195,25 @@ export interface Promotion {
 export interface Brief {
   goal: string;
   status: string;
+  // live and next are a ticket's: what is deployed, in the coder's words,
+  // and the next step, which a plan has too.
+  live?: string;
+  next?: string;
+  // where and decisions are a plan's: where it stands and its decisions so
+  // far.
+  where?: string;
+  decisions?: Decision[] | null;
   todo: string[] | null;
   done: string[] | null;
   stale: boolean;
   updated_at?: string;
+}
+
+// Decision is one of a plan's decisions so far, which cards cite by id
+// (D-3).
+export interface Decision {
+  id: string;
+  text: string;
 }
 
 // Todo is one product-level step of a task's work.

@@ -225,7 +225,7 @@ function BriefAndWork({ row, now, cards, loaded }: { row: Row; now: number; card
         </div>
       )}
       <div className="border-b px-6 pt-5 pb-6 empty:hidden">
-        <Brief taskId={row.id} brief={brief} todos={loaded.todos ?? []} clips={loaded.clips ?? []} open={!row.closed_at} shown={shownInCards(row.requests)} />
+        <Brief taskId={row.id} row={row} now={now} brief={brief} todos={loaded.todos ?? []} clips={loaded.clips ?? []} open={!row.closed_at} shown={shownInCards(row.requests)} />
       </div>
       <div className="border-b px-6 pt-5 pb-6 empty:hidden">
         <Checks checks={row.checks} now={now} />

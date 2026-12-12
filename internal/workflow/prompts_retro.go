@@ -22,5 +22,5 @@ func retroMessage(tk Ticket, route retroRoute) string {
 
 The work is done: %s. %s
 About hopper: `+"`hopper retro hopper`"+`. %s
-Nothing is a fine answer.`, useSkill("retro", tk), ends, followUps, hopper)
+Nothing is a fine answer. %s`, useSkill("retro", tk), ends, followUps, hopper, liveLine)
 }

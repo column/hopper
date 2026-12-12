@@ -3,6 +3,8 @@ package workflow
 import (
 	"fmt"
 	"strings"
+
+	"github.com/column/hopper/internal/store"
 )
 
 // planKickoff is a plan's first message: the skill, the plan's own ticket,
@@ -28,11 +30,11 @@ Ben asked:
 }
 
 func planApproved(ticket string) string {
-	return fmt.Sprintf("Ben approved the plan for %s. Slice it into tickets as the `plan` skill says, then run `hopper ready filing -f <file> --summary \"...\"`.", ticket)
+	return fmt.Sprintf("Ben approved the plan for %s. Slice it into tickets as the `plan` skill says, then run `hopper ready filing -f <file> --summary \"...\"`. %s", ticket, planBriefLine)
 }
 
 func planFilingApproved(ticket string) string {
-	return fmt.Sprintf("Ben approved the tickets for %s. hopper is filing them now; you'll hear when they are filed or if filing fails.", ticket)
+	return fmt.Sprintf("Ben approved the tickets for %s. hopper is filing them now; you'll hear when they are filed or if filing fails. %s", ticket, planBriefLine)
 }
 
 func planFiled(ticket string, filed []string) string {
@@ -82,13 +84,17 @@ func planSuggested(ticket string, auto bool) string {
 	return fmt.Sprintf("Tickets under %s suggested changes to the plan. `hopper plan suggestions` lists the ones Ben has not decided. Group them, write the plan doc's next version with a changelog entry, `hopper show` it, and bring the changes to Ben on one card: `hopper ready revision --doc <doc-id> [-f <tickets.yaml>] --accept sg-1=\"why\" --reject sg-2=\"why\" --summary \"...\"`, naming each suggestion it decides, as the `plan` skill says.", ticket)
 }
 
+// planBriefLine ends each message that wakes the planner on something that
+// changes where the plan stands.
+const planBriefLine = "Then update the plan brief: `hopper brief set --where`, `--next`, and `--decision` if a decision changed."
+
 // planAutoChanged tells the planner Ben turned its plan's auto mode on or
 // off.
 func planAutoChanged(ticket string, on bool) string {
 	if on {
-		return fmt.Sprintf("Ben turned auto mode on for %s. From now on you decide suggestions yourself: accept or reject new tickets and changes to tickets that have not started, and message, pause or resume running tickets when the plan calls for it, without a card. Give every verdict its reason: hopper puts them in the changelog for Ben to check. A change to a D-n decision still goes to Ben (`--changes-decision D-n`). See the `plan` skill. If nothing waits on you, update the brief and end your turn.", ticket)
+		return fmt.Sprintf("Ben turned auto mode on for %s. From now on you decide suggestions yourself: accept or reject new tickets and changes to tickets that have not started, and message, pause or resume running tickets when the plan calls for it, without a card. Give every verdict its reason: hopper puts them in the changelog for Ben to check. A change to a D-n decision still goes to Ben (`--changes-decision D-n`). See the `plan` skill. %s", ticket, planBriefLine)
 	}
-	return fmt.Sprintf("Ben turned auto mode off for %s. Suggestions, and stepping in on running tickets, go to him on a revision card again, as the `plan` skill says. If nothing waits on you, update the brief and end your turn.", ticket)
+	return fmt.Sprintf("Ben turned auto mode off for %s. Suggestions, and stepping in on running tickets, go to him on a revision card again, as the `plan` skill says. %s", ticket, planBriefLine)
 }
 
 func planLanded(ticket string, ended, open []string, auto bool) string {
@@ -100,8 +106,8 @@ func planLanded(ticket string, ended, open []string, auto bool) string {
 	if auto {
 		who = "auto mode is on, so decide it yourself"
 	}
-	return fmt.Sprintf("Under %s, %s landed or was dropped. %s Check that what comes next still makes sense: if a ticket that has not started needs changing, or one running needs a word or a pause, %s as the `plan` skill says. If nothing needs to change, update the brief and end your turn.",
-		ticket, strings.Join(ended, ", "), next, who)
+	return fmt.Sprintf("Under %s, %s is done or was dropped. %s Check that what comes next still makes sense: if a ticket that has not started needs changing, or one running needs a word or a pause, %s as the `plan` skill says. %s",
+		ticket, strings.Join(ended, ", "), next, who, planBriefLine)
 }
 
 func planRetro(ticket string, ended []string, pendingChecks string) string {
@@ -113,14 +119,33 @@ func planRetro(ticket string, ended []string, pendingChecks string) string {
 	if pendingChecks != "" {
 		checks = fmt.Sprintf(" Its tickets have later checks still to run (%s): the plan does not wait for them, so list them in the retro as pending. A check that fails reopens its ticket and brings Ben a card.", pendingChecks)
 	}
-	return fmt.Sprintf("Every ticket under %s has landed or been dropped%s.%s Write the plan's retro as the `plan` skill says, `hopper show` it, and run `hopper plan retro --doc <doc-id>`, which moves the plan to done.", ticket, last, checks)
+	return fmt.Sprintf("Every ticket under %s has landed or been dropped%s.%s Write the plan's retro as the `plan` skill says, `hopper show` it, and run `hopper plan retro --doc <doc-id>`, which moves the plan to done. %s", ticket, last, checks, planBriefLine)
 }
 
 func planRevisionApproved(ticket string, filing bool) string {
 	if filing {
-		return fmt.Sprintf("Ben approved the revision of %s. hopper is filing its tickets now; you'll hear when they are filed or if filing fails. Then carry out the rest of the revision: comment on running tickets, pause or resume them.", ticket)
+		return fmt.Sprintf("Ben approved the revision of %s. hopper is filing its tickets now; you'll hear when they are filed or if filing fails. Then carry out the rest of the revision: comment on running tickets, pause or resume them. %s", ticket, planBriefLine)
 	}
-	return fmt.Sprintf("Ben approved the revision of %s. Carry out what it says that is not filing: comment on running tickets, pause or resume them.", ticket)
+	return fmt.Sprintf("Ben approved the revision of %s. Carry out what it says that is not filing: comment on running tickets, pause or resume them. %s", ticket, planBriefLine)
+}
+
+// planCheckFinished tells the planner checks of one of its tickets finished
+// against one deploy: passed, failed or accepted. checks are that deploy's
+// checks of the ticket, each with its state.
+func planCheckFinished(plan, ticket string, d *store.Deploy, cs []store.Check) string {
+	var b strings.Builder
+	on := ""
+	if d != nil {
+		on = " on its " + deployText(*d)
+	}
+	fmt.Fprintf(&b, "Under %s, checks of %s finished%s:\n\n", plan, ticket, on)
+	for _, c := range cs {
+		state := strings.ReplaceAll(string(c.State), "_", " ")
+		fmt.Fprintf(&b, "- %s %s: %s\n", c.ID, state, c.What)
+	}
+	b.WriteString("\nA failed check waits for Ben's card on the ticket, to send it back or accept it. " +
+		"Check that what comes next still makes sense, as the `plan` skill says. " + planBriefLine)
+	return b.String()
 }
 
 // resumedBeforeStartText is the note of a resume that came before the

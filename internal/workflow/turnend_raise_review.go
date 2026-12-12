@@ -100,18 +100,21 @@ func isTurnEndReview(r store.Request) bool {
 }
 
 // briefReview is a review card made from the task's brief: its status, or
-// else what its todos say, and its first open todo.
+// else what its todos say, or else where a plan stands; and its first open
+// todo, or else its Next.
 func (s *Service) briefReview(ctx context.Context, taskID string) (request.Review, error) {
 	current, err := s.briefOrEmpty(ctx, taskID)
 	if err != nil {
 		return request.Review{}, err
 	}
-	review := request.Review{Summary: request.SummaryWithin(cmp.Or(strings.TrimSpace(current.Status), todoSummary(current)))}
+	review := request.Review{Summary: request.SummaryWithin(cmp.Or(strings.TrimSpace(current.Status), todoSummary(current), strings.TrimSpace(current.Where)))}
 	if review.Summary == "" {
 		review.Summary = noBriefSummary
 	}
 	if len(current.Todo) > 0 {
 		review.Next = request.NextWithin(current.Todo[0])
+	} else if current.Next != "" {
+		review.Next = request.NextWithin(current.Next)
 	}
 	return review, nil
 }

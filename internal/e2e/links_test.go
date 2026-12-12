@@ -25,7 +25,7 @@ func TestLinks(t *testing.T) {
 		fakeagent.Rule{When: "relabel ", Steps: []fakeagent.Step{{Hopper: []string{"link", "{{rest}}", "--label", "Dev server"}}}},
 		fakeagent.Rule{When: "unlink ", Steps: []fakeagent.Step{{Hopper: []string{"link", "rm", "{{rest}}"}}}},
 		fakeagent.Rule{When: "Do not end your turn yet: rewrite the task brief", Steps: []fakeagent.Step{{Hopper: []string{
-			"brief", "set", "--goal", "Link the dev server", "--status", "Working on links",
+			"brief", "set", "--next", "Ship it", "--goal", "Link the dev server", "--status", "Working on links",
 		}}}},
 	)
 	created := d.hopper("task", "new", "--title", "e2e: links", "--dir", t.TempDir())
@@ -113,7 +113,7 @@ func TestBoxLinksOpenThroughHopperUp(t *testing.T) {
 		fakeagent.Rule{When: "relabel ", Steps: []fakeagent.Step{{Hopper: []string{"link", "{{rest}}", "--label", "Dev server"}}}},
 		fakeagent.Rule{When: "unlink ", Steps: []fakeagent.Step{{Hopper: []string{"link", "rm", "{{rest}}"}}}},
 		fakeagent.Rule{When: "Do not end your turn yet: rewrite the task brief", Steps: []fakeagent.Step{{Hopper: []string{
-			"brief", "set", "--goal", "Show the dev server", "--status", "Linked it",
+			"brief", "set", "--next", "Ship it", "--goal", "Show the dev server", "--status", "Linked it",
 		}}}},
 	)
 	devLn, err := net.Listen("tcp", "127.0.0.1:0")

@@ -21,9 +21,17 @@ func checksMessage(tk Ticket, d *store.Deploy, running []store.Check) string {
 	for _, c := range running {
 		fmt.Fprintf(&b, "- %s: %s\n", c.ID, c.What)
 	}
-	b.WriteString("\nA failure goes to Ben, who sends the work back to you or accepts it. Once every check due at the deploy is resolved, the retro and the close come.")
+	b.WriteString("\nA failure goes to Ben, who sends the work back to you or accepts it. Once every check due at the deploy is resolved, the retro and the close come. ")
+	b.WriteString(liveLine)
 	return b.String()
 }
+
+// liveLine asks the coder for Live once its work is deployed.
+const liveLine = "Set `hopper brief set --live` to what is now live, in Ben's words."
+
+// liveNextLine asks the coder to correct Live and Next once work it shipped
+// is sent back.
+const liveNextLine = "Update the brief's `--live` to what is live now that it failed, and `--next` to the fix."
 
 // checkingMessage sends the checks that came due on tk, a closed ticket
 // reopened to run them, to the coder started for them in a scratch worktree.
@@ -50,7 +58,7 @@ func checkingMessage(tk Ticket, d *store.Deploy, running []store.Check) string {
 func checkSentBackMessage(c store.Check, again string) string {
 	return fmt.Sprintf("Ben sent back the failed check %s: %s\n\nYour evidence: %s\n\n"+
 		"The task is back in coding. Fix it and ship the fix as before: review, then land or merge, and deploy. "+
-		"hopper runs the check again as %s after that deploy.", c.ID, c.What, c.Evidence, again)
+		"hopper runs the check again as %s after that deploy. %s", c.ID, c.What, c.Evidence, again, liveNextLine)
 }
 
 // checkingSentBackMessage tells the coder starting on a done ticket that Ben
@@ -61,14 +69,13 @@ func checkingSentBackMessage(c store.Check, again string, others []store.Check) 
 		"The check (%s): %s\nThe evidence: %s\n\n"+
 		"Fix it and ship the fix as the code skill says: review, then land or merge, and deploy. "+
 		"hopper runs the check again as %s after that deploy.", c.ID, c.What, c.Evidence, again)
-	if len(others) == 0 {
-		return msg
+	if len(others) > 0 {
+		msg += "\n\nThese checks were running with it and had not finished; hopper runs them again after that deploy too:\n"
+		for _, o := range others {
+			msg += fmt.Sprintf("\n- %s: %s", o.ID, o.What)
+		}
 	}
-	msg += "\n\nThese checks were running with it and had not finished; hopper runs them again after that deploy too:\n"
-	for _, o := range others {
-		msg += fmt.Sprintf("\n- %s: %s", o.ID, o.What)
-	}
-	return msg
+	return msg + "\n\n" + liveNextLine
 }
 
 // deployText names deploy d: its kind, commit, attempt and time.

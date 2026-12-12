@@ -23,7 +23,7 @@ func openPR(when string) fakeagent.Rule {
 	return fakeagent.Rule{When: when, Steps: []fakeagent.Step{
 		{Run: []string{"sh", "-c", `git add -A && git -c user.name=coder -c user.email=coder@example.com commit -qm "Rename x to y" &&
 gh pr create --title "Rename x to y" --body "Renames x to y."`}},
-		{Hopper: []string{"brief", "set", "--goal", "Rename x", "--status", "Renamed x to y"}},
+		{Hopper: []string{"brief", "set", "--next", "Ship it", "--goal", "Rename x", "--status", "Renamed x to y"}},
 		{Hopper: []string{"todo", "add", "Renamed x to y", "--done"}},
 		{Hopper: []string{"todo", "add", "Opened the PR", "--done"}},
 		{Hopper: []string{"todo", "add", "Wait for review"}},
@@ -295,7 +295,7 @@ func TestPRNoneAndFailedCIGoBackToTheCoder(t *testing.T) {
 	parallel(t)
 	origin := gitorigin.New(t)
 	worktrees := filepath.Join(t.TempDir(), "worktrees")
-	brief := fakeagent.Step{Hopper: []string{"brief", "set", "--goal", "Rename x", "--status", "Looking at CI"}}
+	brief := fakeagent.Step{Hopper: []string{"brief", "set", "--next", "Ship it", "--goal", "Rename x", "--status", "Looking at CI"}}
 	rules := append([]fakeagent.Rule{
 		{When: "Use the `pr` skill for e2e", Times: 1, Steps: []fakeagent.Step{brief}},
 		openPR("Use the `pr` skill for e2e"),

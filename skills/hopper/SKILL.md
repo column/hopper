@@ -9,7 +9,12 @@ hopper is how you reach Ben. He is not watching this terminal: he reads your tas
 
 ## Every turn
 
-- `hopper brief set --goal '<one to three sentences>' [--status '<note>']`, before the turn ends. The goal (400 characters) says what changes and why, for Ben coming to it cold; the optional status (400) holds what the todos don't. It is all a fresh session gets. In a chat, add `--title "<a few words>"` and change it as the topic moves.
+- `hopper brief set --goal '<one to three sentences>' --next '<step>' [--live '<what is deployed>'] [--status '<note>']`, before the turn ends. It is all a fresh session gets. A plan's brief has its own fields: see the `plan` skill.
+  - Goal (400 characters): what changes and why, for Ben coming to it cold.
+  - Next (300, required on a ticket): the next step, rewritten every turn. The page shows who has it from the task's state.
+  - Live (300): what is deployed, in Ben's words. It is kept until you set it again, and `--live ""` clears it; set it when hopper says the deploy was recorded. The page shows the deploy beside it, and the checks below.
+  - Status (400, optional): what the todos and the other fields don't say.
+  - In a chat, `--title "<a few words>"`, changed as the topic moves; a chat needs no Next or Live.
 - `hopper todo add "<step>" [--start|--done]`, `todo start|done <id> [--note]`, `todo drop <id> --reason`, `todo ls`. Todos are a handful of product-level steps Ben would recognise ("Show the list on the page"). Mark one done once its work has been used, not just written. They are your own steps, never a chore for Ben: what only he can do goes to him as a card.
 - Cards show only between your turns, except a run. Raise what you need, then end the turn; never raise a card and keep working. `hopper request ls` lists your open cards. `hopper request withdraw <id> --reason "..."` takes off one that no longer says where things stand.
 

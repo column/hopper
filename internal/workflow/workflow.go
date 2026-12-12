@@ -485,7 +485,15 @@ func (s *Service) Answer(
 		if err != nil {
 			return nil, 0, err
 		}
-		attempts, err = s.send(ctx, target, answerMessage(req.ID, shape, a))
+		body := answerMessage(req.ID, shape, a)
+		owner, err := s.store.GetTask(ctx, req.TaskID)
+		if err != nil {
+			return nil, 0, err
+		}
+		if owner.Kind == store.TaskKindPlan {
+			body += "\n\n" + planBriefLine
+		}
+		attempts, err = s.send(ctx, target, body)
 		if err != nil {
 			return nil, 0, fmt.Errorf("deliver the answer to %s (%s is still open): %w", target, id, err)
 		}
@@ -553,15 +561,23 @@ func (s *Service) SetBrief(
 	sessionID string,
 	f brief.Fields,
 ) (*store.Brief, error) {
-	if err := f.Validate(); err != nil {
-		return nil, err
-	}
 	sess, err := s.liveSession(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
 	if sess.Role != store.SessionRoleMain {
 		return nil, validate.Errorf("only the main session writes the brief; %s is a %s session", sess.ID, sess.Role)
+	}
+	t, err := s.store.GetTask(ctx, sess.TaskID)
+	if err != nil {
+		return nil, err
+	}
+	if err := f.Validate(briefKind(t.Kind)); err != nil {
+		return nil, err
+	}
+	decisions, err := brief.ParseDecisions(f.Decisions)
+	if err != nil {
+		return nil, err
 	}
 	title := strings.TrimSpace(f.Title)
 	if title != "" {
@@ -581,6 +597,13 @@ func (s *Service) SetBrief(
 		written, err = tx.UpdateBrief(ctx, sess.TaskID, store.EventBriefUpdated, func(b *store.Brief) error {
 			b.Goal, b.Status = f.Goal, f.Status
 			b.Todo, b.Done = f.Todo, f.Done
+			b.Next, b.Where = f.Next, f.Where
+			if f.Live != nil {
+				b.Live = *f.Live
+			}
+			if len(decisions) > 0 {
+				b.Decisions = decisions
+			}
 			b.SessionID, b.Turn = sess.ID, sess.Turn
 			b.Stale = false
 			b.UpdatedAt = now
@@ -865,5 +888,16 @@ func (s *Service) briefOrEmpty(ctx context.Context, taskID string) (*store.Brief
 }
 
 func fieldsOf(b *store.Brief) brief.Fields {
-	return brief.Fields{Goal: b.Goal, Status: b.Status, Todo: b.Todo, Done: b.Done}
+	return brief.Fields{Goal: b.Goal, Status: b.Status, Next: b.Next, Where: b.Where, Todo: b.Todo, Done: b.Done}
+}
+
+// briefKind is the kind of brief a task of kind keeps: a task is a ticket's.
+func briefKind(kind store.TaskKind) brief.Kind {
+	switch kind {
+	case store.TaskKindPlan:
+		return brief.KindPlan
+	case store.TaskKindChat:
+		return brief.KindChat
+	}
+	return brief.KindTicket
 }

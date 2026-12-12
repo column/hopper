@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/column/hopper/internal/brief"
 )
 
 const (
@@ -17,14 +19,22 @@ const (
 )
 
 type Brief struct {
-	TaskID    string   `json:"task_id"`
-	Goal      string   `json:"goal"`
-	Status    string   `json:"status"`
-	Todo      []string `json:"todo"`
-	Done      []string `json:"done"`
-	SessionID string   `json:"session_id,omitempty"`
-	Turn      int      `json:"turn"`
-	Stale     bool     `json:"stale"`
+	TaskID string `json:"task_id"`
+	Goal   string `json:"goal"`
+	Status string `json:"status"`
+	// Live is what a ticket has deployed, in Ben's words; Next its next
+	// step, or a plan's.
+	Live string `json:"live"`
+	Next string `json:"next"`
+	// Where and Decisions are a plan's: where it stands and its decisions
+	// so far.
+	Where     string           `json:"where"`
+	Decisions []brief.Decision `json:"decisions"`
+	Todo      []string         `json:"todo"`
+	Done      []string         `json:"done"`
+	SessionID string           `json:"session_id,omitempty"`
+	Turn      int              `json:"turn"`
+	Stale     bool             `json:"stale"`
 	// The session turn whose end was blocked because the brief was not rewritten.
 	StopBlockedSession string    `json:"stop_blocked_session,omitempty"`
 	StopBlockedTurn    int       `json:"stop_blocked_turn,omitempty"`
@@ -40,7 +50,7 @@ func (b *Brief) StopBlockedIn(sessionID string, turn int) bool {
 }
 
 const briefColumns = `task_id, goal, status, todo, done, session_id, turn, stale,
-stop_blocked_session, stop_blocked_turn, updated_at`
+stop_blocked_session, stop_blocked_turn, updated_at, live, next, where_stands, decisions`
 
 func (s *Store) GetBrief(ctx context.Context, taskID string) (*Brief, error) {
 	return getBrief(ctx, s.db, taskID)
@@ -105,7 +115,7 @@ func updateBrief(
 	}
 	_, err = tx.ExecContext(ctx, `
 INSERT INTO brief (`+briefColumns+`)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (task_id) DO UPDATE SET
     goal = excluded.goal,
     status = excluded.status,
@@ -116,7 +126,11 @@ ON CONFLICT (task_id) DO UPDATE SET
     stale = excluded.stale,
     stop_blocked_session = excluded.stop_blocked_session,
     stop_blocked_turn = excluded.stop_blocked_turn,
-    updated_at = excluded.updated_at`, values...)
+    updated_at = excluded.updated_at,
+    live = excluded.live,
+    next = excluded.next,
+    where_stands = excluded.where_stands,
+    decisions = excluded.decisions`, values...)
 	if err != nil {
 		return nil, fmt.Errorf("write brief %s: %w", taskID, err)
 	}
@@ -135,6 +149,7 @@ func getBrief(
 		b          Brief
 		todo, done string
 		updatedAt  string
+		decisions  string
 	)
 	err := q.QueryRowContext(ctx, `
 SELECT `+briefColumns+`
@@ -142,6 +157,7 @@ FROM brief
 WHERE task_id = ?`, taskID).Scan(
 		&b.TaskID, &b.Goal, &b.Status, &todo, &done, &b.SessionID, &b.Turn, &b.Stale,
 		&b.StopBlockedSession, &b.StopBlockedTurn, &updatedAt,
+		&b.Live, &b.Next, &b.Where, &decisions,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		// A task whose agent added todos before writing a goal has a brief
@@ -160,8 +176,8 @@ WHERE task_id = ?`, taskID).Scan(
 	}
 	for _, list := range []struct {
 		raw  string
-		dest *[]string
-	}{{todo, &b.Todo}, {done, &b.Done}} {
+		dest any
+	}{{todo, &b.Todo}, {done, &b.Done}, {decisions, &b.Decisions}} {
 		if err := json.Unmarshal([]byte(list.raw), list.dest); err != nil {
 			return nil, fmt.Errorf("decode brief for task %s: %w", taskID, err)
 		}
@@ -191,9 +207,18 @@ func briefValues(b *Brief) ([]any, error) {
 		}
 		lists = append(lists, string(raw))
 	}
+	decisions := b.Decisions
+	if decisions == nil {
+		decisions = []brief.Decision{}
+	}
+	rawDecisions, err := json.Marshal(decisions)
+	if err != nil {
+		return nil, fmt.Errorf("encode brief decisions for task %s: %w", b.TaskID, err)
+	}
 	return []any{
 		b.TaskID, b.Goal, b.Status, lists[0], lists[1], b.SessionID, b.Turn, b.Stale,
 		b.StopBlockedSession, b.StopBlockedTurn, formatTime(b.UpdatedAt),
+		b.Live, b.Next, b.Where, string(rawDecisions),
 	}, nil
 }
 

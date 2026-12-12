@@ -452,6 +452,7 @@ func TestRequestAndBriefMethods(t *testing.T) {
 	invalid("request.ask", map[string]any{"session_id": sessionID, "text": strings.Repeat("x", 500), "options": []string{"a", "b"}}, "question is 500 characters; the limit is 400")
 	invalid("brief.set", map[string]any{"session_id": sessionID, "status": "s"}, "goal is required")
 	invalid("brief.set", map[string]any{"session_id": sessionID, "goal": "g", "todo": []string{"n"}}, "--todo and --done are gone")
+	invalid("brief.set", map[string]any{"session_id": sessionID, "goal": "g"}, "--next is required on a ticket")
 
 	var asked store.Request
 	params := map[string]any{"session_id": sessionID, "text": "Tabs or spaces?", "options": []string{"Tabs", "Spaces"}}
@@ -485,8 +486,12 @@ func TestRequestAndBriefMethods(t *testing.T) {
 	}
 	invalid("request.answer", map[string]any{"request_id": asked.ID, "option": 1}, "already answered")
 
-	if err := c.Call(ctx, "brief.set", map[string]any{"session_id": sessionID, "goal": "g"}, nil); err != nil {
+	if err := c.Call(ctx, "brief.set", map[string]any{"session_id": sessionID, "goal": "g", "next": "n", "live": "on main"}, nil); err != nil {
 		t.Fatalf("brief.set: %v", err)
+	}
+	var got store.Brief
+	if err := c.Call(ctx, "brief.get", map[string]any{"session_id": sessionID}, &got); err != nil || got.Next != "n" || got.Live != "on main" {
+		t.Errorf("brief.get = %+v, %v; want next and live", got, err)
 	}
 	var first, done store.Todo
 	if err := c.Call(ctx, "todo.add", map[string]any{"session_id": sessionID, "text": "Ship it"}, &first); err != nil || first.State != store.TodoNotStarted {

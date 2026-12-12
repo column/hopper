@@ -21,7 +21,7 @@ func TestAskAnswerBrief(t *testing.T) {
 	d := startDaemon(t,
 		fakeagent.Rule{When: "ask ", Steps: []fakeagent.Step{{Hopper: []string{"ask", "{{rest}}", "-o", "Tabs", "-o", "Spaces"}}}},
 		fakeagent.Rule{When: "Do not end your turn yet: rewrite the task brief", Times: 1, Steps: []fakeagent.Step{{Hopper: []string{
-			"brief", "set", "--goal", goal, "--status", status,
+			"brief", "set", "--goal", goal, "--next", "Ship it", "--status", status,
 		}}}},
 	)
 
@@ -93,7 +93,7 @@ func TestAskAnswerBrief(t *testing.T) {
 	if detail.Brief.Goal != goal || detail.Brief.Status != status {
 		t.Errorf("brief = %+v, want the multi-line goal and status as written", detail.Brief)
 	}
-	if shown := d.hopper("brief", "show", task); !strings.Contains(shown, "Goal:\n"+goal+"\n\nStatus:\n"+status+"\n") {
+	if shown := d.hopper("brief", "show", task); !strings.Contains(shown, "Goal:\n"+goal+"\n\nNext: Ship it\n\nStatus:\n"+status+"\n") {
 		t.Errorf("hopper brief show printed:\n%s", shown)
 	}
 

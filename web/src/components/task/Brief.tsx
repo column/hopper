@@ -1,23 +1,25 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, Circle, CircleDot, Minus } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Input } from "@/components/ui/input";
-import { addTodo, type Brief as BriefShape, type Clip, type Todo } from "~/api/client";
+import { addTodo, type Brief as BriefShape, type Clip, type Decision, type Row, type Todo } from "~/api/client";
 import { keys } from "~/api/queries";
 import { ErrorText } from "~/components/requests/common";
 import { cn } from "@/lib/utils";
 import { BlockView } from "~/review/Blocks";
 import { splitBlocks } from "~/review/markdown";
+import { type DeployRecord, deployRecord, liveText, nextBy } from "./brief";
 import { Clips } from "./Clips";
 
 const ITEM = "flex gap-2 [overflow-wrap:anywhere]";
 const ICON = "mt-[3px] size-3.5 shrink-0";
 
-// Text is a goal or status, rendered with the review surface's safe reader,
-// so no HTML an agent writes reaches the page.
-function Text({ title, children }: { title: string; children: string }) {
-  if (!children) return null;
+// Text is a field of the brief, rendered with the review surface's safe
+// reader, so no HTML an agent writes reaches the page. aside is a muted line
+// under it: the deploy beside Live, who has Next.
+function Text({ title, children, aside }: { title: string; children: string; aside?: ReactNode }) {
+  if (!children && !aside) return null;
   return (
     <div className="mt-4 first:mt-0">
       <h3 className="mb-1 text-meta text-muted-foreground">{title}</h3>
@@ -26,7 +28,70 @@ function Text({ title, children }: { title: string; children: string }) {
           <BlockView key={b.from} block={b} />
         ))}
       </div>
+      {aside && <div className="mt-0.5 text-meta text-muted-foreground">{aside}</div>}
     </div>
+  );
+}
+
+// Decisions are a plan's decisions so far, each by its id.
+function Decisions({ decisions }: { decisions: Decision[] }) {
+  if (decisions.length === 0) return null;
+  return (
+    <div className="mt-4 first:mt-0">
+      <h3 className="mb-1 text-meta text-muted-foreground">Decisions</h3>
+      <ul className="grid gap-1 text-note">
+        {decisions.map((d) => (
+          <li key={d.id} className="flex gap-2 [overflow-wrap:anywhere]">
+            <span className="shrink-0 font-medium tabular-nums">{d.id}</span>
+            <span>{d.text}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+// Deployed is the deploy beside Live, its commit linked to the recorded
+// ref when there is one.
+function Deployed({ record }: { record: DeployRecord }) {
+  const sha = record.href ? (
+    <a href={record.href} target="_blank" rel="noreferrer" className="underline-offset-2 hover:underline">
+      {record.sha || "ref"}
+    </a>
+  ) : (
+    record.sha
+  );
+  return (
+    <>
+      {record.kind}
+      {(record.sha || record.href) && <> {sha}</>} · {record.when}
+    </>
+  );
+}
+
+// Fields are the brief's fixed fields after the goal: a plan's where it
+// stands, a ticket's Live with its deploy, Next with who has it, and a
+// plan's decisions. A chat has none.
+function Fields({ brief, row, now }: { brief: BriefShape | null; row: Row; now: number }) {
+  if (row.kind === "chat") return null;
+  const plan = row.kind === "plan";
+  const next = brief?.next ?? "";
+  const record = deployRecord(row.deploys, now);
+  return (
+    <>
+      {plan && <Text title="Where it stands">{brief?.where ?? ""}</Text>}
+      {!plan && (
+        <Text title="Live" aside={record && <Deployed record={record} />}>
+          {liveText(brief?.live, row.deploys)}
+        </Text>
+      )}
+      {next && (
+        <Text title="Next" aside={nextBy(row)}>
+          {next}
+        </Text>
+      )}
+      {plan && <Decisions decisions={brief?.decisions ?? []} />}
+    </>
   );
 }
 
@@ -179,6 +244,8 @@ function AddTodo({ taskId }: { taskId: string }) {
 
 interface Props {
   taskId: string;
+  row: Row;
+  now: number;
   brief: BriefShape | null;
   todos: Todo[];
   clips: Clip[];
@@ -187,10 +254,10 @@ interface Props {
   shown: Set<string>;
 }
 
-// Brief is the task's goal, the text its agents left for Ben to copy, and its
-// todos, each not started, in progress or done. shown holds text a card already shows; the brief leaves out a status
+// Brief is the task's goal and fixed fields, the text its agents left for Ben
+// to copy, and its todos, each not started, in progress or done. shown holds text a card already shows; the brief leaves out a status
 // that is a card's summary.
-export function Brief({ taskId, brief, todos, clips, open, shown }: Props) {
+export function Brief({ taskId, row, now, brief, todos, clips, open, shown }: Props) {
   const legacy =
     todos.length === 0 &&
     ((brief?.todo?.length ?? 0) > 0 || (brief?.done?.length ?? 0) > 0);
@@ -204,6 +271,7 @@ export function Brief({ taskId, brief, todos, clips, open, shown }: Props) {
         </p>
       )}
       {brief && <Text title="Goal">{brief.goal}</Text>}
+      <Fields brief={brief} row={row} now={now} />
       {brief && !shown.has(brief.status) && (
         <Text title="Status">{brief.status}</Text>
       )}

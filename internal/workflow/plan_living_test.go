@@ -260,7 +260,8 @@ func TestThePlannerHearsOfEachTicketThatLands(t *testing.T) {
 	l.pollPlans()
 	l.pollPlans()
 	landed := l.pending(l.plan.ID, MessagePlanLanded)
-	if len(landed) != 1 || !strings.Contains(landed[0].Body, l.tickets[0].Identifier+" landed") || !strings.Contains(landed[0].Body, "Still open: "+l.tickets[1].Identifier) {
+	if len(landed) != 1 || !strings.Contains(landed[0].Body, l.tickets[0].Identifier+" is done") || !strings.Contains(landed[0].Body, "Still open: "+l.tickets[1].Identifier) ||
+		!strings.HasSuffix(landed[0].Body, planBriefLine) {
 		t.Fatalf("landed messages = %+v", landed)
 	}
 	if p, _ := l.store.GetPlan(l.ctx, l.plan.ID); !slices.Equal(p.Heard, []string{l.tickets[0].Identifier}) || p.RetroAsked {
