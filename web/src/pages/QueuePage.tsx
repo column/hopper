@@ -24,6 +24,7 @@ import { GrantsStrip } from "~/components/status/Grants";
 import { QueueStatus } from "~/components/status/QueueStatus";
 import { offHome, TailnetNotice } from "~/components/status/Tailnet";
 import { UpdateNotice } from "~/components/status/Update";
+import { PlanPage } from "~/components/plan/PlanPage";
 import { TaskPane } from "~/components/task/TaskPane";
 import { useTerminal } from "~/components/terminal/useTerminal";
 import { showBadge } from "~/lib/badge";
@@ -143,17 +144,17 @@ export function QueuePage({ review = false, plan = false }: { review?: boolean; 
     select(next.id);
   }, [taskId, view.data, row, hold, items]);
 
-  // When the row Ben is on stops needing him, he is done with it for now:
-  // the next row in the rail that needs him takes the selection. A plan
-  // needs him while it or one of its tickets has a card. With nothing left
-  // that needs him, it stays.
+  // When the task Ben is on stops needing him, he is done with it for now:
+  // the next row in the rail that needs him takes the selection. With
+  // nothing left that needs him, it stays. A plan's page stays put: Ben
+  // answers its cards and its tickets' there, and reads on.
   const current = index >= 0 ? items[index] : null;
   const shown = useRef<{ id: string; needsYou: boolean; index: number } | null>(null);
   useEffect(() => {
     if (!current) return;
     const was = shown.current;
     shown.current = { id: current.id, needsYou: current.needsYou, index };
-    if (was?.id !== current.id || !was.needsYou || current.needsYou) return;
+    if (current.kind === "plan" || was?.id !== current.id || !was.needsYou || current.needsYou) return;
     const next = nextNeedsYouItem(items, was.index);
     if (!next) return;
     setMovedTo(next.id);
@@ -178,13 +179,13 @@ export function QueuePage({ review = false, plan = false }: { review?: boolean; 
       return next;
     });
 
-  // Answering moves on straight away: nowhere while the row Ben is on (a
-  // plan with its tickets) has cards left, else to the next row of the rail
-  // with one. The answered card leaves once the daemon closes it.
+  // Answering a task's card moves on straight away: nowhere while the task
+  // has cards left, else to the next row of the rail with one. On a plan's
+  // page it stays. The answered card leaves once the daemon closes it.
   const moveOn = (req: Request) => {
     markSent(req.id, true);
     const after = new Set(sent).add(req.id);
-    if (req.task_id !== taskId) return;
+    if (req.task_id !== taskId || row?.kind === "plan") return;
     const next = nextToAnswer(items, rows, req.task_id, after);
     if (!next) return;
     setMovedTo(next.id);
@@ -204,7 +205,8 @@ export function QueuePage({ review = false, plan = false }: { review?: boolean; 
       await send.mutateAsync({ request: req, a });
     } catch (e) {
       markSent(req.id, false);
-      select(req.task_id);
+      // A plan's page answers its tickets' cards in place, and stays.
+      if (row?.kind !== "plan") select(req.task_id);
       // A card the daemon closed meanwhile (answered elsewhere, or withdrawn)
       // is gone from a fresh view; say so rather than show its refusal.
       const fresh = await view.refetch();
@@ -279,7 +281,32 @@ export function QueuePage({ review = false, plan = false }: { review?: boolean; 
         <ResizablePanel id="task" defaultSize="78%" minSize="480px" className={PANE}>
           {forms}
           {row && !composing && review && <CritView key={row.id} row={row} detail={detail.data ?? null} />}
-          {row && !composing && !review && (
+          {row && !composing && !review && row.kind === "plan" && (
+            <PaneSwitch key={row.id} moved={movedTo === row.id}>
+              <PlanPage
+                key={row.id}
+                row={row}
+                rows={rows}
+                sent={sent}
+                docId={docId ?? null}
+                detail={detail.data ?? null}
+                error={detail.error && !view.error ? describe(detail.error, tailnet) : null}
+                now={now}
+                activeId={activeId}
+                notice={notice}
+                term={term}
+                onActivate={setActiveId}
+                onAnswer={onAnswer}
+                onDecided={moveOn}
+                onOpenTask={(id, target) => {
+                  term.openOn(id, target);
+                  pick(id);
+                }}
+                onClosing={() => closing(row.id)}
+              />
+            </PaneSwitch>
+          )}
+          {row && !composing && !review && row.kind !== "plan" && (
             <PaneSwitch key={row.id} moved={movedTo === row.id}>
               <TaskPane
                 key={row.id}

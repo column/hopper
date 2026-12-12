@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { OutputTarget } from "~/components/requests/Run";
 
 export interface TerminalState {
@@ -7,6 +7,15 @@ export interface TerminalState {
   show: (tab: string) => void;
   showOutput: (target: OutputTarget) => void;
   onExecuting: (target: OutputTarget) => void;
+  // openOn shows a run step's output on another task, once the page moves
+  // to it: a ticket's run opened from its plan's page.
+  openOn: (taskId: string, target: OutputTarget) => void;
+}
+
+// landOn is the output to show on arriving at taskId: the one asked for
+// there, else none.
+export function landOn(pending: { taskId: string; target: OutputTarget } | null, taskId: string | undefined): OutputTarget | null {
+  return pending && pending.taskId === taskId ? pending.target : null;
 }
 
 function sameTarget(a: OutputTarget | null, b: OutputTarget) {
@@ -18,10 +27,13 @@ function sameTarget(a: OutputTarget | null, b: OutputTarget) {
 export function useTerminal(taskId: string | undefined): TerminalState {
   const [tab, setTab] = useState("coder");
   const [output, setOutput] = useState<OutputTarget | null>(null);
+  const pending = useRef<{ taskId: string; target: OutputTarget } | null>(null);
 
   useEffect(() => {
-    setTab("coder");
-    setOutput(null);
+    const opened = landOn(pending.current, taskId);
+    pending.current = null;
+    setTab(opened ? "runs" : "coder");
+    setOutput(opened);
   }, [taskId]);
 
   const showOutput = (target: OutputTarget) => {
@@ -35,6 +47,10 @@ export function useTerminal(taskId: string | undefined): TerminalState {
     showOutput,
     onExecuting: (target) => {
       if (!sameTarget(output, target)) showOutput(target);
+    },
+    openOn: (id, target) => {
+      if (id === taskId) showOutput(target);
+      else pending.current = { taskId: id, target };
     },
   };
 }

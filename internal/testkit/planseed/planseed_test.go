@@ -32,7 +32,7 @@ func TestSeedFillsAFreshStore(t *testing.T) {
 	for _, tk := range tasks {
 		kinds[tk.Kind]++
 	}
-	if kinds[store.TaskKindPlan] != 2 || kinds[store.TaskKindTask] != 6 {
-		t.Errorf("seeded %v, want 2 plans and 6 tickets with tasks", kinds)
+	if kinds[store.TaskKindPlan] != 3 || kinds[store.TaskKindTask] != 6 {
+		t.Errorf("seeded %v, want 3 plans (one a sub-plan) and 6 tickets with tasks", kinds)
 	}
 }

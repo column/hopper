@@ -20,6 +20,9 @@ set -eu
 cmd=${1:-}
 port=${PORT:-7600}
 dir=${2:-${TMPDIR:-/tmp}/hopper-scratch-$port}
+# A dir that is up keeps its port, so seed and the rest restart the daemon
+# where up started it, whatever PORT says.
+if [ -z "${PORT:-}" ] && [ -f "$dir/port" ]; then port=$(cat "$dir/port"); fi
 root=$(cd "$(dirname "$0")/.." && pwd)
 
 envs() {
@@ -64,6 +67,7 @@ up)
 		exit 1
 	fi
 	mkdir -p "$dir/bin" "$dir/home" "$dir/client" "$dir/tmux" "$dir/worktrees" "$dir/claude" "$dir/user"
+	echo "$port" >"$dir/port"
 	chmod 700 "$dir/tmux"
 	cd "$root"
 	echo "scratch: building into $dir/bin"

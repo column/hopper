@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/column/hopper/internal/checks"
 	"github.com/column/hopper/internal/linear"
 	"github.com/column/hopper/internal/plan"
 	"github.com/column/hopper/internal/request"
@@ -1125,6 +1126,12 @@ type PlanTicketView struct {
 	// PendingChecks are when its task's later checks come due, soonest
 	// first: those waiting with a time, which the plan does not wait for.
 	PendingChecks []time.Time `json:"pending_checks,omitempty"`
+	// Plan says its task is a plan filed under this plan's ticket: a
+	// sub-plan, with its own page and cards.
+	Plan bool `json:"plan,omitempty"`
+	// CheckStates are its task's checks' states, oldest first, without the
+	// cancelled ones; kept once the ticket is closed.
+	CheckStates []checks.State `json:"check_states,omitempty"`
 }
 
 // PlanView reads the plan's row, its changelog and the tasks under its
@@ -1160,6 +1167,9 @@ type planChild struct {
 	step          task.Step
 	blockedBy     []string
 	pendingChecks []time.Time
+	// checkStates are its checks' states, oldest first, cancelled ones left
+	// out: what the board and list say of its checks, closed or not.
+	checkStates []checks.State
 }
 
 // stepCounts counts tickets by step, in step order, leaving out steps no
@@ -1198,6 +1208,8 @@ func planTicketsOf(p store.Plan, children []planChild) []PlanTicketView {
 		tv := &tickets[i]
 		tv.TaskID, tv.Stage, tv.PRURL, tv.LandedSHA, tv.Closed = c.task.ID, string(c.task.Stage), c.task.PRURL, c.task.LandedSHA, !c.task.ClosedAt.IsZero()
 		tv.PauseReason, tv.Step, tv.PendingChecks = c.task.PauseReason, c.step, c.pendingChecks
+		tv.Plan = c.task.Kind == store.TaskKindPlan
+		tv.CheckStates = c.checkStates
 		if c.pr != nil {
 			tv.PRURL, tv.PRNumber, tv.PRState = c.pr.URL, c.pr.Number, string(c.pr.State)
 		}
@@ -1235,11 +1247,13 @@ func (s *Service) planChildren(ctx context.Context, t store.Task) ([]planChild, 
 // planInputs is what a plan's children are cut from, read once for every
 // plan the view lists.
 type planInputs struct {
-	parents  []store.Parent
-	tasks    []store.Task
-	prs      map[string]store.PR
-	deploys  []store.Deploy
-	open     []store.Check
+	parents []store.Parent
+	tasks   []store.Task
+	prs     map[string]store.PR
+	deploys []store.Deploy
+	open    []store.Check
+	// all are every check, resolved ones too, for each ticket's summary.
+	all      []store.Check
 	blockers map[string][]string
 }
 
@@ -1255,8 +1269,13 @@ func (s *Service) readPlanInputs(ctx context.Context) (planInputs, error) {
 	if in.deploys, err = s.store.ListDeploys(ctx, ""); err != nil {
 		return in, err
 	}
-	if in.open, err = s.store.ListChecks(ctx, store.CheckFilter{States: unresolvedChecks}); err != nil {
+	if in.all, err = s.store.ListChecks(ctx, store.CheckFilter{}); err != nil {
 		return in, err
+	}
+	for _, c := range in.all {
+		if slices.Contains(unresolvedChecks, c.State) {
+			in.open = append(in.open, c)
+		}
 	}
 	waits, err := s.store.ListWaits(ctx, store.WaitFilter{Kind: store.WaitBlockedBy})
 	if err != nil {
@@ -1293,7 +1312,7 @@ func (in planInputs) childrenOf(t store.Task) []planChild {
 			continue
 		}
 		own := checksOf(in.open, tk.ID)
-		c := planChild{task: tk, step: stepOf(tk, in.deploys, own), pendingChecks: pendingChecks(own), blockedBy: in.blockers[tk.ID]}
+		c := planChild{task: tk, step: stepOf(tk, in.deploys, own), pendingChecks: pendingChecks(own), blockedBy: in.blockers[tk.ID], checkStates: checkStates(checksOf(in.all, tk.ID))}
 		if p, ok := in.prs[tk.ID]; ok {
 			c.pr = &p
 		}
@@ -1320,4 +1339,15 @@ func nonNil[T any](s []T) []T {
 		return []T{}
 	}
 	return s
+}
+
+// checkStates are the states of cs, cancelled ones left out.
+func checkStates(cs []store.Check) []checks.State {
+	var out []checks.State
+	for _, c := range cs {
+		if c.State != checks.Cancelled {
+			out = append(out, c.State)
+		}
+	}
+	return out
 }

@@ -380,6 +380,11 @@ export interface PlanTicket {
   step?: Step;
   // pending_checks are when its later checks come due, soonest first.
   pending_checks?: string[];
+  // plan marks a sub-plan: a plan filed under this plan's ticket, with its
+  // own page and cards.
+  plan?: boolean;
+  // check_states are its checks' states, oldest first, kept once closed.
+  check_states?: CheckState[];
 }
 
 // Said is one entry of a chat's thread: a message Ben sent, queued until the

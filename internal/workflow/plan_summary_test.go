@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/column/hopper/internal/checks"
 	"github.com/column/hopper/internal/request"
 	"github.com/column/hopper/internal/store"
 	"github.com/column/hopper/internal/task"
@@ -177,6 +178,16 @@ func TestHomeListsASubPlanOnItsOwn(t *testing.T) {
 	if own, ok := sums["ENG-500"]; !ok || own.Waiting != 1 {
 		t.Errorf("the sub-plan = %+v (listed %v), want its own entry with its card", own, ok)
 	}
+	// The plan page shows it as a row that opens its own page.
+	view, err := l.flow.PlanView(l.ctx, *l.task(l.plan.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tv := range view.Tickets {
+		if tv.Plan != (tv.TaskID == sub.ID) {
+			t.Errorf("ticket %s (task %s) has plan = %v", tv.Identifier, tv.TaskID, tv.Plan)
+		}
+	}
 
 	if _, err := l.store.UpdateTask(l.ctx, l.plan.ID, func(t *store.Task) error {
 		t.Stage = store.StageDone
@@ -190,5 +201,48 @@ func TestHomeListsASubPlanOnItsOwn(t *testing.T) {
 	}
 	if _, ok := sums["ENG-500"]; !ok {
 		t.Error("the sub-plan left home with the plan above it")
+	}
+}
+
+// TestPlanViewKeepsAClosedTicketsChecks: the plan page reads a ticket's
+// checks from the plan view, which keeps them once the ticket closes, and
+// leaves cancelled ones out.
+func TestPlanViewKeepsAClosedTicketsChecks(t *testing.T) {
+	t.Parallel()
+	l := newLivingPlan(t)
+	c, _ := l.child(0, store.StageLanded)
+	if err := l.store.InTx(l.ctx, func(tx store.Tx) error {
+		for _, st := range []checks.State{checks.Passed, checks.Failed, checks.Cancelled} {
+			ck, err := tx.CreateCheck(l.ctx, store.Check{TaskID: c.ID, What: "it works " + string(st)}, store.Timer{DueAt: time.Now(), Reason: "a check"})
+			if err != nil {
+				return err
+			}
+			if _, err := tx.UpdateCheck(l.ctx, ck.ID, func(ck *store.Check) error {
+				ck.State = st
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.store.UpdateTask(l.ctx, c.ID, func(t *store.Task) error {
+		t.Stage, t.ClosedAt = store.StageClosed, time.Now()
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	view, err := l.flow.PlanView(l.ctx, *l.task(l.plan.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(view.Tickets, func(tv PlanTicketView) bool { return tv.TaskID == c.ID })
+	if i < 0 {
+		t.Fatalf("the closed ticket is not on the plan: %+v", view.Tickets)
+	}
+	if got, want := view.Tickets[i].CheckStates, []checks.State{checks.Passed, checks.Failed}; !slices.Equal(got, want) {
+		t.Errorf("check states = %v, want %v", got, want)
 	}
 }

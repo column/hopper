@@ -27,7 +27,6 @@ import { CI } from "./CI";
 import { Links } from "./Links";
 import { Notes, PRComments } from "./Notes";
 import { MakePlan } from "./MakePlan";
-import { Plan } from "./Plan";
 import { Close } from "./Close";
 import { Paused } from "./Paused";
 import { StageChip } from "./StageChip";
@@ -58,7 +57,7 @@ interface Props {
 const HANDLE = "after:w-2 hover:bg-ring focus-visible:ring-0 focus-visible:bg-ring aria-[orientation=horizontal]:after:h-2";
 // The terminal tabs that are an agent, and the role each holds.
 const agentRole: Record<string, Role | undefined> = { coder: "main", reviewer: "review" };
-const cardLabels: Record<Request["type"], string> = {
+export const cardLabels: Record<Request["type"], string> = {
   question: "Question",
   review: "Review",
   run: "Run",
@@ -92,7 +91,7 @@ function newest(sessions: Session[], role: Session["role"]): Session | undefined
 // termTabs are the middle of the task: its agents, attached live, a shell in
 // its worktree, and the output of the commands Ben approved for it. A task
 // that never had a reviewer has no reviewer tab.
-function termTabs(row: Row, detail: TaskDetail | null): TermTab[] {
+export function termTabs(row: Row, detail: TaskDetail | null): TermTab[] {
   const sessions = detail?.sessions ?? [];
   const coder = newest(sessions, "main");
   const reviewer = newest(sessions, "review");
@@ -152,7 +151,7 @@ export function TaskPane(props: Props) {
 
 // Terminals is the task's terminal tabs, with the agent controls beside an
 // agent's tab.
-function Terminals({ row, loaded, term, tabs }: { row: Row; loaded: TaskDetail | null; term: TerminalState; tabs: TermTab[] }) {
+export function Terminals({ row, loaded, term, tabs }: { row: Row; loaded: TaskDetail | null; term: TerminalState; tabs: TermTab[] }) {
   return (
     <TerminalPane
       key={row.id}
@@ -219,11 +218,6 @@ function BriefAndWork({ row, now, cards, loaded }: { row: Row; now: number; card
   return (
     <>
       <Paused row={row} now={now} />
-      {loaded.plan && (
-        <div className="border-b px-6 pt-5 pb-6">
-          <Plan taskId={row.id} plan={loaded.plan} docs={loaded.docs ?? []} now={now} open={!row.closed_at && row.stage !== "done"} />
-        </div>
-      )}
       <div className="border-b px-6 pt-5 pb-6 empty:hidden">
         <Brief taskId={row.id} row={row} now={now} brief={brief} todos={loaded.todos ?? []} clips={loaded.clips ?? []} open={!row.closed_at} shown={shownInCards(row.requests)} />
       </div>

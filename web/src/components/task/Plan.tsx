@@ -5,6 +5,8 @@ import { Link } from "react-router";
 import { cn } from "@/lib/utils";
 import { type Decided, type Doc, type PlanSuggestion, type PlanTicket, type PlanView, setPlanAuto } from "~/api/client";
 import { keys } from "~/api/queries";
+import { taskPath } from "~/components/home/home";
+import { PlanGlyph } from "~/components/home/TaskGlyph";
 import { ErrorText } from "~/components/requests/common";
 import { age } from "~/lib/time";
 import { decidedCard, decidedWhere, planPending, stepCounts, suggestionHeading, suggestionState, ticketLine, ticketStatus, verdictLabel } from "./plan";
@@ -14,7 +16,8 @@ const toneText = { plain: "text-muted-foreground", good: "text-green-700 dark:te
 // Plan is a plan's own part of its page: its plan doc and tickets doc, why
 // its last filing failed, every ticket under it with where its work is, and
 // its changelog.
-export function Plan({ taskId, plan, docs, now, open }: { taskId: string; plan: PlanView; docs: Doc[]; now: number; open: boolean }) {
+// On the plan page (onPage), the auto mode and the tickets are its own.
+export function Plan({ taskId, plan, docs, now, open, onPage = false }: { taskId: string; plan: PlanView; docs: Doc[]; now: number; open: boolean; onPage?: boolean }) {
   const doc = (id?: string) => (id ? docs.find((d) => d.id === id) : undefined);
   const planDoc = doc(plan.doc_id);
   const ticketsDoc = doc(plan.tickets_doc_id);
@@ -22,7 +25,7 @@ export function Plan({ taskId, plan, docs, now, open }: { taskId: string; plan: 
   const suggestions = plan.suggestions ?? [];
   return (
     <div className="grid gap-5">
-      {open && <AutoMode taskId={taskId} on={plan.auto} />}
+      {open && !onPage && <AutoMode taskId={taskId} on={plan.auto} />}
       {(planDoc || ticketsDoc || retroDoc) && (
         <ul className="grid gap-1 text-note">
           {planDoc && <DocLink taskId={taskId} doc={planDoc} label="Plan doc" />}
@@ -31,7 +34,7 @@ export function Plan({ taskId, plan, docs, now, open }: { taskId: string; plan: 
         </ul>
       )}
       {plan.filing_error && <ErrorText className="mt-0">Filing failed: {plan.filing_error}</ErrorText>}
-      {plan.tickets.length > 0 && (
+      {plan.tickets.length > 0 && !onPage && (
         <div>
           <h3 className="mb-1.5 text-meta text-muted-foreground">
             Tickets · {[stepCounts(plan.steps), planPending(plan.tickets, now)].filter(Boolean).join(" · ")}
@@ -73,7 +76,8 @@ export function Plan({ taskId, plan, docs, now, open }: { taskId: string; plan: 
 
 // AutoMode is Ben's switch for the plan's auto mode: on, the planner decides
 // suggestions itself and records why in the changelog.
-function AutoMode({ taskId, on }: { taskId: string; on: boolean }) {
+// short leaves out what each mode does, kept in the switch's title.
+export function AutoMode({ taskId, on, short = false }: { taskId: string; on: boolean; short?: boolean }) {
   const client = useQueryClient();
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
@@ -90,12 +94,16 @@ function AutoMode({ taskId, on }: { taskId: string; on: boolean }) {
     }
   };
   const shown = sending ? !on : on;
+  const says = shown
+    ? "The planner decides suggestions and pauses itself, with its reasons in the changes. A change to a D-n decision still comes to you."
+    : "Suggestions and pauses come to you on a card.";
   return (
     <div>
       <button
         type="button"
         role="switch"
         aria-checked={shown}
+        title={short ? says : undefined}
         disabled={sending}
         onClick={() => void flip()}
         className="-mx-1.5 flex items-center gap-2 rounded px-1.5 py-1 text-left text-note hover:bg-gray-100 disabled:cursor-wait dark:hover:bg-white/[0.06]"
@@ -105,11 +113,7 @@ function AutoMode({ taskId, on }: { taskId: string; on: boolean }) {
         </span>
         <span className={cn(!shown && "text-muted-foreground")}>Auto mode</span>
       </button>
-      <p className="text-meta text-muted-foreground">
-        {shown
-          ? "The planner decides suggestions and pauses itself, with its reasons in the changes. A change to a D-n decision still comes to you."
-          : "Suggestions and pauses come to you on a card."}
-      </p>
+      {!short && <p className="text-meta text-muted-foreground">{says}</p>}
       {error && <ErrorText>{error}</ErrorText>}
     </div>
   );
@@ -121,7 +125,7 @@ function DocLink({ taskId, doc, label }: { taskId: string; doc: Doc; label: stri
       <FileText className="relative top-[2px] size-3.5 shrink-0 text-gray-400" strokeWidth={1.5} />
       <span className="shrink-0 text-muted-foreground">{label}</span>
       <Link
-        to={`/tasks/${encodeURIComponent(taskId)}/docs/${encodeURIComponent(doc.id)}`}
+        to={`/plans/${encodeURIComponent(taskId)}/docs/${encodeURIComponent(doc.id)}`}
         className="truncate text-blue-600 underline-offset-2 hover:underline dark:text-blue-300"
       >
         {doc.title || doc.id}
@@ -132,7 +136,7 @@ function DocLink({ taskId, doc, label }: { taskId: string; doc: Doc; label: stri
 
 // Ticket is one ticket under the plan: its identifier, opening its task once
 // it has one, its title, where its work is, and how it is ordered.
-function Ticket({ t, now }: { t: PlanTicket; now: number }) {
+export function Ticket({ t, now }: { t: PlanTicket; now: number }) {
   const status = ticketStatus(t);
   const order = [
     ...(t.blocked_by.length > 0 ? [`Blocked by ${t.blocked_by.join(", ")}`] : []),
@@ -143,7 +147,8 @@ function Ticket({ t, now }: { t: PlanTicket; now: number }) {
     <li className="grid min-w-0 gap-0.5">
       <div className="flex min-w-0 items-baseline gap-2">
         {t.task_id ? (
-          <Link to={`/tasks/${encodeURIComponent(t.task_id)}`} className={cn("shrink-0 tabular-nums", link)}>
+          <Link to={taskPath(encodeURIComponent(t.task_id), !!t.plan)} className={cn("flex shrink-0 items-center gap-1 tabular-nums", link)}>
+            {t.plan && <PlanGlyph />}
             {t.identifier}
           </Link>
         ) : t.url ? (

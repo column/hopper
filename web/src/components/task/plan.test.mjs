@@ -40,6 +40,7 @@ test("a ticket's line gives its step unless its status says it", () => {
   assert.equal(ticketLine(ticket(), now), "No task yet");
   assert.equal(ticketLine(ticket({ task_id: "t", stage: "closed", step: "done", pending_checks: ["2026-12-19T10:00:00"] }), now), "Done · Dropped · 1 check on Dec 19");
   assert.equal(ticketLine(ticket({ task_id: "t", stage: "checking", step: "validating", pending_checks: ["2026-12-19T10:00:00"] }), now), "Validating · Checking");
+  assert.equal(ticketLine(ticket({ task_id: "t", stage: "closed", closed: true, landed_sha: "abc", step: "done", check_states: ["passed", "failed"] }), now), "Done · Landed · 2 checks, 1 failed");
 });
 
 test("only a queued or coding task with a ticket can be made a plan", () => {
