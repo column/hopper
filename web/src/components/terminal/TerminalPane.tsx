@@ -34,16 +34,18 @@ interface PaneProps {
   onOutput: (target: OutputTarget) => void;
   // aside sits at the right of the tabs, for the tab shown.
   aside?: (tab: TermTab) => ReactNode;
+  // focus puts the cursor in the terminal shown once it mounts.
+  focus?: boolean;
 }
 
 // TerminalPane is the middle of the task: its agents'
 // terminals, a shell, and run output. A terminal stays connected once opened, until the task changes.
-export function TerminalPane({ tabs, tab, taskId, output, onTab, onOutput, aside }: PaneProps) {
+export function TerminalPane({ tabs, tab, taskId, output, onTab, onOutput, aside, focus = false }: PaneProps) {
   const current = tabs.find((t) => t.id === tab) ?? tabs[0];
   const [opened, setOpened] = useState<Set<string>>(() => new Set([current.id]));
   const [focused, setFocused] = useState(false);
   // Clicking a tab puts the cursor in its terminal.
-  const [focusToken, setFocusToken] = useState(0);
+  const [focusToken, setFocusToken] = useState(focus ? 1 : 0);
   const [statuses, setStatuses] = useState<Record<string, TermStatus>>({});
 
   useEffect(() => {

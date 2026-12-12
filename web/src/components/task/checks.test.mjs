@@ -1,7 +1,7 @@
 // Run with `npm test`, which compiles checks.ts first.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { atText, checkLine, checksSummary, dueLine, pendingLine, waitingDue } from "../../../.test-out/components/task/checks.js";
+import { atText, checkLine, checksSummary, dueLine, evidenceLines, pendingLine, waitingDue } from "../../../.test-out/components/task/checks.js";
 
 const hour = 3_600_000_000_000;
 const now = Date.parse("2026-12-12T12:00:00");
@@ -20,6 +20,7 @@ test("a check's line says its state and when", () => {
   assert.equal(checkLine(check({ state: "running", due_at: "2026-12-12T10:00:00" }), now), "Running · due 10:00 AM");
   assert.equal(checkLine(check({ state: "passed", decided_at: "2026-12-12T11:00:00" }), now), "Passed · 11:00 AM");
   assert.equal(checkLine(check({ state: "failed", decided_at: "2026-12-12T11:00:00" }), now), "Failed · your call · 11:00 AM");
+  assert.equal(checkLine(check({ state: "failed", due_at: "2026-12-12T10:00:00" }), now), "Failed · your call · due 10:00 AM");
   assert.equal(checkLine(check({ state: "sent_back", decided_at: "2026-12-11T11:00:00" }), now), "Failed · sent back · Dec 11, 11:00 AM");
 });
 
@@ -44,4 +45,10 @@ test("only the checks waiting with a time are due", () => {
     check({ state: "passed", due_at: "2026-12-12T10:00:00" }),
   ]);
   assert.deepEqual(due, ["2026-12-19T10:00:00"]);
+});
+
+test("a check's evidence folds to its first line", () => {
+  assert.deepEqual(evidenceLines(undefined), { first: "", more: false });
+  assert.deepEqual(evidenceLines("curl -s :8080 → 200"), { first: "curl -s :8080 → 200", more: false });
+  assert.deepEqual(evidenceLines("\n  ran it\n\nsaw ok\n"), { first: "ran it", more: true });
 });

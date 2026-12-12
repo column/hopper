@@ -38,3 +38,11 @@ export function liveText(live: string | undefined, deploys: Deploy[] | undefined
   if (live) return live;
   return deploys?.length ? "" : "Not live yet";
 }
+
+// stepsLine is the todos folded to a line: "3 of 5 done", leaving dropped
+// ones out. It is "" when there are none.
+export function stepsLine(todos: { state: string }[]): string {
+  const kept = todos.filter((t) => t.state !== "dropped");
+  if (kept.length === 0) return "";
+  return `${kept.filter((t) => t.state === "done").length} of ${kept.length} done`;
+}

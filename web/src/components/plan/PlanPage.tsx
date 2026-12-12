@@ -22,10 +22,11 @@ import { Brief } from "~/components/task/Brief";
 import { nextBy } from "~/components/task/brief";
 import { dueLine, when } from "~/components/task/checks";
 import { Close } from "~/components/task/Close";
+import { useDetails } from "~/components/task/details";
 import { planPending, stepCounts } from "~/components/task/plan";
 import { cardLabels, Terminals, termTabs } from "~/components/task/TaskPane";
 import type { TerminalState } from "~/components/terminal/useTerminal";
-import { useFallbackKeys, useKeys } from "~/lib/keys";
+import { useKeys } from "~/lib/keys";
 import { age } from "~/lib/time";
 import { DocList } from "~/review/DocList";
 import { DocView } from "~/review/DocView";
@@ -88,32 +89,8 @@ export function PlanPage(props: Props) {
   const loaded = detail?.task.id === row.id ? detail : null;
   const cols = useDefaultLayout({ id: "hopper-plan-split", storage: localStorage });
   const doc = docId && loaded ? loaded.docs.find((d) => d.id === docId) : undefined;
-  const [details, setDetails] = useState(() => readDetails());
-  const toggle = () => {
-    setDetails(!details);
-    writeDetails(!details);
-  };
-  useEffect(() => {
-    if (term.output) setDetails(true);
-  }, [term.output]);
-  useFallbackKeys((e) => {
-    if (e.key !== "i") return false;
-    toggle();
-    return true;
-  });
+  const { open: details, toggle, focus, term: shown } = useDetails("hopper-plan-details", term, termTabs(row, loaded));
   const anchor = usePlanLooked(row.id, loaded, props.fetchedAt);
-  // A run's output shows in Details, so showing it opens Details.
-  const shown: TerminalState = {
-    ...term,
-    showOutput: (t) => {
-      setDetails(true);
-      term.showOutput(t);
-    },
-    onExecuting: (t) => {
-      setDetails(true);
-      term.onExecuting(t);
-    },
-  };
   return (
     <ResizablePanelGroup orientation="horizontal" className="h-full min-w-0" defaultLayout={cols.defaultLayout} onLayoutChanged={cols.onLayoutChanged}>
       <ResizablePanel id="plan" defaultSize="62%" minSize="520px" className="flex min-h-0 flex-col">
@@ -124,32 +101,13 @@ export function PlanPage(props: Props) {
         {doc && loaded ? (
           <DocView key={doc.id} taskId={row.id} doc={doc} docs={loaded.docs} threads={loaded.threads ?? []} />
         ) : details ? (
-          <Terminals row={row} loaded={loaded} term={term} tabs={termTabs(row, loaded)} />
+          <Terminals row={row} loaded={loaded} term={term} tabs={termTabs(row, loaded)} focus={focus} />
         ) : (
           <PlanChat row={row} said={loaded ? (loaded.conversation ?? []) : null} now={props.now} />
         )}
       </ResizablePanel>
     </ResizablePanelGroup>
   );
-}
-
-const detailsKey = "hopper-plan-details";
-
-// readDetails is whether Ben last left Details open on a plan page.
-function readDetails(): boolean {
-  try {
-    return localStorage.getItem(detailsKey) === "open";
-  } catch {
-    return false;
-  }
-}
-
-function writeDetails(open: boolean) {
-  try {
-    localStorage.setItem(detailsKey, open ? "open" : "closed");
-  } catch {
-    // The page works without it; Details just starts closed.
-  }
 }
 
 // usePlanLooked records what the page showed Ben of the plan, and returns

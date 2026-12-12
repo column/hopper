@@ -1,7 +1,7 @@
 // Run with `npm test`, which compiles brief.ts first.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { deployRecord, liveText, nextBy } from "../../../.test-out/components/task/brief.js";
+import { deployRecord, liveText, nextBy, stepsLine } from "../../../.test-out/components/task/brief.js";
 
 const now = Date.parse("2026-12-12T15:00:00");
 
@@ -25,4 +25,10 @@ test("Live is the coder's words, or says it is not live before a deploy", () => 
   assert.deepEqual(deployRecord([{ ...deploy, ref }], now), { kind: "deploy", sha: "a1b2c3d", href: ref, when: "2:02 PM" });
   assert.equal(deployRecord([{ ...deploy, ref: "javascript:alert(1)" }], now).href, "");
   assert.deepEqual(deployRecord([{ ...deploy, sha: undefined, kind: "merge" }], now), { kind: "merge", sha: "", href: "", when: "2:02 PM" });
+});
+
+test("the todos fold to how many are done, leaving dropped ones out", () => {
+  assert.equal(stepsLine([]), "");
+  assert.equal(stepsLine([{ state: "dropped" }]), "");
+  assert.equal(stepsLine([{ state: "done" }, { state: "in_progress" }, { state: "dropped" }, { state: "not_started" }]), "1 of 3 done");
 });

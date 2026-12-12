@@ -20,7 +20,7 @@ export function linkHref(taskId: string, l: TaskLink): string {
 // Links are the task's app links, then its PR, then what else its agents
 // linked, such as an artifact. Each opens in a new tab; o opens the first app
 // unless a card has o for itself (oKey false). Each but the PR can be removed.
-export function Links({ taskId, links, oKey = true }: { taskId: string; links: TaskLink[]; oKey?: boolean }) {
+export function Links({ taskId, links, oKey = true, className = "mt-4" }: { taskId: string; links: TaskLink[]; oKey?: boolean; className?: string }) {
   const apps = appLinks(links);
   const edit = useTaskEdit(taskId);
   useKeys((e) => {
@@ -31,7 +31,7 @@ export function Links({ taskId, links, oKey = true }: { taskId: string; links: T
   if (links.length === 0) return null;
   const ordered = [...apps, ...links.filter((l) => !l.box_port)];
   return (
-    <div className="mt-4">
+    <div className={className}>
       <h3 className="mb-1.5 text-meta text-muted-foreground">Links</h3>
       <ul className="grid gap-1 text-note">
         {ordered.map((l) => {

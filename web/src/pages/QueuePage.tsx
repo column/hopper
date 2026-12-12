@@ -312,6 +312,7 @@ export function QueuePage({ review = false, plan = false }: { review?: boolean; 
               <TaskPane
                 key={row.id}
                 row={row}
+                plans={home.plans}
                 docId={docId ?? null}
                 detail={detail.data ?? null}
                 error={detail.error && !view.error ? describe(detail.error, tailnet) : null}

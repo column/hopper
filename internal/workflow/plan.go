@@ -105,7 +105,7 @@ func (s *Service) FilePlan(ctx context.Context, f PlanFiling) (*FiledPlan, error
 	}
 	out.Parent = parent.Ticket
 	if !f.ByPlan {
-		pl, err := s.planByTicket(ctx, parent.Ticket)
+		pl, err := s.planByTicket(ctx, parent.Ticket, store.TaskFilter{})
 		if err != nil {
 			return nil, err
 		}

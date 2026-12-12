@@ -246,3 +246,32 @@ func TestPlanViewKeepsAClosedTicketsChecks(t *testing.T) {
 		t.Errorf("check states = %v, want %v", got, want)
 	}
 }
+
+// TestTicketNamesItsPlanAfterThePlanCloses: a ticket's page links to its
+// plan after the plan is closed and has left home.
+func TestTicketNamesItsPlanAfterThePlanCloses(t *testing.T) {
+	t.Parallel()
+	l := newLivingPlan(t)
+	child, _ := l.child(0, store.StageLanded)
+	for _, id := range []string{child.ID, l.plan.ID} {
+		if _, err := l.store.UpdateTask(l.ctx, id, func(p *store.Task) error {
+			p.Stage, p.ClosedAt = store.StageDone, time.Now()
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if sums := l.summaries(); len(sums) != 0 {
+		t.Fatalf("summaries = %+v, want the closed plan off home", sums)
+	}
+	ref, err := l.flow.ParentPlan(l.ctx, *l.task(child.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ref == nil || ref.TaskID != l.plan.ID || ref.Title != l.plan.Title {
+		t.Errorf("parent plan = %+v, want %s", ref, l.plan.ID)
+	}
+	if ref, err := l.flow.ParentPlan(l.ctx, *l.task(l.plan.ID)); err != nil || ref != nil {
+		t.Errorf("a plan's own parent plan = %+v, %v; want none", ref, err)
+	}
+}

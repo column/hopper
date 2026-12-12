@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Check, Circle, CircleDot, Minus } from "lucide-react";
+import { Check, ChevronRight, Circle, CircleDot, Minus } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { type ReactNode, useState } from "react";
 import { Input } from "@/components/ui/input";
@@ -9,7 +9,7 @@ import { ErrorText } from "~/components/requests/common";
 import { cn } from "@/lib/utils";
 import { BlockView } from "~/review/Blocks";
 import { splitBlocks } from "~/review/markdown";
-import { type DeployRecord, deployRecord, liveText, nextBy } from "./brief";
+import { type DeployRecord, deployRecord, liveText, nextBy, stepsLine } from "./brief";
 import { Clips } from "./Clips";
 
 const ITEM = "flex gap-2 [overflow-wrap:anywhere]";
@@ -70,9 +70,9 @@ function Deployed({ record }: { record: DeployRecord }) {
 }
 
 // Fields are the brief's fixed fields after the goal: a plan's where it
-// stands, a ticket's Live with its deploy, Next with who has it, and a
-// plan's decisions. A chat has none.
-function Fields({ brief, row, now }: { brief: BriefShape | null; row: Row; now: number }) {
+// stands, a ticket's Live with its deploy and its checks, Next with who has
+// it, and a plan's decisions. A chat has none.
+function Fields({ brief, row, now, checks }: { brief: BriefShape | null; row: Row; now: number; checks?: ReactNode }) {
   if (row.kind === "chat") return null;
   const plan = row.kind === "plan";
   const next = brief?.next ?? "";
@@ -85,6 +85,7 @@ function Fields({ brief, row, now }: { brief: BriefShape | null; row: Row; now: 
           {liveText(brief?.live, row.deploys)}
         </Text>
       )}
+      {!plan && checks}
       {next && (
         <Text title="Next" aside={nextBy(row)}>
           {next}
@@ -248,20 +249,26 @@ interface Props {
   now: number;
   brief: BriefShape | null;
   todos: Todo[];
-  clips: Clip[];
+  clips?: Clip[];
+  // checks sit between Live and Next on a ticket's brief.
+  checks?: ReactNode;
+  // fold shows the todos as one line, "3 of 5 done", that opens the list.
   // open is whether the task takes new todos: it is not closed.
   open: boolean;
   shown: Set<string>;
+  fold?: boolean;
 }
 
 // Brief is the task's goal and fixed fields, the text its agents left for Ben
 // to copy, and its todos, each not started, in progress or done. shown holds text a card already shows; the brief leaves out a status
 // that is a card's summary.
-export function Brief({ taskId, row, now, brief, todos, clips, open, shown }: Props) {
+export function Brief({ taskId, row, now, brief, todos, clips = [], checks, open, shown, fold = false }: Props) {
   const legacy =
     todos.length === 0 &&
     ((brief?.todo?.length ?? 0) > 0 || (brief?.done?.length ?? 0) > 0);
-  if (!brief?.goal && !brief?.status && todos.length === 0 && clips.length === 0 && !legacy && !open)
+  // A ticket always shows its fixed fields: Live, its checks and Next come
+  // from its deploys and checks as well as what its coder wrote.
+  if (row.kind !== "task" && !brief?.goal && !brief?.status && todos.length === 0 && clips.length === 0 && !legacy && !open)
     return null;
   return (
     <div>
@@ -271,20 +278,58 @@ export function Brief({ taskId, row, now, brief, todos, clips, open, shown }: Pr
         </p>
       )}
       {brief && <Text title="Goal">{brief.goal}</Text>}
-      <Fields brief={brief} row={row} now={now} />
+      <Fields brief={brief} row={row} now={now} checks={checks} />
       {brief && !shown.has(brief.status) && (
         <Text title="Status">{brief.status}</Text>
       )}
       <Clips taskId={taskId} clips={clips} />
-      <div className="mt-4 first:mt-0">
-        <h3 className="mb-1.5 text-meta text-muted-foreground">Todos</h3>
-        {legacy ? (
-          <LegacyLists todo={brief?.todo ?? []} done={brief?.done ?? []} />
-        ) : (
-          <Todos todos={todos} />
-        )}
-        {open && <AddTodo taskId={taskId} />}
-      </div>
+      {fold ? (
+        <FoldedTodos taskId={taskId} todos={todos} legacy={legacy ? brief : null} open={open} />
+      ) : (
+        <div className="mt-4 first:mt-0">
+          <h3 className="mb-1.5 text-meta text-muted-foreground">Todos</h3>
+          <TodoList taskId={taskId} todos={todos} legacy={legacy ? brief : null} open={open} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TodoList({ taskId, todos, legacy, open }: { taskId: string; todos: Todo[]; legacy: BriefShape | null; open: boolean }) {
+  return (
+    <>
+      {legacy ? <LegacyLists todo={legacy.todo ?? []} done={legacy.done ?? []} /> : <Todos todos={todos} />}
+      {open && <AddTodo taskId={taskId} />}
+    </>
+  );
+}
+
+// FoldedTodos is the todos as one line, how many are done, that opens the
+// list.
+function FoldedTodos({ taskId, todos, legacy, open }: { taskId: string; todos: Todo[]; legacy: BriefShape | null; open: boolean }) {
+  const [shown, setShown] = useState(false);
+  const items = legacy
+    ? [...(legacy.todo ?? []).map(() => ({ state: "not_started" })), ...(legacy.done ?? []).map(() => ({ state: "done" }))]
+    : todos;
+  if (items.length === 0 && !open) return null;
+  const line = stepsLine(items) || "None yet";
+  return (
+    <div className="mt-4 first:mt-0">
+      <h3 className="mb-1 text-meta text-muted-foreground">Steps</h3>
+      <button
+        type="button"
+        aria-expanded={shown}
+        onClick={() => setShown(!shown)}
+        className="-ml-1 flex items-center gap-1 rounded px-1 text-note hover:bg-gray-100 dark:hover:bg-white/[0.06]"
+      >
+        <span className="tabular-nums">{line}</span>
+        <ChevronRight className={cn("size-3.5 text-muted-foreground transition-transform", shown && "rotate-90")} />
+      </button>
+      {shown && (
+        <div className="mt-1.5">
+          <TodoList taskId={taskId} todos={todos} legacy={legacy} open={open} />
+        </div>
+      )}
     </div>
   );
 }

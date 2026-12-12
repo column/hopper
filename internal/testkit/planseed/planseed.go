@@ -30,6 +30,13 @@ type ticket struct {
 	ask    string
 	// askContext cites the plan's decisions, as the plan skill asks.
 	askContext string
+	// passed is the evidence of a check at the deploy that passed.
+	passed string
+	// goal, live and next are its brief; todos its steps, the first done;
+	// app a dev server its coder linked.
+	goal, live, next string
+	todos            []string
+	app              string
 }
 
 type plan struct {
@@ -60,7 +67,13 @@ var plans = []plan{
 		tickets: []ticket{
 			{id: "ENG-902", title: "Design: the plans-first page", stage: store.StageLanded, shipped: true, closed: true},
 			{id: "ENG-903", title: "Task brief fixed fields", stage: store.StageLanded, shipped: true, checkIn: 7 * 24 * time.Hour,
-				failed: "brief show prints Live: it printed nothing for a ticket with no deploy"},
+				failed: "brief show prints Live: it printed nothing for a ticket with no deploy",
+				passed: "curl -s :7777/api/tasks/ENG-903 | jq .brief.live\n\"Briefs with Live and Next on main\"",
+				goal:   "Give a ticket's brief fixed fields, Live and Next, so Ben sees what is deployed and what comes next.",
+				live:   "Briefs with Live and Next on main.",
+				next:   "Run the deploy+0 check on the plan brief.",
+				todos:  []string{"Add Live and Next to the brief", "Show them on the page", "Check them live"},
+				app:    "http://localhost:5173"},
 			{id: "ENG-904", title: "Home shows the plans in flight", stage: store.StageCoding, ask: "Should the rail list chats under tasks, or apart?",
 				askContext: "D-2 keeps a rail on every page but home."},
 			{id: "ENG-905", title: "Plan page", stage: store.StageQueued, blockedBy: "ENG-904"},
@@ -172,6 +185,11 @@ func seedTicket(ctx context.Context, st *store.Store, repo, parentID string, tk 
 			if err != nil {
 				return err
 			}
+			if tk.passed != "" {
+				if err := passedCheck(ctx, tx, c.ID, d, tk.passed); err != nil {
+					return err
+				}
+			}
 			if tk.failed != "" {
 				if err := failedCheck(ctx, tx, c.ID, d, tk.failed); err != nil {
 					return err
@@ -187,6 +205,9 @@ func seedTicket(ctx context.Context, st *store.Store, repo, parentID string, tk 
 			return err
 		}
 	}
+	if err := seedBrief(ctx, st, c.ID, tk); err != nil {
+		return err
+	}
 	if tk.closed {
 		if _, err := st.UpdateTask(ctx, c.ID, func(t *store.Task) error {
 			t.ClosedAt = time.Now()
@@ -199,6 +220,47 @@ func seedTicket(ctx context.Context, st *store.Store, repo, parentID string, tk 
 		return ask(ctx, st, c.ID, request.Question{Text: tk.ask, Options: []string{"Under tasks", "Apart"}, Context: tk.askContext})
 	}
 	return nil
+}
+
+// seedBrief writes the ticket's brief, todos and app link, when it has them.
+func seedBrief(ctx context.Context, st *store.Store, taskID string, tk ticket) error {
+	if tk.goal == "" {
+		return nil
+	}
+	if _, err := st.UpdateBrief(ctx, taskID, store.EventBriefUpdated, func(b *store.Brief) error {
+		b.Goal, b.Live, b.Next = tk.goal, tk.live, tk.next
+		return nil
+	}); err != nil {
+		return err
+	}
+	return st.InTx(ctx, func(tx store.Tx) error {
+		for i, text := range tk.todos {
+			state := store.TodoNotStarted
+			if i == 0 {
+				state = store.TodoDone
+			}
+			if _, err := tx.CreateTodo(ctx, store.Todo{TaskID: taskID, Text: text, State: state, By: store.TodoByAgent}); err != nil {
+				return err
+			}
+		}
+		if tk.app == "" {
+			return nil
+		}
+		return tx.SetLink(ctx, taskID, store.LinkChange{URL: tk.app, Label: "dev server"})
+	})
+}
+
+// passedCheck is a check at deploy d that the coder reported passed.
+func passedCheck(ctx context.Context, tx store.Tx, taskID string, d *store.Deploy, evidence string) error {
+	c, err := tx.CreateCheck(ctx, store.Check{TaskID: taskID, What: "The brief shows Live on the page", DeployID: d.ID}, store.Timer{DueAt: d.At, Reason: "a check"})
+	if err != nil {
+		return err
+	}
+	_, err = tx.UpdateCheck(ctx, c.ID, func(c *store.Check) error {
+		c.State, c.Evidence = checks.Passed, evidence
+		return nil
+	})
+	return err
 }
 
 // failedCheck is a check at deploy d that the coder reported failed, with

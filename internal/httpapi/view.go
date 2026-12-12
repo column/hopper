@@ -75,6 +75,8 @@ type TaskDetail struct {
 	Conversation []workflow.Said `json:"conversation,omitempty"`
 	// Plan is a plan's doc, changelog and tickets; nil for a task or chat.
 	Plan *workflow.PlanView `json:"plan,omitempty"`
+	// ParentPlan is the plan a ticket's task belongs to, open or ended.
+	ParentPlan *workflow.PlanRef `json:"parent_plan,omitempty"`
 }
 
 var stateOrder = map[task.State]int{task.NeedsYou: 0, task.Working: 1, task.Waiting: 2}
@@ -206,6 +208,10 @@ func (srv *Server) taskDetail(ctx context.Context, r *http.Request) (any, error)
 			return nil, err
 		}
 	}
+	parentPlan, err := srv.flow.ParentPlan(ctx, *t)
+	if err != nil {
+		return nil, err
+	}
 	closeState, closeRemoves := srv.flow.ClosePlan(*t)
 	closeBlocked, err := srv.flow.CloseBlocked(ctx, *t)
 	if err != nil {
@@ -215,6 +221,7 @@ func (srv *Server) taskDetail(ctx context.Context, r *http.Request) (any, error)
 		Seq: seq, Task: row, Brief: b, Todos: todos, Sessions: sessions, Links: links, Clips: clips, Notes: notes, Docs: docs, Threads: threads, PR: p, Waits: waits,
 		CloseState: closeState, CloseRemoves: closeRemoves, CloseBlocked: closeBlocked, Agents: agents, Harnesses: srv.flow.Harnesses(),
 		CritPort: srv.flow.CritPort(t.ID), HadReviewer: hadReviewer, Conversation: conversation, Plan: planView,
+		ParentPlan: parentPlan,
 	}, nil
 }
 

@@ -270,9 +270,13 @@ func (s *Service) wakePlanner(ctx context.Context, tx store.Tx, planID string, k
 	return s.Queue(ctx, tx, store.Message{TaskID: planID, Role: store.SessionRoleMain, Kind: kind, Body: body})
 }
 
-// planOf is the open plan a task is a child of: the plan whose ticket is the
-// task's parent. It is nil for a task under no plan.
+// planOf is the plan a task is a child of, unless that plan is closed: the
+// plan whose ticket is the task's parent. It is nil for a task under no plan.
 func (s *Service) planOf(ctx context.Context, child store.Task) (*store.Task, error) {
+	return s.planOfIn(ctx, child, store.TaskFilter{})
+}
+
+func (s *Service) planOfIn(ctx context.Context, child store.Task, filter store.TaskFilter) (*store.Task, error) {
 	if child.ParentID == "" || child.Kind != store.TaskKindTask {
 		return nil, nil
 	}
@@ -286,20 +290,26 @@ func (s *Service) planOf(ctx context.Context, child store.Task) (*store.Task, er
 	if parent.Kind != store.ParentIssue || parent.Ticket == "" {
 		return nil, nil
 	}
-	return s.planByTicket(ctx, parent.Ticket)
+	return s.planByTicket(ctx, parent.Ticket, filter)
 }
 
-func (s *Service) planByTicket(ctx context.Context, ticket string) (*store.Task, error) {
-	tasks, err := s.store.ListTasks(ctx, store.TaskFilter{})
+func (s *Service) planByTicket(ctx context.Context, ticket string, filter store.TaskFilter) (*store.Task, error) {
+	tasks, err := s.store.ListTasks(ctx, filter)
 	if err != nil {
 		return nil, err
 	}
+	// An open plan wins over a closed one on the same ticket.
+	var found *store.Task
 	for _, t := range tasks {
-		if t.Kind == store.TaskKindPlan && t.Ticket == ticket {
+		if t.Kind != store.TaskKindPlan || t.Ticket != ticket {
+			continue
+		}
+		if t.ClosedAt.IsZero() {
 			return &t, nil
 		}
+		found = &t
 	}
-	return nil, nil
+	return found, nil
 }
 
 // planSession is the plan whose agent sess is.
@@ -850,4 +860,20 @@ func (s *Service) planPendingChecks(ctx context.Context, t store.Task) (string, 
 		due = append(due, c.pendingChecks...)
 	}
 	return pendingChecksText(due), nil
+}
+
+// PlanRef names a plan for a link to it.
+type PlanRef struct {
+	TaskID string `json:"task_id"`
+	Ticket string `json:"ticket"`
+	Title  string `json:"title"`
+}
+
+// ParentPlan is the plan task t is a ticket of, open, done or closed, or nil.
+func (s *Service) ParentPlan(ctx context.Context, t store.Task) (*PlanRef, error) {
+	p, err := s.planOfIn(ctx, t, store.TaskFilter{IncludeClosed: true})
+	if err != nil || p == nil {
+		return nil, err
+	}
+	return &PlanRef{TaskID: p.ID, Ticket: p.Ticket, Title: p.Title}, nil
 }

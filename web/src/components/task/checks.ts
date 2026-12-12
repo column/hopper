@@ -28,10 +28,10 @@ export function checkLine(c: Check, now: number): string {
   const parts = [stateText[c.state] ?? c.state];
   if (c.state === "waiting") {
     parts.push(c.due_at ? `due ${when(c.due_at, now)}` : `${atText(c.offset)}, after the deploy`);
-  } else if (c.state === "running" && c.due_at) {
-    parts.push(`due ${when(c.due_at, now)}`);
   } else if (c.decided_at) {
     parts.push(when(c.decided_at, now));
+  } else if (c.due_at) {
+    parts.push(`due ${when(c.due_at, now)}`);
   }
   return parts.join(" · ");
 }
@@ -84,4 +84,11 @@ function onDay(at: number, now: number): string {
   if (d.toDateString() === today.toDateString()) return "at " + d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
   const sameYear = d.getFullYear() === today.getFullYear();
   return "on " + d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(!sameYear && { year: "numeric" }) });
+}
+
+// evidenceLines is a check's evidence as the page shows it folded: its first
+// non-empty line, and whether more follows.
+export function evidenceLines(evidence: string | undefined): { first: string; more: boolean } {
+  const lines = (evidence ?? "").split("\n").filter((l) => l.trim() !== "");
+  return { first: lines[0]?.trim() ?? "", more: lines.length > 1 };
 }

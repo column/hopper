@@ -26,7 +26,11 @@ function sameTarget(a: OutputTarget | null, b: OutputTarget) {
 // its runs tab follows. A step starting moves to its output, once.
 export function useTerminal(taskId: string | undefined): TerminalState {
   const [tab, setTab] = useState("coder");
-  const [output, setOutput] = useState<OutputTarget | null>(null);
+  // The output is kept with the task it was shown on, so the next task does
+  // not see it in the render before the effect below clears it.
+  const [shown, setShown] = useState<{ taskId: string | undefined; target: OutputTarget } | null>(null);
+  const output = shown && shown.taskId === taskId ? shown.target : null;
+  const setOutput = (target: OutputTarget | null) => setShown(target && { taskId, target });
   const pending = useRef<{ taskId: string; target: OutputTarget } | null>(null);
 
   useEffect(() => {

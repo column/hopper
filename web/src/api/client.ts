@@ -289,6 +289,14 @@ export interface TaskDetail {
   conversation?: Said[];
   // plan is a plan's doc, changelog and tickets.
   plan?: PlanView;
+  // parent_plan is the plan a ticket belongs to, open or ended.
+  parent_plan?: PlanRef;
+}
+
+export interface PlanRef {
+  task_id: string;
+  ticket: string;
+  title: string;
 }
 
 // PlanView is a plan as its page shows it: what Ben asked, its plan doc and
